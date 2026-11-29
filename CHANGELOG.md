@@ -2,6 +2,9 @@
 
 ## 3.0.2
 
+- Keep API key request, token, error, and last-used totals after proxy logs are cleared or the host restarts.
+- Show unavailable token history in the existing refresh results while preserving error details and saved data.
+- Use regular-weight session titles under bold project names in Folder view.
 - Show compact counts and elapsed times in API keys and proxy logs, with left-aligned columns and exact values on hover.
 - Open system and proxy logs, request details, maintenance tools, SMTP configuration, and browser install help in separate dialogs.
 - Publish Codex model names or masked profiles for User Workspace and allow per-user overrides.

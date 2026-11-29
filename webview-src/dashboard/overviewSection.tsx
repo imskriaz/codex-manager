@@ -931,7 +931,7 @@ function UsageGraph(props: {
                   const pending = refresh?.state === "pending" || refresh?.state === "queued";
                   const checkedAt = graphMode === "tokens" ? entry?.fetchedAt : account.lastQuotaAt;
                   const age = checkedAt ? formatRelativeTimestamp(checkedAt, props.now, "Unknown", props.lang) : "Not checked";
-                  const stateLabel = refresh?.state === "error" ? "Failed" : refresh?.message;
+                  const stateLabel = refresh?.state === "error" ? "Unavailable" : refresh?.message;
                   return <div key={account.id} class={`usage-graph-cache-row${graphMode === "quota" ? " is-quota" : ""}`}>
                     <i style={{ background: accountMap.get(account.id)?.color }} />
                     <span title={accountMap.get(account.id)?.label}>{accountMap.get(account.id)?.label}</span>

@@ -17,7 +17,7 @@ const compiled = await build({ stdin: { contents: `
   const now=Date.now();
   const requests=Array.from({length:10},(_,index)=>({id:'request-'+index,startedAt:now-index*1000,method:'POST',path:'/v1/responses',model:'fixture-model',apiKeyId:index===0?'fixture-key':'key-'+index%3,apiKeyName:['Build pipeline','Claude Code','Team tools'][index%3],accountId:'account-'+index%2,accountEmail:['primary@example.test','secondary@example.test'][index%2],status:['completed','failed','cancelled','incomplete','running'][index%5],httpStatus:index===1?502:200,durationMs:123,inputTokens:index===0?1876578:56511,outputTokens:6500,error:index===1?'Backend unavailable <script>unsafe</script>':undefined}));
   function App(){
-    const [snapshot,setSnapshot]=useState({capturedAt:now,requests});
+    const [snapshot,setSnapshot]=useState({capturedAt:now,requests,usageByKey:{'fixture-key':{requests:1,input:1876578,output:6500,errors:0,lastUsed:now}}});
     const [error,setError]=useState();
     const [loading,setLoading]=useState(false);
     const [connected,setConnected]=useState(true);
@@ -32,6 +32,7 @@ const compiled = await build({ stdin: { contents: `
     window.offline=()=>setConnected(false);
     window.missing=()=>setSnapshot(undefined);
     window.empty=()=>setSnapshot({capturedAt:Date.now(),requests:[]});
+    window.toggleRetainedLogs=visible=>setSnapshot(current=>({...current,requests:visible?requests:[]}));
     window.localEstimate=()=>setSnapshot(current=>({...current,requests:[{id:'local-count',startedAt:now,method:'POST',path:'/v1/messages/count_tokens',model:'fixture-model',apiKeyId:'key-0',apiKeyName:'Build pipeline',status:'completed',httpStatus:200,estimatedInputTokens:123},...current.requests]}));
     window.removeEstimate=()=>setSnapshot(current=>({...current,requests:current.requests.filter(row=>row.id!=='local-count')}));
     return <ApiWorkspace open token={token} tokenId={tokenId} tokens={tokens} proxy={snapshot} privacyMode={privacyMode} enabled connected={connected} pending={pending} uncertain={uncertain} loading={loading} error={error} notice={notice}
@@ -152,6 +153,11 @@ try {
     assert.equal(await usage.nth(1).innerText(),'1.9M');
     assert.equal(await usage.nth(1).getAttribute('title'),(1876578).toLocaleString());
     assert.ok(await usage.evaluateAll(cells=>cells.every(cell=>getComputedStyle(cell).textAlign==='left')));
+    const savedUsage = await usage.allTextContents();
+    await page.evaluate(()=>window.toggleRetainedLogs(false));
+    await screen.getByText(/Clearing logs keeps these totals/).waitFor();
+    assert.deepEqual(await usage.allTextContents(),savedUsage,'Clearing recent logs preserves saved key totals');
+    await page.evaluate(()=>window.toggleRetainedLogs(true));
     await screen.getByRole('button',{name:'Edit Fixture key',exact:true}).click();
     const edit = page.getByRole('region',{name:'Edit API key',exact:true});
     await edit.getByLabel('Token name',{exact:true}).fill('Updated fixture');

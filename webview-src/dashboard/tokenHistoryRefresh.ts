@@ -15,7 +15,7 @@ export function useTokenHistoryRefresh(sendAction: SendAction, source: string | 
     const done = current.batch.filter(id => ["success", "error"].includes(current.statuses[id]?.state ?? "")).length;
     const failed = current.batch.filter(id => current.statuses[id]?.state === "error").length;
     setSummary(current.batch.length ? done === current.batch.length
-      ? `Finished: ${done - failed} updated${failed ? `, ${failed} failed` : ""}.`
+      ? `Finished: ${done - failed} updated${failed ? `, ${failed} unavailable` : ""}.`
       : `Refreshing ${done} of ${current.batch.length} accounts…` : "");
   };
   const pump = () => {

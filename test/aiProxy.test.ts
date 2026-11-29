@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { CLAUDE_PROXY_MODEL_OVERRIDES, CLAUDE_PROXY_MODELS } from "../src/domain/dashboard/apiProxy";
+import { apiKeyUsage, CLAUDE_PROXY_MODEL_OVERRIDES, CLAUDE_PROXY_MODELS } from "../src/domain/dashboard/apiProxy";
 import { readClaudeAdaptiveEffort, readClaudeProxyMapping, saveClaudeProxyMapping } from "../src/services/aiProxyModelMapping";
 import { createServer, type Server } from "node:http";
 import { mkdtemp, writeFile } from "node:fs/promises";
@@ -10,13 +10,13 @@ import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { AiProxy, aiEvents } from "../src/services/aiProxy";
 import { AiStream, normalizeAiRequest, completedAiResponse } from "../src/services/aiProxyProtocol";
 import { WebDashboardServer } from "../src/services/webDashboardServer";
-import { createDashboardApiToken, revokeDashboardApiToken } from "../src/services/dashboardApiToken";
+import { createDashboardApiToken, listDashboardApiTokens, revokeDashboardApiToken } from "../src/services/dashboardApiToken";
 import { configureCrossWindowOperationCoordinator } from "../src/utils/crossWindowOperations";
 import { removeTestDirectory } from "./testFilesystem";
 import { fetch as upstream } from "undici";
 import { maybeAutoSwitchForActiveQuota, refreshSingleQuota } from "../src/application/accounts/quota";
 import type { AccountsRepository } from "../src/storage";
-import { readApiProxyHistory } from "../src/services/aiProxyHistory";
+import { clearApiProxyHistory, readApiProxyHistory } from "../src/services/aiProxyHistory";
 import { SqliteStateStore, configureSqliteStateStore } from '../src/storage/sqliteState';
 import { createOfficeProxyKey, readOfficeProxyAccess, revokeOfficeProxyKey, saveOfficeProxySettings } from '../src/services/officeProxy';
 import { readOfficeUsage } from '../src/services/officeQuota';
@@ -128,6 +128,29 @@ afterEach(async () => {
   });
   vi.restoreAllMocks();
   await removeTestDirectory(root);
+});
+
+it('records gateway usage independently of clearing recent request rows', async () => {
+  const database = await SqliteStateStore.open(join(root, 'key-usage.sqlite'));
+  configureSqliteStateStore(database);
+  try {
+    const [token] = await listDashboardApiTokens(context);
+    const response = await post('/v1/chat/completions', chat());
+    expect(response.status).toBe(200);
+    await response.text();
+    const summary = () => apiKeyUsage(readApiProxyHistory([token!.id]), token!.id);
+    await vi.waitFor(() => expect(summary()).toMatchObject({ requests: 1, input: 11, output: 4, cached: 3, errors: 0 }));
+    const previous = summary();
+    expect(clearApiProxyHistory().requests).toEqual([]);
+    expect(summary()).toEqual(previous);
+    const failed = await post('/v1/chat/completions', { model: 'codex-test' });
+    await failed.text();
+    expect(failed.status).toBe(400);
+    await vi.waitFor(() => expect(summary()).toMatchObject({ requests: 2, input: 11, output: 4, cached: 3, errors: 1 }));
+  } finally {
+    configureSqliteStateStore(undefined);
+    database.close();
+  }
 });
 
 it('routes a plan-authorized user custom model without waiting for catalog discovery', async () => {

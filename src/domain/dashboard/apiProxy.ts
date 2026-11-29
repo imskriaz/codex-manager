@@ -48,18 +48,31 @@ export interface ApiProxyRequestLog {
 export interface ApiProxySnapshot {
   capturedAt: number;
   requests: ApiProxyRequestLog[];
+  usageByKey?: Record<string, ApiKeyUsage>;
   models?: Array<{ id: string; name: string }>;
   modelDiscoveryWarning?: string;
   claudeMapping?: ClaudeProxyMapping;
   adaptiveEffort?: string;
 }
 
-export function apiKeyUsage(snapshot: ApiProxySnapshot | undefined, id: string) {
-  if (!snapshot) return undefined;
-  const requests = snapshot.requests.filter(request => request.apiKeyId === id);
-  const total = (field: 'inputTokens' | 'outputTokens' | 'cachedInputTokens') => {
-    const values = requests.flatMap(request => request[field] === undefined ? [] : [request[field]!]);
-    return values.length ? values.reduce((sum, value) => sum + value, 0) : requests.length ? undefined : 0;
+export type ApiKeyUsage = { requests: number; input?: number; output?: number; cached?: number; errors: number; lastUsed?: number };
+
+export function addApiKeyUsage(usage: ApiKeyUsage | undefined, request: ApiProxyRequestLog): ApiKeyUsage {
+  const sum = (total: number | undefined, value: number | undefined) => value === undefined ? total : (total ?? 0) + value;
+  return {
+    requests: (usage?.requests ?? 0) + 1,
+    input: sum(usage?.input, request.inputTokens),
+    output: sum(usage?.output, request.outputTokens),
+    cached: sum(usage?.cached, request.cachedInputTokens),
+    errors: (usage?.errors ?? 0) + Number(request.status === 'failed' || request.status === 'incomplete'),
+    lastUsed: Math.max(usage?.lastUsed ?? 0, request.startedAt)
   };
-  return { requests: requests.length, input: total('inputTokens'), output: total('outputTokens'), cached: total('cachedInputTokens'), errors: requests.filter(request => request.status === 'failed' || request.status === 'incomplete').length, lastUsed: requests.length ? Math.max(...requests.map(request => request.startedAt)) : undefined };
+}
+
+export function apiKeyUsage(snapshot: ApiProxySnapshot | undefined, id: string): ApiKeyUsage | undefined {
+  if (!snapshot) return undefined;
+  const usage = snapshot.usageByKey
+    ? Object.hasOwn(snapshot.usageByKey, id) ? snapshot.usageByKey[id] : undefined
+    : snapshot.requests.reduce<ApiKeyUsage | undefined>((total, request) => request.apiKeyId === id ? addApiKeyUsage(total, request) : total, undefined);
+  return usage ?? { requests: 0, input: 0, output: 0, cached: 0, errors: 0 };
 }

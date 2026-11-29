@@ -592,7 +592,8 @@ async function runDashboardAction(
       const claudeMapping = await saveClaudeProxyMapping(ctx.context, payload?.claudeMapping, payload?.expectedClaudeMapping, [], payload?.adaptiveEffort, payload?.expectedAdaptiveEffort);
       const catalogue = await waitWithin(readCodexCliComposerConfig(undefined, false), 8_000, 'Mapping saved, but model discovery timed out. Refresh models to retry.')
         .catch((error: unknown) => ({ models: [], modelDiscoveryWarning: error instanceof Error ? error.message : 'Mapping saved, but models could not be loaded. Refresh to retry.' }));
-      return { apiTokens: await listDashboardApiTokens(ctx.context), apiProxy: { ...readApiProxyHistory(), models: catalogue.models.map(model => ({ id: model.id, name: model.label })), modelDiscoveryWarning: catalogue.modelDiscoveryWarning, claudeMapping, adaptiveEffort: readClaudeAdaptiveEffort(ctx.context) } };
+      const apiTokens = await listDashboardApiTokens(ctx.context);
+      return { apiTokens, apiProxy: { ...readApiProxyHistory(apiTokens.map(token => token.id)), models: catalogue.models.map(model => ({ id: model.id, name: model.label })), modelDiscoveryWarning: catalogue.modelDiscoveryWarning, claudeMapping, adaptiveEffort: readClaudeAdaptiveEffort(ctx.context) } };
     }
     case 'listApiTokens': {
       const [apiTokens, catalogue] = await Promise.all([
@@ -600,7 +601,7 @@ async function runDashboardAction(
         waitWithin(readCodexCliComposerConfig(undefined, false, true), 8_000, 'Codex model discovery timed out. Refresh models to retry.')
           .catch((error: unknown) => ({ models: [], modelDiscoveryWarning: error instanceof Error ? error.message : 'Codex models could not be loaded. Refresh models to retry.' }))
       ]);
-      return { apiTokens, apiProxy: { ...readApiProxyHistory(), models: catalogue.models.map(model => ({ id: model.id, name: model.label })), modelDiscoveryWarning: catalogue.modelDiscoveryWarning, claudeMapping: readClaudeProxyMapping(ctx.context), adaptiveEffort: readClaudeAdaptiveEffort(ctx.context) }, apiProjects: (vscode.workspace.workspaceFolders ?? []).map(folder => ({id:folder.uri.fsPath,path:folder.uri.fsPath,label:folder.name})) };
+      return { apiTokens, apiProxy: { ...readApiProxyHistory(apiTokens.map(token => token.id)), models: catalogue.models.map(model => ({ id: model.id, name: model.label })), modelDiscoveryWarning: catalogue.modelDiscoveryWarning, claudeMapping: readClaudeProxyMapping(ctx.context), adaptiveEffort: readClaudeAdaptiveEffort(ctx.context) }, apiProjects: (vscode.workspace.workspaceFolders ?? []).map(folder => ({id:folder.uri.fsPath,path:folder.uri.fsPath,label:folder.name})) };
     }
     case 'revokeApiToken':
       return { apiTokens: await revokeDashboardApiToken(ctx.context, payload?.tokenId), notice: { level:'info', message:'API token revoked.' } };

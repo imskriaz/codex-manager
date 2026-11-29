@@ -539,7 +539,7 @@ export function ApiWorkspace(props: {
                     </p>
                   ) : null}
                 </div>
-              {props.tokens.length ? <p class="api-key-usage-note">Usage: latest 100 proxy requests on this host, cleared on restart. In includes Cached; token totals include reported usage only. — means unavailable.</p> : null}
+              {props.tokens.length ? <p class="api-key-usage-note">{props.proxy?.usageByKey ? "Saved totals for finished proxy requests on this host. Clearing logs keeps these totals." : "Usage from recent proxy logs on this host."} In includes Cached.</p> : null}
               {keyCopyStatus && !keyCopyStatus.startsWith('Copy blocked') ? <p class="api-key-usage-note" role="status">{props.error && copyTarget ? 'Key was not copied. See the error above.' : keyCopyStatus}</p> : null}
               </section>
             </div>

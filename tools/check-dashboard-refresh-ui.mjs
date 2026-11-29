@@ -33,7 +33,8 @@ const host = `(() => {
       let payload = {};
       if (message.action === 'getUsageGraph') payload.usageGraph = { ...message.payload.usageGraph, history: [], dailyUsageCache: [], truncated: false };
       if (message.action === 'getDailyUsage') payload = { dailyUsage: { days: 30, points: [] }, dailyUsageFetchedAt: Date.now() };
-      const result = { type: 'dashboard:action-result', requestId: message.requestId, action: message.action, accountId: message.accountId, status: 'completed', payload };
+      const error = message.action === 'getDailyUsage' && message.accountId === state.accounts[1]?.id ? 'The usage endpoint returned no readable daily data.' : undefined;
+      const result = { type: 'dashboard:action-result', requestId: message.requestId, action: message.action, accountId: message.accountId, status: error ? 'failed' : 'completed', payload, error };
       if (window.__holdRefresh && ['refreshAll', 'refresh'].includes(message.action)) window.__heldRefresh = result;
       else dispatch(result);
     }, 150);
@@ -78,7 +79,11 @@ try {
     await graph.getByRole('button', { name: 'Token usage', exact: true }).click();
     await page.getByRole('button', { name: 'Graph settings', exact: true }).click();
     await graph.getByRole('button', { name: 'Refresh all', exact: true }).click();
-    await graph.getByRole('status').filter({ hasText: 'Finished:' }).waitFor();
+    await graph.getByText('Finished: 1 updated, 1 unavailable.', { exact: true }).waitFor();
+    const unavailable = graph.getByText('Unavailable', { exact: true });
+    assert.equal(await unavailable.getAttribute('title'), 'The usage endpoint returned no readable daily data.');
+    assert.equal(await graph.getByText('Failed', { exact: true }).count(), 0);
+    await page.screenshot({ path: path.join(output, `token-history-${width}.png`) });
     assert.equal(await graph.locator('.usage-graph-account-refresh').count(), snapshot.accounts.length, 'Token history has per-account refresh controls');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2), 'Dashboard fits the viewport');
     assert.deepEqual(errors, [], 'No browser runtime errors');

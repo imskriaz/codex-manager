@@ -1,5 +1,11 @@
 import { afterEach, expect, it } from 'vitest';
-import { clearApiProxyHistory, readApiProxyHistory, startApiProxyLog } from '../src/services/aiProxyHistory';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { apiKeyUsage } from '../src/domain/dashboard/apiProxy';
+import { clearApiProxyHistory, readApiProxyHistory, recordApiProxyKeyUsage, saveOfficeProxyLog, startApiProxyLog } from '../src/services/aiProxyHistory';
+import { configureSqliteStateStore, SqliteStateStore } from '../src/storage/sqliteState';
+import { removeTestDirectory } from './testFilesystem';
 
 it('bounds host metadata, normalizes untrusted paths, and returns isolated snapshots', () => {
   for (let index = 0; index < 105; index++) startApiProxyLog('GET', '/v1/models', String(index));
@@ -47,4 +53,44 @@ it('deletes recorded entries and does not restore them when an in-flight request
   expect(readApiProxyHistory().requests.map(row => row.id)).toEqual(['new-request']);
   expect(clearApiProxyHistory().requests).toEqual([]);
   expect(clearApiProxyHistory().requests).toEqual([]);
+});
+
+it('seeds retained usage before the first clear, counts in-flight completions, and reads the same totals after reopening SQLite', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'proxy-key-usage-'));
+  const file = join(root, 'manager.sqlite');
+  let store = await SqliteStateStore.open(file);
+  configureSqliteStateStore(store);
+  try {
+    const previous = startApiProxyLog('POST', '/v1/responses', 'legacy');
+    Object.assign(previous, { apiKeyId: 'key-a', status: 'completed', inputTokens: 100, outputTokens: 20, cachedInputTokens: 10 });
+    saveOfficeProxyLog(previous);
+    const running = startApiProxyLog('POST', '/v1/responses', 'running');
+    running.apiKeyId = 'key-a';
+    saveOfficeProxyLog(running);
+    const other = startApiProxyLog('POST', '/v1/responses', 'other');
+    Object.assign(other, { apiKeyId: 'key-b', status: 'completed', inputTokens: 20 });
+    saveOfficeProxyLog(other);
+    expect(clearApiProxyHistory().requests).toEqual([]);
+    expect(readApiProxyHistory(['key-a']).usageByKey).toEqual({
+      'key-a': { requests: 1, input: 100, output: 20, cached: 10, errors: 0, lastUsed: previous.startedAt }
+    });
+    running.status = 'incomplete';
+    running.inputTokens = 6;
+    await recordApiProxyKeyUsage(running);
+    saveOfficeProxyLog(running);
+    expect(readApiProxyHistory().requests).toEqual([]);
+    store.close();
+    store = await SqliteStateStore.open(file);
+    configureSqliteStateStore(store);
+    expect(apiKeyUsage(readApiProxyHistory(['key-a']), 'key-a')).toEqual({
+      requests: 2, input: 106, output: 20, cached: 10, errors: 1, lastUsed: running.startedAt
+    });
+    const otherUsage = apiKeyUsage(readApiProxyHistory(['key-b']), 'key-b');
+    expect(otherUsage).toMatchObject({ requests: 1, input: 20 });
+    expect(otherUsage?.output).toBeUndefined();
+  } finally {
+    configureSqliteStateStore(undefined);
+    store.close();
+    await removeTestDirectory(root);
+  }
 });

@@ -10,7 +10,7 @@ import { getCodexProxyDispatcher } from "../infrastructure/config/proxyEnvironme
 import { readDashboardApiToken, hasApiPermission } from "./dashboardApiToken";
 import { apiTokenProjects } from "../domain/dashboard/apiActions";
 import {officeReasoning} from '../domain/officeModels';
-import { startApiProxyLog, saveOfficeProxyLog } from "./aiProxyHistory";
+import { startApiProxyLog, saveOfficeProxyLog, recordApiProxyKeyUsage } from "./aiProxyHistory";
 import { recordOfficeAudit } from "./officeAudit";
 import { readClaudeAdaptiveEffort, readClaudeProxyMapping } from './aiProxyModelMapping';
 import { readOfficeProxySettings, officeProxyModels, claimOfficeProxyGeneration, type OfficeProxyAccess } from './officeProxy';
@@ -506,6 +506,8 @@ export class AiProxy {
         log.httpStatus = response.statusCode;
       }
       log.durationMs = Math.max(0, Date.now() - log.startedAt);
+      try { await recordApiProxyKeyUsage(log); }
+      catch (error) { console.warn('[codexManager] API key usage could not be saved', error); }
       if (officeRequest) {
         try { saveOfficeProxyLog(log); } catch (error) { console.warn('[codexManager] Workspace request history could not be finalized', error); }
       }

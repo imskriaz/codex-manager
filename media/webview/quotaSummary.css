@@ -16341,7 +16341,7 @@ html[data-theme] body .settings-modal .modal-primary-btn { background:var(--acce
 .cli-workspace .is-dense-tree .cli-session-row.is-grouped { box-sizing:border-box; height:26px; min-height:26px; padding:0 4px; overflow:hidden; }
 .cli-workspace .is-dense-tree .cli-session-row.is-grouped .cli-session-row-select { min-height:24px; padding:3px 30px 3px 5px; }
 .cli-workspace .is-dense-tree .cli-session-row.is-grouped .cli-session-row-main { display:flex; flex-direction:row; align-items:center; gap:6px; }
-.cli-workspace .is-dense-tree .cli-session-row.is-grouped .cli-session-row-main strong { flex:1; min-width:0; }
+.cli-workspace .is-dense-tree .cli-session-row.is-grouped .cli-session-row-main strong { flex:1; min-width:0; font-weight:400; }
 .cli-workspace .cli-session-row-time { flex:none; color:var(--text-muted); font-size:calc(10px * var(--dashboard-text-scale, 1)); line-height:16px; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .cli-workspace .is-dense-tree .cli-session-row.is-grouped.is-archived > .cli-session-row-main { padding:3px 54px 3px 5px; }
 @media(max-width:760px),(hover:none) {

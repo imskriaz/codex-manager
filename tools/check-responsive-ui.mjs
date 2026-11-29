@@ -1385,6 +1385,24 @@ try {
       assert.deepEqual(errors,[]);results.push({width,height,checks:'Incomplete refresh retains Active rows; archived rows remain hidden'});
       await context.close();continue;
     }
+
+    if (process.argv.includes('--folder-weights')) {
+      await page.goto(`${origin}/workspace`);
+      if (width <= 760) await page.getByRole('button',{name:'Show sessions sidebar',exact:true}).click();
+      const viewToggle = page.locator('.cli-session-view-toggle');
+      if (await viewToggle.getAttribute('aria-pressed') === 'true') await viewToggle.click();
+      const project = page.locator('.cli-project-select').filter({hasText:'demo'}).first();
+      if (await project.getAttribute('aria-expanded') === 'false') await project.click();
+      assert.ok(await project.locator('strong').evaluate(heading => Number(getComputedStyle(heading).fontWeight) >= 600), 'Folder project names are bold');
+      const folderTitles = page.locator('.cli-project-sessions .cli-session-row-main strong');
+      await folderTitles.first().waitFor();
+      assert.ok(await folderTitles.evaluateAll(headings => headings.every(heading => getComputedStyle(heading).fontWeight === '400')), 'Folder session titles are regular weight');
+      await page.screenshot({path:path.join(output,`folder-weights-${width}.png`)});
+      await viewToggle.click();
+      assert.ok(await page.locator('.cli-compact-session-list .cli-session-row-main strong').first().evaluate(heading => Number(getComputedStyle(heading).fontWeight) >= 600), 'Compact session titles retain their weight');
+      assert.deepEqual(errors,[]);results.push({width,height,checks:'Folder project headings and session titles; compact session title weight'});
+      await context.close();continue;
+    }
     if (process.argv.includes('--feedback')) {
       await page.goto(`${origin}/`);
       await page.locator('.saved-card-container').first().waitFor();
