@@ -51,8 +51,10 @@ try {
   assert.equal(await page.evaluate(()=>window.__requests.at(-1).payload.codexModelRequest.operation),'load','Invalid draft entries do not block discovery');
   await page.evaluate(()=>window.__mode='success');
   await page.getByRole('button',{name:'Load models',exact:true}).click();await page.getByRole('status').filter({hasText:'Loaded 1 model.'}).waitFor();
-  assert.equal(await page.getByRole('textbox',{name:/^Fallback model /}).count(),1,'Loading replaces stale fallback entries');
-  assert.equal(await page.getByRole('textbox',{name:'Fallback model 1',exact:true}).inputValue(),'loaded-model');
+  assert.equal(await page.getByRole('textbox',{name:/^Fallback model /}).count(),2,'Loading preserves unsaved entries and adds discovered models');
+  assert.equal(await page.getByRole('textbox',{name:'Fallback model 1',exact:true}).inputValue(),'invalid model!');
+  await page.getByRole('button',{name:'Clear all',exact:true}).click();
+  await page.getByRole('button',{name:'Load models',exact:true}).click();await page.getByRole('status').filter({hasText:'Loaded 1 model.'}).waitFor();
   const actionsBox = await page.locator('.codex-model-actions').boundingBox();
   await page.getByRole('button',{name:'Test loaded-model',exact:true}).click();await page.getByRole('status').filter({hasText:'Model test completed successfully.'}).first().waitFor();
   const afterFeedbackBox = await page.locator('.codex-model-actions').boundingBox(); assert.ok(Math.abs(actionsBox.y-afterFeedbackBox.y)<1,'Test feedback does not move model action controls');

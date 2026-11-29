@@ -1,7 +1,7 @@
 import { providerConversation, saveProviderConversation, nativeSessionId, routedSessionId, presentProviderSessions, presentProviderSummary, providerHistoryPage, withNativeSession, providerRoutingSuppressed } from './sessionProviders';
 import { hydrateSessionImages } from './codexSessionImages';
 import { activeApiAccount, apiAccountIdentity, hasApiAccountRuntime, withApiAccountRuntime } from './apiAccounts';
-import { codexFallbackModels, parseCodexFallbackModelIds } from '../domain/codexModelFallback';
+import { DEFAULT_CODEX_FALLBACK_MODEL_IDS, codexFallbackModels, parseCodexFallbackModelIds } from '../domain/codexModelFallback';
 import { readCodexFallbackCatalog, rememberDiscoveredCodexModels } from './codexFallbackCatalog';
 import { readSessionPlan, sessionPlanMessage } from '../domain/sessionPlan';
 import { matchesCodexSessionAccess } from '../domain/codexSessionAccess';
@@ -975,17 +975,17 @@ async function readKnownProjectRoots(home: string, force = false): Promise<strin
   });
 }
 
-export function readCodexCliComposerConfig(codexHome = resolveCodexHome(), includeClaude = true): Promise<DashboardCliComposerConfig> {
+export function readCodexCliComposerConfig(codexHome = resolveCodexHome(), includeClaude = true, refreshModels = false): Promise<DashboardCliComposerConfig> {
   const workspaces = (vscode.workspace.workspaceFolders ?? []).map(folder => [folder.uri.fsPath, folder.name]);
   // API account/proxy catalogues do not launch the optional session harness.
   const codexEnabled = !includeClaude || isRuntimeModuleEnabled('codex');
-  return createSharedInspection(`composer-config:${JSON.stringify([path.resolve(codexHome), workspaces, codexEnabled])}`, () => readCliComposerConfig(codexHome, codexEnabled))
+  return createSharedInspection(`composer-config:${JSON.stringify([path.resolve(codexHome), workspaces, codexEnabled, refreshModels])}`, () => readCliComposerConfig(codexHome, codexEnabled, refreshModels))
     .then(async config => {
       const native = includeClaude && path.resolve(codexHome) === path.resolve(resolveCodexHome()) ? await discoverClaudeModels() : { models: [] };
       return { ...config, models: [...config.models, ...native.models], ...((config.modelDiscoveryWarning || native.warning) ? { modelDiscoveryWarning: [config.modelDiscoveryWarning, native.warning].filter(Boolean).join(' ') } : {}), projects: workspaceProjectLabels(config.projects ?? []), hiddenProjectPaths: hiddenWorkspaceProjectPaths(), terminalSupported: true, standalone: vscode.env.appHost === 'node' }; });
 }
 
-async function readCliComposerConfig(codexHome: string, codexEnabled: boolean): Promise<DashboardCliComposerConfig> {
+async function readCliComposerConfig(codexHome: string, codexEnabled: boolean, refreshModels = false): Promise<DashboardCliComposerConfig> {
   const [modelsRaw, configRaw] = await Promise.all([
     readSmallOptionalFile(path.join(codexHome, "models_cache.json"), MAX_MODELS_CACHE_BYTES),
     readSmallOptionalFile(path.join(codexHome, "config.toml"), MAX_CONFIG_BYTES)
@@ -995,22 +995,19 @@ async function readCliComposerConfig(codexHome: string, codexEnabled: boolean): 
   if (codexEnabled && path.resolve(codexHome) === path.resolve(resolveCodexHome())) {
     const auth = await readSmallOptionalFile(path.join(codexHome, 'auth.json'), MAX_CONFIG_BYTES);
     const identity = createHash('sha256').update(JSON.stringify([auth, configRaw, apiAccountIdentity('openai')])).digest('hex');
-    const live = await readLiveCliModels(codexHome, identity);
+    const live = await readLiveCliModels(codexHome, identity, refreshModels).catch(() => []);
     const provider=readTomlString(configRaw,'model_provider');
     const openai = !provider || provider === 'openai';
     if (live.length) {
       models = live;
-      if (openai) {
-        try { await rememberDiscoveredCodexModels(live.map(model => model.id)); }
-        catch (error) { modelDiscoveryWarning = `Models loaded, but the fallback list could not be updated: ${error instanceof Error ? error.message : String(error)}`; }
-      }
+
     } else modelDiscoveryWarning = models.length ? 'Live model discovery is unavailable. Showing the saved catalog; refresh to retry.' : 'Models could not be discovered. Check provider sign-in and refresh to retry.';
-    if(openai && !live.length) {
+    if(openai) {
         let hidden:string[]=[];
         try{const cached=JSON.parse(modelsRaw??'{}') as {models?:Array<{slug?:string;id?:string;visibility?:string;hidden?:boolean}>};hidden=(cached.models??[]).filter(model=>model.hidden===true||model.visibility==='hide'||model.visibility==='hidden').map(model=>model.slug??model.id??'');}catch{/* An unreadable cache still permits the bundled fallback. */}
         const originalCount = models.length;
-        try { models=codexFallbackModels(models,hidden,parseCodexFallbackModelIds(readCodexFallbackCatalog())); }
-        catch (error) { modelDiscoveryWarning = `The fallback list is invalid. Edit it in Settings > Workspace. ${error instanceof Error ? error.message : String(error)}`; }
+        try { models=codexFallbackModels(models,hidden,parseCodexFallbackModelIds(DEFAULT_CODEX_FALLBACK_MODEL_IDS + "\n" + readCodexFallbackCatalog())); }
+        catch (error) { modelDiscoveryWarning = [modelDiscoveryWarning, `The fallback list is invalid. Edit it in Settings > Workspace. ${error instanceof Error ? error.message : String(error)}`].filter(Boolean).join(" "); }
         if (models.length > originalCount) modelDiscoveryWarning = [modelDiscoveryWarning, live.length ? 'Some models are from your fallback list; account access is unverified. Test them in Settings > Workspace.' : 'Showing the saved catalog and fallback models; account access is unverified. Refresh to retry.'].filter(Boolean).join(' ');
     }
   }

@@ -55,7 +55,9 @@ export function CodexModelsSetting(props: { saved?: string; connected: boolean; 
       setNotice(feedback);
       if (model) setResults(current => ({ ...current, [model]: feedback }));
       else {
-        const next = result.ids ?? normalized; props.onSaved(next); setIds(next.split('\n').filter(Boolean)); setExpected(next); setDirty(false);
+        const next = result.ids ?? normalized;
+        const rows = load && dirty ? [...new Set([...ids.filter(Boolean), ...next.split('\n').filter(Boolean)])] : next.split('\n').filter(Boolean);
+        props.onSaved(next); setIds(rows); setExpected(next); setDirty(rows.join('\n') !== next);
         props.sendAction('listCodexCliSessions', undefined, { targetDeviceId: props.targetDeviceId, automatic: true });
       }
     } catch (error) {
@@ -65,7 +67,7 @@ export function CodexModelsSetting(props: { saved?: string; connected: boolean; 
     } finally { if (!active.signal.aborted) setBusy(false); }
   };
   return <section class="settings-block settings-block-wide codex-models-setting" aria-label="Codex fallback models">
-    <div class="settings-block-head"><h3 class="settings-block-title">Codex fallback models</h3><p class="settings-block-sub">Successful discovery replaces this list with the models returned by Codex. The saved list is used when discovery is unavailable. Clear and save to remove every fallback, or load models to rebuild the list.</p></div>
+    <div class="settings-block-head"><h3 class="settings-block-title">Codex fallback models</h3><p class="settings-block-sub">Load models adds discovered and current bundled models while preserving saved entries and unsaved edits. Background discovery never rewrites this list. Current bundled models and this saved list supplement discovery. Added models have unverified account access; test them before use. Clear and save to remove saved entries, or load models to rebuild the saved list.</p></div>
     <p class="settings-note">Fallback entries do not confirm account access. The test button sends a small request using the selected host’s account and consumes a small amount of usage.</p>
     <fieldset disabled={busy}>
       {ids.map((id, index) => <div class="codex-model-entry" key={index}>
@@ -74,7 +76,7 @@ export function CodexModelsSetting(props: { saved?: string; connected: boolean; 
           <button type="button" class="icon-btn" title={`Remove ${id || 'model'}`} aria-label={`Remove ${id || 'model'}`} onClick={() => change(ids.filter((_, i) => i !== index))}>{renderRemoveIcon()}</button></div>
         <p class="settings-note model-result-feedback feedback-slot" role={results[id]?.error ? 'alert' : 'status'}>{results[id]?.message}</p>
       </div>)}
-      <div class="codex-model-actions"><button type="button" class="settings-action-btn" disabled={ids.length >= 100} onClick={() => change([...ids, ''])}>Add model</button><button type="button" class="settings-action-btn" disabled={!ids.length} onClick={() => change([])}>Clear all</button><button type="button" class="settings-action-btn" disabled={!props.connected} title="Replace fallback models and unsaved edits with the models returned by Codex" onClick={() => void act(undefined, true)}>Load models</button><button type="button" class="settings-action-btn" disabled={!dirty || !props.connected} onClick={() => void act()}>Save fallback models</button></div>
+      <div class="codex-model-actions"><button type="button" class="settings-action-btn" disabled={ids.length >= 100} onClick={() => change([...ids, ''])}>Add model</button><button type="button" class="settings-action-btn" disabled={!ids.length} onClick={() => change([])}>Clear all</button><button type="button" class="settings-action-btn" disabled={!props.connected} title="Add live and current bundled models while keeping your edits" onClick={() => void act(undefined, true)}>Load models</button><button type="button" class="settings-action-btn" disabled={!dirty || !props.connected} onClick={() => void act()}>Save fallback models</button></div>
     </fieldset>
     <p class={`settings-note model-action-feedback feedback-slot ${notice?.error ? 'settings-notice-warning' : ''}`} role={notice?.error ? 'alert' : 'status'}>{notice?.message}</p>
   </section>;

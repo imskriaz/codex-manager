@@ -992,7 +992,7 @@ it('persists mapping edits, rejects stale edits and unavailable targets, and pre
   await saveClaudeProxyMapping(context, savedRoutes, undefined, available);
   expect(readClaudeProxyMapping(context)).toEqual(savedRoutes);
   await expect(saveClaudeProxyMapping(context, savedRoutes, undefined, available)).rejects.toThrow('another window');
-  await expect(saveClaudeProxyMapping(context, { ...savedRoutes, opus: 'unavailable' }, savedRoutes, available)).rejects.toThrow('unavailable');
+  await expect(saveClaudeProxyMapping(context, { ...savedRoutes, opus: 'bad model' }, savedRoutes, available)).rejects.toThrow('each Claude model');
   await expect(saveClaudeProxyMapping(context, {}, savedRoutes, available)).rejects.toThrow('each Claude model');
   expect(readClaudeProxyMapping(context)).toEqual(savedRoutes);
   const update = vi.spyOn(context.globalState, 'update').mockRejectedValueOnce(new Error('Mapping storage unavailable'));
@@ -1001,6 +1001,8 @@ it('persists mapping edits, rejects stale edits and unavailable targets, and pre
   expect(readClaudeProxyMapping(context)).toEqual(savedRoutes);
   await saveClaudeProxyMapping(context, { ...savedRoutes, opus: 'gpt-codex' }, savedRoutes, available);
   expect(readClaudeProxyMapping(context)?.opus).toBe('gpt-codex');
+  await saveClaudeProxyMapping(context, { ...savedRoutes, opus: 'gpt-6.2-astra' }, { ...savedRoutes, opus: 'gpt-codex' }, []);
+  expect(readClaudeProxyMapping(context)?.opus).toBe('gpt-6.2-astra');
 });
 
 it.runIf(process.env.CODEX_MANAGER_TEST_CLAUDE === '1').each(

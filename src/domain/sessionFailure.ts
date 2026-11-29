@@ -11,7 +11,8 @@ export function sessionFailureMessage(message: string, page = 'Workspace'): stri
         const error = envelope.error;
         if (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string' && error.message.trim()) {
           message = error.message.trim();
-          if ('code' in error && error.code === 'model_not_found') message += ' Choose another model in the composer, then retry.';
+          if ('subreason' in error && error.subreason === 'model_not_in_accessible_catalog') message += ' This Codex route rejected the model catalog entry; access through another route may differ. Update the official Codex CLI and retry.';
+          else if ('code' in error && error.code === 'model_not_found') message += ' Choose another model in the composer, then retry.';
         }
       }
     } catch {}

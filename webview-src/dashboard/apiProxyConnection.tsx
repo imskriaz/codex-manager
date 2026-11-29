@@ -42,6 +42,7 @@ export function ApiProxyConnection(props: {
   const models = props.models ?? NO_MODELS;
   const initial = mapClaudeModels([]);
   const [claudeMapping, setClaudeMapping] = useState<ClaudeProxyMapping>({ opus: initial.opus, sonnet: initial.sonnet, haiku: initial.haiku, fable: initial.fable });
+  const [customModels, setCustomModels] = useState<Record<string, boolean>>({});
   const savedMappingKey = JSON.stringify(props.mapping);
   useEffect(() => { if (props.mapping) setClaudeMapping(props.mapping); }, [savedMappingKey]);
   const creating = useRef(false);
@@ -119,7 +120,7 @@ export function ApiProxyConnection(props: {
     setClaudeMapping((current) => {
       const next: ClaudeProxyMapping = { opus: modelMapping.opus, sonnet: modelMapping.sonnet, haiku: modelMapping.haiku, fable: modelMapping.fable };
       for (const key of Object.keys(next) as Array<keyof ClaudeProxyMapping>) {
-        if (props.mapping || available.has(current[key])) next[key] = current[key];
+        if (props.mapping || customModels[key] || available.has(current[key])) next[key] = current[key];
       }
       return next;
     });
@@ -347,6 +348,7 @@ export function ApiProxyConnection(props: {
           </section>
           <section aria-label="Claude model mapping">
             <h3>Model mapping</h3>
+            <p>Choose a discovered model or Custom model to enter an ID. Custom model access is verified when a request completes.</p>
             <button type="button" disabled={keyAccess.loading} onClick={keyAccess.onRefresh}>Refresh Codex models</button>
             {keyAccess.loading ? <p role="status">Loading Codex models…</p> : null}
             {!keyAccess.loading && models.length > 0 ? <p role="status">{models.length} Codex models available.</p> : null}
@@ -365,26 +367,29 @@ export function ApiProxyConnection(props: {
                         <td>
                           <select
                             aria-label={`Proxy model for ${label}`}
-                            value={claudeMapping[key as keyof ClaudeProxyMapping]}
-                            disabled={busy || !models.length}
+                            value={customModels[key] || !models.some(model => model.id === claudeMapping[key as keyof ClaudeProxyMapping]) ? "__custom__" : claudeMapping[key as keyof ClaudeProxyMapping]}
+                            disabled={busy}
                             onChange={(event) => {
                               const value = event.currentTarget.value;
+                              setCustomModels(current => ({ ...current, [key]: value === "__custom__" }));
+                              if (value === "__custom__") return;
                               setClaudeMapping((current) => ({ ...current, [String(key)]: value }));
                             }}
                           >
-                            {models.length > 0 && !models.some(model => model.id === claudeMapping[key as keyof ClaudeProxyMapping]) ? <option value={claudeMapping[key as keyof ClaudeProxyMapping]} disabled>{claudeMapping[key as keyof ClaudeProxyMapping]} (unavailable)</option> : null}
                             {models.length ? models.map((model) => (
                               <option key={model.id} value={model.id}>
                                 {model.id}{model.name !== model.id ? ` — ${model.name}` : ""}
                               </option>
                             )) : <option value="" disabled>No Codex models discovered</option>}
+                            <option value="__custom__">Custom model</option>
                           </select>
+                          {customModels[key] || !models.some(model => model.id === claudeMapping[key as keyof ClaudeProxyMapping]) ? <input aria-label={`Custom model for ${label}`} value={claudeMapping[key as keyof ClaudeProxyMapping]} disabled={busy} maxLength={128} placeholder="Enter model ID" onInput={event => setClaudeMapping(current => ({ ...current, [key]: event.currentTarget.value }))} /> : null}
                         </td>
                       </tr>
                     ))}
                   </tbody>
             </table>
-            <button type="button" disabled={busy || keyAccess.loading || !!keyAccess.uncertain || !keyAccess.enabled || !props.onSaveMapping || !Object.values(claudeMapping).every(id => models.some(model => model.id === id)) || savedMappingKey === JSON.stringify(claudeMapping)} onClick={() => { props.onSaveMapping?.(claudeMapping); }}>
+            <button type="button" disabled={busy || keyAccess.loading || !!keyAccess.uncertain || !keyAccess.enabled || !props.onSaveMapping || !Object.values(claudeMapping).every(id => /^[a-z0-9][a-z0-9._:/-]{0,127}$/i.test(id)) || savedMappingKey === JSON.stringify(claudeMapping)} onClick={() => { props.onSaveMapping?.(claudeMapping); }}>
               {keyAccess.pending ? "Saving..." : "Save model mapping"}
             </button>
             {!models.length && !keyAccess.loading && !props.modelsWarning ? (

@@ -589,14 +589,15 @@ async function runDashboardAction(
       return { ...(action === 'generateApiToken' ? { apiToken: created.token, apiTokenId: created.record.id } : {}), apiTokens: created.tokens, apiEndpoint:'/api/message (POST)' };
     }
     case 'saveApiProxyModelMapping': {
-      const catalogue = await waitWithin(readCodexCliComposerConfig(undefined, false), 8_000, 'Codex model discovery timed out. Refresh models to retry.');
-      const claudeMapping = await saveClaudeProxyMapping(ctx.context, payload?.claudeMapping, payload?.expectedClaudeMapping, catalogue.models.map(model => model.id));
+      const claudeMapping = await saveClaudeProxyMapping(ctx.context, payload?.claudeMapping, payload?.expectedClaudeMapping, []);
+      const catalogue = await waitWithin(readCodexCliComposerConfig(undefined, false), 8_000, 'Mapping saved, but model discovery timed out. Refresh models to retry.')
+        .catch((error: unknown) => ({ models: [], modelDiscoveryWarning: error instanceof Error ? error.message : 'Mapping saved, but models could not be loaded. Refresh to retry.' }));
       return { apiTokens: await listDashboardApiTokens(ctx.context), apiProxy: { ...readApiProxyHistory(), models: catalogue.models.map(model => ({ id: model.id, name: model.label })), modelDiscoveryWarning: catalogue.modelDiscoveryWarning, claudeMapping } };
     }
     case 'listApiTokens': {
       const [apiTokens, catalogue] = await Promise.all([
         listDashboardApiTokens(ctx.context),
-        waitWithin(readCodexCliComposerConfig(undefined, false), 8_000, 'Codex model discovery timed out. Refresh models to retry.')
+        waitWithin(readCodexCliComposerConfig(undefined, false, true), 8_000, 'Codex model discovery timed out. Refresh models to retry.')
           .catch((error: unknown) => ({ models: [], modelDiscoveryWarning: error instanceof Error ? error.message : 'Codex models could not be loaded. Refresh models to retry.' }))
       ]);
       return { apiTokens, apiProxy: { ...readApiProxyHistory(), models: catalogue.models.map(model => ({ id: model.id, name: model.label })), modelDiscoveryWarning: catalogue.modelDiscoveryWarning, claudeMapping: readClaudeProxyMapping(ctx.context) }, apiProjects: (vscode.workspace.workspaceFolders ?? []).map(folder => ({id:folder.uri.fsPath,path:folder.uri.fsPath,label:folder.name})) };

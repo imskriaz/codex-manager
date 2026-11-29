@@ -81,7 +81,7 @@ try {
     const mapping = dialog.getByRole('region', { name: 'Claude model mapping' });
     const opus = mapping.getByLabel('Proxy model for claude-opus', { exact: true });
     await opus.waitFor();
-    assert.deepEqual(await opus.locator('option').evaluateAll(rows => rows.map(row => row.value)), ['gpt-codex', 'gpt-fast']);
+    assert.deepEqual(await opus.locator('option').evaluateAll(rows => rows.map(row => row.value)), ['gpt-codex', 'gpt-fast', '__custom__']);
     await opus.selectOption('gpt-fast');
     await page.evaluate(() => { window.rejectKey=true; });
     await dialog.getByLabel('Proxy API key', { exact: true }).selectOption('other');
@@ -109,6 +109,13 @@ try {
     assert.equal(copied.modelOverrides['claude-opus-5-5'], 'claude-opus');
     assert.equal(copied.env.ANTHROPIC_AUTH_TOKEN, 'cm_'+'b'.repeat(64), 'Ready-to-paste configuration includes the selected stored API key');
     assert.ok(!JSON.stringify(copied).includes('YOUR_MANAGER_API_KEY'));
+    await opus.selectOption('__custom__');
+    const custom = mapping.getByLabel('Custom model for claude-opus', { exact: true });
+    await custom.fill('bad model');
+    assert.equal(await mapping.getByRole('button', { name: 'Save model mapping', exact: true }).isDisabled(), true);
+    await custom.fill('gpt-6.2-astra');
+    await mapping.getByRole('button', { name: 'Save model mapping', exact: true }).click();
+    await page.waitForFunction(() => window.savedMapping?.opus === 'gpt-6.2-astra');
     await dialog.getByLabel('Proxy API key', { exact: true }).selectOption('legacy');
     await dialog.getByRole('alert').filter({ hasText: 'older key' }).waitFor();
     assert.equal(await dialog.getByRole('button', { name: 'Copy Claude configuration', exact: true }).isDisabled(), true);
@@ -123,7 +130,8 @@ try {
     await mapping.getByRole('alert').waitFor();
     await mapping.getByRole('button', { name: 'Refresh Codex models' }).click();
     await page.waitForFunction(() => !document.querySelector('[aria-label="Claude model mapping"] [role="alert"]'));
-    assert.equal(await opus.locator('option').count(), 2, 'Refresh recovers the catalogue without a secret');
+    assert.equal(await custom.inputValue(), 'gpt-6.2-astra', 'Refresh preserves custom mapping');
+    assert.equal(await opus.locator('option').count(), 3, 'Refresh recovers the catalogue without a secret');
     assert.deepEqual(apiRequests.filter(value => value !== '/favicon.ico'), [], 'No direct model or secret API calls from the browser');
     assert.equal(await page.evaluate(() => window.keyRequests.length), keyLoadCount, 'Model refresh does not reload key secrets');
     assert.deepEqual(errors, []);
