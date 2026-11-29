@@ -81,6 +81,8 @@ type AutoSwitchOptions = {
   ignoreEnabled?: boolean;
   userInitiated?: boolean;
   canUseAccount?: (accountId: string) => boolean;
+  /** During a quota sweep, use verified snapshots and leave pending checks to the sweep. */
+  verifiedOnly?: boolean;
 };
 let autoSwitchManualOverride: {
   controller: AbortController;
@@ -580,6 +582,7 @@ export async function maybeAutoSwitchForActiveQuota(
   options: AutoSwitchOptions = {}
 ): Promise<boolean> {
   if (autoSwitchInFlight) {
+    if (autoSwitchManualOverride && !options.verifiedOnly) autoSwitchManualOverride.options.verifiedOnly = false;
     if (options.quotaRejectedAccountId) {
       await autoSwitchInFlight;
       return maybeAutoSwitchForActiveQuota(repo, view, options);
@@ -655,6 +658,17 @@ function needsReauthorization(account: CodexManagerAccountRecord): boolean {
   return getQuotaIssueKind(account.quotaError) === 'auth' || isCredentialRejection(getTokenAutomationSnapshot().accounts[account.id]?.lastError);
 }
 
+function isAutoSwitchCandidate(account: CodexManagerAccountRecord, options: AutoSwitchOptions): boolean {
+  return !account.isActive &&
+    (options.canUseAccount?.(account.id) ?? true) &&
+    (options.ignoreEnabled || account.enabled !== false) &&
+    !!account.quotaSummary && !account.quotaError && !needsReauthorization(account) &&
+    isAutoQueueCandidateEligible(
+      { ...toAutoQueueOrderValue(account), disabled: options.ignoreEnabled ? false : account.enabled === false },
+      getAccountAutoQueuePolicy()
+    );
+}
+
 async function evaluateAutoSwitchForActiveQuota(
   repo: AccountsRepository,
   view: RefreshView,
@@ -689,7 +703,7 @@ async function evaluateAutoSwitchForActiveQuota(
   const reauthorization = !!active && needsReauthorization(active);
   if (
     active && !modelCapacity && !quotaRejected && !reauthorization &&
-    !refreshedActive &&
+    !refreshedActive && !options.verifiedOnly &&
     (options.ignoreEnabled || active.enabled !== false) &&
     (!hasFreshQuotaSnapshot(active) || active.quotaError || !active.quotaSummary)
   ) {
@@ -745,22 +759,12 @@ async function evaluateAutoSwitchForActiveQuota(
   if (!reauthorization && await deferAutoSwitchForSessions(options.userInitiated)) return false;
 
   const candidates = accounts
-    .filter(
-      (account) =>
-        !account.isActive &&
-        (options.canUseAccount?.(account.id) ?? true) &&
-        (options.ignoreEnabled || account.enabled !== false) &&
-        !!account.quotaSummary &&
-        !account.quotaError && !needsReauthorization(account) &&
-        isAutoQueueCandidateEligible(
-          { ...toAutoQueueOrderValue(account), disabled: options.ignoreEnabled ? false : account.enabled === false },
-          getAccountAutoQueuePolicy()
-        )
-    )
+    .filter(account => isAutoSwitchCandidate(account, options))
     .sort(createAutoSwitchComparator());
 
   const next = candidates[0];
   if (!next) {
+    if (options.verifiedOnly) return false;
     // The dashboard can show usable quota from the last snapshot while Auto
     // Select correctly refuses to switch on a stale or pre-session snapshot.
     // Refresh those otherwise eligible accounts once before reporting that no
@@ -781,6 +785,10 @@ async function evaluateAutoSwitchForActiveQuota(
           canUseAccount: options.canUseAccount
         });
         if (!refreshed) verificationFailed = true;
+        const verified = await repo.getAccount(candidate.id);
+        // Continue selection as soon as one replacement passes verification.
+        // The normal quota sweep can check the remaining pending accounts.
+        if (refreshed && verified && isAutoSwitchCandidate(verified, options)) break;
       }
       view.refresh();
       return evaluateAutoSwitchForActiveQuota(repo, view, options, true, verificationFailed, true);
@@ -1103,6 +1111,12 @@ async function refreshAllBeforeAutoSwitchIfDue(
         canUseAccount
       });
       if (!refreshed) allRefreshed = false;
+      if (refreshed && vscode.env.appHost === 'node') {
+        const verified = await repo.getAccount(account.id);
+        if (verified && isAutoSwitchCandidate(verified, { canUseAccount })) {
+          await maybeAutoSwitchForActiveQuota(repo, view, { canUseAccount, verifiedOnly: true });
+        }
+      }
     }
     return allRefreshed;
   })();

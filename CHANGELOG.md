@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.0.1-pre.38
+
+- Switch as soon as a pending account passes quota verification. Keep standalone quota sweeps running and preserve ownership and recovery checks when quota warnings are off.
+- Update the existing Windows startup launcher after a successful standalone restart so the next boot uses the updated build.
+
 ## 3.0.1-pre.37
 
 - Bound automatic quota recovery when a resumed turn fails after its start was accepted. Retain saved work and show when recovery needs review.

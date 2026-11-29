@@ -55,6 +55,36 @@ function portIsOpen(port) {
   });
 }
 
+function refreshStartupLauncher() {
+  if (process.platform !== 'win32') return '';
+  const launcherPath = path.join(dataDir, 'always-online-relay-start.cmd');
+  const temporaryPath = launcherPath + '.' + randomUUID() + '.tmp';
+  let launcher;
+  try {
+    launcher = fs.readFileSync(launcherPath, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return '';
+    return ` Startup launcher update could not be confirmed: ${error.message}`;
+  }
+  try {
+    // Update only this configuration's existing boot launcher. Preserve its
+    // executable, logging and task registration while replacing the build path.
+    if (!launcher.toLowerCase().includes(`"${configPath}"`.toLowerCase())) return '';
+    const scriptPath = path.join(root, 'tools', 'start-node.cjs');
+    if (/["\r\n%]/.test(scriptPath)) throw new Error('The build path cannot be represented in the startup launcher.');
+    const updated = launcher.replace(/"[^"\r\n]+[\\/]tools[\\/]start-node\.cjs"/i, () => `"${scriptPath}"`);
+    if (updated === launcher) return '';
+    fs.writeFileSync(temporaryPath, updated, { mode: 0o600 });
+    fs.renameSync(temporaryPath, launcherPath);
+    return '';
+  } catch (error) {
+    return ` Startup launcher update could not be confirmed: ${error.message}`;
+  } finally {
+    try { fs.rmSync(temporaryPath, { force: true }); }
+    catch (error) { console.warn(`Startup launcher temporary file cleanup failed: ${error.message}`); }
+  }
+}
+
 async function restart() {
   fs.accessSync(path.join(root, 'out', 'node.js'));
   let config = readConfig(configPath);
@@ -80,7 +110,7 @@ async function restart() {
   process.env.CODEX_MANAGER_ADMIN_TOKEN = config.adminToken;
   process.env.CODEX_MANAGER_PID_FILE = config.pidPath || path.join(dataDir, 'always-online-relay.pid');
   run(process.execPath, [path.join(root, 'tools', 'start-node.cjs'), '--background', '--config', configPath]);
-  return `Standalone Codex Manager is running at http://127.0.0.1:${port}.`;
+  return `Standalone Codex Manager is running at http://127.0.0.1:${port}.${refreshStartupLauncher()}`;
 }
 
 function launchRestartWorker() {

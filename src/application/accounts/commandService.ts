@@ -403,15 +403,22 @@ export class AccountsCommandService {
       const apiRefresh = refreshApiAccounts(undefined, respectQuotaCheckGap ? quotaCheckGapMs : 0);
       batchResult = await runAccountBatch(this.repo, accounts.map(account => account.id), async id => {
         if (options?.silent) {
-          await refreshSingleQuotaSafely(this.repo, this.view, id, {
+          const refreshed = await refreshSingleQuotaSafely(this.repo, this.view, id, {
             allowTokenRefresh: true, forceRefresh: options.forceRefresh, skipDisabled: true, canUseAccount: this.canAutomateAccount
           });
+          if (!refreshed) throw new Error('Quota refresh could not be verified.');
+          if (vscode.env.appHost === 'node') {
+            await maybeAutoSwitchForActiveQuota(this.repo, this.view, { canUseAccount: this.canAutomateAccount, verifiedOnly: true });
+          }
           return;
         }
         const result = await refreshSingleQuota(this.repo, this.view, id, {
           announce: false, forceRefresh: options?.forceRefresh ?? true, refreshView: false, warnQuota: false
         });
         if (result.error || result.skipped) throw new Error(result.error?.message ?? "Quota refresh was skipped.");
+        if (vscode.env.appHost === 'node') {
+          await maybeAutoSwitchForActiveQuota(this.repo, this.view, { canUseAccount: this.canAutomateAccount, verifiedOnly: true });
+        }
       }, {
         kind: "batch_refresh", background: options?.silent,
         onStart: (id, started, total) => progress?.report({ message: copy.refreshingStep(started, total, accounts.find(account => account.id === id)?.email ?? id) }),

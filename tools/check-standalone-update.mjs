@@ -121,8 +121,14 @@ try {
 
   await writeFile(configPath, JSON.stringify({ mode: 'node', port: 1, adminToken: 'stale' }));
   assert.equal(configModule.readConfig(configPath).port, port, 'SQLite configuration takes priority over a stale disk file');
+  const launcherPath = path.join(storage, 'always-online-relay-start.cmd');
+  const oldLauncher = `@echo off\r\nstart "" /b "node.exe" "${path.join(oldTools, 'start-node.cjs')}" "${configPath}"\r\n`;
+  await writeFile(launcherPath, oldLauncher);
   const restarted = await launch('update-standalone.cjs', ['--restart-only', '--data-dir', storage]).done;
   assert.equal(restarted.code, 0, restarted.output);
+  if (process.platform === 'win32') assert.equal(await readFile(launcherPath, 'utf8'),
+    oldLauncher.replace(path.join(oldTools, 'start-node.cjs'), path.join(fixture, 'tools', 'start-node.cjs')),
+    'Successful standalone updates also move the existing boot launcher to the verified build');
   const secondPid = (await state()).pid;
   assert.notEqual(secondPid, firstPid, 'Restart selects the saved custom port and starts a new process');
 
@@ -144,12 +150,14 @@ try {
   assert.equal((await state()).pid, thirdPid, 'Install/build failures leave the old host running');
 
   const saved = configModule.readConfig(configPath);
+  await writeFile(launcherPath, oldLauncher);
   db.prepare('UPDATE state SET value=? WHERE namespace=? AND key=?')
     .run(JSON.stringify({ text: JSON.stringify({ ...saved, adminToken: 'wrong' }) }), 'files', path.basename(configPath));
   const refused = await launch('update-standalone.cjs', ['--restart-only', '--data-dir', storage]).done;
   assert.equal(refused.code, 1, refused.output);
   assert.match(refused.output, /Shutdown refused \(HTTP 403\)/);
   assert.equal((await state()).pid, thirdPid, 'Authorization failure never stops the owner');
+  assert.equal(await readFile(launcherPath, 'utf8'), oldLauncher, 'Refused updates preserve the current boot launcher');
   assert.match(await readFile(path.join(storage, 'standalone-update.log'), 'utf8'), /Shutdown refused/);
   db.prepare('UPDATE state SET value=? WHERE namespace=? AND key=?')
     .run(JSON.stringify({ text: JSON.stringify(saved) }), 'files', path.basename(configPath));
@@ -169,7 +177,7 @@ try {
   assert.equal(configModule.readConfig(configPath), undefined, 'Deleted SQLite config never falls back to stale disk credentials');
   db.close();
   db = undefined;
-  console.log('PASS: crash and unexpected clean-exit recovery without VS Code, intentional shutdown stays stopped, direct launch, old-version cleanup, SQLite priority, custom port, process-tree-independent restart, Windows npm invocation, build and authorization failures, preserved startup errors.');
+  console.log('PASS: crash and unexpected clean-exit recovery without VS Code, intentional shutdown stays stopped, direct launch, old-version cleanup, SQLite priority, custom port, process-tree-independent restart, boot launcher update, Windows npm invocation, build and authorization failures, preserved startup errors.');
 } finally {
   try { await stop(); } catch { /* Fixture may not have started. */ }
   for (const child of pending) child.kill();

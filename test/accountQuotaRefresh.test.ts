@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import * as vscode from "vscode";
 import * as runningSessions from "../src/services/codexSessionResume";
 import { isAutoSwitchWaitingForSessions } from "../src/application/accounts/quota";
+import { AccountsCommandService } from '../src/application/accounts/commandService';
 import type { CodexManagerAccountRecord, CodexTokens } from "../src/core/types";
 import type { AccountsRepository } from "../src/storage";
 import { clearQuotaCheckCoordination, recordPeerQuotaChecks } from "../src/services/quotaCheckCoordination";
@@ -1410,6 +1411,110 @@ describe("refreshSingleQuota token automation state", () => {
     expect(repo.getTokens).toHaveBeenCalledWith(candidate.id, { bypassCache: true });
     expect(repo.switchAccount).toHaveBeenCalledWith(candidate.id, { expectedActiveAccountId: expect.any(String) });
     expect(getAutoSwitchRuntimeSnapshot().dashboardNotice).toMatchObject({ level: "info" });
+  });
+
+  it.each([true, false])('selects a verified pending account before checking later accounts with quota warnings=%s', async quotaWarningEnabled => {
+    vi.spyOn(vscode.workspace, 'getConfiguration').mockReturnValue({ get: (key: string, fallback: unknown) => ({
+      autoSwitchEnabled: true, quotaWarningEnabled, autoSwitchWaitForSessionsEnabled: false,
+      autoSwitchWeeklyThreshold: 20
+    } as Record<string, unknown>)[key] ?? fallback } as never);
+    const active = createAccount('pending-active', true, 80, 0);
+    const candidate = createAccount('pending-ready', false, 90, 90);
+    const pending = createAccount('pending-later', false, 90, 90);
+    for (const account of [candidate, pending]) {
+      account.lastQuotaAt = Date.now() - 60_000;
+      account.sessionStartedAt = Date.now();
+    }
+    const accounts = [active, candidate, pending];
+    const repo = {
+      listAccounts: vi.fn(async () => accounts),
+      getAccount: vi.fn(async (id: string) => accounts.find(account => account.id === id)),
+      getTokens: vi.fn(async () => tokens),
+      updateQuota: vi.fn(async (id: string) => {
+        const account = accounts.find(account => account.id === id)!;
+        account.lastQuotaAt = Date.now();
+        return account;
+      }),
+      refreshSubscriptionState: vi.fn(async () => undefined),
+      updateResetCreditsSnapshot: vi.fn(async () => undefined),
+      switchAccount: vi.fn(async () => undefined)
+    };
+    refreshQuotaMock.mockImplementation(async (account: CodexManagerAccountRecord) => ({ quota: account.quotaSummary }));
+    fetchResetCreditsMock.mockResolvedValue({ availableCount: 0, credits: [] });
+    await expect(maybeAutoSwitchForActiveQuota(repo as never, { refresh: vi.fn(), deferHostReload: true })).resolves.toBe(true);
+    expect(repo.switchAccount).toHaveBeenCalledWith(candidate.id, { expectedActiveAccountId: active.id });
+    expect(repo.getTokens).not.toHaveBeenCalledWith(pending.id, expect.anything());
+  });
+
+  it.each([true, false])('leaves pending quota checks to the sweep during verified-only selection (active fresh=%s)', async fresh => {
+    const active = createAccount('verified-active', true, 90, 0);
+    const candidate = createAccount('verified-pending', false, 90, 90);
+    candidate.lastQuotaAt = 1;
+    if (!fresh) active.lastQuotaAt = 1;
+    const repo = {
+      listAccounts: vi.fn(async () => [active, candidate]),
+      getTokens: vi.fn(), switchAccount: vi.fn()
+    };
+    await expect(maybeAutoSwitchForActiveQuota(repo as never, { refresh: vi.fn() }, { verifiedOnly: true })).resolves.toBe(false);
+    expect(repo.getTokens).not.toHaveBeenCalled();
+    expect(repo.switchAccount).not.toHaveBeenCalled();
+    expect(consumeResetCreditMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { quotaWarningEnabled: true, batch: false, silent: false }, { quotaWarningEnabled: false, batch: false, silent: false },
+    { quotaWarningEnabled: true, batch: true, silent: true }, { quotaWarningEnabled: false, batch: true, silent: true },
+    { quotaWarningEnabled: true, batch: true, silent: false }, { quotaWarningEnabled: false, batch: true, silent: false }
+  ])('switches before later standalone quota checks with warnings=$quotaWarningEnabled batch=$batch silent=$silent', async ({ quotaWarningEnabled, batch, silent }) => {
+    const appHost = Object.getOwnPropertyDescriptor(vscode.env, 'appHost');
+    Object.defineProperty(vscode.env, 'appHost', { configurable: true, value: 'node' });
+    vi.spyOn(vscode.workspace, 'getConfiguration').mockReturnValue({ get: (key: string, fallback: unknown) => ({
+      autoSwitchEnabled: true, quotaWarningEnabled, autoSwitchWaitForSessionsEnabled: false,
+      autoSwitchRefreshAllBeforeSwitchEnabled: true, autoSwitchWeeklyThreshold: 20
+    } as Record<string, unknown>)[key] ?? fallback } as never);
+    const active = createAccount('sweep-active', true, 90, 0);
+    const candidate = createAccount('sweep-ready', false, 90, 90);
+    const pending = createAccount('sweep-later', false, 90, 90);
+    candidate.lastQuotaAt = 1;
+    pending.lastQuotaAt = 1;
+    const accounts = [active, candidate, pending];
+    const events: string[] = [];
+    const repo = {
+      listAccounts: vi.fn(async () => accounts),
+      getAccount: vi.fn(async (id: string) => accounts.find(account => account.id === id)),
+      getTokens: vi.fn(async () => tokens),
+      updateQuota: vi.fn(async (id: string) => {
+        const account = accounts.find(account => account.id === id)!;
+        account.lastQuotaAt = Date.now();
+        return account;
+      }),
+      refreshSubscriptionState: vi.fn(async () => undefined),
+      updateResetCreditsSnapshot: vi.fn(async () => undefined),
+      switchAccount: vi.fn(async () => {
+        events.push('switched');
+        active.isActive = false;
+        candidate.isActive = true;
+      })
+    };
+    refreshQuotaMock.mockImplementation(async (account: CodexManagerAccountRecord) => {
+      events.push(account.id);
+      return { quota: account.quotaSummary };
+    });
+    fetchResetCreditsMock.mockResolvedValue({ availableCount: 0, credits: [] });
+    try {
+      if (batch) {
+        const service = new AccountsCommandService({} as never, repo as never, { refresh: vi.fn() });
+        await service.refreshAllQuotas({ silent, forceRefresh: true, respectQuotaCheckGap: false });
+      } else {
+        await refreshSingleQuota(repo as never, { refresh: vi.fn() }, active.id, { announce: true });
+      }
+      expect(repo.switchAccount).toHaveBeenCalledTimes(1);
+      expect(events).toEqual([active.id, candidate.id, 'switched', pending.id]);
+      if (!quotaWarningEnabled) expect(vscode.window.showWarningMessage).not.toHaveBeenCalled();
+    } finally {
+      if (appHost) Object.defineProperty(vscode.env, 'appHost', appHost);
+      else Reflect.deleteProperty(vscode.env, 'appHost');
+    }
   });
 
   it("reports an unverified candidate when its stale quota refresh fails", async () => {
