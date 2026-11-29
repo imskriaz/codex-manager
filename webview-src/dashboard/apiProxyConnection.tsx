@@ -32,7 +32,8 @@ export function ApiProxyConnection(props: {
   models?: ApiProxyModel[];
   modelsWarning?: string;
   mapping?: ClaudeProxyMapping;
-  onSaveMapping?: (mapping: ClaudeProxyMapping) => void;
+  adaptiveEffort?: string;
+  onSaveMapping?: (mapping: ClaudeProxyMapping, adaptiveEffort?: string) => void;
   keyAccess: ApiProxyKeyAccess;
   onClose: () => void;
 }) {
@@ -43,6 +44,8 @@ export function ApiProxyConnection(props: {
   const initial = mapClaudeModels([]);
   const [claudeMapping, setClaudeMapping] = useState<ClaudeProxyMapping>({ opus: initial.opus, sonnet: initial.sonnet, haiku: initial.haiku, fable: initial.fable });
   const [customModels, setCustomModels] = useState<Record<string, boolean>>({});
+  const [adaptiveEffort, setAdaptiveEffort] = useState(props.adaptiveEffort ?? "high");
+  useEffect(() => setAdaptiveEffort(props.adaptiveEffort ?? "high"), [props.adaptiveEffort]);
   const savedMappingKey = JSON.stringify(props.mapping);
   useEffect(() => { if (props.mapping) setClaudeMapping(props.mapping); }, [savedMappingKey]);
   const creating = useRef(false);
@@ -353,6 +356,8 @@ export function ApiProxyConnection(props: {
             {keyAccess.loading ? <p role="status">Loading Codex models…</p> : null}
             {!keyAccess.loading && models.length > 0 ? <p role="status">{models.length} Codex models available.</p> : null}
             {props.modelsWarning ? <p role="alert">{props.modelsWarning}</p> : null}
+            <label>Adaptive thinking effort <select aria-label="Adaptive thinking effort" value={adaptiveEffort} disabled={busy} onChange={event => setAdaptiveEffort(event.currentTarget.value)}>{['low', 'medium', 'high', 'xhigh', 'max'].map(effort => <option value={effort} key={effort}>{effort}</option>)}</select></label>
+            <p>Used when Claude sends adaptive thinking without an explicit effort. Explicit effort always takes precedence.</p>
             <table class="api-model-mapping">
                   <thead>
                     <tr>
@@ -389,7 +394,7 @@ export function ApiProxyConnection(props: {
                     ))}
                   </tbody>
             </table>
-            <button type="button" disabled={busy || keyAccess.loading || !!keyAccess.uncertain || !keyAccess.enabled || !props.onSaveMapping || !Object.values(claudeMapping).every(id => /^[a-z0-9][a-z0-9._:/-]{0,127}$/i.test(id)) || savedMappingKey === JSON.stringify(claudeMapping)} onClick={() => { props.onSaveMapping?.(claudeMapping); }}>
+            <button type="button" disabled={busy || keyAccess.loading || !!keyAccess.uncertain || !keyAccess.enabled || !props.onSaveMapping || !Object.values(claudeMapping).every(id => /^[a-z0-9][a-z0-9._:/-]{0,127}$/i.test(id)) || (savedMappingKey === JSON.stringify(claudeMapping) && adaptiveEffort === (props.adaptiveEffort ?? "high"))} onClick={() => { props.onSaveMapping?.(claudeMapping, adaptiveEffort); }}>
               {keyAccess.pending ? "Saving..." : "Save model mapping"}
             </button>
             {!models.length && !keyAccess.loading && !props.modelsWarning ? (

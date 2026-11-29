@@ -12,8 +12,8 @@ import { apiTokenProjects } from "../domain/dashboard/apiActions";
 import {officeReasoning} from '../domain/officeModels';
 import { startApiProxyLog, saveOfficeProxyLog } from "./aiProxyHistory";
 import { recordOfficeAudit } from "./officeAudit";
-import { readClaudeProxyMapping } from './aiProxyModelMapping';
-import { officeProxyModels, claimOfficeProxyGeneration, type OfficeProxyAccess } from './officeProxy';
+import { readClaudeAdaptiveEffort, readClaudeProxyMapping } from './aiProxyModelMapping';
+import { readOfficeProxySettings, officeProxyModels, claimOfficeProxyGeneration, type OfficeProxyAccess } from './officeProxy';
 import { OfficeEntitlementError } from './officeUsers';
 import { OfficeQuotaError, recordOfficeTokens, type OfficeTokenClaim } from './officeQuota';
 import { CLAUDE_PROXY_MODELS, claudeProxyModelName, type ClaudeProxyMapping } from '../domain/dashboard/apiProxy';
@@ -275,7 +275,7 @@ export class AiProxy {
         }
         const saved = !userAccess && protocol === 'claude' ? readClaudeProxyMapping(this.context) : undefined;
         const catalogue = saved ? [...new Set(Object.values(saved))].map(id => ({ id, name: id })) : await this.listModels(signal, log);
-        const models: Model[] = userAccess ? officeProxyModels(userAccess.user, catalogue.map(model => model.id), protocol === 'claude').map(model => ({ id: model.id, name: model.profile })) : protocol === 'claude' ? withClaudeModelIds(catalogue, saved) : catalogue;
+        const models: Model[] = userAccess ? officeProxyModels(userAccess.user, catalogue.map(model => model.id), protocol === 'claude').map(model => ({ id: model.id, name: model.profile ?? model.model })) : protocol === 'claude' ? withClaudeModelIds(catalogue, saved) : catalogue;
         const publicModelId = (model: Model): string =>
           protocol === "claude" ? (model.claudeId ?? model.id) : model.id;
         const format = (model: Model): Json => {
@@ -351,18 +351,21 @@ export class AiProxy {
       }
       const generationProtocol: AiProtocol =
         path === "/v1/messages" ? "claude" : path === "/v1/responses" ? "responses" : "chat";
-      const normalized = normalizeAiRequest(body, generationProtocol);
+      const normalized = normalizeAiRequest(body, generationProtocol, readClaudeAdaptiveEffort(this.context));
       if (generationProtocol === 'claude' && typeof (body as Json)['max_tokens'] === 'number' && ((body as Json)['max_tokens'] as number) < 16)
         response.setHeader('x-manager-output-token-minimum', '16');
       const clientModel = String(normalized.body['model']);
       log.model = clientModel;
+      const reasoning = normalized.body['reasoning'] as Json | undefined;
+      log.reasoningEffort = typeof reasoning?.['effort'] === 'string' ? reasoning['effort'] : 'default';
       if (userAccess) {
         const currentAccess = await waitWithin(this.userToken(candidate), 5000, 'Workspace authorization timed out.', signal);
         if (!currentAccess || !this.enabled()) throw new AiProxyError(403, 'Workspace proxy access was revoked.', 'permission_error');
         userAccess = currentAccess;
-        const catalogue = await this.listModels(signal, log);
         const alias = generationProtocol === 'claude' && claudeRole(clientModel) ? `claude-${claudeRole(clientModel)}` : clientModel.toLowerCase();
-        const target = officeProxyModels(userAccess.user, catalogue.map(model => model.id), generationProtocol === 'claude').find(model => model.id === alias);
+        const customTarget = officeProxyModels(userAccess.user, [], generationProtocol === 'claude').find(model => model.id === alias);
+        if (!customTarget && readOfficeProxySettings(userAccess.user.id).customModels?.[alias as import('../domain/officeProxy').OfficeProxyAlias] !== undefined) throw new AiProxyError(403, 'This custom model is unavailable for your plan.', 'permission_error');
+        const target = customTarget ?? officeProxyModels(userAccess.user, (await this.listModels(signal, log)).map(model => model.id), generationProtocol === 'claude').find(model => model.id === alias);
         if (!target) throw new AiProxyError(403, 'This model mapping is unavailable for your plan. Check Proxy settings or choose an available profile.', 'permission_error');
         normalized.body['model'] = target.model;
         tokenClaim = claimOfficeProxyGeneration(userAccess.user, Math.ceil(JSON.stringify(normalized.body).length / 4) + Number(normalized.body['max_output_tokens'] ?? 4096));

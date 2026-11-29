@@ -27,6 +27,7 @@ export interface ApiProxyRequestLog {
   path: string;
   model?: string;
   upstreamModel?: string;
+  reasoningEffort?: string;
   apiKeyId?: string;
   apiKeyName?: string;
   accountId?: string;
@@ -50,6 +51,7 @@ export interface ApiProxySnapshot {
   models?: Array<{ id: string; name: string }>;
   modelDiscoveryWarning?: string;
   claudeMapping?: ClaudeProxyMapping;
+  adaptiveEffort?: string;
 }
 
 export function apiKeyUsage(snapshot: ApiProxySnapshot | undefined, id: string) {

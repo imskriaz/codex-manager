@@ -15,7 +15,7 @@ const compiled = await build({ stdin: { contents: `
   import { ApiProxyPanel } from './webview-src/dashboard/apiProxyPanel';
   const now=Date.now();
   const requests=[
-    {id:'claude',startedAt:now,method:'POST',path:'/v1/messages',model:'claude-opus',upstreamModel:'gpt-codex',accountId:'account',accountEmail:'fixture@example.test',apiKeyName:'Claude proxy',status:'running'},
+    {id:'claude',reasoningEffort:'max',startedAt:now,method:'POST',path:'/v1/messages',model:'claude-opus',upstreamModel:'gpt-codex',accountId:'account',accountEmail:'fixture@example.test',apiKeyName:'Claude proxy',status:'running'},
     {id:'validation',startedAt:now,method:'POST',path:'/v1/messages',status:'failed',httpStatus:400,error:'Request validation failed',errorDetail:'Unsupported request parameter.'},
     {id:'stream',startedAt:now,method:'POST',path:'/v1/messages',model:'claude-opus',upstreamModel:'gpt-codex',accountId:'account',accountEmail:'fixture@example.test',apiKeyName:'Claude proxy',status:'failed',httpStatus:200,errorStatus:502,error:'Stream failed',errorDetail:'The backend returned inconsistent response text.',durationMs:900},
     {id:'estimate',startedAt:now,method:'POST',path:'/v1/messages/count_tokens',model:'claude-opus',apiKeyName:'Claude proxy',status:'completed',httpStatus:200,durationMs:3,estimatedInputTokens:900}
@@ -50,6 +50,10 @@ try {
     for(const file of ['shared.css','quotaSummary.css'])await page.addStyleTag({content:await readFile('media/webview/'+file,'utf8')});
     const rows=page.locator('.api-proxy-table tbody tr');
     assert.equal(await rows.count(),4);
+    assert.equal(await rows.first().locator('td').nth(2).innerText(), 'max');
+    const headerBox = await page.locator('.api-proxy-log-pane > .api-section-heading').boundingBox();
+    const tableBox = await page.locator('.api-proxy-table-scroll').first().boundingBox();
+    assert.ok(tableBox.y - (headerBox.y + headerBox.height) <= 10, 'No reserved blank feedback gap below the toolbar');
     assert.ok(await rows.evaluateAll(rows=>rows.every(row=>row.getBoundingClientRect().height<=36)),'Request rows use one compact line');
     assert.equal(await page.locator('.api-proxy-diagram-pane,.api-proxy-routes').count(),0,'The route panel is removed');
     assert.equal(await page.getByRole('heading',{name:'Request route',exact:true}).count(),0);
@@ -82,7 +86,7 @@ try {
     if(width<=760)assert.equal(await clientPicker.inputValue(),'claude','Reopening resets to Claude');
     else assert.equal(await dialog.getByRole('tab',{name:'Claude',exact:true}).getAttribute('aria-selected'),'true','Reopening resets to Claude');
     await dialog.getByRole('button',{name:'Close proxy connection'}).click();
-    assert.equal(await rows.first().locator('td').nth(4).getAttribute('title'),'First output: 350 ms');
+    assert.equal(await rows.first().locator('td').nth(5).getAttribute('title'),'First output: 350 ms');
     assert.ok((await rows.nth(2).innerText()).includes('Error 502'),'Stream errors show their failure status after HTTP 200');
     await page.getByRole('button',{name:'Show all logs'}).click();
     assert.ok((await rows.nth(2).innerText()).includes('inconsistent response text'));

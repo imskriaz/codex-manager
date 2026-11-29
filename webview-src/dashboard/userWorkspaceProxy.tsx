@@ -12,6 +12,7 @@ const CLAUDE_ALIASES = ['claude-opus', 'claude-sonnet', 'claude-haiku', 'claude-
 export function UserWorkspaceProxy({ connected }: { connected: boolean }) {
   const [tab, setTab] = useState('keys'), [snapshot, setSnapshot] = useState<Snapshot>();
   const [mappings, setMappings] = useState<OfficeProxySettings['mappings']>({});
+  const [customModels, setCustomModels] = useState<NonNullable<OfficeProxySettings['customModels']>>({});
   const [name, setName] = useState(''), [secret, setSecret] = useState('');
   const [client, setClient] = useState<'codex' | 'claude'>(), [revoking, setRevoking] = useState<OfficeProxyKey>();
   const [busy, setBusy] = useState(false), [status, setStatus] = useState(''), [failed, setFailed] = useState(false);
@@ -23,7 +24,7 @@ export function UserWorkspaceProxy({ connected }: { connected: boolean }) {
       const result = await request<Snapshot>('/api/workspace/proxy', method, input);
       if (!alive.current) return;
       setSnapshot({ ...result, key: undefined });
-      if (!snapshot || method === 'PUT') setMappings(result.settings.mappings);
+      if (!snapshot || method === 'PUT') { setMappings(result.settings.mappings); setCustomModels(result.settings.customModels ?? {}); }
       setRevoking(undefined);
       if (result.key) { setSecret(result.key.value); setName(''); createId.current = crypto.randomUUID(); }
       if (method === 'DELETE') setSecret('');
@@ -49,10 +50,10 @@ export function UserWorkspaceProxy({ connected }: { connected: boolean }) {
     const profile = snapshot?.profiles.find(choice => choice.profile === OFFICE_PROXY_DEFAULTS[alias])?.profile ?? snapshot?.profiles[0]?.profile;
     return profile ? officeProfileLabel(profile) : 'Unavailable';
   };
-  const dirty = CLAUDE_ALIASES.some(alias => mappings[alias] !== snapshot?.settings.mappings[alias]);
-  const customCount = CLAUDE_ALIASES.filter(alias => mappings[alias]).length;
+  const dirty = CLAUDE_ALIASES.some(alias => mappings[alias] !== snapshot?.settings.mappings[alias] || customModels[alias] !== snapshot?.settings.customModels?.[alias]);
+  const customCount = CLAUDE_ALIASES.filter(alias => mappings[alias] || customModels[alias] !== undefined).length;
   return <section class="settings-block settings-block-wide user-proxy" aria-label="Proxy">
-    <header class="user-proxy-heading"><div><h3 class="settings-block-title">Proxy</h3><p>Connect your coding tools.</p></div><button class="user-proxy-refresh" type="button" aria-label="Refresh proxy" disabled={busy || !connected} onClick={() => void run()}>{renderRefreshIcon()}<span>Refresh</span></button></header>
+    <header class="user-proxy-heading"><div><h3 class="settings-block-title">Proxy</h3></div><button class="user-proxy-refresh" type="button" aria-label="Refresh proxy" disabled={busy || !connected} onClick={() => void run()}>{renderRefreshIcon()}<span>Refresh</span></button></header>
     {!connected ? <p class="user-proxy-notice is-error" role="alert">Disconnected. Reconnect before changing Proxy.</p> : null}
     {snapshot && !snapshot.enabled ? <p class="user-proxy-notice" role="alert">Proxy access is disabled by your administrator. You can still review settings and revoke keys.</p> : null}
     <div role="tablist" aria-label="Proxy sections" onKeyDown={handleTabKeyDown} class="user-proxy-tabs">
@@ -61,26 +62,30 @@ export function UserWorkspaceProxy({ connected }: { connected: boolean }) {
     {!client && !revoking ? feedback : null}
     {snapshot ? <>
       <div id="user-proxy-panel-keys" role="tabpanel" aria-labelledby="user-proxy-tab-keys" hidden={tab !== 'keys'}>
-        <div class="user-proxy-section-heading"><h4>API keys</h4><p>Private keys for AI requests only.</p></div>
+        <div class="user-proxy-section-heading"><h4>API keys</h4></div>
         <form class="user-proxy-create" onSubmit={event => { event.preventDefault(); void run('POST', { name, requestId: createId.current }); }}>
           <label>Key name<input required maxLength={80} placeholder="e.g. Work laptop" value={name} disabled={busy || !connected || !snapshot.enabled} onInput={event => setName(event.currentTarget.value)} /></label>
           <button class="user-proxy-primary" type="submit" disabled={busy || !connected || !snapshot.enabled || !name.trim()}><ToolIcon kind="plus" />Generate key</button>
         </form>
         {secret ? <div class="user-proxy-secret"><div class="user-proxy-section-heading"><h4>Save your new key</h4><p>This is the only time it will be shown. Keep it private.</p></div><label>New API key<input readOnly type="text" value={secret} spellcheck={false} autoComplete="off" onFocus={event => event.currentTarget.select()} /></label><div class="user-proxy-actions"><button class="user-proxy-primary" type="button" onClick={() => void copy(secret)}><CopyIcon />Copy key</button><button type="button" onClick={() => { setSecret(''); setStatus('Key hidden. It cannot be shown again.'); }}>Hide key</button></div></div> : null}
-        {snapshot.keys.length ? <ul class="user-proxy-keys">{snapshot.keys.map(key => <li key={key.id}><span class="user-proxy-key-icon"><ToolIcon kind="key" /></span><span class="user-proxy-key-name">{key.name}<small>Created {new Date(key.createdAt).toLocaleDateString()}</small></span><button class="user-proxy-danger" type="button" disabled={busy || !connected} aria-label={`Revoke ${key.name}`} onClick={() => setRevoking(key)}>Revoke</button></li>)}</ul> : <div class="user-proxy-empty"><ToolIcon kind="key" /><p>No proxy keys yet.</p><small>Name a key above to connect your first client.</small></div>}
-        <p class="user-proxy-footnote">Your plan and usage limits apply to every key. Revoke a key to stop its access.</p>
+        {snapshot.keys.length ? <ul class="user-proxy-keys">{snapshot.keys.map(key => <li key={key.id}><span class="user-proxy-key-icon"><ToolIcon kind="key" /></span><span class="user-proxy-key-name">{key.name}<small>Created {new Date(key.createdAt).toLocaleDateString()}</small></span><button class="user-proxy-danger" type="button" disabled={busy || !connected} aria-label={`Revoke ${key.name}`} onClick={() => setRevoking(key)}>Revoke</button></li>)}</ul> : <div class="user-proxy-empty"><ToolIcon kind="key" /><p>No proxy keys yet.</p></div>}
+
       </div>
       <div id="user-proxy-panel-settings" role="tabpanel" aria-labelledby="user-proxy-tab-settings" hidden={tab !== 'settings'}>
-        <div class="user-proxy-section-heading"><h4>Connect a client</h4><p>Use a key from the Keys tab with either configuration.</p></div>
-        <div class="user-proxy-clients">{(['claude', 'codex'] as const).map(value => <div class="user-proxy-client" key={value}><span class="user-proxy-client-icon"><ToolIcon kind="terminal" /></span><div><h4>{value === 'claude' ? 'Claude Code' : 'Codex'}</h4><p>{value === 'claude' ? 'Anthropic-compatible connection' : 'OpenAI-compatible connection'}</p></div><button type="button" aria-label={value === 'claude' ? 'Claude settings' : 'Codex settings'} onClick={() => { setStatus(''); setClient(value); }}>Configure</button></div>)}</div>
-        <details class="user-proxy-mappings"><summary><span>Claude model mapping<small>{customCount ? `${customCount} custom ${customCount === 1 ? 'mapping' : 'mappings'}` : 'Auto configured · no setup needed'}</small></span><ToolIcon kind="down" /></summary>
-          <p>Choose the workspace profile behind each Claude model. Auto follows your available profiles; Codex needs no extra mapping here.</p>
-          <form onSubmit={event => { event.preventDefault(); void run('PUT', { mappings, expected: snapshot.settings.revision }); }}>
-            <div class="user-proxy-mapping-table"><div class="user-proxy-mapping-head" aria-hidden="true"><span>Claude model</span><span>Workspace profile</span></div>{CLAUDE_ALIASES.map(alias => <div class="user-proxy-map-row" key={alias}><span>{alias.slice(7).replace(/^./, character => character.toUpperCase())}<code>{alias}</code></span><ApiChoicePicker label={`Map ${alias}`} value={mappings[alias] ?? ''} disabled={busy || !connected} placeholder={mappings[alias] ? `${officeProfileLabel(mappings[alias]!)} (unavailable)` : 'Choose a profile'} choices={[
-              {id:'',label:'Auto',detail:`Recommended · ${autoLabel(alias)}`},
-              ...snapshot.profiles.map(({profile})=>({id:profile,label:officeProfileLabel(profile),detail:'Use this workspace profile'}))
-            ]} onChange={value=>{const next={...mappings};if(value)next[alias]=value as typeof OFFICE_PROXY_DEFAULTS[OfficeProxyAlias];else delete next[alias];setMappings(next);}} /></div>)}</div>
-            <div class="user-proxy-save"><span>{dirty ? 'Unsaved changes' : 'Mappings up to date'}</span><button class="user-proxy-primary" type="submit" disabled={busy || !connected || !dirty}>Save mappings</button></div>
+        <div class="user-proxy-section-heading"><h4>Connect a client</h4></div>
+        <div class="user-proxy-clients">{(['claude', 'codex'] as const).map(value => <div class="user-proxy-client" key={value}><span class="user-proxy-client-icon"><ToolIcon kind="terminal" /></span><div><h4>{value === 'claude' ? 'Claude Code' : 'Codex'}</h4></div><button type="button" aria-label={value === 'claude' ? 'Claude settings' : 'Codex settings'} onClick={() => { setStatus(''); setClient(value); }}>Configure</button></div>)}</div>
+        <details class="user-proxy-mappings"><summary><span>Claude model mapping<small>{customCount ? `${customCount} custom ${customCount === 1 ? 'mapping' : 'mappings'}` : 'Auto'}</small></span><ToolIcon kind="down" /></summary>
+          <p>Choose a profile or enter a model allowed by your plan.</p>
+          <form onSubmit={event => { event.preventDefault(); void run('PUT', { mappings, customModels, expected: snapshot.settings.revision }); }}>
+            <div class="user-proxy-mapping-table"><div class="user-proxy-mapping-head" aria-hidden="true"><span>Claude model</span><span>Model</span></div>{CLAUDE_ALIASES.map(alias => <div class="user-proxy-map-row" key={alias}><span>{alias.slice(7).replace(/^./, character => character.toUpperCase())}<code>{alias}</code></span><div class="user-proxy-model-choice"><ApiChoicePicker label={`Map ${alias}`} value={customModels[alias] !== undefined ? '__custom__' : mappings[alias] ?? ''} disabled={busy || !connected} placeholder={mappings[alias] ? `${officeProfileLabel(mappings[alias]!)} (unavailable)` : 'Choose a profile'} choices={[
+              {id:'',label:'Auto',detail:autoLabel(alias)},
+              ...snapshot.profiles.map(({profile})=>({id:profile,label:officeProfileLabel(profile)})),
+              {id:'__custom__',label:'Custom model'}
+            ]} onChange={value=>{const next={...mappings},custom={...customModels};if(value==='__custom__'){delete next[alias];custom[alias]='';}else{delete custom[alias];if(value)next[alias]=value as typeof OFFICE_PROXY_DEFAULTS[OfficeProxyAlias];else delete next[alias];}setMappings(next);setCustomModels(custom);}} />
+              {customModels[alias] !== undefined ? <input aria-label={`Custom model for ${alias}`} list="user-proxy-model-options" placeholder="Model ID" maxLength={128} value={customModels[alias]} disabled={busy || !connected} onInput={event => setCustomModels(current => ({...current,[alias]:event.currentTarget.value}))} /> : null}
+            </div></div>)}</div>
+            <datalist id="user-proxy-model-options">{snapshot.models?.map(model => <option value={model} key={model} />)}</datalist>
+            <div class="user-proxy-save"><span>{dirty ? 'Unsaved changes' : 'Mappings up to date'}</span><button class="user-proxy-primary" type="submit" disabled={busy || !connected || !dirty || !Object.values(customModels).every(model => /^[a-z0-9][a-z0-9._:/-]{0,127}$/i.test(model))}>Save mappings</button></div>
           </form>
         </details>
       </div>
@@ -90,7 +95,7 @@ export function UserWorkspaceProxy({ connected }: { connected: boolean }) {
       {feedback}
       <div class="user-proxy-code"><div class="user-proxy-code-heading"><code>{client === 'claude' ? 'settings.json' : 'config.toml'}</code><button type="button" aria-label="Copy configuration" onClick={() => void copy(config)}><CopyIcon />Copy</button></div><textarea aria-label="Client configuration" readOnly rows={12} wrap="off" value={config} spellcheck={false} onFocus={event => event.currentTarget.select()} /></div>
       <div class="user-proxy-dialog-help"><ToolIcon kind="key" /><p>{client === 'claude' ? 'Replace <YOUR_PROXY_KEY> with a key from Proxy → Keys.' : 'Set MANAGER_API_KEY in your environment to a key from Proxy → Keys.'} Never share your key.</p></div>
-      <p class="user-proxy-footnote">{client === 'claude' ? 'Auto defaults: Opus → Expert, Sonnet → Professional, Haiku → Regular. Customize Claude targets in Proxy → Settings.' : 'Codex automatically uses your configured workspace models. No extra mapping is needed here.'}</p>
+
     </ModalShell>
     <ModalShell open={!!revoking} title="Revoke proxy key" closeLabel="Cancel key revocation" closeDisabled={busy} onClose={() => { setRevoking(undefined); setStatus('Key revocation cancelled.'); setFailed(false); }} className="office-user-settings user-proxy user-proxy-dialog user-proxy-confirm">
       {feedback}<p>Revoke <strong>{revoking?.name}</strong>? Clients using this key will lose access immediately.</p><div class="user-proxy-actions"><button type="button" disabled={busy} onClick={() => { setRevoking(undefined); setStatus('Key revocation cancelled.'); setFailed(false); }}>Cancel</button><button class="user-proxy-danger" type="button" disabled={busy || !connected} onClick={() => void run('DELETE', {id: revoking?.id, confirmed: true})}>Confirm revoke</button></div>

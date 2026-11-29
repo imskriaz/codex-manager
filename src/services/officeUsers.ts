@@ -24,6 +24,7 @@ export function checkOfficeEntitlement(user:OfficeUser,model?:string):void{
 }
 export interface OfficeUser {
   plan?:OfficePlan;
+  modelMode?: 'inherit' | 'manual' | 'auto';
   id: string;
   username: string;
   displayName: string;
@@ -219,7 +220,9 @@ export async function createOfficeUser(input: {
   mcpServers?: string[];
   limits?: OfficeLimits;
   plan?:OfficePlan;
+  modelMode?: 'inherit' | 'manual' | 'auto';
 }): Promise<OfficeUser> {
+  if (input.modelMode !== undefined && !['inherit','manual','auto'].includes(input.modelMode)) throw new Error('Choose model names, masked profiles, or the workspace default.');
   const username = normalizeUsername(input.username);
   if (input.password.length < 8 || input.password.length > 256) throw new Error("Use a password between 8 and 256 characters.");
   if (!path.isAbsolute(input.workspacePath)) throw new Error("The office workspace folder must be an absolute path.");
@@ -232,6 +235,7 @@ export async function createOfficeUser(input: {
       role: input.role ?? "user", enabled: input.enabled !== false, features: normalizeFeatures(input.features),
       defaultPrompt: (input.defaultPrompt ?? "").trim().slice(0, 8_000), workspacePath: input.workspacePath,
       mcpServers: [...new Set((input.mcpServers ?? []).filter(item => typeof item === "string" && item.length <= 160))].slice(0, 64),
+      modelMode: input.modelMode ?? 'inherit',
       limits: input.limits === undefined ? undefined : validateOfficeLimits(input.limits),
       ...(input.plan?{plan:validateOfficePlan(input.plan)}:{}),
       createdAt: Date.now(), sessionVersion: crypto.randomUUID(), salt, passwordHash: await derive(input.password, salt)
@@ -244,6 +248,7 @@ export async function createOfficeUser(input: {
 }
 
 export async function updateOfficeUser(id: string, patch: Partial<Omit<OfficeUser, "id" | "username" | "createdAt">> & { password?: string }, expected?:{sessionVersion?:string;displayName?:string}): Promise<OfficeUser> {
+  if (patch.modelMode !== undefined && !['inherit','manual','auto'].includes(patch.modelMode)) throw new Error('Choose model names, masked profiles, or the workspace default.');
   if (patch.role !== undefined && !["user", "admin", "unrestricted-admin"].includes(patch.role)) throw new Error("Choose a valid Team role.");
   if (patch.enabled !== undefined && typeof patch.enabled !== "boolean") throw new Error("Choose a valid sign-in status.");
   for (const key of ["displayName", "defaultPrompt", "workspacePath", "password"] as const) {
@@ -264,6 +269,7 @@ export async function updateOfficeUser(id: string, patch: Partial<Omit<OfficeUse
     if (patch.role !== undefined) next.role = patch.role;
     if (patch.enabled !== undefined) { next.enabled = patch.enabled; if (!patch.enabled) next.sessionVersion = crypto.randomUUID(); }
     if (patch.features !== undefined) next.features = normalizeFeatures(patch.features);
+    if (patch.modelMode !== undefined) next.modelMode = patch.modelMode;
     if (patch.defaultPrompt !== undefined) next.defaultPrompt = patch.defaultPrompt.trim().slice(0, 8_000);
     if (patch.workspacePath !== undefined) {
       if (!path.isAbsolute(patch.workspacePath)) throw new Error("The office workspace folder must be an absolute path.");

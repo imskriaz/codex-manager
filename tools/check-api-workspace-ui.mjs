@@ -82,7 +82,7 @@ try {
   await live.close();
   for (const theme of ['light','dark']) for (const width of [1440, 390, 320]) {
     const height=width===320?667:width===390?844:1000;
-    const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block' });
+    const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block', reducedMotion: 'reduce' });
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
     const errors = [];

@@ -26,6 +26,7 @@ function RequestTable({
           <tr>
             <th scope="col">Model / request</th>
             <th scope="col">Account / API key</th>
+            <th scope="col">Effort</th>
             <th scope="col">In / Out</th>
             <th scope="col">Status</th>
             <th scope="col">Duration</th>
@@ -51,6 +52,7 @@ function RequestTable({
                 </strong>{" "}
                 <small>{row.apiKeyName ?? "Unknown API key"}</small>
               </td>
+              <td title="Reasoning effort sent upstream; default means no explicit effort was sent.">{row.reasoningEffort ?? "Not recorded"}</td>
               <td class="api-proxy-tokens">
                 <span>{row.estimatedInputTokens === undefined ? tokens(row.inputTokens) : `~${tokens(row.estimatedInputTokens)} estimated`} ↑</span> <span>{tokens(row.outputTokens)} ↓</span>
               </td>
@@ -84,7 +86,7 @@ function RequestTable({
 
 export function ApiProxyPanel(props: {
   snapshot?: ApiProxySnapshot;
-  onSaveMapping?: (mapping: import("../../src/domain/dashboard/apiProxy").ClaudeProxyMapping) => void;
+  onSaveMapping?: (mapping: import("../../src/domain/dashboard/apiProxy").ClaudeProxyMapping, adaptiveEffort?: string) => void;
   connected: boolean;
   baseUrl?: string;
   keyAccess: ApiProxyKeyAccess;
@@ -174,6 +176,7 @@ export function ApiProxyPanel(props: {
         models={props.snapshot?.models}
         modelsWarning={props.snapshot?.modelDiscoveryWarning}
         mapping={props.snapshot?.claudeMapping}
+        adaptiveEffort={props.snapshot?.adaptiveEffort}
         onSaveMapping={props.onSaveMapping}
         baseUrl={props.baseUrl}
         keyAccess={props.keyAccess}

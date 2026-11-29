@@ -27,6 +27,7 @@ const saved=JSON.parse(localStorage.getItem(key)||'null');let session=saved?.ses
 window.__setAvailability=availability=>{state.office.availability=availability;window.dispatchEvent(new MessageEvent('message',{data:{type:'dashboard:snapshot',state}}));};
 const config={defaultModel:'fast',models:[{id:'fast',label:'Fast',reasoningEfforts:['low','medium','high']},{id:'quality',label:'Quality',reasoningEfforts:['low','medium','high']}],projects:[{id:'personal',path:'C:/team/alex',label:'My workspace'}],defaultSandboxMode:'workspace-write',terminalSupported:false};
 const dispatch=data=>window.dispatchEvent(new MessageEvent('message',{data:structuredClone(data)}));
+window.__setModelPublishing=mode=>{config.modelMode=mode;config.defaultModel=mode==='auto'?'auto':'gpt-6.2-sol';config.models=mode==='auto'?[{id:'auto',label:'Auto',reasoningEfforts:[]},{id:'regular',label:'Regular',reasoningEfforts:['low','medium','high']},{id:'expert',label:'Expert',reasoningEfforts:['low','medium','high']}]:[{id:'gpt-6.2-sol',label:'GPT-6.2 Sol',reasoningEfforts:['low','medium','high','max']},{id:'gpt-6.2-astra',label:'GPT-6.2 Astra',reasoningEfforts:['low','medium','high','max']}];dispatch({type:'dashboard:action-result',requestId:'auto-config',action:'listCodexCliSessions',status:'completed',payload:{cliSessions:session?[session]:[],cliComposerConfig:config}});};
 window.__setModelDefault=defaultModel=>{config.defaultModel=defaultModel;dispatch({type:'dashboard:action-result',requestId:'auto-config',action:'listCodexCliSessions',status:'completed',payload:{cliSessions:session?[session]:[],cliComposerConfig:config}});};
 let questionSequence=0;window.__setQuestion=active=>{session={...session,status:'idle',queueEnabled:false,queueError:undefined};messages=messages.filter(message=>!message.id.startsWith('question-check-'));if(active)messages.push({id:'question-check-'+(++questionSequence),role:'assistant',text:'Please choose.',timestamp:new Date().toISOString(),questions:active==='visual'?[{title:'Choose a slide direction',view:'grid',options:['Minimal','Editorial'],previews:['Minimal','Editorial'].map(option=>({option,image:'/api/workspace/image?filePath=project%2Fpreview.png&mimeType=image%2Fpng',description:option+' preview'}))}]:[0,1,2].map(index=>({title:'Question '+(index+1)+' about how to prepare this work',options:Array.from({length:8},(_,option)=>'Option '+(option+1)+' for this work')}))});persist();dispatch({type:'dashboard:action-result',requestId:'auto-question',action:'listCodexCliSessions',status:'completed',payload:{cliSessions:[session]}});dispatch({type:'dashboard:codex-session-live',state:{sessionId:session.id,streamId:session.id,sequence:Date.now(),status:'completed',updatedAt:Date.now(),messages}});};
 window.__setModelMode=(mode,picker=true)=>{config.modelMode=mode;config.profilePicker=picker;config.models=mode==='auto'?[{id:'auto',label:'Auto',reasoningEfforts:[]},...['regular','professional','expert'].map(id=>({id,label:id.charAt(0).toUpperCase()+id.slice(1),reasoningEfforts:['low','medium','high']}))]:[{id:'fast',label:'Fast',reasoningEfforts:['low','medium','high']},{id:'quality',label:'Quality',reasoningEfforts:['low','medium','high']}];window.__setModelDefault(mode==='auto'?'auto':'fast');};
@@ -156,6 +157,21 @@ try{for(const width of [1440,390,360,320].filter(value=>!process.argv.includes('
  });
  const openSettings=async()=>{if(await page.locator('.overlay.open .office-user-settings').count())return;const show=page.getByRole('button',{name:'Show sessions sidebar',exact:true});if(await show.isVisible())await show.click();await page.getByRole('button',{name:'Open settings',exact:true}).click();await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor();assert.equal(await page.locator('.user-settings-footer form[action="/logout"]').count(),1);};
  const nav=async(name)=>{if(name==='Chats'){if(await page.locator('.overlay.open .office-user-settings').count())await page.locator('.overlay.open .office-user-settings .settings-close').click();return;}await openSettings();if(width<=760)await page.getByRole('combobox',{name:'Settings section',exact:true}).selectOption({label:name});else await page.getByRole('tab',{name,exact:true}).click();};
+ if(process.argv.includes('--model-publishing')){
+  await page.evaluate(()=>window.__setModelPublishing('manual'));
+  const settingsButton=page.getByRole('button',{name:'Message settings',exact:true});
+  await settingsButton.click();
+  const picker=page.getByRole('combobox',{name:'Model',exact:true});
+  assert.deepEqual(await picker.locator('option').allTextContents(),['GPT-6.2 Sol','GPT-6.2 Astra']);
+  await picker.selectOption('gpt-6.2-astra');
+  await page.getByRole('button',{name:'Close message settings',exact:true}).click();
+  await page.screenshot({path:path.join(output,`model-names-${width}.png`)});
+  await page.evaluate(()=>window.__setModelPublishing('auto'));
+  await settingsButton.click();
+  assert.deepEqual(await picker.locator('option').allTextContents(),['Auto','Regular','Expert']);
+  await page.getByRole('button',{name:'Close message settings',exact:true}).click();
+  assert.deepEqual(errors,[]);console.log(JSON.stringify({width,names:true,maskedProfiles:true,errors:0}));await context.close();continue;
+ }
  if(process.argv.includes('--settings-polish')){
   await checkUserSettingsPolishUi(page,context,{width,output,nav});assert.deepEqual(errors,[]);await context.close();continue;
  }

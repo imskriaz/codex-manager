@@ -483,3 +483,23 @@ it('steers the active workspace request once and rejects a stale turn',async()=>
  finish('Six slides ready');await vi.waitFor(()=>expect(service.list(user.id)[0].status).toBe('idle'));
  expect(service.inspect(user.id,first.cliSession!.id).messages.filter(message=>message.text==='6 slides')).toHaveLength(1);
 });
+
+it('publishes actual model labels in manual mode and profile labels in automatic mode', async () => {
+ const {service}=setup();
+ (service as any).options.models=async()=>[{id:'gpt-6.2-sol',label:'GPT-6.2 Sol',reasoningEfforts:['max']},{id:'gpt-6.2-astra',label:'GPT-6.2 Astra',reasoningEfforts:['max']}];
+ const config=await service.handle(user,{type:'dashboard:action',action:'listCodexCliSessions',requestId:'actual-model-labels'});
+ expect(config.cliComposerConfig?.modelMode).toBe('manual');
+ expect(config.cliComposerConfig?.models.map(model=>model.label)).toEqual(['GPT-6.2 Sol','GPT-6.2 Astra']);
+});
+
+it('applies per-user model publishing overrides without changing the global choice', async () => {
+ const {service}=setup();
+ const masked={...user,modelMode:'auto' as const};
+ const profileConfig=await service.handle(masked,{type:'dashboard:action',action:'listCodexCliSessions',requestId:'masked-models'});
+ expect(profileConfig.cliComposerConfig?.modelMode).toBe('auto');
+ expect(profileConfig.cliComposerConfig?.models[0]?.label).toBe('Auto');
+ expect(profileConfig.cliComposerConfig?.models.every(model=>['auto','regular','professional','expert'].includes(model.id))).toBe(true);
+ const names={...user,modelMode:'manual' as const};
+ const namesConfig=await service.handle(names,{type:'dashboard:action',action:'listCodexCliSessions',requestId:'named-models'});
+ expect(namesConfig.cliComposerConfig?.modelMode).toBe('manual');
+});

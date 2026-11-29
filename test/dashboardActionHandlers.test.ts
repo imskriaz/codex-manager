@@ -180,7 +180,7 @@ describe('proxy Codex model discovery', () => {
     vi.spyOn(sessionEditors, 'readCodexCliComposerConfig').mockResolvedValue({ models: [{ id: 'gpt-test', label: 'GPT Test' }] } as never);
     const save = vi.spyOn(proxyMapping, 'saveClaudeProxyMapping').mockResolvedValue(mapping);
     const result = await executeDashboardActionMessage(createContext(), { type: 'dashboard:action', action: 'saveApiProxyModelMapping', requestId: 'save-mapping', payload: { claudeMapping: mapping } });
-    expect(save).toHaveBeenCalledWith(expect.anything(), mapping, undefined, []);
+    expect(save).toHaveBeenCalledWith(expect.anything(), mapping, undefined, [], undefined, undefined);
     expect(result).toMatchObject({ status: 'completed', payload: { apiProxy: { claudeMapping: mapping } } });
     save.mockRejectedValueOnce(new Error('Mapping storage unavailable'));
     const failed = await executeDashboardActionMessage(createContext(), { type: 'dashboard:action', action: 'saveApiProxyModelMapping', requestId: 'failed-mapping', payload: { claudeMapping: mapping } });
@@ -194,7 +194,7 @@ describe('proxy Codex model discovery', () => {
     const save = vi.spyOn(proxyMapping, 'saveClaudeProxyMapping').mockResolvedValue(mapping);
     const pending = executeDashboardActionMessage(createContext(), { type: 'dashboard:action', action: 'saveApiProxyModelMapping', requestId: 'custom-mapping', payload: { claudeMapping: mapping } });
     await vi.advanceTimersByTimeAsync(1);
-    expect(save).toHaveBeenCalledWith(expect.anything(), mapping, undefined, []);
+    expect(save).toHaveBeenCalledWith(expect.anything(), mapping, undefined, [], undefined, undefined);
     await vi.advanceTimersByTimeAsync(8_000);
     expect(await pending).toMatchObject({ status: 'completed', payload: { apiProxy: { claudeMapping: mapping, modelDiscoveryWarning: expect.stringContaining('Mapping saved') } } });
     vi.useRealTimers();

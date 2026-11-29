@@ -1,8 +1,9 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { getSqliteStateStore } from '../storage/sqliteState';
-import { OFFICE_PROFILES, officeProfiles } from '../domain/officeModels';
+import { OFFICE_PROFILES, officeProfiles, type OfficeProfile } from '../domain/officeModels';
 import { OFFICE_PROXY_DEFAULTS, type OfficeProxyAlias, type OfficeProxyKey, type OfficeProxySettings } from '../domain/officeProxy';
 import { checkOfficeEntitlement, getOfficeUser, OfficeEntitlementError, type OfficeUser } from './officeUsers';
+import { DEFAULT_CODEX_FALLBACK_MODEL_IDS } from '../domain/codexModelFallback';
 import { readTeamSettings } from './teamSettings';
 import { beginOfficeTokens, claimOfficeRequest } from './officeQuota';
 
@@ -25,9 +26,12 @@ export function officeProxyProfiles(user: OfficeUser, availableModels?: string[]
   requireOfficeProxyUser(user);
   return officeProfiles(readTeamSettings(), user.plan?.models, availableModels);
 }
+function allowedCustomModel(user: OfficeUser, model: unknown): model is string {
+  return typeof model === 'string' && /^[a-z0-9][a-z0-9._:/-]{0,127}$/i.test(model) && (!user.plan?.models?.length || user.plan.models.includes(model));
+}
 export function officeProxySnapshot(user: OfficeUser, enabled: boolean) {
   const keys = storage().get<StoredKey[]>('office-proxy-keys', user.id) ?? [];
-  return { enabled, keys: keys.map(({ id, name, createdAt }) => ({ id, name, createdAt })), settings: readOfficeProxySettings(user.id), profiles: officeProfiles(readTeamSettings(), user.plan?.models).map(({ profile }) => ({ profile })) };
+  return { enabled, keys: keys.map(({ id, name, createdAt }) => ({ id, name, createdAt })), settings: readOfficeProxySettings(user.id), models: [...new Set(user.plan?.models?.length ? user.plan.models : [...DEFAULT_CODEX_FALLBACK_MODEL_IDS.split('\n'), ...officeProfiles(readTeamSettings()).map(choice => choice.model)])], profiles: officeProfiles(readTeamSettings(), user.plan?.models).map(({ profile }) => ({ profile })) };
 }
 export function createOfficeProxyKey(user: OfficeUser, input: Record<string, unknown>) {
   requireOfficeProxyUser(user);
@@ -73,16 +77,23 @@ export function saveOfficeProxySettings(user: OfficeUser, input: Record<string, 
   for (const [alias, profile] of Object.entries(mappings)) {
     if (!Object.hasOwn(OFFICE_PROXY_DEFAULTS, alias) || !OFFICE_PROFILES.includes(profile as never) || !profiles.includes(profile as never)) throw new Error('Choose an available workspace profile, or Auto.');
   }
+  const customModels = input['customModels'] ?? {};
+  if (!customModels || typeof customModels !== 'object' || Array.isArray(customModels)) throw new Error('Choose valid custom models.');
+  for (const [alias, model] of Object.entries(customModels)) {
+    if (!alias.startsWith('claude-') || !Object.hasOwn(OFFICE_PROXY_DEFAULTS, alias) || !allowedCustomModel(user, model) || Object.hasOwn(mappings, alias)) throw new Error('Choose a custom model allowed by your plan.');
+  }
   const store = storage();
   store.transaction(() => {
     if (input['expected'] !== readOfficeProxySettings(user.id).revision) throw new Error('Proxy settings changed in another window. Reload before saving.');
-    store.set('office-proxy-settings', user.id, { revision: randomUUID(), mappings });
+    store.set('office-proxy-settings', user.id, { revision: randomUUID(), mappings, customModels });
   });
 }
-export function officeProxyModels(user: OfficeUser, availableModels: string[], claude: boolean) {
+export function officeProxyModels(user: OfficeUser, availableModels: string[], claude: boolean): Array<{id:string;name:string;model:string;profile?:OfficeProfile}> {
   const profiles = officeProxyProfiles(user, availableModels), settings = readOfficeProxySettings(user.id);
-  if (!availableModels.length) return [];
   return (Object.keys(OFFICE_PROXY_DEFAULTS) as OfficeProxyAlias[]).filter(alias => alias.startsWith('claude-') === claude).flatMap(alias => {
+    const customModel = settings.customModels?.[alias];
+    if (customModel !== undefined) return allowedCustomModel(user, customModel) ? [{ id: alias, name: alias, model: customModel }] : [];
+    if (!availableModels.length) return [];
     const profile = settings.mappings[alias] ?? OFFICE_PROXY_DEFAULTS[alias];
     const choice = profiles.find(item => item.profile === profile) ?? (!settings.mappings[alias] ? profiles[0] : undefined);
     return choice ? [{ id: alias, name: alias, model: choice.model, profile: choice.profile }] : [];

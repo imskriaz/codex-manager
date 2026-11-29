@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { CLAUDE_PROXY_MODEL_OVERRIDES, CLAUDE_PROXY_MODELS } from "../src/domain/dashboard/apiProxy";
-import { readClaudeProxyMapping, saveClaudeProxyMapping } from "../src/services/aiProxyModelMapping";
+import { readClaudeAdaptiveEffort, readClaudeProxyMapping, saveClaudeProxyMapping } from "../src/services/aiProxyModelMapping";
 import { createServer, type Server } from "node:http";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -128,6 +128,26 @@ afterEach(async () => {
   });
   vi.restoreAllMocks();
   await removeTestDirectory(root);
+});
+
+it('routes a plan-authorized user custom model without waiting for catalog discovery', async () => {
+  const database = await SqliteStateStore.open(join(root, 'custom-proxy.sqlite')); configureSqliteStateStore(database);
+  try {
+    const user = { id: 'alex', username: 'alex', role: 'user', enabled: true, features: ['generalChat'], plan: { status: 'active', models: ['gpt-6.2-astra'] }, limits: {} } as proxyUsers.OfficeUser;
+    vi.spyOn(proxyUsers, 'getOfficeUser').mockResolvedValue(user);
+    vi.spyOn(proxySettings, 'readTeamSettings').mockReturnValue({regularModel:'fast',professionalModel:'quality',expertModel:'deep',defaultModel:'fast'} as never);
+    const credential = createOfficeProxyKey(user, {name:'Custom key',requestId:crypto.randomUUID()});
+    saveOfficeProxySettings(user, {expected:'0',mappings:{},customModels:{'claude-fable':'gpt-6.2-astra'}});
+    proxy.stop();
+    proxy = new AiProxy(context, repo as never, () => enabled, () => allowed, undefined, undefined, undefined, readOfficeProxyAccess);
+    const response = await post('/v1/messages', {model:'claude-fable',messages:[{role:'user',content:'Hello'}],max_tokens:32,output_config:{effort:'max'}}, credential.value);
+    await response.json();
+    expect(response.status).toBe(200);
+    expect(upstream).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(vi.mocked(upstream).mock.calls[0]?.[1]?.body))).toMatchObject({model:'gpt-6.2-astra',reasoning:{effort:'max'}});
+    vi.mocked(proxyUsers.getOfficeUser).mockResolvedValue({...user,plan:{...user.plan!,models:['fast']}});
+    expect((await post('/v1/messages', {model:'claude-fable',messages:[{role:'user',content:'Hello'}],max_tokens:32}, credential.value)).status).toBe(403);
+  } finally { configureSqliteStateStore(undefined); database.close(); }
 });
 
 it('routes user keys through editable aliases for every protocol, charges usage and rejects revoked keys', async () => {
@@ -273,6 +293,29 @@ it.each(["/v1/chat/completions", "/v1/responses", "/v1/messages"])(
     expect(JSON.stringify(result)).not.toContain("saved-access");
   }
 );
+
+it.each(['low', 'medium', 'high', 'xhigh', 'max'])('forwards Claude %s effort unchanged and records it in request history', async effort => {
+  const response = await post('/v1/messages', { ...chat(), max_tokens: 100, thinking: { type: 'adaptive' }, output_config: { effort } });
+  await response.json();
+  expect(response.status).toBe(200);
+  const sent = JSON.parse(String(vi.mocked(upstream).mock.calls.at(-1)?.[1]?.body));
+  expect(sent.reasoning).toEqual({ effort });
+  expect(readApiProxyHistory().requests.find(row => row.id === response.headers.get('x-request-id'))).toMatchObject({ reasoningEffort: effort, status: 'completed' });
+});
+
+it('configures adaptive effort while preserving explicit max and stale edit checks', async () => {
+  const routes = { opus: 'codex-test', sonnet: 'codex-test', haiku: 'codex-test', fable: 'codex-test' };
+  await saveClaudeProxyMapping(context, routes, undefined, [], 'low', 'high');
+  expect(readClaudeAdaptiveEffort(context)).toBe('low');
+  expect(readClaudeProxyMapping(context)).toEqual(routes);
+  const response = await post('/v1/messages', { ...chat(), max_tokens: 100, thinking: { type: 'adaptive' } });
+  await response.json();
+  expect(JSON.parse(String(vi.mocked(upstream).mock.calls.at(-1)?.[1]?.body)).reasoning).toEqual({ effort: 'low' });
+  expect(readApiProxyHistory().requests.find(row => row.id === response.headers.get('x-request-id'))?.reasoningEffort).toBe('low');
+  expect(normalizeAiRequest({ ...chat(), max_tokens: 100, thinking: { type: 'adaptive' }, output_config: { effort: 'max' } }, 'claude', 'low').body.reasoning).toEqual({ effort: 'max' });
+  await expect(saveClaudeProxyMapping(context, routes, routes, [], 'max', 'high')).rejects.toThrow('another window');
+  await expect(saveClaudeProxyMapping(context, routes, routes, [], 'invalid', 'low')).rejects.toThrow('valid adaptive');
+});
 
 it("counts Claude input locally without contacting the saved-account backend", async () => {
   const result = await post("/v1/messages/count_tokens", {

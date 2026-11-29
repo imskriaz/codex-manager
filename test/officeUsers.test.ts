@@ -2,7 +2,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { authenticateOfficeUser, createOfficeUser, defaultOfficeFeatures, officeUserWorkspace, resolveMasterOfficeUsername, listOfficeMcpServers, saveOfficeMcpServers, type OfficeUser } from "../src/services/officeUsers";
+import { authenticateOfficeUser, createOfficeUser, updateOfficeUser, defaultOfficeFeatures, officeUserWorkspace, resolveMasterOfficeUsername, listOfficeMcpServers, saveOfficeMcpServers, type OfficeUser } from "../src/services/officeUsers";
 import { removeTestDirectory } from "./testFilesystem";
 import { configureCrossWindowOperationCoordinator } from "../src/utils/crossWindowOperations";
 import { configureSqliteStateStore, SqliteStateStore } from "../src/storage/sqliteState";
@@ -128,4 +128,15 @@ describe("office workspace boundaries", () => {
       expect(verifyMaster).not.toHaveBeenCalled();
     } finally { configureSqliteStateStore(undefined); store.close(); }
   });
+});
+
+it('persists and validates per-user model publishing overrides', async () => {
+ const store=await SqliteStateStore.open(path.join(root,'models.sqlite'));configureSqliteStateStore(store);
+ try {
+  const user=await createOfficeUser({username:'models@example.test',password:'team-password',workspacePath:path.join(root,'models'),modelMode:'manual'});
+  expect(user.modelMode).toBe('manual');
+  expect((await updateOfficeUser(user.id,{modelMode:'auto'})).modelMode).toBe('auto');
+  expect((await updateOfficeUser(user.id,{modelMode:'inherit'})).modelMode).toBe('inherit');
+  await expect(updateOfficeUser(user.id,{modelMode:'invalid' as never})).rejects.toThrow('model names');
+ } finally {configureSqliteStateStore(undefined);store.close();}
 });

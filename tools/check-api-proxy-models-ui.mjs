@@ -22,6 +22,7 @@ const compiled = await build({ stdin: { contents: `
     const [token,setToken]=useState();
     const [tokenId,setTokenId]=useState();
     const [saved,setSaved]=useState();
+    const [adaptive,setAdaptive]=useState("high");
     window.keyRequests ??= [];
     const [pending,setPending]=useState(false);
     const [error,setError]=useState();
@@ -31,10 +32,10 @@ const compiled = await build({ stdin: { contents: `
       {id:'existing',name:'Existing key',permissions:['aiProxy'],createdAt:1},
       {id:'other',name:'Other key',permissions:['aiProxy'],createdAt:1},
       {id:'legacy',name:'Legacy key',permissions:['aiProxy'],createdAt:1}
-    ]} proxy={{capturedAt:Date.now(),requests:[],models:catalogue,modelDiscoveryWarning:warning,claudeMapping:saved}}
+    ]} proxy={{capturedAt:Date.now(),requests:[],models:catalogue,modelDiscoveryWarning:warning,claudeMapping:saved,adaptiveEffort:adaptive}}
       token={token} tokenId={tokenId} enabled connected pending={pending} loading={loading} error={error} notice={notice}
       onRefresh={()=>{setError(undefined);setLoading(true);setTimeout(()=>{setCatalogue(models);setWarning(undefined);setLoading(false);},30);}}
-      onSaveMapping={mapping=>{setPending(true);setError(undefined);setTimeout(()=>{setPending(false);if(window.rejectSave){setError('Mapping storage unavailable');return;}setSaved(mapping);setNotice('Claude model mapping saved.');window.savedMapping=mapping;},30);}}
+      onSaveMapping={(mapping,effort)=>{setPending(true);setError(undefined);setTimeout(()=>{setPending(false);if(window.rejectSave){setError('Mapping storage unavailable');return;}setSaved(mapping);setAdaptive(effort);window.savedEffort=effort;setNotice('Claude model mapping saved.');window.savedMapping=mapping;},30);}}
       onGenerate={()=>{throw new Error('Model discovery must not create a key');}}
       onCopy={id=>{window.keyRequests.push(id);setPending(true);setToken(undefined);setTokenId(undefined);setError(undefined);setTimeout(()=>{setPending(false);if(id==='legacy'){setError('This older key has only a saved hash and cannot be copied. Create a replacement key.');return;}if(window.rejectKey){setError('Key storage unavailable');return;}setToken('cm_'+(id==='existing'?'a':'b').repeat(64));setTokenId(id);},100);}}
       onEdit={()=>{}} onRevoke={()=>{}}/>;
@@ -83,6 +84,7 @@ try {
     await opus.waitFor();
     assert.deepEqual(await opus.locator('option').evaluateAll(rows => rows.map(row => row.value)), ['gpt-codex', 'gpt-fast', '__custom__']);
     await opus.selectOption('gpt-fast');
+    await mapping.getByLabel('Adaptive thinking effort', { exact: true }).selectOption('max');
     await page.evaluate(() => { window.rejectKey=true; });
     await dialog.getByLabel('Proxy API key', { exact: true }).selectOption('other');
     await dialog.getByRole('alert').filter({ hasText: 'Key storage unavailable' }).waitFor();
@@ -101,6 +103,7 @@ try {
     await mapping.getByRole('button', { name: 'Save model mapping', exact: true }).click();
     await page.getByRole('status').filter({ hasText: 'Claude model mapping saved.' }).waitFor();
     assert.equal(await page.evaluate(() => window.savedMapping.opus), 'gpt-fast');
+    assert.equal(await page.evaluate(() => window.savedEffort), 'max');
     assert.equal(await mapping.getByRole('button', { name: 'Save model mapping', exact: true }).isDisabled(), true);
     await dialog.getByRole('button', { name: 'Copy Claude configuration', exact: true }).click();
     const copied = JSON.parse(await page.evaluate(() => window.copied));

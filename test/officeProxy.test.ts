@@ -87,3 +87,16 @@ it('protects active proxy reservations from idle-chat recovery and concurrent un
   recordOfficeTokens(user.id, 5, chat);
   expect(readOfficeUsage(user.id)).toMatchObject({tokens:20,pending:false});
 });
+
+it('saves custom Claude models without requiring catalog discovery and rechecks plan changes', () => {
+  saveOfficeProxySettings(user, { expected: '0', mappings: {}, customModels: { 'claude-fable': 'gpt-6.2-astra' } });
+  expect(officeProxyModels(user, [], true)).toEqual([{ id: 'claude-fable', name: 'claude-fable', model: 'gpt-6.2-astra' }]);
+  expect(officeProxySnapshot(user, true).settings.customModels?.['claude-fable']).toBe('gpt-6.2-astra');
+  const restricted = { ...user, plan: { ...user.plan!, models: ['fast'] } };
+  expect(officeProxySnapshot(restricted, true).models).toEqual(['fast']);
+  expect(officeProxyModels(restricted, ['fast', 'gpt-6.2-astra'], true).some(model => model.model === 'gpt-6.2-astra')).toBe(false);
+  expect(() => saveOfficeProxySettings(restricted, { expected: '0', mappings: {}, customModels: { 'claude-opus': 'gpt-6.2-astra' } })).toThrow('allowed by your plan');
+  expect(() => saveOfficeProxySettings(user, { expected: '0', mappings: {}, customModels: { 'claude-opus': 'bad model' } })).toThrow('allowed by your plan');
+  expect(() => saveOfficeProxySettings(user, { expected: '0', mappings: {}, customModels: { regular: 'gpt-6.2-astra' } })).toThrow('allowed by your plan');
+  expect(() => saveOfficeProxySettings(user, { expected: '0', mappings: { 'claude-opus': 'expert' }, customModels: { 'claude-opus': 'gpt-6.2-astra' } })).toThrow('allowed by your plan');
+});

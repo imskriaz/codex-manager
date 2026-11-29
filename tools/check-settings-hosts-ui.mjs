@@ -15,7 +15,7 @@ await mkdir(output, { recursive: true });
 const team = { users: [], servers: [], workspaceRoot: 'D:/team', databaseProvider: 'sqlite', postgresConfigured: false, entries: [{id:'audit-fixture',at:Date.now(),actor:{id:'master',name:'Master'},action:'Fixture action',status:'completed',sessionId:'fixture-session'}], requests: [{id:'proxy-fixture',startedAt:Date.now(),method:'POST',path:'/v1/responses',status:'completed',apiKeyName:'Fixture key',inputTokens:12,outputTokens:4}] };
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
 try {
-  for (const host of ['browser', 'webview']) for (const [width, height] of [[1440, 900], [390, 844], [844, 390]]) {
+  for (const host of ['browser', 'webview'].filter(value=>!process.argv.includes('--webview-phone-only')||value==='webview')) for (const [width, height] of [[1440, 900], [390, 844], [844, 390]].filter(([width])=>!process.argv.includes('--webview-phone-only')||width<1000)) {
     const state = { ...original, accounts: [], connectedPeers: [{ id: 'local-fixture', local: true, connected: true, name: 'This system' }], peerAccounts: {}, office: host === 'browser' ? { id: 'master', role: 'unrestricted-admin', displayName: 'Administrator', features: [] } : undefined, onboardingCompleted: true,
       settings: { ...original.settings, dashboardTheme: 'dark', cliIntegrationEnabled: true, webDashboardEnabled: true, teamWorkspaceEnabled: true, persistentLoggingEnabled: true, dailyTokenUsageEnabled: true, codexAppRestartEnabled: true, encryptedSyncEnabled: true, webSocketServerEnabled: true, apiAccessEnabled: true, autoSwitchEnabled: true, modelCapacityAutoSwitchEnabled: true } };
     const context = await browser.newContext({ viewport: { width, height }, hasTouch: width < 760, serviceWorkers: 'block' });
@@ -70,13 +70,23 @@ try {
     if (host === 'webview') await page.locator('#settingsOpenButton').click();
     const settings = page.locator('.settings-master-modal'); await settings.waitFor();
     const picker = settings.locator('.settings-mobile-picker select');
-    const select = async id => { if (await picker.isVisible()) await picker.selectOption(id); else await settings.locator(`#settings-tab-${id}`).click(); };
+    const select = async id => {
+      const teamIds=['users','workspace','mcp','database','logs','proxy'];
+      const group=teamIds.includes(id)?'users':['data','usage','system-log'].includes(id)?'data':['sessions','desktop'].includes(id)?'sessions':['dashboard','connections','sync'].includes(id)?'connections':id;
+      if(await picker.isVisible()) await picker.selectOption(group); else await settings.locator(`#settings-tab-${group}`).click();
+      if(teamIds.includes(id)) await settings.getByRole('combobox',{name:'Workspace section',exact:true}).selectOption(id);
+    };
     const sections = await picker.locator('option').evaluateAll(options => options.map(option => option.value));
     assert.ok(sections.includes('users') && sections.includes('tools'), `${host}: same sections are available`);
     for (const section of sections) {
       await select(section); await settings.locator(`#settings-panel-${section}`).waitFor();
       assert.ok(await settings.locator('.settings-modal-body').evaluate(element => element.scrollWidth <= element.clientWidth + 1), `${host}/${width}/${section}: no horizontal scroll`);
       await page.screenshot({ path: path.join(output, `${host}-${section}-${width}x${height}.png`) });
+    }
+    for(const section of ['users','workspace','mcp','database','logs','proxy']) {
+      await select(section);
+      assert.ok(await settings.locator('.settings-modal-body').evaluate(element=>element.scrollWidth<=element.clientWidth+1),section+' content fits');
+      await page.screenshot({path:path.join(output,`${host}-team-${section}-${width}x${height}.png`)});
     }
     for (const [section, table, label] of [['logs','User audit log','Fixture action'],['proxy','Proxy requests','POST /v1/responses']]) {
       await select(section);
@@ -113,7 +123,7 @@ try {
     activityFailure = true;
     await page.evaluate(() => { window.__teamActivityFailure = true; });
     await settings.getByRole('button', { name: 'Refresh', exact: true }).click();
-    await settings.getByRole('alert').getByText('Activity storage is temporarily unavailable.', { exact: true }).waitFor();
+    await settings.getByRole('alert').filter({hasText:'Activity storage is temporarily unavailable.'}).waitFor();
     assert.equal(await settings.getByText('No activity has been recorded yet.', { exact: true }).count(), 0, 'A failed load never looks like an empty successful result');
     activityFailure = false;
     await page.evaluate(() => { window.__teamActivityFailure = false; });
@@ -183,20 +193,20 @@ try {
     await settings.locator('#settings-panel-general').waitFor();
     assert.equal(await picker.locator('option[value=users]').count(), 0, 'The main toggle hides dependent tabs in both pickers');
     assert.equal(await settings.locator('#settings-tab-users').count(), 0);
-    for (const [section, key] of [['sessions','cliIntegrationEnabled'], ['sync','encryptedSyncEnabled'], ['desktop','codexAppRestartEnabled'], ['usage','dailyTokenUsageEnabled'], ['system-log','persistentLoggingEnabled'], ['connections','webSocketServerEnabled']]) {
+    for (const [section, key] of [['sync','encryptedSyncEnabled'], ['desktop','codexAppRestartEnabled'], ['usage','dailyTokenUsageEnabled'], ['system-log','persistentLoggingEnabled'], ['connections','webSocketServerEnabled']]) {
       await select(section);
       await page.evaluate(key => window.__setSettings({ [key]: false }), key);
-      await settings.locator('#settings-panel-general').waitFor();
-      assert.equal(await picker.locator('option[value="'+section+'"]').count(), 0);
+      await settings.locator('#settings-panel-'+section).waitFor({state:'hidden'});
+      await select('general');
       await page.evaluate(key => window.__setSettings({ [key]: true }), key);
     }
     await page.evaluate(() => window.__setSettings({ cliIntegrationEnabled: false }));
     await search.fill('file limit');
     await settings.getByRole('button', { name: /Text file limit/ }).click();
-    await settings.locator('#settings-panel-modules').waitFor();
+    await settings.locator('#settings-panel-sessions').waitFor();
     await page.evaluate(() => window.__setSettings({ cliIntegrationEnabled: true }));
     await select('modules');
-    assert.ok(await settings.getByRole('button', { name: 'Enable Team workspace', exact: true }).isVisible(), 'Access keeps the main toggle reachable');
+    await settings.getByRole('button', { name: 'Enable User Workspace', exact: true }).waitFor();
     await page.evaluate(() => window.__setSettings({ teamWorkspaceEnabled: true }));
     await picker.locator('option[value=users]').waitFor({ state: 'attached' });
     await select('users');
@@ -209,6 +219,7 @@ try {
     assert.equal(await webModule.evaluate(element => element === document.activeElement), true, 'Disabled Team result focuses Web Dashboard before Team');
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ host, width, height, sections, gates: true, errorsPreserved: true, runtimeErrors: errors.length }));
+    await context.unrouteAll({behavior:'ignoreErrors'});
     await context.close();
   }
 } finally { await browser.close(); }

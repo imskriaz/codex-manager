@@ -415,7 +415,7 @@ it('returns the user-model catalogue only to an administrator',async()=>{
  vi.mocked(upstream).mockClear().mockResolvedValue(new Response(JSON.stringify({data:[{id:'fast',account:'private identity'}]})) as never);
  const response={statusCode:200,setHeader:vi.fn(),end:vi.fn()};
  await internal.handle({method:'GET',url:'/api/office/models',headers:{host:'127.0.0.1:39875'},socket:{remoteAddress:'127.0.0.1'}},response);
- expect(response.statusCode).toBe(200);expect(JSON.parse(response.end.mock.calls[0][0])).toEqual({models:[{id:'fast',label:'fast',reasoningEfforts:[]}]});
+ expect(response.statusCode).toBe(200);expect(JSON.parse(response.end.mock.calls[0][0]).models).toEqual(expect.arrayContaining([{id:'fast',label:'fast',reasoningEfforts:[]},expect.objectContaining({id:'gpt-6.2-sol'}),expect.objectContaining({id:'gpt-6.2-astra'})]));
 });
 
 it('creates and manages schedules from AI tools without file access, preserving ownership and selected model',async()=>{

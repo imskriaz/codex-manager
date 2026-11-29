@@ -38,7 +38,7 @@ export function ApiWorkspace(props: {
   onRefresh: () => void;
   onClearProxyLogs?: () => void;
   clearingProxyLogs?: boolean;
-  onSaveMapping?: (mapping: import("../../src/domain/dashboard/apiProxy").ClaudeProxyMapping) => void;
+  onSaveMapping?: (mapping: import("../../src/domain/dashboard/apiProxy").ClaudeProxyMapping, adaptiveEffort?: string) => void;
   enabled: boolean;
   connected: boolean;
   pending: boolean;

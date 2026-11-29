@@ -1,3 +1,5 @@
+import { WorkspaceModelPicker } from './workspaceModelPicker';
+import { codexFallbackModels } from '../../src/domain/codexModelFallback';
 import {WorkspacePresentationSetting} from './workspacePresentationSetting';
 import {WorkspaceServicesSetting} from './workspaceServicesSetting';
 import {DEFAULT_OFFICE_PRESENTATION,type OfficePresentation} from '../../src/domain/officePresentation';
@@ -18,6 +20,7 @@ export { request } from "./teamSettingsRequest";
 export type TeamSettingsSection = "users" | "workspace" | "mcp" | "database" | "logs" | "proxy";
 type TeamSettings = { services?:ReturnType<typeof import('../../src/services/officeIntegrations').publicOfficeIntegrations>; autoPresentation:boolean; presentation:OfficePresentation; modelMode:'manual'|'auto';profilePicker:boolean; routerModel:string;regularModel:string;professionalModel:string;expertModel:string; defaultModel: string; globalPrompt: string; defaultSkills: OfficeSkillId[]; sessionRetentionDays:number; maxActiveRequests: number; workspaceRoot: string; databaseProvider: "sqlite" | "postgres"; postgresConfigured: boolean };
 type UserDraft = {
+  modelMode?: 'inherit'|'manual'|'auto';
   plan?:import('../../src/services/officeUsers').OfficePlan;
   limits?: OfficeLimits;
   id?: string;
@@ -78,7 +81,7 @@ export function TeamManagementPage(props: { office?: DashboardOfficeView; sectio
   const [profilePicker,setProfilePicker]=useState(true);
   const [modelMode,setModelMode]=useState<'manual'|'auto'>('manual');
   const [automaticModels,setAutomaticModels]=useState({routerModel:'gpt-6-luna',regularModel:'gpt-6-luna',professionalModel:'gpt-6.1-sol',expertModel:'gpt-6.1-terra'});
-  const [modelOptions, setModelOptions] = useState<Array<{id: string; label: string}>>([]);
+  const [modelOptions, setModelOptions] = useState<Array<{id: string; label: string}>>(() => codexFallbackModels([]));
   const [modelsLoading, setModelsLoading] = useState(false), [modelWarning, setModelWarning] = useState("");
   const [modelRetry, setModelRetry] = useState(0);
   useEffect(() => {
@@ -86,7 +89,7 @@ export function TeamManagementPage(props: { office?: DashboardOfficeView; sectio
     let active = true;
     setModelsLoading(true); setModelWarning("");
     void request<{models: Array<{id: string; label: string}>}>("/api/office/models").then(value => {
-      if (active) { setModelOptions(value.models); if (!value.models.length) setModelWarning("No models are available right now. Please try again shortly."); }
+      if (active) { setModelOptions(codexFallbackModels(value.models.map(model => ({...model,reasoningEfforts:[]})))); if (!value.models.length) setModelWarning("No models are available right now. Please try again shortly."); }
     }).catch(() => { if (active) setModelWarning("Models could not be loaded. Your saved default is kept."); })
       .finally(() => { if (active) setModelsLoading(false); });
     return () => { active = false; };
@@ -293,19 +296,16 @@ export function TeamManagementPage(props: { office?: DashboardOfficeView; sectio
                 saveSettings({ autoPresentation, workspaceRoot, maxActiveRequests, globalPrompt, defaultSkills, sessionRetentionDays, defaultModel, modelMode, profilePicker, ...automaticModels });
               }}
             >
-              <WorkspaceServicesSetting value={settings?.services} disabled={pending} onSaved={services=>setSettings(current=>current?{...current,services}:current)}/><label>Model selection<select aria-label="User Workspace model selection" value={modelMode} disabled={pending} onChange={event=>setModelMode(event.currentTarget.value as 'manual'|'auto')}><option value="manual">Manual</option><option value="auto">Auto</option></select></label>
-              {modelMode==='auto'?<div class="team-auto-models"><label><span>Allow profile selection</span><input type="checkbox" aria-label="Allow users to select assistant profile" checked={profilePicker} disabled={pending} onChange={event=>setProfilePicker(event.currentTarget.checked)}/><small>Auto, Regular, Professional, Expert. Turn off to lock Auto.</small></label>{(['routerModel','regularModel','professionalModel','expertModel'] as const).map(key=><label key={key}>{({routerModel:'Lightweight router',regularModel:'Regular',professionalModel:'Professional',expertModel:'Expert'})[key]}<select aria-label={key==='routerModel'?'Automatic routing model':`${key.replace('Model','')} profile model`} value={automaticModels[key]} disabled={pending||modelsLoading} onChange={event=>setAutomaticModels(current=>({...current,[key]:event.currentTarget.value}))}>{!modelOptions.some(model=>model.id===automaticModels[key])?<option value={automaticModels[key]}>{automaticModels[key]}</option>:null}{modelOptions.map(model=><option key={model.id} value={model.id}>{model.label}</option>)}</select></label>)}<small>Regular handles everyday work, Professional handles multi-step tasks, and Expert handles complex analysis. Plan permissions always apply.</small></div>:null}
-              <label>
-                {modelMode==='auto'?'Fallback model':'Default User Workspace model'}
-                <select aria-label="Default User Workspace model" value={defaultModel} disabled={pending || modelsLoading} onChange={event => setDefaultModel(event.currentTarget.value)}>
-                  <option value="">Require users to choose</option>
-                  {defaultModel && !modelOptions.some(model => model.id === defaultModel) ? <option value={defaultModel}>{defaultModel}</option> : null}
-                  {modelOptions.map(model => <option key={model.id} value={model.id}>{model.label}</option>)}
-                </select>
-                <small>{modelMode==='auto'?'Used when automatic routing cannot select a permitted profile.':'Preselected for new chats. Users can change the model and thinking level.'}</small>
+              <WorkspaceServicesSetting value={settings?.services} disabled={pending} onSaved={services=>setSettings(current=>current?{...current,services}:current)}/><label>Publish models as<select aria-label="User Workspace model selection" value={modelMode} disabled={pending} onChange={event=>setModelMode(event.currentTarget.value as 'manual'|'auto')}><option value="manual">Codex model names</option><option value="auto">Masked profiles (Regular / Professional / Expert)</option></select></label>
+              {modelMode==='auto'?<div class="team-auto-models"><label><span>Allow profile selection</span><input type="checkbox" aria-label="Allow users to select assistant profile" checked={profilePicker} disabled={pending} onChange={event=>setProfilePicker(event.currentTarget.checked)}/><small>Turn off to choose profiles automatically.</small></label>{(['routerModel','regularModel','professionalModel','expertModel'] as const).map(key=><WorkspaceModelPicker key={key} label={key==='routerModel'?'Automatic routing model':`${key.replace('Model','')} profile model`} value={automaticModels[key]} models={modelOptions} disabled={pending} onChange={value=>setAutomaticModels(current=>({...current,[key]:value}))} />)}<small>Users see profile names. Their plan permissions still apply.</small></div>:null}
+              <WorkspaceModelPicker label="Default User Workspace model" value={defaultModel} models={modelOptions} disabled={pending} allowEmpty onChange={setDefaultModel} />
+              <div>
+                <small>{modelMode==='auto'?'Fallback for automatic routing.':'Default for new chats.'}</small>
+                <small>Listed models may need account access. Test a model to verify it; testing uses a small amount of usage.</small>
+                <button type="button" disabled={pending || modelsLoading} onClick={()=>setModelRetry(value=>value+1)}>Refresh models</button>
                 {modelsLoading ? <small role="status">Loading models…</small> : null}
                 {modelWarning ? <span role="status">{modelWarning} <button type="button" disabled={pending} onClick={() => setModelRetry(value => value + 1)}>Try again</button></span> : null}
-              </label><label>
+              </div><label>
                 Deleted session retention
                 <input type="number" min={1} max={365} step={1} value={sessionRetentionDays} disabled={pending} onInput={event=>setSessionRetentionDays(Math.max(1,Math.min(365,Number(event.currentTarget.value))))} />
                 <small>Deleted chats disappear immediately. Keep their conversation and session files for support for this many days, then remove them automatically. Saved projects are kept.</small>
@@ -546,7 +546,7 @@ export function TeamManagementPage(props: { office?: DashboardOfficeView; sectio
                     <small>Applied automatically to this user's conversations.</small>
                   </label>
                 </div>
-                <div id="team-editor-panel-plan" role="tabpanel" aria-labelledby="team-user-tab-plan" hidden={userTab !== "plan"}><fieldset class="team-settings-form"><legend>Plan access</legend><label>Plan name<input maxLength={80} value={draft.plan?.name??'Workspace'} onInput={event=>setDraft({...draft,plan:{status:'active',models:[],...draft.plan,name:event.currentTarget.value}})}/></label><label>Status<select value={draft.plan?.status??'active'} onChange={event=>setDraft({...draft,plan:{name:'Workspace',models:[],...draft.plan,status:event.currentTarget.value as 'active'|'paused'}})}><option value="active">Active</option><option value="paused">Paused</option></select></label><label>Access expires (optional)<input type="datetime-local" value={draft.plan?.expiresAt?new Date(draft.plan.expiresAt-new Date(draft.plan.expiresAt).getTimezoneOffset()*60000).toISOString().slice(0,16):''} onInput={event=>setDraft({...draft,plan:{name:'Workspace',status:'active',models:[],...draft.plan,expiresAt:event.currentTarget.value?new Date(event.currentTarget.value).getTime():undefined}})}/></label><label>Included models<input placeholder="All available models" value={draft.plan?.models.join(', ')??''} onInput={event=>setDraft({...draft,plan:{name:'Workspace',status:'active',...draft.plan,models:event.currentTarget.value.split(',').map(model=>model.trim()).filter(Boolean)}})}/></label><small>Enter model IDs separated by commas, or leave empty for all available models. Plans are managed here; payment and recovery email services are not configured.</small></fieldset>
+                <div id="team-editor-panel-plan" role="tabpanel" aria-labelledby="team-user-tab-plan" hidden={userTab !== "plan"}><fieldset class="team-settings-form"><legend>Plan access</legend><label>Model names for this user<select aria-label="Model names for this user" value={draft.modelMode??'inherit'} onChange={event=>setDraft({...draft,modelMode:event.currentTarget.value as 'inherit'|'manual'|'auto'})}><option value="inherit">Workspace default</option><option value="manual">Codex model names</option><option value="auto">Masked profiles</option></select></label><label>Plan name<input maxLength={80} value={draft.plan?.name??'Workspace'} onInput={event=>setDraft({...draft,plan:{status:'active',models:[],...draft.plan,name:event.currentTarget.value}})}/></label><label>Status<select value={draft.plan?.status??'active'} onChange={event=>setDraft({...draft,plan:{name:'Workspace',models:[],...draft.plan,status:event.currentTarget.value as 'active'|'paused'}})}><option value="active">Active</option><option value="paused">Paused</option></select></label><label>Access expires (optional)<input type="datetime-local" value={draft.plan?.expiresAt?new Date(draft.plan.expiresAt-new Date(draft.plan.expiresAt).getTimezoneOffset()*60000).toISOString().slice(0,16):''} onInput={event=>setDraft({...draft,plan:{name:'Workspace',status:'active',models:[],...draft.plan,expiresAt:event.currentTarget.value?new Date(event.currentTarget.value).getTime():undefined}})}/></label><label>Included models<input placeholder="All available models" value={draft.plan?.models.join(', ')??''} onInput={event=>setDraft({...draft,plan:{name:'Workspace',status:'active',...draft.plan,models:event.currentTarget.value.split(',').map(model=>model.trim()).filter(Boolean)}})}/></label><small>Enter model IDs separated by commas, or leave empty for all available models. Plans are managed here; payment and recovery email services are not configured.</small></fieldset>
                 <fieldset class="team-settings-form"><legend>User allowances</legend><p>Use 0 for unlimited. Daily allowances reset at midnight UTC. A response already running may finish before the token limit takes effect.</p>{([['storageMb', 'File storage (MB)'], ['dailyTokens', 'Tokens per day'], ['dailyRequests', 'Requests per day']] as const).map(([key, label]) => <label key={key}>{label}<input type="number" min={0} max={1000000000} step={1} required value={draft.limits?.[key] ?? 0} onInput={event => setDraft({...draft, limits: {...unlimitedOfficeLimits, ...draft.limits, [key]: Number(event.currentTarget.value)}})} /></label>)}</fieldset>
                 </div>
                 {draft.id ? <div id="team-editor-panel-usage" role="tabpanel" aria-labelledby="team-user-tab-usage" hidden={userTab !== "usage"}>{userTab === 'usage' ? <UserUsageReview key={draft.id} id={draft.id}/> : null}</div> : null}

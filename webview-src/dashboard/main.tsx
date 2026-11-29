@@ -3110,7 +3110,7 @@ function App() {
         onGenerate={(name, projectPaths, permissions) => sendApiRequest('generateApiToken', { tokenName:name, tokenProjectPaths:projectPaths, tokenPermissions:permissions })}
         onEdit={(token, name, projectPaths, permissions) => sendApiRequest('editApiToken', { tokenId: token.id, expectedApiToken: token, tokenName: name, tokenProjectPaths: projectPaths, tokenPermissions: permissions })}
         onCopy={tokenId => { setApiToken(undefined); setApiTokenId(undefined); sendApiRequest('copyApiToken', {tokenId}); }}
-        onSaveMapping={claudeMapping => sendApiRequest("saveApiProxyModelMapping", { claudeMapping, expectedClaudeMapping: apiProxy?.claudeMapping })}
+        onSaveMapping={(claudeMapping, adaptiveEffort) => sendApiRequest("saveApiProxyModelMapping", { claudeMapping, expectedClaudeMapping: apiProxy?.claudeMapping, adaptiveEffort, expectedAdaptiveEffort: apiProxy?.adaptiveEffort ?? "high" })}
         onRevoke={tokenId => sendApiRequest('revokeApiToken',{tokenId})}
       />
         </div>

@@ -205,12 +205,12 @@ export class OfficeSessionService {
       }
       models = models.filter(item => allowed(item.id));
       const settings=readTeamSettings();
-      if(settings.modelMode==='auto'){
+      const modelMode=user.modelMode && user.modelMode!=='inherit'?user.modelMode:settings.modelMode;
+      if(modelMode==='auto'){
         models=[{id:'auto',label:'Auto',reasoningEfforts:[],defaultReasoningEffort:undefined},...officeProfiles(settings,user.plan?.models,(this.modelCatalogues.get(user.id)??[]).map(model=>model.id)).map(choice=>({id:choice.profile,label:officeProfileLabel(choice.profile),reasoningEfforts:models.find(model=>model.id===choice.model)?.reasoningEfforts??['low','medium','high'],defaultReasoningEffort:({regular:'low',professional:'medium',expert:'high'} as const)[choice.profile]}))];
       }
-      const profileChoices=officeProfiles(settings,user.plan?.models,(this.modelCatalogues.get(user.id)??[]).map(item=>item.id));
-      models=models.map(item=>({...item,label:settings.presentation.profileLabels[item.id as 'auto'|'regular'|'professional'|'expert']??settings.presentation.profileLabels[profileChoices.find(choice=>choice.model===item.id)?.profile??'regular']}));
-      return { cliSessions: sessions, cliComposerConfig: { workspaceSkills:settings.defaultSkills, presentation:publicOfficePresentation(settings.presentation), recommendedSkills:readOfficeRecommendations(user.id,settings.presentation), models, modelMode:settings.modelMode,profilePicker:settings.profilePicker, defaultModel: settings.modelMode==='auto'?'auto':configured && allowed(configured) ? configured : undefined, projects: [{ id: user.id, label: "My workspace", path: user.workspacePath },...projects], defaultSandboxMode: "workspace-write", terminalSupported:false } };
+      if(modelMode==='auto') models=models.map(item=>({...item,label:settings.presentation.profileLabels[item.id as 'auto'|'regular'|'professional'|'expert']??item.label}));
+      return { cliSessions: sessions, cliComposerConfig: { workspaceSkills:settings.defaultSkills, presentation:publicOfficePresentation(settings.presentation), recommendedSkills:readOfficeRecommendations(user.id,settings.presentation), models, modelMode,profilePicker:settings.profilePicker, defaultModel: modelMode==='auto'?'auto':configured && allowed(configured) ? configured : undefined, projects: [{ id: user.id, label: "My workspace", path: user.workspacePath },...projects], defaultSandboxMode: "workspace-write", terminalSupported:false } };
     }
     if (action.action === "getCodexSkills") return { cliSkills: [] };
     if(action.action==='steerCodexCliSessionTurn'){
@@ -265,7 +265,7 @@ export class OfficeSessionService {
         session.archived=false;
         const interrupted=session.turns.filter(turn=>turn.state==='uncertain'&&!turn.reviewed);
         for(const previous of interrupted)previous.reviewed=true;
-        const settings=readTeamSettings(),automatic=settings.modelMode==='auto';
+        const settings=readTeamSettings(),automatic=(user.modelMode && user.modelMode!=='inherit'?user.modelMode:settings.modelMode)==='auto';
         const selection=automatic?(settings.profilePicker&&(OFFICE_PROFILES as readonly string[]).includes(p.model??'')?p.model as OfficeModelChoice['profile']:'auto'):undefined;
         const profiles=officeProfiles(settings,user.plan?.models,(this.modelCatalogues.get(user.id)??[]).map(model=>model.id));
         const model=automatic?(selection==='auto'?(profiles.find(choice=>choice.profile==='regular')??profiles[0])?.model:profiles.find(choice=>choice.profile===selection)?.model):p.model||session.model||settings.defaultModel;

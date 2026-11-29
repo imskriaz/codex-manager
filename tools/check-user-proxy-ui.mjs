@@ -17,7 +17,7 @@ try {
     const page = await context.newPage(); page.setDefaultTimeout(15000);
     const errors=[]; page.on('pageerror',error=>errors.push(error.stack));
     page.on('console',message=>{if(message.type()==='error' && !message.text().includes('409 (Conflict)'))errors.push(message.text());});
-    let snapshot={enabled:true,keys:[],settings:{revision:'0',mappings:{regular:'expert'}},profiles:['regular','professional','expert'].map(profile=>({profile}))};
+    let snapshot={enabled:true,keys:[],settings:{revision:'0',mappings:{regular:'expert'}},models:['gpt-6.2-astra'],profiles:['regular','professional','expert'].map(profile=>({profile}))};
     let uncertain=true, submitted, mutations=0;
     await useWorkspaceDashboardAssets(page,origin,context);
     await context.route('**/assets/browserHost.js*',route=>route.fulfill({contentType:'text/javascript',body:host.replace(JSON.stringify(state),JSON.stringify({...state,settings:{...state.settings,dashboardTheme:theme}}))}));
@@ -35,7 +35,7 @@ try {
       if(method==='PUT'){
         submitted=input;
         if(uncertain){uncertain=false;return route.fulfill({status:409,json:{error:'Proxy settings changed in another window. Reload before saving.'}});}
-        snapshot={...snapshot,settings:{revision:'1',mappings:input.mappings}};
+        snapshot={...snapshot,settings:{revision:'1',mappings:input.mappings,customModels:input.customModels}};
         return route.fulfill({json:{...snapshot,message:'Proxy settings saved.'}});
       }
       assert.equal(input.confirmed,true);snapshot={...snapshot,keys:[]};return route.fulfill({json:{...snapshot,message:'Key revoked.'}});
@@ -82,7 +82,7 @@ try {
       const menu=page.locator('.api-choice-popover:visible');
       await page.waitForFunction(()=>{const menu=document.querySelector('.api-choice-popover:popover-open');if(!menu)return false;const bounds=menu.getBoundingClientRect();return bounds.x>=0&&bounds.right<=innerWidth+1&&bounds.y>=0&&bounds.bottom<=innerHeight+1;});
       const menuBounds=await menu.boundingBox();assert.ok(menuBounds&&menuBounds.x>=0&&menuBounds.x+menuBounds.width<=width+1&&menuBounds.y>=0&&menuBounds.y+menuBounds.height<=height+1);
-      assert.equal(await menu.getByRole('option').count(),4);assert.equal(await menu.getByRole('option',{name:/Auto/}).getAttribute('aria-selected'),'true');
+      assert.equal(await menu.getByRole('option').count(),5);assert.equal(await menu.getByRole('option',{name:/Auto/}).getAttribute('aria-selected'),'true');
       await page.screenshot({path:path.join(output,`dropdown-${alias}-${theme}-${width}.png`)});
       await search.press('Escape');await menu.waitFor({state:'hidden'});assert.equal(await picker.getAttribute('aria-expanded'),'false');
     }
@@ -97,6 +97,19 @@ try {
     assert.match(await sonnet.innerText(),/Expert/);
     await proxy.getByRole('button',{name:'Save mappings',exact:true}).click();
     await proxy.getByRole('status').filter({hasText:'Proxy settings saved.'}).waitFor();assert.equal(submitted.mappings['claude-sonnet'],'expert');assert.equal(submitted.mappings.regular,'expert','Hidden saved settings are not deleted by a UI-only edit');
+    await sonnet.click();
+    await page.getByRole('option', {name:'Custom model',exact:true}).click();
+    const custom = proxy.getByRole('combobox', {name:'Custom model for claude-sonnet',exact:true});
+    await custom.fill('bad model');
+    assert.equal(await proxy.getByRole('button',{name:'Save mappings',exact:true}).isDisabled(),true);
+    await custom.fill('gpt-6.2-astra');
+    await proxy.getByRole('button',{name:'Save mappings',exact:true}).click();
+    await proxy.getByRole('status').filter({hasText:'Proxy settings saved.'}).waitFor();
+    assert.equal(submitted.customModels['claude-sonnet'],'gpt-6.2-astra');
+    assert.equal(submitted.mappings['claude-sonnet'],undefined);
+    await proxy.getByRole('button',{name:'Refresh proxy',exact:true}).click();
+    await proxy.getByRole('status').filter({hasText:'Your mapping draft is kept'}).waitFor();
+    assert.equal(await custom.inputValue(),'gpt-6.2-astra');
     await page.screenshot({path:path.join(output,`mappings-${theme}-${width}.png`)});
     for(const client of ['Claude','Codex']){
       await proxy.getByRole('button',{name:`${client} settings`,exact:true}).click();const dialog=page.getByRole('dialog',{name:`${client} settings`,exact:true});await dialog.waitFor();
@@ -114,9 +127,9 @@ try {
       await dialog.getByRole('button',{name:'Close client settings',exact:true}).click();
     }
     await proxy.getByRole('tab',{name:'Keys',exact:true}).click();await proxy.getByRole('button',{name:'Revoke My Codex',exact:true}).click();
-    let dialog=page.getByRole('dialog',{name:'Revoke proxy key',exact:true});await dialog.getByRole('button',{name:'Cancel key revocation',exact:true}).click();assert.equal(mutations,3);
+    let dialog=page.getByRole('dialog',{name:'Revoke proxy key',exact:true});await dialog.getByRole('button',{name:'Cancel key revocation',exact:true}).click();assert.equal(mutations,4);
     await proxy.getByRole('button',{name:'Revoke My Codex',exact:true}).click();dialog=page.getByRole('dialog',{name:'Revoke proxy key',exact:true});await dialog.getByRole('button',{name:'Confirm revoke',exact:true}).click();await proxy.getByText('No proxy keys yet.',{exact:true}).waitFor();
-    assert.equal(mutations,4);assert.deepEqual(errors,[]);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
+    assert.equal(mutations,5);assert.deepEqual(errors,[]);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
     await page.screenshot({path:path.join(output,`keys-${theme}-${width}.png`)});
     console.log(JSON.stringify({width,theme,elapsedMs:Date.now()-start,auto:true,editableMapping:true,keyLifecycle:true,configurationDialogs:true,errors:0}));await context.close();
   }

@@ -115,7 +115,8 @@ function tool(raw: unknown, claude: boolean): Json {
 }
 export function normalizeAiRequest(
   raw: unknown,
-  protocol: AiProtocol
+  protocol: AiProtocol,
+  adaptiveEffort = 'high'
 ): { body: Json; stream: boolean; includeUsage: boolean; omitThinking: boolean; stopSequences: string[] } {
   const request = object(raw, "request");
   const allowed =
@@ -409,7 +410,7 @@ export function normalizeAiRequest(
   }
   if (protocol === "claude" && body["reasoning"] === undefined && request["thinking"] !== undefined) {
     const thinkingType = object(request["thinking"], "thinking")["type"];
-    if (thinkingType === "adaptive" || thinkingType === "enabled" || thinkingType === "between_tools") body["reasoning"] = { effort: "high" };
+    if (thinkingType === "adaptive" || thinkingType === "enabled" || thinkingType === "between_tools") body["reasoning"] = { effort: thinkingType === "adaptive" ? adaptiveEffort : "high" };
   }
   if (request["text"] !== undefined) body["text"] = object(request["text"], "text");
   if (request["response_format"] !== undefined) {

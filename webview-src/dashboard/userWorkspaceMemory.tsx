@@ -49,7 +49,7 @@ export function UserWorkspaceMemory({ open, owner }: { open: boolean; owner: str
   const cancelConfirm = () => { setConfirm(undefined); setStatus('Memory removal cancelled.'); setFailed(false); };
   return <section class="settings-block settings-block-wide user-memory" aria-label="Memory settings">
     <div class="user-memory-heading"><h3 class="settings-block-title">Memory</h3>{memory ? <label class="user-memory-toggle"><input type="checkbox" checked={pendingEnabled ?? memory.enabled} disabled={busy || !!confirm} onChange={event => void change({ operation: 'configure', enabled: event.currentTarget.checked })} />Use saved memory</label> : null}</div>
-    <p>Save details you ask to remember across chats. Turning this off keeps saved memories.</p>
+    <p>Remember details across chats. Turning this off keeps existing memories.</p>
     {!managing ? feedback : null}
     {memory ? <div class="user-memory-manage"><span>{memory.entries.length} saved</span><button type="button" disabled={busy} onClick={() => setManaging(true)}>Manage memories</button></div> : null}
     <ModalShell open={open && managing} title="Saved memories" closeLabel="Close saved memories" className="office-user-settings user-memory-manager user-memory" closeDisabled={busy || adding || !!confirm} onClose={() => setManaging(false)}>

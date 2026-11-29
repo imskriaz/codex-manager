@@ -733,6 +733,8 @@ export interface DashboardActionPayload {
   tagReplacement?: string;
   tokenId?: string;
   expectedApiToken?: import('./apiActions').DashboardApiToken;
+  adaptiveEffort?: string;
+  expectedAdaptiveEffort?: string;
   claudeMapping?: import('./apiProxy').ClaudeProxyMapping;
   expectedClaudeMapping?: import('./apiProxy').ClaudeProxyMapping;
   tokenName?: string;

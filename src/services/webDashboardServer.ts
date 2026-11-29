@@ -1,3 +1,4 @@
+import { codexFallbackModels } from '../domain/codexModelFallback';
 import {officeQuestionPreviews} from './officeVisualReview';
 import { getLocalFolderPermission, setLocalFolderPermission, createOfficeLocalProject, officeLocalFolders, officeLocalProject } from './officeLocalFolders';
 import type { LocalFolderResult } from '../domain/localFolder';
@@ -1575,7 +1576,7 @@ export class WebDashboardServer implements vscode.Disposable {
         const workspaceRoot = this.settingsStore.getDashboardSettings().officeWorkspaceRoot?.trim() || pathLib.join(getCodexManagerStorageRoot(), "office-workspaces");
         const username = typeof body["username"] === "string" ? body["username"] : "";
         const workspacePath = typeof body["workspacePath"] === "string" && body["workspacePath"].trim() ? body["workspacePath"].trim() : pathLib.join(workspaceRoot, username.toLowerCase().replace(/[^a-z0-9._-]/g, "-"));
-        const user = await createOfficeUser({ username, password: typeof body["password"] === "string" ? body["password"] : "", displayName: typeof body["displayName"] === "string" ? body["displayName"] : undefined, role: body["role"] === "admin" || body["role"] === "unrestricted-admin" ? body["role"] : "user", enabled: body["enabled"] !== false, features: Array.isArray(body["features"]) ? body["features"] as never[] : undefined, defaultPrompt: typeof body["defaultPrompt"] === "string" ? body["defaultPrompt"] : undefined, workspacePath, plan: body["plan"] as never, limits: body["limits"] as import("./officeQuota").OfficeLimits | undefined, mcpServers: Array.isArray(body["mcpServers"]) ? body["mcpServers"].filter((item): item is string => typeof item === "string") : undefined });
+        const user = await createOfficeUser({ username, modelMode: body['modelMode'] as OfficeUser['modelMode'], password: typeof body["password"] === "string" ? body["password"] : "", displayName: typeof body["displayName"] === "string" ? body["displayName"] : undefined, role: body["role"] === "admin" || body["role"] === "unrestricted-admin" ? body["role"] : "user", enabled: body["enabled"] !== false, features: Array.isArray(body["features"]) ? body["features"] as never[] : undefined, defaultPrompt: typeof body["defaultPrompt"] === "string" ? body["defaultPrompt"] : undefined, workspacePath, plan: body["plan"] as never, limits: body["limits"] as import("./officeQuota").OfficeLimits | undefined, mcpServers: Array.isArray(body["mcpServers"]) ? body["mcpServers"].filter((item): item is string => typeof item === "string") : undefined });
         this.sendJson(response, { user });
       } catch (error) { response.statusCode = 400; this.sendJson(response, { error: error instanceof Error ? error.message : "Office user could not be created." }); }
       return;
@@ -1765,7 +1766,7 @@ export class WebDashboardServer implements vscode.Disposable {
     const response = await undiciFetch(this.getUrl("/v1/models"), {headers: {Authorization: `Bearer ${token}`}, signal: AbortSignal.timeout(15000)});
     if (!response.ok) { await response.body?.cancel(); throw new Error("Models unavailable."); }
     const result = await response.json() as {data?: Array<{id?: string;supported_reasoning_efforts?:unknown[];default_reasoning_effort?:string}>};
-    return (result.data ?? []).filter((item): item is typeof item & {id:string}=>typeof item.id==='string'&&(!user.plan?.models.length||user.role!=='user'||user.plan.models.includes(item.id))).map(item=>({id:item.id,label:item.id,defaultReasoningEffort:officeReasoning(item.default_reasoning_effort),reasoningEfforts:(item.supported_reasoning_efforts??[]).map(officeReasoning).filter((level):level is string=>!!level)}));
+    return codexFallbackModels((result.data ?? []).filter((item): item is typeof item & {id:string}=>typeof item.id==='string'&&(!user.plan?.models.length||user.role!=='user'||user.plan.models.includes(item.id))).map(item=>({id:item.id,label:item.id,defaultReasoningEffort:officeReasoning(item.default_reasoning_effort),reasoningEfforts:(item.supported_reasoning_efforts??[]).map(officeReasoning).filter((level):level is string=>!!level)}))).filter(model => !user.plan?.models.length || user.role !== 'user' || user.plan.models.includes(model.id));
   }
 
   private teamSchedules(): OfficeScheduleService {

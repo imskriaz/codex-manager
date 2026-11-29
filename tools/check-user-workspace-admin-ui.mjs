@@ -9,7 +9,7 @@ import {useWorkspaceDashboardAssets} from './workspace-dashboard-assets.mjs';
 const origin='http://127.0.0.1:39875';
 const raw=await(await fetch(origin+'/api/state')).json();
 const state={...raw,accounts:[],connectedPeers:[],peerAccounts:{},office:{id:'master',role:'unrestricted-admin',enabled:true,features:[],displayName:'Administrator'},settings:{...raw.settings,webDashboardEnabled:true,teamWorkspaceEnabled:true,cliIntegrationEnabled:true}};
-const host=`(()=>{const state=${JSON.stringify(state)};const dispatch=data=>dispatchEvent(new MessageEvent('message',{data:structuredClone(data)}));window.acquireVsCodeApi=()=>({getState(){return{}},setState(){},postMessage(message){setTimeout(()=>{if(message.type==='dashboard:ready'||message.type==='dashboard:workspace-presence'){dispatch({type:'dashboard:snapshot',state});dispatch({type:'dashboard:connection',connected:true});}else if(message.type==='dashboard:action')dispatch({type:'dashboard:action-result',requestId:message.requestId,action:message.action,status:'completed',payload:message.action==='listCodexCliSessions'?{cliSessions:[],cliComposerConfig:{models:[],projects:[],defaultSandboxMode:'workspace-write',terminalSupported:false}}:{}});},10)}})})();`;
+const host=`(()=>{const state=${JSON.stringify(state)};const dispatch=data=>dispatchEvent(new MessageEvent('message',{data:structuredClone(data)}));window.acquireVsCodeApi=()=>({getState(){return{}},setState(){},postMessage(message){setTimeout(()=>{if(message.type==='dashboard:ready'||message.type==='dashboard:workspace-presence'){dispatch({type:'dashboard:snapshot',state});dispatch({type:'dashboard:connection',connected:true});}else if(message.type==='dashboard:action')dispatch({type:'dashboard:action-result',requestId:message.requestId,action:message.action,status:'completed',payload:message.action==='manageCodexModels'?{codexModels:{message:'Model test completed successfully.'}}:message.action==='listCodexCliSessions'?{cliSessions:[],cliComposerConfig:{models:[],projects:[],defaultSandboxMode:'workspace-write',terminalSupported:false}}:{}});},10)}})})();`;
 const browser=await chromium.launch({channel:'msedge',headless:true});
 const output=path.join(os.tmpdir(),'codex-manager-user-workspace-admin');await mkdir(output,{recursive:true});
 try {for(const width of [1440,390,320]){
@@ -46,6 +46,17 @@ try {for(const width of [1440,390,320]){
   await page.getByRole('button',{name:'Save workspace settings',exact:true}).click();
   await page.getByRole('status').filter({hasText:'Team settings saved.'}).waitFor();
   assert.equal(saved.defaultModel,'quality');assert.equal(await model.inputValue(),'quality');
+  for(const id of ['gpt-6.2-sol','gpt-6.2-astra']) assert.equal(await model.locator(`option[value="${id}"]`).count(),1);
+  await model.selectOption('__custom__');
+  const custom=page.getByRole('textbox',{name:'Custom Default User Workspace model',exact:true});
+  await custom.fill('custom-model');
+  await page.getByRole('button',{name:'Test model',exact:true}).click();
+  await page.getByRole('status').filter({hasText:'Model test completed successfully.'}).waitFor();
+  const publishing=page.getByRole('combobox',{name:'User Workspace model selection',exact:true});
+  await publishing.selectOption('auto');
+  await page.getByRole('combobox',{name:'expert profile model',exact:true}).waitFor();
+  await publishing.selectOption('manual');
+
   assert.equal(saved.maxActiveRequests,4);assert.equal(saved.globalPrompt,await prompt.inputValue());
   await page.getByRole('button',{name:'Configure services',exact:true}).click();const services=page.getByRole('dialog',{name:'Workspace services',exact:true});await services.waitFor();
   await services.getByRole('textbox',{name:'Document renderer URL',exact:true}).fill('http://127.0.0.1:39900');

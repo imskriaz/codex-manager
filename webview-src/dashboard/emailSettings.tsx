@@ -66,16 +66,16 @@ export function EmailSettings({ master = false }: { master?: boolean }) {
   const smtp = (value: Partial<PublicSmtpConfig>) => setConfig(current => current ? { ...current, ...value } : current);
   return <section class="settings-block settings-block-wide email-settings" aria-label="Email notifications">
     <h3 class="settings-block-title">Email notifications</h3>
-    <p>Choose when to receive an email, even after you close the workspace.</p>
+
     {feedback ? <p role={failed ? 'alert' : 'status'}>{feedback}</p> : null}
     {!state ? <button type="button" disabled={busy} onClick={() => void load()}>Retry loading email settings</button> : <>
-      {!state.available ? <p role="status">Email delivery is off. {master ? 'Configure and enable SMTP below.' : 'Ask your administrator to enable SMTP.'}</p> : null}
+      {!state.available ? <p role="status">Email delivery is off. {master ? 'Configure and enable SMTP below.' : 'Contact your administrator to enable it.'}</p> : null}
       <form onSubmit={event => { event.preventDefault(); void act('preferences'); }}>
         <fieldset disabled={busy}>
-          {master ? <label>Email address<input type="email" autoComplete="email" maxLength={254} value={state.preferences.address} onInput={event => patch({ address: event.currentTarget.value })} placeholder="you@example.com" /></label> : <p>Notifications are sent to your account email.</p>}
+          {master ? <label>Email address<input type="email" autoComplete="email" maxLength={254} value={state.preferences.address} onInput={event => patch({ address: event.currentTarget.value })} placeholder="you@example.com" /></label> : null}
           <label class="email-check"><input type="checkbox" checked={state.preferences.enabled} onChange={event => patch({ enabled: event.currentTarget.checked })} />Email me about all my sessions</label>
           {([['ready', 'Notify me when ready'], ['needsAnswer', 'When an answer or approval is needed'], ['failed', 'When a session fails'], ['includeResult', 'Include a result excerpt in the email']] as const).map(([key, label]) => <label class="email-check" key={key}><input type="checkbox" checked={state.preferences[key]} onChange={event => patch({ [key]: event.currentTarget.checked })} />{label}</label>)}
-          <p>For a single conversation, use “Email me when ready” in its three-dot menu. Result excerpts are off by default.</p>
+          <p>Per-chat notifications are available in the conversation menu.</p>
           <div class="email-actions"><button type="submit">Save email preferences</button><button type="button" disabled={!state.available || !state.preferences.address} onClick={() => void act('test')}>Send test email</button></div>
         </fieldset>
       </form>
