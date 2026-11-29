@@ -11,6 +11,14 @@ type SensitiveKind = "email" | "id" | "name";
 
 export const formatTokenCount = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format;
 
+const elapsedUnits = [[86_400_000, "d"], [3_600_000, "h"], [60_000, "m"], [1000, "s"], [1, "ms"]] as const;
+const elapsedNumber = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
+
+export function formatElapsedMs(value: number): string {
+  const [size, unit] = elapsedUnits.find(([size]) => value >= size) ?? elapsedUnits[4];
+  return `${elapsedNumber.format(value / size)} ${unit}`;
+}
+
 export function isAccountAttention(account: DashboardAccountViewModel): boolean {
   return (
     !account.dismissedHealth &&

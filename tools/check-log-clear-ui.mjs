@@ -21,7 +21,7 @@ const bundle = await build({
 });
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
 try {
-  for (const host of ['browser', 'vscode']) for (const width of [1440, 390]) for (const view of ['logs', 'proxy']) {
+  for (const host of process.argv.includes('--system-only') ? [] : ['browser', 'vscode']) for (const width of [1440, 390]) for (const view of ['logs', 'proxy']) {
     const context = await browser.newContext({ viewport: { width, height: 900 } });
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
@@ -67,7 +67,7 @@ try {
       body: `<!doctype html><html data-dashboard-host="${host}" data-theme="dark"><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}\nbody{margin:0;padding:16px;box-sizing:border-box;background:var(--bg-base);color:var(--text);font-family:var(--font-family)}main.settings-master-modal{display:block;width:100%;max-width:800px;height:auto;max-height:none;margin:auto}</style></head><body><div id="app"></div><script type="module">${bundle.outputFiles[0].text}</script></body></html>`
     }));
     await page.goto(origin + '/?log-clearing-check');
-    await page.getByRole('status').filter({ hasText: '1 records loaded.' }).waitFor();
+    await page.locator('.team-activity-note').filter({ hasText: /\b1 record$/ }).waitFor();
     const clear = page.getByRole('button', { name: view === 'logs' ? 'Clear all user audit logs' : 'Clear all proxy logs', exact: true });
     const confirm = page.getByRole('dialog');
     const anchor = await clear.boundingBox();
@@ -106,7 +106,7 @@ try {
     await stable();
     await page.getByRole('button', { name: 'Refresh', exact: true }).click();
     await page.clock.runFor(100);
-    await page.getByRole('status').filter({ hasText: '0 records loaded.' }).waitFor();
+    await page.locator('.team-activity-note').filter({ hasText: /\b0 records$/ }).waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2));
     assert.deepEqual(errors, []);
     await page.screenshot({ path: path.join(output, `${host}-${view}-${width}.png`) });
@@ -151,9 +151,9 @@ try {
       } });
     `;
     await context.route('**/assets/browserHost.js*', route => route.fulfill({ contentType: 'text/javascript', body: fixture }));
-    await page.goto(origin + '/?settings=system-log');
+    await page.goto(origin + '/?settings=system-log', {waitUntil:'domcontentloaded',timeout:30_000});
     await page.getByRole('button', { name: 'Show log', exact: true }).click();
-    const logs = page.getByRole('region', { name: 'System Log', exact: true });
+    const logs = page.getByRole('dialog', { name: 'System log', exact: true });
     await logs.getByText('Fixture diagnostic entry', { exact: true }).waitFor();
     const clear = logs.getByRole('button', { name: 'Clear all system logs', exact: true });
     const confirm = page.getByRole('dialog', { name: 'Clear all system logs?', exact: true });
@@ -182,6 +182,7 @@ try {
     assert.deepEqual(errors, []);
     await page.screenshot({ path: path.join(output, `system-${host}-${width}.png`) });
     console.log(JSON.stringify({ host, width, systemLog: 'dashboard clear, cancel, failure, timeout, and feedback passed' }));
+    await context.unrouteAll({behavior:'ignoreErrors'});
     await context.close();
   }
 } finally { await browser.close(); }

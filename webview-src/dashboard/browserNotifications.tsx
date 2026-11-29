@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { useBrowserAppInstall } from './browserAppInstall';
 import { dismissBrowserOffer, isBrowserOfferDismissed, loadBrowserOfferDismissalDays, saveBrowserOfferDismissalDays } from './browserOfferDismissal';
 import { SettingsDiscreteSlider } from './settingsControls';
+import { ModalShell } from './primitives';
 
 const reminderDayValues = Array.from({ length: 30 }, (_, index) => index + 1);
 
@@ -103,10 +104,12 @@ async function workerReady(): Promise<ServiceWorkerRegistration> {
   }
 }
 
-export function BrowserNotifications(props: { offerOnLoad?: boolean; workspace?:boolean } = {}) {
+export function BrowserNotifications(props: { offerOnLoad?: boolean; workspace?:boolean; settingsOpen?: boolean } = {}) {
   const supported =
     window.isSecureContext && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
   const [enabled, setEnabled] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  useEffect(() => { if (!props.settingsOpen) setHelpOpen(false); }, [props.settingsOpen]);
   const [busy, setBusy] = useState(false);
   const [testBusy, setTestBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
@@ -269,6 +272,11 @@ export function BrowserNotifications(props: { offerOnLoad?: boolean; workspace?:
       />
     </div>
     {feedbackView}{installFeedback}
-    <details class="browser-notification-help"><summary>Install & offline help</summary><p class="settings-note">Install Codex Manager to open the workspace from your apps or taskbar while normal browser windows are closed. On iPhone or iPad, use Safari Share → Add to Home Screen. Live work needs a running host; enable Always Active to keep it running after VS Code closes. In the installed app, choose Keep on top in the conversation header to keep the workspace above other windows. Drafts stay saved while offline.</p></details>
+    <button class="settings-action-btn browser-notification-help" type="button" aria-haspopup="dialog" onClick={() => setHelpOpen(true)}>Install &amp; offline help</button>
+    <ModalShell open={helpOpen && props.settingsOpen === true} title="Install & offline help" closeLabel="Close install help" className="dashboard-modal-compact" onClose={() => setHelpOpen(false)}>
+      <p>Install Codex Manager to open the workspace from your apps or taskbar. On iPhone or iPad, use Safari Share → Add to Home Screen.</p>
+      <p>Live work needs a running host. Enable Always Active to keep it running after VS Code closes. Drafts stay saved while offline.</p>
+      <p>In the installed app, choose Keep on top in the conversation header to keep the workspace above other windows.</p>
+    </ModalShell>
   </div>;
 }

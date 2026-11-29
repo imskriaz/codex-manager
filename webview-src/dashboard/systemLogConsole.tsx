@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 
 import { SettingsRecordList, SettingsRecordDetails } from "./settingsRecordList";
+import { formatTokenCount } from "./helpers";
 
 
 
@@ -36,7 +37,7 @@ export function SystemLogConsole(props: { records: unknown[]; loading: boolean; 
   useLayoutEffect(() => { if (follow.current && viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight; }, [props.records, filter]);
   return <>
     <div class="system-log-toolbar">
-      <div class="system-log-summary" aria-label="Log summary"><strong>{records.length}</strong> entries <span class="is-error">{errors} errors</span><span class="is-warning">{warnings} warnings</span></div>
+      <div class="system-log-summary" aria-label="Log summary"><strong title={records.length.toLocaleString()}>{formatTokenCount(records.length)}</strong> entries <span class="is-error">{formatTokenCount(errors)} errors</span><span class="is-warning">{formatTokenCount(warnings)} warnings</span></div>
       <select class="settings-select" aria-label="Filter log entries" value={filter} onChange={event => setFilter(event.currentTarget.value)}>
         <option value="all">All levels</option><option value="error">Errors</option><option value="warning">Warnings</option><option value="info">Info</option><option value="debug">Debug</option>
       </select>

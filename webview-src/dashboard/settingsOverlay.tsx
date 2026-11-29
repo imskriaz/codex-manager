@@ -13,7 +13,6 @@ import type {
   DashboardSettings,
   DashboardState
 } from "../../src/domain/dashboard/types";
-import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { createPortal } from "preact/compat";
 import {
@@ -108,7 +107,6 @@ export function SettingsOverlay(props: {
   onClearUsageHistory: () => void;
   onExportBackup: () => void;
   onShowLogs: () => void;
-  logConsole?: ComponentChildren;
   onImportBackup: () => void;
   onConfigureSync: () => void;
   onSyncNow: () => void;
@@ -344,7 +342,7 @@ export function SettingsOverlay(props: {
           >
           <SettingsPanelIntro tab={allTabs[0]!} />
           <div class="settings-local-preferences settings-layout">
-            {document.documentElement.dataset["dashboardHost"] === "browser" && <BrowserNotifications />}
+            {document.documentElement.dataset["dashboardHost"] === "browser" && <BrowserNotifications settingsOpen={props.open && activeTab === 'general' && !searching} />}
             {props.open && activeTab === 'general' && !searching ? <EmailSettings master /> : null}
               <div class="settings-block settings-block-wide settings-zoom-block" data-setting="webview-zoom">
                 <div class="settings-block-head">
@@ -604,7 +602,7 @@ export function SettingsOverlay(props: {
                   description={() => "Keep diagnostic logs"}
                   onPreview={setLogRetentionPreview}
                   onCommit={(days) => { setLogRetentionPreview(undefined); patchAndSend("persistentLogRetentionDays", days); }}
-                /><div class="settings-actions"><button class="settings-action-btn" type="button" onClick={props.onShowLogs}>Show log</button></div>{props.logConsole}</div></div></div>          <div
+                /><div class="settings-actions"><button class="settings-action-btn" type="button" aria-haspopup="dialog" onClick={props.onShowLogs}>Show log</button></div></div></div></div>          <div
             class="settings-tab-panel"
             id="settings-panel-automation"
             role="tabpanel"

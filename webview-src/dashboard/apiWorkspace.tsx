@@ -15,6 +15,7 @@ import {
   type ApiInspection
 } from "./apiPlayground";
 import { handleTabKeyDown, ModalShell } from "./primitives";
+import { formatElapsedMs, formatTokenCount } from "./helpers";
 import { ApiProxyPanel } from "./apiProxyPanel";
 import { ApiDocsModal } from "./apiDocs";
 import { ApiChoicePicker } from "./apiChoicePicker";
@@ -337,7 +338,7 @@ export function ApiWorkspace(props: {
         document.body
       ) : null}
       <section class="api-workspace-screen" aria-label="API access">
-        {requestCopy ? (
+        {requestCopy && !detailsOpen ? (
           <p class="api-inline-feedback" role="status">
             {requestCopy}
           </p>
@@ -489,7 +490,7 @@ export function ApiWorkspace(props: {
                       <tbody>
                         {props.tokens.map((token) => {
                           const usage = apiKeyUsage(props.proxy, token.id);
-                          const count = (value?: number) => value === undefined ? '—' : value.toLocaleString();
+                          const stat = (value?: number) => <td class="api-key-stat" title={value?.toLocaleString()}>{value === undefined ? '—' : formatTokenCount(value)}</td>;
                           return (
                           <tr key={token.id}>
                             <td>{token.name}</td>
@@ -504,11 +505,11 @@ export function ApiWorkspace(props: {
                                 : `${token.permissions.length} operations`}
                             </td>
                             <td>{new Date(token.createdAt).toLocaleDateString()}</td>
-                            <td class="api-key-stat">{count(usage?.requests)}</td>
-                            <td class="api-key-stat">{count(usage?.input)}</td>
-                            <td class="api-key-stat">{count(usage?.output)}</td>
-                            <td class="api-key-stat">{count(usage?.cached)}</td>
-                            <td class="api-key-stat">{count(usage?.errors)}</td>
+                            {stat(usage?.requests)}
+                            {stat(usage?.input)}
+                            {stat(usage?.output)}
+                            {stat(usage?.cached)}
+                            {stat(usage?.errors)}
                             <td>{usage?.lastUsed ? new Date(usage.lastUsed).toLocaleString() : '—'}</td>
                             <td>
                               <span class="api-key-actions">
@@ -539,10 +540,19 @@ export function ApiWorkspace(props: {
                   ) : null}
                 </div>
               {props.tokens.length ? <p class="api-key-usage-note">Usage: latest 100 proxy requests on this host, cleared on restart. In includes Cached; token totals include reported usage only. — means unavailable.</p> : null}
-              {keyCopyStatus ? <p class="api-key-usage-note" role="status">{props.error && copyTarget ? 'Key was not copied. See the error above.' : keyCopyStatus}</p> : null}
-              {copyTarget && props.tokenId === copyTarget && props.token && keyCopyStatus.startsWith('Copy blocked') ? <input aria-label="API key to copy manually" type="text" readOnly autoComplete="off" value={props.token} onFocus={event => event.currentTarget.select()} /> : null}
+              {keyCopyStatus && !keyCopyStatus.startsWith('Copy blocked') ? <p class="api-key-usage-note" role="status">{props.error && copyTarget ? 'Key was not copied. See the error above.' : keyCopyStatus}</p> : null}
               </section>
             </div>
+            <ModalShell
+              open={tab === "keys" && Boolean(copyTarget && props.tokenId === copyTarget && props.token && keyCopyStatus.startsWith('Copy blocked'))}
+              title="Copy API key"
+              closeLabel="Close copy key"
+              className="dashboard-modal-compact"
+              onClose={() => { setKeyCopyStatus(''); setCopyTarget(undefined); }}
+            >
+              <p role="alert">{keyCopyStatus}</p>
+              <input class="modal-input" aria-label="API key to copy manually" type="text" readOnly autoComplete="off" value={props.token} onFocus={event => event.currentTarget.select()} />
+            </ModalShell>
             {createOpen ? (
               <ModalShell
                 open
@@ -796,8 +806,8 @@ export function ApiWorkspace(props: {
                     type="button"
                     class="api-details-button"
                     aria-label="Request details"
-                    aria-expanded={detailsOpen}
-                    onClick={() => setDetailsOpen((value) => !value)}
+                    aria-haspopup="dialog"
+                    onClick={() => setDetailsOpen(true)}
                   >
                     Details
                   </button>
@@ -1008,15 +1018,16 @@ export function ApiWorkspace(props: {
                   This token does not grant access to this endpoint.
                 </p>
               ) : null}
-              {detailsOpen ? (
-                <section class="api-request-reference" aria-label="Request details">
+              <ModalShell open={detailsOpen && tab === "explorer"} title="Request details" closeLabel="Close request details" className="settings-record-modal" onClose={() => { setDetailsOpen(false); setRequestCopy(""); }}>
+                <section class="api-request-reference">
                   <p>{selectedEndpoint.description}</p>
                   <pre>{requestPreview}</pre>
                   <button type="button" onClick={() => copy(requestPreview)}>
                     Copy request
                   </button>
+                  {requestCopy ? <p role="alert">{requestCopy}</p> : null}
                 </section>
-              ) : null}
+              </ModalShell>
             </section>
             <section class="api-response-pane" aria-label="Response">
               <div class="api-section-heading">
@@ -1030,7 +1041,7 @@ export function ApiWorkspace(props: {
                     }
                   >
                     {requestMeta.status ? "HTTP " + requestMeta.status + " · " : ""}
-                    {requestMeta.duration} ms{requestMeta.bytes !== undefined ? " · " + requestMeta.bytes + " B" : ""}
+                    {formatElapsedMs(requestMeta.duration)}{requestMeta.bytes !== undefined ? " · " + formatTokenCount(requestMeta.bytes) + " B" : ""}
                   </span>
                 ) : (
                   <small>Ready when you are</small>

@@ -15,7 +15,7 @@ const compiled = await build({ stdin: { contents: `
   import { useState } from 'preact/hooks';
   import { ApiWorkspace } from './webview-src/dashboard/apiWorkspace';
   const now=Date.now();
-  const requests=Array.from({length:10},(_,index)=>({id:'request-'+index,startedAt:now-index*1000,method:'POST',path:'/v1/responses',model:'fixture-model',apiKeyId:'key-'+index%3,apiKeyName:['Build pipeline','Claude Code','Team tools'][index%3],accountId:'account-'+index%2,accountEmail:['primary@example.test','secondary@example.test'][index%2],status:['completed','failed','cancelled','incomplete','running'][index%5],httpStatus:index===1?502:200,durationMs:123,inputTokens:56511,outputTokens:6500,error:index===1?'Backend unavailable <script>unsafe</script>':undefined}));
+  const requests=Array.from({length:10},(_,index)=>({id:'request-'+index,startedAt:now-index*1000,method:'POST',path:'/v1/responses',model:'fixture-model',apiKeyId:index===0?'fixture-key':'key-'+index%3,apiKeyName:['Build pipeline','Claude Code','Team tools'][index%3],accountId:'account-'+index%2,accountEmail:['primary@example.test','secondary@example.test'][index%2],status:['completed','failed','cancelled','incomplete','running'][index%5],httpStatus:index===1?502:200,durationMs:123,inputTokens:index===0?1876578:56511,outputTokens:6500,error:index===1?'Backend unavailable <script>unsafe</script>':undefined}));
   function App(){
     const [snapshot,setSnapshot]=useState({capturedAt:now,requests});
     const [error,setError]=useState();
@@ -148,6 +148,10 @@ try {
     assert.ok(createBounds && createBounds.x >= 0 && createBounds.y >= 0 && createBounds.x + createBounds.width <= width + 1 && createBounds.y + createBounds.height <= height + 1, 'Create modal stays inside the viewport');
     await page.getByRole('dialog',{name:'Create API key',exact:true}).getByRole('button',{name:'Done',exact:true}).click();
     assert.deepEqual(await screen.locator('.api-token-table th').allTextContents(), ['Name','Project scope','Permissions','Created','Requests','In','Out','Cached','Errors','Last used','Actions']);
+    const usage = screen.getByRole('row').filter({hasText:'Fixture key'}).locator('.api-key-stat');
+    assert.equal(await usage.nth(1).innerText(),'1.9M');
+    assert.equal(await usage.nth(1).getAttribute('title'),(1876578).toLocaleString());
+    assert.ok(await usage.evaluateAll(cells=>cells.every(cell=>getComputedStyle(cell).textAlign==='left')));
     await screen.getByRole('button',{name:'Edit Fixture key',exact:true}).click();
     const edit = page.getByRole('region',{name:'Edit API key',exact:true});
     await edit.getByLabel('Token name',{exact:true}).fill('Updated fixture');
@@ -159,8 +163,10 @@ try {
     await page.getByRole('dialog',{name:'Edit API key',exact:true}).getByRole('button',{name:'Close form',exact:true}).click();
     await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw new Error('Clipboard blocked');}}}));
     await screen.getByRole('button',{name:'Copy key for Updated fixture',exact:true}).click();
-    const manual = screen.getByLabel('API key to copy manually',{exact:true});
+    const copyDialog = page.getByRole('dialog',{name:'Copy API key',exact:true});
+    const manual = copyDialog.getByLabel('API key to copy manually',{exact:true});
     await manual.waitFor();assert.equal(await manual.inputValue(),'cm_fixture_only');
+    await copyDialog.getByRole('button',{name:'Close copy key'}).click();
     await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.copiedFixture=value;}}}));
     await screen.getByRole('button',{name:'Copy key for Updated fixture',exact:true}).click();
     await page.getByRole('status').filter({hasText:'API key copied.'}).waitFor();
@@ -185,6 +191,11 @@ try {
     await page.locator('.api-workspace-toast').getByRole('status').filter({hasText:'Copied.'}).waitFor();
     assert.equal(await screen.locator('.api-inline-feedback').count(),0,'Successful retry clears stale clipboard recovery feedback');
     assert.equal(await editor.locator('.api-section-heading').getByRole('button',{name:'Request details',exact:true}).count(),1,'Details stays beside Send');
+    await editor.getByRole('button',{name:'Request details',exact:true}).click();
+    const details = page.getByRole('dialog',{name:'Request details',exact:true});
+    await details.getByRole('button',{name:'Copy request',exact:true}).waitFor();
+    assert.equal(await editor.locator('.api-request-reference').count(),0);
+    await details.getByRole('button',{name:'Close request details',exact:true}).click();
     await editor.getByLabel('Bearer token',{exact:true}).fill('cm_fixture_only');
     await page.waitForFunction(()=>!document.querySelector('.api-send-row .modal-primary-btn')?.disabled);
     const credentialBounds=await editor.getByLabel('Bearer token',{exact:true}).boundingBox(),checkBounds=await editor.getByRole('button',{name:'Recheck token',exact:true}).boundingBox();
@@ -309,11 +320,14 @@ try {
     await connection.press('Escape');
     await connection.waitFor({state:'detached'});
     await screen.getByRole('button',{name:'Show all logs',exact:true}).click();
-    assert.equal(await screen.locator('.api-proxy-table tbody tr').count(), 10);
-    if(width<=390) assert.equal(await screen.locator('.api-proxy-table-scroll').evaluate(element=>getComputedStyle(element).overflowY),'auto','Long request logs can scroll inside the full-height card');
-    if(width<=390) assert.ok(await screen.locator('.api-proxy-table-scroll').evaluate(element=>element.clientHeight>100),'Mobile logs leave room for request rows');
+    const allLogs = page.getByRole('dialog',{name:'All request logs',exact:true});
+    assert.equal(await allLogs.locator('.api-proxy-table tbody tr').count(), 10);
+    assert.equal(await screen.locator('.api-proxy-table tbody tr').count(), 8);
+    if(width<=390) assert.equal(await allLogs.locator('.api-proxy-table-scroll').evaluate(element=>getComputedStyle(element).overflowY),'auto','Long request logs can scroll inside the dialog');
+    if(width<=390) assert.ok(await allLogs.locator('.api-proxy-table-scroll').evaluate(element=>element.clientHeight>100),'Mobile logs leave room for request rows');
     await assertViewport(page,screen);
-    await screen.getByRole('cell', {name:/Backend unavailable/}).waitFor();
+    await allLogs.getByRole('cell', {name:/Backend unavailable/}).waitFor();
+    await allLogs.getByRole('button',{name:'Close all request logs',exact:true}).click();
     await page.evaluate(()=>window.stopFlows());
     await page.waitForFunction(()=>!document.querySelector('.api-proxy-status.is-running'));
     assert.equal(await page.locator('.api-proxy-table script').count(),0);

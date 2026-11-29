@@ -90,9 +90,12 @@ try {
         assert.ok(layout.rail >= layout.width - 4, 'Notification reminder uses the full settings width: ' + JSON.stringify(layout));
         assert.equal(layout.overlap, false, 'Notification actions do not overlap the heading');
         assert.ok(layout.railTop >= layout.actionsBottom, 'Notification reminder stays below the actions');
-        await notifications.locator('summary').click();
-        assert.ok(await notifications.evaluate(element => element.scrollWidth <= element.clientWidth + 1), 'Expanded install help fits');
-        await notifications.locator('summary').click();
+        const helpButton = notifications.getByRole('button', {name:'Install & offline help'});
+        await helpButton.click();
+        const help = page.getByRole('dialog', {name:'Install & offline help'});
+        await help.waitFor();
+        assert.ok(await help.evaluate(element => element.scrollWidth <= element.clientWidth + 1), 'Install help dialog fits');
+        await help.getByRole('button', {name:'Close install help'}).click();
       }
       await page.screenshot({ path: path.join(output, `${host}-${section}-${width}x${height}.png`) });
     }
@@ -112,11 +115,15 @@ try {
       await page.screenshot({path:path.join(output,host+'-table-'+section+'-'+width+'x'+height+'.png')});
     }
     await select('system-log');
-    await settings.getByRole('button',{name:'Show log',exact:true}).click();
-    await settings.getByRole('table',{name:'System log entries'}).getByRole('button',{name:'Log entry details'}).click();
+    const logTrigger = settings.getByRole('button',{name:'Show log',exact:true});
+    await logTrigger.click();
+    const log = page.getByRole('dialog',{name:'System log',exact:true});
+    await log.getByRole('table',{name:'System log entries'}).getByRole('button',{name:'Log entry details'}).click();
     const logDetail=page.getByRole('dialog',{name:'Log entry details'});await logDetail.waitFor();
     await logDetail.getByRole('button',{name:'Close record details'}).click();
-    await settings.getByRole('button',{name:'Close log',exact:true}).click();
+    await log.getByRole('button',{name:'Close log',exact:true}).click();
+    await log.waitFor({state:'detached'});
+    await page.waitForFunction(() => document.activeElement?.textContent === 'Show log');
     await select('mcp');
     assert.equal(await settings.getByRole('textbox', { name: 'Connection ID', exact: true }).count(), 0, 'Connections tab shows the list without an always-open add form');
     await settings.getByRole('button', { name: 'Add connection', exact: true }).click();
@@ -232,6 +239,7 @@ try {
     assert.equal(await webModule.evaluate(element => element === document.activeElement), true, 'Disabled Team result focuses Web Dashboard before Team');
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ host, width, height, sections, gates: true, errorsPreserved: true, runtimeErrors: errors.length }));
+    await page.unrouteAll({behavior:'ignoreErrors'});
     await context.unrouteAll({behavior:'ignoreErrors'});
     await context.close();
   }

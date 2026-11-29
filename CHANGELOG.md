@@ -1,6 +1,13 @@
 # Changelog
 
-## 3.0.2-pre.2
+## 3.0.2
+
+- Show compact counts and elapsed times in API keys and proxy logs, with left-aligned columns and exact values on hover.
+- Open system and proxy logs, request details, maintenance tools, SMTP configuration, and browser install help in separate dialogs.
+- Publish Codex model names or masked profiles for User Workspace and allow per-user overrides.
+- Support custom Claude mappings and adaptive effort settings, and show the effort sent upstream in proxy logs.
+- Refresh models from the live catalog while preserving saved fallback edits.
+- Compact master and user settings, API keys, API Explorer, and Proxy.
 
 - Delete stale conversation records after a Codex home migration, clean matching local transcripts and model references, and support database cleanup for idle unarchived chats.
 - Label failed, cancelled, and unconfirmed maintenance outcomes accurately while preserving their error details.

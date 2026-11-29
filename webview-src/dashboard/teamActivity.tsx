@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { ClearLogsButton } from "./clearLogsButton";
 import { request } from "./teamSettingsRequest";
 import { SettingsRecordList, SettingsRecordDetails } from "./settingsRecordList";
+import { formatElapsedMs, formatTokenCount } from "./helpers";
 import type { OfficeAuditEntry } from "../../src/services/officeAudit";
 import type { ApiProxySnapshot } from "../../src/domain/dashboard/apiProxy";
 
@@ -32,14 +33,14 @@ export function TeamActivity(props: { view: "logs" | "proxy"; open?: boolean }) 
   useEffect(() => { void load(); return () => { requestVersion.current++; }; }, [props.view]);
   const query = filter.toLowerCase();
   const rows = props.view === "logs" ? audit.map(entry => ({ id: entry.id, at: entry.at, actor: entry.actor.email || entry.actor.name, action: entry.action, status: entry.status, detail: entry.sessionId ? `Session ${entry.sessionId}` : "" }))
-    : (proxy?.requests ?? []).map(entry => ({ id: entry.id, at: entry.startedAt, actor: entry.actor?.email || entry.actor?.name || entry.apiKeyName || "Unidentified request", action: `${entry.method} ${entry.path}`, status: entry.status, detail: [entry.upstreamModel || entry.model, entry.reasoningEffort ? `Effort: ${entry.reasoningEffort}` : undefined, entry.durationMs === undefined ? undefined : `${entry.durationMs} ms`, entry.inputTokens === undefined ? undefined : `${entry.inputTokens} input tokens`, entry.outputTokens === undefined ? undefined : `${entry.outputTokens} output tokens`, entry.error].filter(Boolean).join(" · ") }));
+    : (proxy?.requests ?? []).map(entry => ({ id: entry.id, at: entry.startedAt, actor: entry.actor?.email || entry.actor?.name || entry.apiKeyName || "Unidentified request", action: `${entry.method} ${entry.path}`, status: entry.status, detail: [entry.upstreamModel || entry.model, entry.reasoningEffort ? `Effort: ${entry.reasoningEffort}` : undefined, entry.durationMs === undefined ? undefined : `Duration: ${formatElapsedMs(entry.durationMs)}`, entry.inputTokens === undefined ? undefined : `${formatTokenCount(entry.inputTokens)} input tokens`, entry.outputTokens === undefined ? undefined : `${formatTokenCount(entry.outputTokens)} output tokens`, entry.error].filter(Boolean).join(" · ") }));
   const filtered = rows.filter(row => `${row.actor} ${row.action} ${row.status} ${row.detail}`.toLowerCase().includes(query));
   return <div class="team-activity">
     <div class="team-list-toolbar"><input type="search" aria-label={`Filter ${props.view}`} placeholder="Filter by user, action, or status…" value={filter} onInput={event => setFilter(event.currentTarget.value)} /><button class="team-button" type="button" disabled={busy} onClick={() => void load()}>{busy ? "Refreshing…" : "Refresh"}</button><ClearLogsButton key={props.view} label={props.view === "logs" ? "Clear all user audit logs" : "Clear all proxy logs"} disabled={busy || !rows.length} onClear={() => void load(true)} /></div>
-    <p class="team-activity-note">{updated ? `Updated ${updated}` : 'Activity'} | {rows.length} {rows.length === 1 ? 'record' : 'records'}</p>
+    <p class="team-activity-note">{updated ? `Updated ${updated}` : 'Activity'} | {formatTokenCount(rows.length)} {rows.length === 1 ? 'record' : 'records'}</p>
     <div class="team-activity-feedback feedback-slot" aria-live="polite">
       {error ? <div class="team-notice is-error" role="alert">{error} Previously loaded records are kept.</div>
-        : <div role="status">{notice || (busy ? "Updating activity…" : query ? `${filtered.length} of ${rows.length} records match.` : '')}</div>}
+        : <div role="status">{notice || (busy ? "Updating activity…" : query ? `${formatTokenCount(filtered.length)} of ${formatTokenCount(rows.length)} records match.` : '')}</div>}
     </div>
     <SettingsRecordList label={props.view === "logs" ? "User audit log" : "Proxy requests"} open={props.open} columns={["Action", "User", "Status", "Time"]} rows={filtered.map(row => ({ id: row.id, label: row.action, cells: [row.action, row.actor, row.status, new Date(row.at).toLocaleTimeString()], details: <SettingsRecordDetails fields={[["Action",row.action],["User",row.actor],["Status",row.status],["Time",new Date(row.at).toLocaleString()],["Details",row.detail]]} /> }))} />
     {!filtered.length && !busy && !error ? <p class="team-empty">{query && rows.length ? "No activity matches your filter." : "No activity has been recorded yet."}</p> : null}

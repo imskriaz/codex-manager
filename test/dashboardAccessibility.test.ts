@@ -29,7 +29,8 @@ describe("dashboard accessibility and interaction flow", () => {
     const main = readFileSync("webview-src/dashboard/main.tsx", "utf8");
     const css = readFileSync("media/webview/quotaSummary.css", "utf8");
     expect(main).not.toContain("setInterval(refreshLogConsole");
-    expect(main).toContain("Use Refresh to query again.");
+    expect(main).toContain('if (!logConsoleOpen || !state.settingsOpen) return;');
+    expect(main).toContain('onClick={refreshLogConsole}>Refresh');
     expect(css).not.toContain("animation: settings-panel-enter");
     const actions = readFileSync("webview-src/dashboard/actionHooks.ts", "utf8");
     const board = readFileSync("webview-src/dashboard/taskBoard.tsx", "utf8");
@@ -170,7 +171,7 @@ describe("dashboard accessibility and interaction flow", () => {
     expect(tools).not.toContain('class="settings-inline-confirm"');
     expect(tools).toContain('closeLabel="Cancel maintenance action"');
     expect(tools).toContain('closeLabel="Close item details"');
-    expect(tools).toContain('class="maintenance-inline-result"');
+    expect(tools).toContain('className="dashboard-maintenance-modal"');
     expect(tools).toContain('goals: "Goal manager"');
     expect(queue).toContain("Queue priority for");
     expect(queue).not.toContain("cli-session-control-markers");

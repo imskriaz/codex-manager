@@ -199,7 +199,8 @@ try{for(const width of [1440,390,360,320].filter(value=>!process.argv.includes('
  }
  if(process.argv.includes('--email')){
   await openSettings();const email=page.getByRole('region',{name:'Email notifications',exact:true});
-  await email.getByText('Notifications are sent to your account email.',{exact:true}).waitFor();
+  await email.getByRole('button',{name:'Save email preferences',exact:true}).waitFor();
+  assert.equal(await email.getByRole('button',{name:'SMTP configuration',exact:true}).count(),0);
   assert.equal(await email.getByLabel('Email address',{exact:true}).count(),0);
   await email.getByRole('checkbox',{name:'Notify me when ready',exact:true}).check();
   await email.getByRole('button',{name:'Save email preferences',exact:true}).click();await email.getByRole('status').filter({hasText:'Email preferences saved.'}).waitFor();
@@ -512,11 +513,13 @@ try{for(const width of [1440,390,360,320].filter(value=>!process.argv.includes('
  assert.equal(await page.locator('.cli-task-nav').textContent(),'Kanban');
  if(process.argv.includes('--email')){
   await page.getByRole('button',{name:'Account menu',exact:true}).click();await page.getByRole('menuitem',{name:'Settings',exact:true}).click();
-  const email=page.getByRole('region',{name:'Email notifications',exact:true});await email.locator('summary').filter({hasText:'SMTP configuration'}).click();
-  await email.getByLabel('SMTP host',{exact:true}).fill('smtp.changed.example.test');await email.getByLabel('Sender email',{exact:true}).fill('alerts@example.test');await email.getByRole('button',{name:'Save SMTP settings',exact:true}).click();await email.getByRole('status').filter({hasText:'SMTP settings saved.'}).waitFor();
-  assert.equal(await email.getByLabel('SMTP password or app password',{exact:true}).inputValue(),'');
+  const email=page.getByRole('region',{name:'Email notifications',exact:true});await email.getByRole('button',{name:'SMTP configuration',exact:true}).click();
+  const smtp=page.getByRole('dialog',{name:'SMTP configuration',exact:true});
+  await smtp.getByLabel('SMTP host',{exact:true}).fill('smtp.changed.example.test');await smtp.getByLabel('Sender email',{exact:true}).fill('alerts@example.test');await smtp.getByRole('button',{name:'Save SMTP settings',exact:true}).click();await smtp.getByRole('status').filter({hasText:'SMTP settings saved.'}).waitFor();
+  assert.equal(await smtp.getByLabel('SMTP password or app password',{exact:true}).inputValue(),'');
   await page.screenshot({path:path.join(output,'email-smtp-master.png'),fullPage:true});
-  await page.setViewportSize({width:360,height:740});await email.getByLabel('SMTP host',{exact:true}).scrollIntoViewIfNeeded();assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));await page.screenshot({path:path.join(output,'email-smtp-master-mobile.png'),fullPage:true});
+  await page.setViewportSize({width:360,height:740});await smtp.getByLabel('SMTP host',{exact:true}).scrollIntoViewIfNeeded();assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));await page.screenshot({path:path.join(output,'email-smtp-master-mobile.png'),fullPage:true});
+  await smtp.getByRole('button',{name:'Close SMTP configuration',exact:true}).click();
   await page.getByRole('dialog',{name:'Settings',exact:true}).getByRole('button',{name:raw.copy.closeModal,exact:true}).click();await page.setViewportSize({width:1440,height:960});
   console.log(JSON.stringify({masterSmtpForm:true,savedPasswordMasked:true,mobileSettingsFit:true}));
  }

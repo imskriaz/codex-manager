@@ -39,6 +39,7 @@ export async function checkMaintenanceUi(page, { origin, width, height, output }
   assert.equal(await page.locator('.maintenance-dashboard-card').count(), 8, 'Every cleanup and inspection tool is reachable');
   for (const [title, clear] of [['Archive manager','Clear all archives'],['Conversation cleanup','Clear all Codex data'],['Goal manager','Clear all goals'],['Shell snapshot cleanup','Clean old shell snapshots']]) {
     await page.getByRole('button', exact(title+' Manage')).click();
+    await page.getByRole('dialog', exact(title)).waitFor();
     const tool = page.getByRole('region', exact(title)), rows = tool.getByRole('group', exact('Tool items')).getByRole('checkbox');
     await rows.first().waitFor();
     assert.equal(await page.locator('.maintenance-tool-panel').getByRole('heading', {name:title,exact:true}).count(), 1, 'The tool title appears once');
@@ -91,7 +92,7 @@ export async function checkMaintenanceUi(page, { origin, width, height, output }
   await page.keyboard.press('Tab');
   assert.equal(await page.evaluate(()=>document.activeElement?.outerHTML), await compact.locator('summary[aria-label="More cleanup actions"]').evaluate(element=>element.outerHTML), 'The action menu participates in modal keyboard navigation');
   await page.keyboard.press('Tab');
-  assert.equal(await page.locator('.settings-close').evaluate(element=>element===document.activeElement), true, 'Tool controls share the Settings focus boundary');
+  assert.equal(await page.getByRole('button', exact('Close maintenance tool')).evaluate(element=>element===document.activeElement), true, 'Keyboard focus stays inside the tool dialog');
   await page.keyboard.press('Shift+Tab');
   await compact.locator('summary[aria-label="More cleanup actions"]').click();
   assert.equal(await compact.getByRole('button', exact('Clear all archives')).isDisabled(), true);

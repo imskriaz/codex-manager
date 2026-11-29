@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { EmailPreferences, PublicSmtpConfig } from '../../src/services/emailNotifications';
 import { request } from './teamSettingsRequest';
+import { ModalShell } from './primitives';
 
 type EmailState = { preferences: EmailPreferences; watches: string[]; available: boolean; status?: { state: string; at: number; error?: string } };
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'Email settings could not be confirmed. Refresh and retry.';
@@ -30,13 +31,15 @@ export async function requestEmailSmtp(method = 'GET', body?: unknown): Promise<
 export function EmailSettings({ master = false }: { master?: boolean }) {
   const [state, setState] = useState<EmailState>();
   const [config, setConfig] = useState<PublicSmtpConfig>();
+  const [smtpOpen, setSmtpOpen] = useState(false);
+  const [smtpFeedback, setSmtpFeedback] = useState(false);
   const [password, setPassword] = useState('');
   const [clearPassword, setClearPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('Loading email settings…');
   const [failed, setFailed] = useState(false);
   const load = async () => {
-    setBusy(true); setFailed(false); setFeedback('Loading email settings…');
+    setBusy(true); setFailed(false); setSmtpFeedback(false); setFeedback('Loading email settings…');
     try {
       const [value, smtp] = await Promise.all([requestEmailPreferences(), master ? requestEmailSmtp() : undefined]);
       setState(value); setConfig(smtp?.config); setFeedback('');
@@ -46,7 +49,7 @@ export function EmailSettings({ master = false }: { master?: boolean }) {
   useEffect(() => { void load(); }, [master]);
   const act = async (kind: 'smtp' | 'preferences' | 'test') => {
     if (busy) return;
-    setBusy(true); setFailed(false); setFeedback(kind === 'test' ? 'Sending test email…' : 'Saving email settings…');
+    setBusy(true); setFailed(false); setSmtpFeedback(kind === 'smtp'); setFeedback(kind === 'test' ? 'Sending test email…' : 'Saving email settings…');
     try {
       if (kind === 'smtp' && config) {
         const result = await requestEmailSmtp('PUT', { ...config, password, clearPassword });
@@ -65,11 +68,14 @@ export function EmailSettings({ master = false }: { master?: boolean }) {
   const patch = (value: Partial<EmailPreferences>) => setState(current => current ? { ...current, preferences: { ...current.preferences, ...value } } : current);
   const smtp = (value: Partial<PublicSmtpConfig>) => setConfig(current => current ? { ...current, ...value } : current);
   return <section class="settings-block settings-block-wide email-settings" aria-label="Email notifications">
-    <h3 class="settings-block-title">Email notifications</h3>
+    <div class="email-settings-heading">
+      <h3 class="settings-block-title">Email notifications</h3>
+      {master && config ? <button class="settings-action-btn" type="button" aria-haspopup="dialog" disabled={busy} onClick={() => setSmtpOpen(true)}>SMTP configuration</button> : null}
+    </div>
 
-    {feedback ? <p role={failed ? 'alert' : 'status'}>{feedback}</p> : null}
+    {feedback && !smtpFeedback ? <p role={failed ? 'alert' : 'status'}>{feedback}</p> : null}
     {!state ? <button type="button" disabled={busy} onClick={() => void load()}>Retry loading email settings</button> : <>
-      {!state.available ? <p role="status">Email delivery is off. {master ? 'Configure and enable SMTP below.' : 'Contact your administrator to enable it.'}</p> : null}
+      {!state.available ? <p role="status">Email delivery is off. {master ? 'Enable it in SMTP configuration.' : 'Contact your administrator to enable it.'}</p> : null}
       <form onSubmit={event => { event.preventDefault(); void act('preferences'); }}>
         <fieldset disabled={busy}>
           {master ? <label>Email address<input type="email" autoComplete="email" maxLength={254} value={state.preferences.address} onInput={event => patch({ address: event.currentTarget.value })} placeholder="you@example.com" /></label> : null}
@@ -81,7 +87,9 @@ export function EmailSettings({ master = false }: { master?: boolean }) {
       </form>
       {state.status ? <p role={state.status.state === 'failed' ? 'alert' : 'status'}>{state.status.state === 'failed' ? state.status.error : state.status.state === 'accepted' ? 'Latest notification accepted by the SMTP server.' : 'Latest notification is being sent.'} {new Date(state.status.at).toLocaleString()}</p> : null}
     </>}
-    {master && config ? <details class="email-smtp"><summary>SMTP configuration</summary><form onSubmit={event => { event.preventDefault(); void act('smtp'); }}><fieldset disabled={busy}>
+    {master && config ? <ModalShell open={smtpOpen} title="SMTP configuration" closeLabel="Close SMTP configuration" className="email-settings settings-record-modal" closeDisabled={busy} onClose={() => { setSmtpOpen(false); setPassword(''); setClearPassword(false); }}>
+      {feedback && smtpFeedback ? <p role={failed ? 'alert' : 'status'}>{feedback}</p> : null}
+      <form onSubmit={event => { event.preventDefault(); void act('smtp'); }}><fieldset disabled={busy}>
       <label class="email-check"><input type="checkbox" checked={config.enabled} onChange={event => smtp({ enabled: event.currentTarget.checked })} />Enable email delivery</label>
       <div class="email-smtp-grid"><label>SMTP host<input maxLength={253} value={config.host} autoComplete="off" placeholder="smtp.example.com" onInput={event => smtp({ host: event.currentTarget.value })} /></label><label>Port<input type="number" min={1} max={65535} value={config.port} onInput={event => smtp({ port: Number(event.currentTarget.value) })} /></label></div>
       <label>Connection security<select value={config.security} onChange={event => smtp({ security: event.currentTarget.value as PublicSmtpConfig['security'] })}><option value="starttls">STARTTLS (usually port 587)</option><option value="tls">TLS (usually port 465)</option></select></label>
@@ -92,7 +100,7 @@ export function EmailSettings({ master = false }: { master?: boolean }) {
       <label>Dashboard address (optional)<input type="url" maxLength={2048} value={config.baseUrl} placeholder="https://dashboard.example" onInput={event => smtp({ baseUrl: event.currentTarget.value })} /></label>
       <p>Use an address recipients can reach to include conversation links. SMTP credentials stay on this host.</p>
       <button type="submit">Save SMTP settings</button>
-    </fieldset></form></details> : null}
+    </fieldset></form></ModalShell> : null}
   </section>;
 }
 

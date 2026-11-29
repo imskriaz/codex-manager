@@ -16,9 +16,9 @@ const compiled = await build({ stdin: { contents: `
   const now=Date.now();
   const requests=[
     {id:'claude',reasoningEffort:'max',startedAt:now,method:'POST',path:'/v1/messages',model:'claude-opus',upstreamModel:'gpt-codex',accountId:'account',accountEmail:'fixture@example.test',apiKeyName:'Claude proxy',status:'running'},
-    {id:'validation',startedAt:now,method:'POST',path:'/v1/messages',status:'failed',httpStatus:400,error:'Request validation failed',errorDetail:'Unsupported request parameter.'},
+    {id:'validation',startedAt:now,method:'POST',path:'/v1/messages',status:'failed',httpStatus:400,error:'Request validation failed',errorDetail:'Unsupported request parameter.',durationMs:5400000,inputTokens:1000000000},
     {id:'stream',startedAt:now,method:'POST',path:'/v1/messages',model:'claude-opus',upstreamModel:'gpt-codex',accountId:'account',accountEmail:'fixture@example.test',apiKeyName:'Claude proxy',status:'failed',httpStatus:200,errorStatus:502,error:'Stream failed',errorDetail:'The backend returned inconsistent response text.',durationMs:900},
-    {id:'estimate',startedAt:now,method:'POST',path:'/v1/messages/count_tokens',model:'claude-opus',apiKeyName:'Claude proxy',status:'completed',httpStatus:200,durationMs:3,estimatedInputTokens:900}
+    {id:'estimate',startedAt:now,method:'POST',path:'/v1/messages/count_tokens',model:'claude-opus',apiKeyName:'Claude proxy',status:'completed',httpStatus:200,durationMs:129600000,estimatedInputTokens:900}
   ];
   function App(){
     const [snapshot,setSnapshot]=useState({capturedAt:now,requests});
@@ -86,13 +86,18 @@ try {
     if(width<=760)assert.equal(await clientPicker.inputValue(),'claude','Reopening resets to Claude');
     else assert.equal(await dialog.getByRole('tab',{name:'Claude',exact:true}).getAttribute('aria-selected'),'true','Reopening resets to Claude');
     await dialog.getByRole('button',{name:'Close proxy connection'}).click();
-    assert.equal(await rows.first().locator('td').nth(5).getAttribute('title'),'First output: 350 ms');
+    assert.match(await rows.first().locator('td').nth(5).getAttribute('title'),/First output: 350 ms/);
+    assert.deepEqual(await rows.evaluateAll(rows=>rows.map(row=>row.cells[5].textContent)),['1.3 s','1.5 h','900 ms','1.5 d']);
+    assert.match(await rows.nth(1).locator('td').nth(3).innerText(),/1B/);
     assert.ok((await rows.nth(2).innerText()).includes('Error 502'),'Stream errors show their failure status after HTTP 200');
     await page.getByRole('button',{name:'Show all logs'}).click();
-    assert.ok((await rows.nth(2).innerText()).includes('inconsistent response text'));
-    assert.ok(await rows.evaluateAll(rows=>rows.every(row=>row.getBoundingClientRect().height<=36)),'Details retain a single line');
+    const all = page.getByRole('dialog',{name:'All request logs',exact:true});
+    const allRows = all.locator('tbody tr');
+    assert.ok((await allRows.nth(2).innerText()).includes('inconsistent response text'));
+    assert.ok(await allRows.evaluateAll(rows=>rows.every(row=>row.getBoundingClientRect().height<=36)),'Details retain a single line');
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'Horizontal overflow stays inside the request table');
     await page.screenshot({path:path.join(output,'proxy-'+theme+'-'+width+'.png')});
+    await all.getByRole('button',{name:'Close all request logs'}).click();
     const clear=page.getByRole('button',{name:'Clear all proxy logs',exact:true});
     await page.evaluate(()=>{window.failClear=true;});
     await clear.click();

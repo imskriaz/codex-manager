@@ -1,8 +1,9 @@
 import type { ApiProxySnapshot, ApiProxyRequestLog } from "../../src/domain/dashboard/apiProxy";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { ApiProxyConnection, type ApiProxyKeyAccess } from "./apiProxyConnection";
-import { getSensitiveDisplayValue } from "./helpers";
+import { formatElapsedMs, formatTokenCount, getSensitiveDisplayValue } from "./helpers";
 import { ClearLogsButton } from "./clearLogsButton";
+import { ModalShell } from "./primitives";
 
 function RequestTable({
   requests,
@@ -13,7 +14,7 @@ function RequestTable({
   detailed: boolean;
   privacyMode: boolean;
 }) {
-  const tokens = (value?: number) => (value === undefined ? "—" : value.toLocaleString());
+  const tokens = (value?: number) => (value === undefined ? "—" : formatTokenCount(value));
   return (
     <div
       class="api-proxy-table-scroll"
@@ -54,13 +55,16 @@ function RequestTable({
               </td>
               <td title="Reasoning effort sent upstream; default means no explicit effort was sent.">{row.reasoningEffort ?? "Not recorded"}</td>
               <td class="api-proxy-tokens">
-                <span>{row.estimatedInputTokens === undefined ? tokens(row.inputTokens) : `~${tokens(row.estimatedInputTokens)} estimated`} ↑</span> <span>{tokens(row.outputTokens)} ↓</span>
+                <span title={(row.estimatedInputTokens ?? row.inputTokens)?.toLocaleString()}>{row.estimatedInputTokens === undefined ? tokens(row.inputTokens) : `~${tokens(row.estimatedInputTokens)} estimated`} ↑</span> <span title={row.outputTokens?.toLocaleString()}>{tokens(row.outputTokens)} ↓</span>
               </td>
               <td>
                 <span class={`api-proxy-status is-${row.status}`} title={row.errorDetail ?? row.error}>{row.status}</span>
                 {row.errorStatus && row.errorStatus !== row.httpStatus ? <small title={`Transport HTTP ${row.httpStatus}`}> Error {row.errorStatus}</small> : row.httpStatus ? <small> HTTP {row.httpStatus}</small> : null}
               </td>
-              <td title={row.firstOutputMs === undefined ? undefined : `First output: ${row.firstOutputMs.toLocaleString()} ms`}>{row.durationMs === undefined ? row.status === 'running' ? "In progress" : "—" : `${row.durationMs.toLocaleString()} ms`}</td>
+              <td title={[
+                row.durationMs === undefined ? undefined : `${row.durationMs.toLocaleString()} ms`,
+                row.firstOutputMs === undefined ? undefined : `First output: ${row.firstOutputMs.toLocaleString()} ms`
+              ].filter(Boolean).join(" · ") || undefined}>{row.durationMs === undefined ? row.status === 'running' ? "In progress" : "—" : formatElapsedMs(row.durationMs)}</td>
               <td>
                 <time dateTime={new Date(row.startedAt).toISOString()}>{new Date(row.startedAt).toLocaleString()}</time>
               </td>
@@ -115,7 +119,7 @@ export function ApiProxyPanel(props: {
         <div class="api-section-heading">
           <div class="api-log-title">
             <h4 title="Latest 100 external requests. Cleared on host restart.">
-              {allLogs ? "All request logs" : "Recent logs"}
+              Recent logs
             </h4>
             <span class="api-proxy-update" role="status">
               {props.loading
@@ -134,11 +138,11 @@ export function ApiProxyPanel(props: {
 
             <button
               type="button"
-              aria-label={allLogs ? "Show recent" : "Show all logs"}
-              aria-pressed={allLogs}
-              onClick={() => setAllLogs((value) => !value)}
+              aria-label="Show all logs"
+              aria-haspopup="dialog"
+              onClick={() => setAllLogs(true)}
             >
-              {allLogs ? "Recent" : "All logs"}
+              All logs
             </button>
             <button
               type="button"
@@ -165,12 +169,15 @@ export function ApiProxyPanel(props: {
         <p class="api-proxy-clear-notice feedback-slot" role="status">{props.clearNotice}</p>
         {props.snapshot ? (
           <RequestTable
-            requests={allLogs ? requests : requests.slice(0, 8)}
-            detailed={allLogs}
+            requests={requests.slice(0, 8)}
+            detailed={false}
             privacyMode={props.privacyMode ?? false}
           />
         ) : null}
       </section>
+      <ModalShell open={allLogs} title="All request logs" closeLabel="Close all request logs" className="dashboard-log-modal" onClose={() => setAllLogs(false)}>
+        <RequestTable requests={requests} detailed privacyMode={props.privacyMode ?? false} />
+      </ModalShell>
       <ApiProxyConnection
         open={connectionOpen}
         models={props.snapshot?.models}

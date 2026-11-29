@@ -713,10 +713,11 @@ function App() {
     logConsoleRequestRef.current = sendAction("viewLogs", undefined, { automatic: true });
   }, [sendAction]);
   useEffect(() => {
-    if (!logConsoleOpen) return;
+    if (!logConsoleOpen || !state.settingsOpen) return;
     refreshLogConsole();
     return () => { logConsoleRequestRef.current = undefined; };
-  }, [logConsoleOpen, refreshLogConsole]);
+  }, [logConsoleOpen, state.settingsOpen, refreshLogConsole]);
+  useEffect(() => { if (!state.settingsOpen) setLogConsoleOpen(false); }, [state.settingsOpen]);
   useEffect(() => {
     setLogConsoleRecords([]); setLogConsoleError(undefined); setLogClearNotice(undefined); setLogConsoleLimited(false);
     logConsoleRequestRef.current = undefined;
@@ -3160,22 +3161,7 @@ function App() {
         onClearCodexAppPath={() => postMessageToHost({ type: "dashboard:clearCodexAppPath" })}
         onClearUsageHistory={() => { sendAction('clearUsageHistory',undefined,{targetDeviceId:selectedPeerId}); }}
         onExportBackup={handleExportBackup}
-        onShowLogs={() => setLogConsoleOpen(current => !current)}
-        logConsole={logConsoleOpen ? (<section class="log-console-inline" aria-label="System Log">
-<button class="settings-action-btn" type="button" onClick={() => setLogConsoleOpen(false)}>Close log</button>
-        <div class="settings-note">Recent redacted logs load when opened. Use Refresh to query again.</div>
-        <div class="system-log-feedback feedback-slot">
-          {logConsoleError ? <div role="alert" class="settings-note">{logConsoleError}</div>
-            : <div role="status" class="settings-note">{logClearNotice}</div>}
-        </div>
-        {logConsoleLimited && <div class="settings-note">Showing up to 1,000 recent records; older logs exceed the display limit.</div>}
-        <SystemLogConsole open={state.settingsOpen} records={logConsoleRecords} loading={isActionPending("viewLogs")} emptyMessage={logConsoleError && !logConsoleRecords.length ? "No records loaded." : undefined} />
-        <div class="settings-actions">
-          <button class="settings-action-btn" type="button" disabled={isActionPending("viewLogs")} onClick={refreshLogConsole}>Refresh</button>
-          <button class="settings-action-btn" type="button" disabled={isActionPending("downloadLogs")} onClick={() => { logDownloadRequestRef.current = sendAction("downloadLogs"); }}>Download</button>
-          <ClearLogsButton label="Clear all system logs" disabled={connectionUnavailable || isActionPending("clearLogs")} onClear={() => { setLogClearNotice(undefined); setLogConsoleError(undefined); sendAction("clearLogs"); }} />
-        </div>
-      </section>) : null}
+        onShowLogs={() => setLogConsoleOpen(true)}
         sendAction={sendAction}
         targetDeviceId={selectedPeer?.local ? undefined : selectedPeer?.id}
         targetName={getSensitiveDisplayValue(selectedPeer?.name ?? "This system", state.privacyMode, "name")}
@@ -3186,6 +3172,16 @@ function App() {
         onSetRegistryOverride={handleRegistryOverride}
         registryOverridePending={isActionPending("setEncryptedSyncRegistryOverride")}
       />
+      <ModalShell open={logConsoleOpen && state.settingsOpen} title="System log" closeLabel="Close log" className="dashboard-log-modal" onClose={() => setLogConsoleOpen(false)}>
+        <div class="settings-actions">
+          <button class="settings-action-btn" type="button" disabled={connectionUnavailable || isActionPending("viewLogs")} onClick={refreshLogConsole}>Refresh</button>
+          <button class="settings-action-btn" type="button" disabled={connectionUnavailable || isActionPending("downloadLogs")} onClick={() => { logDownloadRequestRef.current = sendAction("downloadLogs"); }}>Download</button>
+          <ClearLogsButton label="Clear all system logs" disabled={connectionUnavailable || isActionPending("clearLogs")} onClear={() => { setLogClearNotice(undefined); setLogConsoleError(undefined); sendAction("clearLogs"); }} />
+        </div>
+        {logConsoleError ? <div role="alert" class="settings-note">{logConsoleError}</div> : logClearNotice ? <div role="status" class="settings-note">{logClearNotice}</div> : null}
+        {logConsoleLimited && <div class="settings-note">Showing the latest 1,000 records.</div>}
+        <SystemLogConsole open={logConsoleOpen} records={logConsoleRecords} loading={isActionPending("viewLogs")} emptyMessage={logConsoleError && !logConsoleRecords.length ? "No records loaded." : undefined} />
+      </ModalShell>
 
 
 
