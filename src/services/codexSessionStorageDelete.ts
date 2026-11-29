@@ -3,6 +3,7 @@ import path from 'node:path';
 import { getCodexHomeStateKey } from '../codex/authFile';
 import { getSqliteStateStore } from '../storage/sqliteState';
 import { removeDeletedSessionCache } from '../storage/sqliteSessions';
+import { normalizeNativePath } from '../utils/nativePaths';
 
 type Cleanup = { path: string; size: number; mtimeMs: number; ino: number };
 type Database = { exec(sql: string): void; prepare(sql: string): { all(...args: string[]): Record<string, unknown>[]; get(...args: string[]): Record<string, unknown> | undefined; run(...args: string[]): unknown }; close(): void };
@@ -24,11 +25,11 @@ export async function deleteCodexSessionFromStorage(home: string, id: string, ar
   const startedAt = Date.now();
   let removed = false;
   const safePath = async (candidate: string): Promise<string> => {
-    const root = await fs.realpath(home), resolved = path.resolve(candidate);
+    const root = normalizeNativePath(await fs.realpath(home)), resolved = path.resolve(root, normalizeNativePath(candidate));
     const relative = path.relative(root, resolved);
-    if (!/^(?:sessions|archived_sessions)[\\/]/.test(relative) || relative.split(/[\\/]/).includes('..') || !path.basename(resolved).includes(id) || !resolved.endsWith('.jsonl')) throw new Error('Transcript path is outside session storage. Conversation was kept.');
+    if (!/^(?:sessions|archived_sessions)[\\/]/i.test(relative) || relative.split(/[\\/]/).includes('..') || !path.basename(resolved).toLowerCase().includes(id.toLowerCase()) || !resolved.endsWith('.jsonl')) throw new Error('Transcript path is outside session storage. Conversation was kept.');
     const parent = await fs.realpath(path.dirname(resolved)).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return undefined; throw error; });
-    if (parent && path.relative(root, parent) !== path.dirname(relative)) throw new Error('Transcript directory changed. Conversation was kept.');
+    if (parent && path.relative(root, normalizeNativePath(parent)) !== path.dirname(relative)) throw new Error('Transcript directory changed. Conversation was kept.');
     return resolved;
   };
   try {
@@ -48,10 +49,19 @@ export async function deleteCodexSessionFromStorage(home: string, id: string, ar
     if (!row && !cleanup) return false;
     removed = !row;
     if (row) {
-      if (row['archived'] !== 1 && !archivedOnly) return false;
       if (archivedOnly && row['archived'] !== 1) throw new Error('This conversation is no longer archived. It was kept.');
       if (typeof row['rollout_path'] !== 'string') throw new Error('Transcript location is unavailable. Conversation was kept.');
-      const transcript = await safePath(row['rollout_path']);
+      const recorded = normalizeNativePath(row['rollout_path']);
+      const relative = path.relative(normalizeNativePath(await fs.realpath(home)), path.resolve(home, recorded));
+      let transcript: string;
+      if (path.isAbsolute(relative) || relative === '..' || relative.startsWith(`..${path.sep}`)) {
+        // Migrated homes can retain missing paths from the previous Windows profile.
+        const tail = /(?:^|[\\/])((?:sessions|archived_sessions)[\\/].+)$/i.exec(recorded)?.[1];
+        if (!tail || tail.split(/[\\/]/).includes('..')) throw new Error('Transcript path is outside session storage. Conversation was kept.');
+        transcript = await safePath(tail);
+        const previous = await fs.lstat(recorded).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return undefined; throw error; });
+        if (previous) throw new Error('Transcript still exists outside current session storage. Conversation was kept.');
+      } else transcript = await safePath(recorded);
       const stat = await fs.lstat(transcript).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return undefined; throw error; });
       if (stat && (!stat.isFile() || stat.isSymbolicLink())) throw new Error('Transcript is not a regular file. Conversation was kept.');
       cleanup = { path: transcript, size: stat?.size ?? 0, mtimeMs: stat?.mtimeMs ?? 0, ino: stat?.ino ?? 0 };
@@ -65,6 +75,7 @@ export async function deleteCodexSessionFromStorage(home: string, id: string, ar
           db.prepare('DELETE FROM thread_spawn_edges WHERE parent_thread_id=? OR child_thread_id=?').run(id, id);
         }
         if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='thread_read_receipts'").get()) db.prepare('DELETE FROM thread_read_receipts WHERE thread_id=?').run(id);
+        if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_model_ids'").get()) db.prepare('DELETE FROM session_model_ids WHERE session_id=?').run(id);
         if (goals) db.prepare('DELETE FROM goal_cleanup.thread_goals WHERE thread_id=?').run(id);
         db.prepare('DELETE FROM threads WHERE id=?').run(id);
         db.exec('COMMIT');

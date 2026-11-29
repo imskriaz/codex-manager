@@ -19136,11 +19136,12 @@ html[data-theme="light"] .workspace-browser-inspector { --devtools-bg: #fff; --d
 .settings-master-modal .step-slider { gap: 4px; margin: 0; padding: 0; }
 .settings-master-modal .step-slider-head { gap: 8px; }
 .settings-master-modal .step-slider-scale { display: none; }
-.settings-master-modal .browser-notification-settings { padding: 10px 0; border-radius: 0; }
+.settings-master-modal .settings-layout .browser-notification-settings { grid-template-columns: minmax(0, 1fr) auto; padding: 10px 0; border-radius: 0; }
 .settings-master-modal .browser-notification-mark { display: none; }
 .settings-master-modal .browser-notification-heading { gap: 8px; }
 .settings-master-modal .browser-notification-button { min-height: 30px; padding: 5px 8px; font-size: calc(11px * var(--dashboard-text-scale, 1)); }
 .settings-master-modal .browser-notification-help { margin-top: 2px; }
+@media (max-width: 650px) { .settings-master-modal .settings-layout .browser-notification-settings { grid-template-columns: minmax(0, 1fr); } }
 .settings-master-modal .settings-zoom-block { padding: 10px 0; }
 .settings-inline-confirm, .maintenance-inline-result { padding: 12px; margin: 10px 0; border: 1px solid var(--border-default); border-radius: 6px; background: var(--bg-elevated); overflow-wrap: anywhere; }
 .settings-inline-confirm p, .maintenance-inline-result p { margin: 6px 0; font-size: calc(11px * var(--dashboard-text-scale, 1)); line-height: 1.4; }

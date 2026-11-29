@@ -81,6 +81,19 @@ try {
     for (const section of sections) {
       await select(section); await settings.locator(`#settings-panel-${section}`).waitFor();
       assert.ok(await settings.locator('.settings-modal-body').evaluate(element => element.scrollWidth <= element.clientWidth + 1), `${host}/${width}/${section}: no horizontal scroll`);
+      if (host === 'browser' && section === 'general') {
+        const notifications = settings.locator('.browser-notification-settings');
+        const layout = await notifications.evaluate(element => {
+          const block = element.getBoundingClientRect(), heading = element.querySelector('.browser-notification-heading').getBoundingClientRect(), actions = element.querySelector('.browser-notification-actions').getBoundingClientRect(), rail = element.querySelector('.step-slider-rail').getBoundingClientRect();
+          return { width: block.width, rail: rail.width, overlap: heading.left < actions.right && actions.left < heading.right && heading.top < actions.bottom && actions.top < heading.bottom, actionsBottom: actions.bottom, railTop: rail.top };
+        });
+        assert.ok(layout.rail >= layout.width - 4, 'Notification reminder uses the full settings width: ' + JSON.stringify(layout));
+        assert.equal(layout.overlap, false, 'Notification actions do not overlap the heading');
+        assert.ok(layout.railTop >= layout.actionsBottom, 'Notification reminder stays below the actions');
+        await notifications.locator('summary').click();
+        assert.ok(await notifications.evaluate(element => element.scrollWidth <= element.clientWidth + 1), 'Expanded install help fits');
+        await notifications.locator('summary').click();
+      }
       await page.screenshot({ path: path.join(output, `${host}-${section}-${width}x${height}.png`) });
     }
     for(const section of ['users','workspace','mcp','database','logs','proxy']) {

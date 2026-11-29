@@ -9,7 +9,8 @@ export async function checkMaintenanceUi(page, { origin, width, height, output }
     const desktop = page.locator('#settingsOpenButton');
     if (await desktop.isVisible()) await desktop.click();
     else { await page.locator('.dashboard-mobile-actions > summary').click(); await page.getByRole('menuitem', exact('Settings')).click(); }
-    const picker = page.getByRole('combobox', exact('Settings section'));
+    await page.locator('.settings-master-modal').waitFor();
+    const picker = page.locator('.settings-master-modal .settings-mobile-picker select');
     if (await picker.isVisible()) await picker.selectOption('tools');
     else await page.locator('#settings-tab-tools').click();
   };
@@ -55,9 +56,9 @@ export async function checkMaintenanceUi(page, { origin, width, height, output }
     assert.equal(await rows.first().isChecked(), false, 'Viewing item details never selects cleanup');
     await tool.locator('summary[aria-label="More cleanup actions"]').click();
     await tool.getByRole('button', exact(clear)).click();
-    await page.getByRole('region', exact('Delete conversations permanently')).waitFor();
+    await page.getByRole('dialog', exact('Delete conversations permanently')).waitFor();
     assert.equal(await actionCount('runMaintenance'), 0, 'Bulk cleanup still requires explicit confirmation');
-    await page.getByRole('region', exact('Delete conversations permanently')).getByRole('button', exact('Cancel')).click();
+    await page.getByRole('dialog', exact('Delete conversations permanently')).getByRole('button', exact('Cancel')).click();
     await tool.locator('summary[aria-label="More cleanup actions"]').click();
     await page.keyboard.press('Escape');
     assert.equal(await tool.locator('.maintenance-more[open]').count(), 0, 'Escape closes the action menu first');
@@ -82,9 +83,9 @@ export async function checkMaintenanceUi(page, { origin, width, height, output }
   await page.evaluate(()=>{window.__maintenanceCount=0;});
   await page.getByRole('button', exact('Archive manager Manage')).click();
   await compact.getByText('Nothing to clean up.',{exact:true}).waitFor();
-  await page.waitForFunction(()=>document.querySelector('.maintenance-search button[aria-label="Refresh"]')?.disabled===false && document.querySelector('.maintenance-items')?.getAttribute('aria-busy')==='false');
-  await compact.getByRole('button', exact('Refresh')).focus();
-  assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('aria-label')), 'Refresh', 'The settled empty view can focus Refresh');
+  await page.waitForFunction(()=>document.querySelector('.maintenance-search button[aria-label="Search"]')?.disabled===false && document.querySelector('.maintenance-items')?.getAttribute('aria-busy')==='false');
+  await compact.getByRole('button', exact('Search')).focus();
+  assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('aria-label')), 'Search', 'The settled empty view can focus Search');
   await page.keyboard.press('Tab');
   assert.equal(await compact.getByRole('combobox', exact('Sort')).evaluate(element=>element===document.activeElement), true, 'Sort remains in the keyboard order');
   await page.keyboard.press('Tab');
@@ -107,7 +108,7 @@ export async function checkMaintenanceUi(page, { origin, width, height, output }
   assert.equal(await compact.getByRole('checkbox', exact('Select page')).evaluate(input=>input.indeterminate), true, 'Partial page selection remains visible');
   await page.screenshot({path:path.join(output,`maintenance-selected-${width}x${height}.png`),animations:'disabled'});
   await compact.getByRole('button', exact('Delete selected')).click();
-  const deletion = page.getByRole('region', exact('Delete conversations permanently'));
+  const deletion = page.getByRole('dialog', exact('Delete conversations permanently'));
   await deletion.getByText('Permanently delete 1 conversation?',{exact:true}).waitFor();
   assert.equal(await actionCount('runMaintenance'), 0, 'Selected cleanup also preserves confirmation');
   await deletion.getByRole('button', exact('Cancel')).click();
@@ -234,6 +235,7 @@ export async function checkMaintenanceUi(page, { origin, width, height, output }
   await deletion.getByRole('button', exact('Delete permanently')).click();
   const cleaned = page.getByRole('region', exact('Cleanup result'));
   await cleaned.getByText('All checked items have been reported.',{exact:true}).waitFor();
+  await cleaned.getByText('Operation complete',{exact:true}).waitFor();
   const sent = await page.evaluate(()=>window.__uiActions.filter(item=>item.action==='runMaintenance').at(-1));
   assert.deepEqual(sent.payload.maintenanceIds, ['tool-item-0']);
   assert.equal(sent.payload.maintenanceOperation,'delete');
@@ -243,4 +245,14 @@ export async function checkMaintenanceUi(page, { origin, width, height, output }
   await largest.getByRole('group',exact('Tool items')).getByRole('checkbox').first().waitFor();
   assert.equal(await largest.getByRole('button',exact('Delete selected')).count(), 0, 'Refreshing after completion requires a new selection');
   await page.screenshot({path:path.join(output,`maintenance-largest-${width}x${height}.png`),animations:'disabled'});
+  await page.evaluate(()=>{window.__keepMaintenanceRunning=true;});
+  await largest.getByRole('group',exact('Tool items')).getByRole('checkbox').first().check();
+  await largest.getByRole('button',exact('Delete selected')).click();
+  await deletion.getByRole('button',exact('Delete permanently')).click();
+  await largest.getByText('Cleanup in progress',{exact:true}).waitFor();
+  await progress({status:'failed',processed:1,cleared:0,failed:1,errors:['Transcript could not be removed. Retry cleanup.'],revision:100});
+  await cleaned.getByRole('alert').getByText('Operation failed',{exact:true}).waitFor();
+  assert.equal(await cleaned.getByText('Operation complete',{exact:true}).count(),0,'Failed deletion is never labeled complete');
+  await cleaned.getByText('Transcript could not be removed. Retry cleanup.',{exact:true}).waitFor();
+  await page.screenshot({path:path.join(output,`maintenance-failed-${width}x${height}.png`),animations:'disabled'});
 }

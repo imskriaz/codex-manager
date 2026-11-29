@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.2-pre.2
+
+- Delete stale conversation records after a Codex home migration, clean matching local transcripts and model references, and support database cleanup for idle unarchived chats.
+- Label failed, cancelled, and unconfirmed maintenance outcomes accurately while preserving their error details.
+- Fix notification controls and the reminder slider sharing an unintended grid column in master Settings.
+
 ## 3.0.1
 
 - Keep action feedback in reserved or overlay surfaces so messages do not shift nearby controls.
