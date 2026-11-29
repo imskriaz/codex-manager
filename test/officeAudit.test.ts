@@ -1,9 +1,9 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { configureSqliteStateStore, SqliteStateStore } from "../src/storage/sqliteState";
-import { currentOfficeActor, officeActor, readOfficeAudit, recordOfficeAudit, recordSessionInitiator, withOfficeActor, withSessionInitiator } from "../src/services/officeAudit";
+import { clearOfficeAudit, currentOfficeActor, officeActor, readOfficeAudit, recordOfficeAudit, recordSessionInitiator, withOfficeActor, withSessionInitiator } from "../src/services/officeAudit";
 import { removeTestDirectory } from "./testFilesystem";
 
 let root: string, store: SqliteStateStore;
@@ -39,4 +39,32 @@ it("preserves the creator while updating who last ran a session across database 
 it("bounds retained audit entries and records explicit storage failures", () => {
   for (let index = 0; index < 505; index++) recordOfficeAudit("action", "completed", { id: "alex", name: "Alex" });
   expect(readOfficeAudit()).toHaveLength(500);
+});
+
+it('clears master and team audit entries durably and retains subsequent activity', async () => {
+  recordOfficeAudit('master-action', 'completed', { id: 'master', name: 'Master' });
+  recordOfficeAudit('team-action', 'completed', { id: 'alex', name: 'Alex' });
+  recordSessionInitiator('session', { id: 'alex', name: 'Alex' });
+  expect(clearOfficeAudit()).toEqual([]);
+  configureSqliteStateStore(undefined); store.close();
+  store = await SqliteStateStore.open(path.join(root, 'manager.sqlite')); configureSqliteStateStore(store);
+  expect(readOfficeAudit()).toEqual([]);
+  expect(withSessionInitiator({ id: 'session', title: 'Task', status: 'completed' }).startedBy?.id).toBe('alex');
+  recordOfficeAudit('next-action', 'started', { id: 'alex', name: 'Alex' });
+  expect(readOfficeAudit().map(entry => entry.action)).toEqual(['next-action']);
+});
+
+it('rolls back log clearing on a storage failure and reports unavailable storage', () => {
+  recordOfficeAudit('master-action', 'completed', { id: 'master', name: 'Master' });
+  recordOfficeAudit('team-action', 'completed', { id: 'alex', name: 'Alex' });
+  const set = store.set.bind(store);
+  const failure = vi.spyOn(store, 'set').mockImplementation((namespace, key, value) => {
+    if (namespace === 'office-audit') throw new Error('Storage write failed');
+    return set(namespace, key, value);
+  });
+  try { expect(() => clearOfficeAudit()).toThrow('Storage write failed'); }
+  finally { failure.mockRestore(); }
+  expect(readOfficeAudit()).toHaveLength(2);
+  configureSqliteStateStore(undefined);
+  expect(() => clearOfficeAudit()).toThrow('Audit storage is unavailable');
 });

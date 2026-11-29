@@ -54,7 +54,7 @@ try {
     assert.equal(await page.locator('.api-proxy-diagram-pane,.api-proxy-routes').count(),0,'The route panel is removed');
     assert.equal(await page.getByRole('heading',{name:'Request route',exact:true}).count(),0);
     assert.equal(await page.locator('.api-log-actions button').last().getAttribute('aria-label'),'Proxy connection settings','Settings follows All logs');
-    assert.equal(await page.locator('.api-log-actions button').nth(2).getAttribute('aria-label'),'Show all logs');
+    assert.equal(await page.locator('.api-log-actions button').nth(1).getAttribute('aria-label'),'Show all logs');
     assert.ok((await rows.first().innerText()).includes('claude-opus'));
     assert.ok((await rows.first().innerText()).includes('gpt-codex'));
     const bounds=await page.locator('.api-log-actions').boundingBox();
@@ -65,15 +65,22 @@ try {
     await page.screenshot({path:path.join(output,'proxy-running-'+theme+'-'+width+'.png')});
     await page.getByRole('button',{name:'Proxy connection settings'}).click();
     const dialog=page.getByRole('dialog',{name:'Proxy connection'});
-    assert.deepEqual(await dialog.getByRole('tab').allTextContents(),['Claude','Codex']);
-    assert.equal(await dialog.getByRole('tab',{name:'Claude',exact:true}).getAttribute('aria-selected'),'true');
+    await dialog.waitFor();
+    const clientPicker=dialog.getByRole('combobox',{name:'Proxy client',exact:true});
+    if(width<=760)assert.equal(await clientPicker.inputValue(),'claude');
+    else {
+      assert.deepEqual(await dialog.getByRole('tab').allTextContents(),['Claude','Codex']);
+      assert.equal(await dialog.getByRole('tab',{name:'Claude',exact:true}).getAttribute('aria-selected'),'true');
+    }
     const before=await page.evaluate(()=>window.refreshCount);
     await page.waitForFunction(previous=>window.refreshCount>previous,before,{timeout:6000});
     assert.ok((await rows.first().innerText()).includes('completed'),'Request status refreshes while the connection dialog is open');
-    await dialog.getByRole('tab',{name:'Codex',exact:true}).click();
+    if(width<=760)await clientPicker.selectOption('codex');
+    else await dialog.getByRole('tab',{name:'Codex',exact:true}).click();
     await dialog.getByRole('button',{name:'Close proxy connection'}).click();
     await page.getByRole('button',{name:'Proxy connection settings'}).click();
-    assert.equal(await dialog.getByRole('tab',{name:'Claude',exact:true}).getAttribute('aria-selected'),'true','Reopening resets to Claude');
+    if(width<=760)assert.equal(await clientPicker.inputValue(),'claude','Reopening resets to Claude');
+    else assert.equal(await dialog.getByRole('tab',{name:'Claude',exact:true}).getAttribute('aria-selected'),'true','Reopening resets to Claude');
     await dialog.getByRole('button',{name:'Close proxy connection'}).click();
     assert.equal(await rows.first().locator('td').nth(4).getAttribute('title'),'First output: 350 ms');
     assert.ok((await rows.nth(2).innerText()).includes('Error 502'),'Stream errors show their failure status after HTTP 200');
@@ -82,14 +89,16 @@ try {
     assert.ok(await rows.evaluateAll(rows=>rows.every(row=>row.getBoundingClientRect().height<=36)),'Details retain a single line');
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'Horizontal overflow stays inside the request table');
     await page.screenshot({path:path.join(output,'proxy-'+theme+'-'+width+'.png')});
-    const clear=page.getByRole('button',{name:'Clear proxy logs'});
+    const clear=page.getByRole('button',{name:'Clear all proxy logs',exact:true});
     await page.evaluate(()=>{window.failClear=true;});
     await clear.click();
+    await page.getByRole('dialog',{name:'Clear all proxy logs?',exact:true}).getByRole('button',{name:'Clear all',exact:true}).click();
     assert.equal(await clear.isDisabled(),true,'Clear cannot be submitted twice while pending');
     await page.getByRole('alert').filter({hasText:'could not be cleared'}).waitFor();
     assert.equal(await rows.count(),4,'A failed clear preserves recorded rows');
     await page.evaluate(()=>{window.failClear=false;});
     await clear.click();
+    await page.getByRole('dialog',{name:'Clear all proxy logs?',exact:true}).getByRole('button',{name:'Clear all',exact:true}).click();
     await page.getByRole('status').filter({hasText:'Proxy request logs cleared.'}).waitFor();
     assert.equal(await rows.count(),0);
     assert.equal(await clear.isDisabled(),true,'Clearing an empty log is disabled');

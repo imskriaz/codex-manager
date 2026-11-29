@@ -13,7 +13,7 @@ export function requestCodexModels(send: SendAction, request: NonNullable<Dashbo
       const message = event.data;
       if (message?.type !== 'dashboard:action-result' || message.action !== 'manageCodexModels' || message.requestId !== id) return;
       finish();
-      if (message.status !== 'completed' || !message.payload?.codexModels) reject(new Error(message.error || 'The host did not confirm the model request. Reopen Settings before retrying.'));
+      if (message.status !== 'completed' || typeof message.payload?.codexModels?.message !== 'string' || request.operation !== 'test' && typeof message.payload.codexModels.ids !== 'string') reject(new Error(message.error || 'The host did not confirm the model request. Reopen Settings before retrying.'));
       else resolve(message.payload.codexModels);
     };
     const timer = setTimeout(() => { finish(); reject(new Error('Model request timed out. Its outcome is unconfirmed. Reopen Settings before retrying.')); }, 35_000);
@@ -48,7 +48,7 @@ export function CodexModelsSetting(props: { saved?: string; connected: boolean; 
     const active = new AbortController(); controller.current = active;
     setBusy(true); setNotice({ error: false, message: model ? `Testing ${model}…` : load ? 'Loading models…' : 'Saving fallback models…' });
     try {
-      const normalized = parseCodexFallbackModelIds(model ?? ids.join('\n')).join('\n');
+      const normalized = load ? '' : parseCodexFallbackModelIds(model ?? ids.join('\n')).join('\n');
       const result = await requestCodexModels(props.sendAction, model ? { operation: 'test', model: normalized } : load ? { operation: 'load' } : { operation: 'save', ids: normalized, expected }, props.targetDeviceId, active.signal);
       if (active.signal.aborted) return;
       const feedback = { error: false, message: result.message };
@@ -72,10 +72,10 @@ export function CodexModelsSetting(props: { saved?: string; connected: boolean; 
         <div class="codex-model-row"><input class="settings-text-input" aria-label={`Fallback model ${index + 1}`} value={id} maxLength={128} spellcheck={false} onInput={event => change(ids.map((value, i) => i === index ? event.currentTarget.value : value))} />
           <button type="button" class="icon-btn" disabled={!id.trim() || !props.connected} title={`Test ${id || 'model'}`} aria-label={`Test ${id || 'model'}`} onClick={() => void act(id.trim())}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m8 5 11 7-11 7Z" /></svg></button>
           <button type="button" class="icon-btn" title={`Remove ${id || 'model'}`} aria-label={`Remove ${id || 'model'}`} onClick={() => change(ids.filter((_, i) => i !== index))}>{renderRemoveIcon()}</button></div>
-        {results[id] ? <p class="settings-note" role={results[id]!.error ? 'alert' : 'status'}>{results[id]!.message}</p> : null}
+        <p class="settings-note model-result-feedback feedback-slot" role={results[id]?.error ? 'alert' : 'status'}>{results[id]?.message}</p>
       </div>)}
-      <div class="codex-model-actions"><button type="button" class="settings-action-btn" disabled={ids.length >= 100} onClick={() => change([...ids, ''])}>Add model</button><button type="button" class="settings-action-btn" disabled={!ids.length} onClick={() => change([])}>Clear all</button><button type="button" class="settings-action-btn" disabled={dirty || !props.connected} title={dirty ? 'Save your edits before loading models' : 'Replace fallback models with the models returned by Codex'} onClick={() => void act(undefined, true)}>Load models</button><button type="button" class="settings-action-btn" disabled={!dirty || !props.connected} onClick={() => void act()}>Save fallback models</button></div>
+      <div class="codex-model-actions"><button type="button" class="settings-action-btn" disabled={ids.length >= 100} onClick={() => change([...ids, ''])}>Add model</button><button type="button" class="settings-action-btn" disabled={!ids.length} onClick={() => change([])}>Clear all</button><button type="button" class="settings-action-btn" disabled={!props.connected} title="Replace fallback models and unsaved edits with the models returned by Codex" onClick={() => void act(undefined, true)}>Load models</button><button type="button" class="settings-action-btn" disabled={!dirty || !props.connected} onClick={() => void act()}>Save fallback models</button></div>
     </fieldset>
-    {notice ? <p class={`settings-note ${notice.error ? 'settings-notice-warning' : ''}`} role={notice.error ? 'alert' : 'status'}>{notice.message}</p> : null}
+    <p class={`settings-note model-action-feedback feedback-slot ${notice?.error ? 'settings-notice-warning' : ''}`} role={notice?.error ? 'alert' : 'status'}>{notice?.message}</p>
   </section>;
 }

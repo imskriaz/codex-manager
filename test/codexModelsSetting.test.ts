@@ -33,3 +33,10 @@ it('removes its waiter on cancellation', async () => {
   const check = expect(pending).rejects.toThrow('cancelled'); controller.abort(); await check;
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it.each(['load', 'save'] as const)('rejects an incomplete %s response before replacing the draft', async operation => {
+  const pending = requestCodexModels(send, operation === 'load' ? { operation } : { operation, ids: 'custom', expected: '' });
+  const outcome = expect(pending).rejects.toThrow('did not confirm the model request');
+  reply('completed', { codexModels: { message: 'Finished' } });
+  await outcome;
+});

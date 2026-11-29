@@ -41,6 +41,54 @@ describe("browser dashboard bridge", () => {
     await windowMock.acquireVsCodeApi().postMessage({ type: 'dashboard:workspace-presence', viewing: true });
     expect(events.filter(event => event.type === 'dashboard:notice')).toEqual([]);
   });
+  it.each([
+    { transport: "missing", succeeds: true, onLine: true, expected: "degraded" },
+    { transport: "connecting", succeeds: true, onLine: true, expected: "degraded" },
+    { transport: "connecting", succeeds: true, onLine: false, expected: "degraded" },
+    { transport: "live", succeeds: true, onLine: true, expected: "live" },
+    { transport: "missing", succeeds: false, onLine: true, expected: "unreachable" },
+    { transport: "connecting", succeeds: false, onLine: true, expected: "unreachable" },
+    { transport: "live", succeeds: false, onLine: true, expected: "live" }
+  ])("finishes manual Retry as $expected with $transport socket and HTTP success=$succeeds, online=$onLine", async ({ transport, succeeds, onLine, expected }) => {
+    const events: any[] = [];
+    let socket!: Socket;
+    class Socket {
+      static readonly OPEN = 1;
+      readyState = 0;
+      listeners = new Map<string, (event?: any) => void>();
+      constructor() { socket = this; }
+      addEventListener(name: string, listener: (event?: any) => void) { this.listeners.set(name, listener); }
+      close() { this.readyState = 3; }
+    }
+    const response = { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ accounts: [] }) };
+    const fetchMock = vi.fn().mockResolvedValueOnce(response);
+    if (succeeds) fetchMock.mockResolvedValueOnce(response);
+    else fetchMock.mockRejectedValueOnce(new Error("Refresh failed"));
+    const windowMock: any = {
+      dispatchEvent: (event: any) => events.push(event.data),
+      WebSocket: transport === "missing" ? undefined : Socket,
+      setTimeout: vi.fn(), clearTimeout: vi.fn(),
+      location: { protocol: "http:", host: "localhost" }
+    };
+    class Event { constructor(_type: string, public options: any) {} get data() { return this.options.data; } }
+    runInNewContext(readFileSync("media/webview/browserHost.js", "utf8"), {
+      window: windowMock, navigator: { onLine }, MessageEvent: Event, fetch: fetchMock,
+      console: { error: vi.fn(), warn: vi.fn() }, JSON, Date, Map, Error, Array
+    });
+    const post = windowMock.acquireVsCodeApi().postMessage;
+    // A prior successful snapshot must not hide a failed manual refresh.
+    await post({ type: "dashboard:ready" });
+    events.length = 0;
+    const retry = post({ type: "dashboard:retry-connection" });
+    if (transport === "live") { socket.readyState = Socket.OPEN; socket.listeners.get("open")!(); }
+    await retry;
+    const status = events.filter(event => event.type === "dashboard:host-status").at(-1);
+    expect(status).toMatchObject({ stage: expected, retrying: false });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    if (expected === "degraded") expect(status.detail).toBe("Saved data refreshed. The live connection is still reconnecting.");
+    if (expected === "unreachable") expect(status.detail).toBe("The dashboard could not be reached. The cause is not confirmed.");
+    if (transport === "live" && !succeeds) expect(status.detail).toContain("live connection is available");
+  });
   it('keeps browser deadlines aligned with selected-account bulk updates and remote refresh-all size', async () => {
     let socket!: Socket;
     class Socket {
@@ -206,7 +254,7 @@ describe("browser dashboard bridge", () => {
     await post({ type: "dashboard:retry-connection" });
     expect(sockets[0]!.close).toHaveBeenCalledOnce();
     expect(events.filter(event => event.requestId === "unconfirmed")).toEqual([expect.objectContaining({ status: "failed", error: expect.stringContaining("outcome is unknown") })]);
-    expect(events).toContainEqual(expect.objectContaining({ type: "dashboard:host-status", stage: "unreachable", retrying: false }));
+    expect(events.filter(event => event.type === "dashboard:host-status").at(-1)).toMatchObject({ stage: "degraded", retrying: false });
     expect(events.filter(event => event.type === "dashboard:notice").some(event => event.level === "warning")).toBe(false);
     sockets[0]!.listeners.get("message")!({ data: JSON.stringify({ type: "dashboard:snapshot", state: { stale: true } }) });
     expect(events).not.toContainEqual(expect.objectContaining({ state: { stale: true } }));

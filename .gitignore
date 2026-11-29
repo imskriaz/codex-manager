@@ -16,6 +16,7 @@ media/webview/dashboard
 .aitasks
 .codegraph
 .playwright-cli
+.playwright-mcp
 parity*.png
 parity*.yml
 root*.yml

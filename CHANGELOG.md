@@ -1,17 +1,23 @@
 # Changelog
 
-## 3.0.1-pre.39
+## 3.0.1
+
+- Keep action feedback in reserved or overlay surfaces so messages do not shift nearby controls.
+
+- Preserve concurrently queued messages when maintenance fails, keep execution settings in duplicate detection, and report queue ownership conflicts immediately.
+- Report incomplete saved-queue inspection as a failure instead of a successful empty result.
+- Retain session token usage during partial refreshes and reduce repeated transcript matching and dashboard cache scans.
+- Correct connection retry status after a successful refresh, share dashboard session watcher rules, and remove an unreachable cleanup branch.
+
+- Allow model discovery with unsaved fallback rows and preserve drafts when discovery fails or returns an incomplete result.
+- Add confirmed clear-all icons to user audit, management proxy, API proxy, and system log views, with visible completion and failure feedback.
 
 - Report every manual account selection failure even when the same error was recently logged by automatic switching.
 - Preserve Windows batch escaping when updating startup launchers in paths containing percent signs.
 - Update existing per-user startup fallbacks alongside the system boot launcher after standalone updates.
 
-## 3.0.1-pre.38
-
 - Switch as soon as a pending account passes quota verification. Keep standalone quota sweeps running and preserve ownership and recovery checks when quota warnings are off.
 - Update the existing Windows startup launcher after a successful standalone restart so the next boot uses the updated build.
-
-## 3.0.1-pre.37
 
 - Bound automatic quota recovery when a resumed turn fails after its start was accepted. Retain saved work and show when recovery needs review.
 - Validate email settings and save confirmations, preserve edits on incomplete responses, and report session notification failures.

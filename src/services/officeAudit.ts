@@ -31,6 +31,15 @@ export function readOfficeAudit(): OfficeAuditEntry[] {
   if (!store) throw new Error("Audit storage is unavailable. Retry when the host is ready.");
   return [...(store.get<OfficeAuditEntry[]>('master-office-audit', 'entries') ?? []), ...(store.get<OfficeAuditEntry[]>("office-audit", "entries") ?? [])].sort((a,b) => b.at-a.at).slice(0,500);
 }
+export function clearOfficeAudit(): OfficeAuditEntry[] {
+  const store = getSqliteStateStore();
+  if (!store) throw new Error("Audit storage is unavailable. Retry when the host is ready.");
+  store.transaction(() => {
+    store.set('master-office-audit', 'entries', []);
+    store.set('office-audit', 'entries', []);
+  });
+  return readOfficeAudit();
+}
 export function recordSessionInitiator(sessionId: string, actor = currentOfficeActor()): void {
   const store = getSqliteStateStore();
   if (!actor || !store) return;

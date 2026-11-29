@@ -5,6 +5,7 @@ import { join } from "path";
 import type * as http from "http";
 import { describe, expect, it, vi } from "vitest";
 import { removeTestDirectory } from "./testFilesystem";
+import { isCliSessionWatchPath as sharedCliSessionWatchPath } from "../src/utils/cliSessionWatchPath";
 import {
   isLocalWebDashboardRequest,
   getPeerActionTimeoutMs,
@@ -567,6 +568,7 @@ describe("browser dashboard request boundaries", () => {
   });
 
   it("watches active and archived session metadata without watching unrelated auth files", () => {
+    expect(isCliSessionWatchPath).toBe(sharedCliSessionWatchPath);
     expect(isCliSessionWatchPath("session_index.jsonl")).toBe(true);
     expect(isCliSessionWatchPath("sessions\\2026\\rollout.jsonl")).toBe(true);
     expect(isCliSessionWatchPath("archived_sessions\\2026\\08\\rollout.jsonl")).toBe(true);

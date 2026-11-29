@@ -17,6 +17,7 @@ PROJECT_LOG.md
 .gitignore
 .vsix-check/**
 .playwright-cli/**
+.playwright-mcp/**
 output/**
 
 src/**

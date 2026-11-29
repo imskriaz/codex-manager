@@ -1,7 +1,7 @@
 import { chatUploadTimeoutMs, chatAttachmentPreviews, MAX_CHAT_WIRE_BYTES } from "../../src/domain/chatAttachments";
 import type { DashboardCliSessionMessage } from '../../src/domain/dashboard/types';
 import { answeredSessionQuestionIds } from '../../src/domain/sessionQuestions';
-import { normalizeCliComposerDraft, type CliComposerDraft, type CliSubmissionResult, isCliSubmissionEcho } from './cliSessionComposerState';
+import { normalizeCliComposerDraft, sameCliComposerDraft, type CliComposerDraft, type CliSubmissionResult, isCliSubmissionEcho } from './cliSessionComposerState';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { readBrowserCache, writeBrowserCache, listBrowserMessageQueues } from './cliSessionCache';
 
@@ -71,7 +71,8 @@ export function queuedMessageEchoes(items: CliQueuedMessage[], messages: Dashboa
   for (const item of items) {
     if (item.state === 'queued' || item.state === 'failed' && !item.requestId) continue;
     // A confirmed native steer may be handed to the owner's next turn.
-    const echo = messages.find(message => !consumed.has(message.id) && isCliSubmissionEcho(message, item.draft, new Set(item.seenIds), item.state === 'sent' ? undefined : item.turnId));
+    const seenIds = new Set(item.seenIds);
+    const echo = messages.find(message => !consumed.has(message.id) && isCliSubmissionEcho(message, item.draft, seenIds, item.state === 'sent' ? undefined : item.turnId));
     if (echo) { consumed.add(echo.id); matched.add(item.id); }
   }
   return { items: items.filter(item => !matched.has(item.id)).map(item => ({ ...item, seenIds: [...new Set([...item.seenIds, ...consumed])].slice(-3000) })), matched };
@@ -102,7 +103,7 @@ export function useCliMessageQueue(props: { webview?: boolean; scope?: string; m
   const [items, setItems] = useState<CliQueuedMessage[]>([]), [ready, setReady] = useState(false), [error, setError] = useState<string>(), [loadAttempt, setLoadAttempt] = useState(0);
   const [notice, setNotice] = useState<string>();
   const current = useRef(items), options = useRef(props), noticeVersion = useRef(0); options.current = props;
-  const owned = useRef(false), draining = useRef(false), writes = useRef(Promise.resolve(true)), generation = useRef(0), releaseInBackground = useRef<() => void>(() => {});
+  const owned = useRef(false), maintaining = useRef(false), draining = useRef(false), writes = useRef(Promise.resolve(true)), generation = useRef(0), releaseInBackground = useRef<() => void>(() => {});
   const loadFailed = (message: string) => { setError(message); };
   const update = (next: CliQueuedMessage[]) => { current.current = next; setItems(next); };
   const save = (next: CliQueuedMessage[], scope = options.current.scope) => {
@@ -112,7 +113,7 @@ export function useCliMessageQueue(props: { webview?: boolean; scope?: string; m
   };
   useEffect(() => {
     const epoch = ++generation.current;
-    owned.current = false; draining.current = false; update([]); setReady(false); setError(undefined); setNotice(undefined);
+    owned.current = false; maintaining.current = false; draining.current = false; update([]); setReady(false); setError(undefined); setNotice(undefined);
     if (!props.scope) return;
     let release = () => {}, disposed = false, waiting = false;
     const scope = props.scope;
@@ -124,7 +125,7 @@ export function useCliMessageQueue(props: { webview?: boolean; scope?: string; m
     }
     // VS Code gives each webview an isolated storage origin; keep one owner in that document.
     const requestLock = (work: (lock: object | null) => Promise<void>): Promise<void> => {
-      if (hasNativeLocks) return navigator.locks.request(`codex-message-queue:${scope}`, work).then(() => undefined);
+      if (hasNativeLocks) return navigator.locks.request(`codex-message-queue:${scope}`, { ifAvailable: true }, work).then(() => undefined);
       if (fallbackQueueOwners.has(scope)) return work(null);
       const owner = Symbol(scope);
       fallbackQueueOwners.set(scope, owner);
@@ -180,7 +181,7 @@ export function useCliMessageQueue(props: { webview?: boolean; scope?: string; m
     if (changed) { update(next); void save(next).finally(() => releaseInBackground.current()); }
   }, [props.messages, props.results, ready, items]);
   useEffect(() => {
-    if (!ready || !owned.current || draining.current) return;
+    if (!ready || !owned.current || draining.current || maintaining.current) return;
     const steerAnswer = !props.canDispatch && props.connected !== false && props.canSteer && props.steer;
     if (!props.canDispatch && !steerAnswer) return;
     if (current.current.some(item => item.state === 'sending' || item.state === 'uncertain')) return;
@@ -253,15 +254,31 @@ export function useCliMessageQueue(props: { webview?: boolean; scope?: string; m
     if (!props.scope) return;
     const scope = props.scope;
     const runtime: QueueRuntime = { items, ready, error, reload: () => setLoadAttempt(value => value + 1), maintain: async clear => {
-      if (!owned.current || draining.current) return false;
+      if (!owned.current || draining.current || maintaining.current) return false;
       const before = current.current, epoch = generation.current;
       const next = clear ? before.filter(item => item.state === 'sending') : before.map(item => item.state === 'failed' && (!item.requestId || isRetryableCliSubmissionFailure(item.error)) ? { ...item, state: 'queued' as const, error: undefined, requestId: undefined, turnId: undefined, retryAt: undefined, durable: false } : item);
+      maintaining.current = true;
       update(next);
-      const saved = await save(next).catch(() => false);
-      if (epoch !== generation.current) return false;
-      if (!saved) { update(before); return false; }
-      update(current.current.map(item => item.state === 'queued' ? { ...item, durable: true } : item));
-      return true;
+      try {
+        const saved = await save(next).catch(() => false);
+        if (epoch !== generation.current) return false;
+        if (saved) {
+          // Only this maintenance snapshot was acknowledged, not later enqueues.
+          update(current.current.map(item => next.includes(item) && item.state === 'queued' ? { ...item, durable: true } : item));
+          return true;
+        }
+        const prior = new Map(before.map(item => [item.id, item]));
+        const attempted = new Map(next.map(item => [item.id, item]));
+        const restored = current.current.map(item => attempted.get(item.id) === item ? prior.get(item.id)! : item);
+        // A clear hid these rows, so they could not have been edited or removed.
+        if (clear) restored.unshift(...before.filter(item => !attempted.has(item.id) && !restored.some(value => value.id === item.id)));
+        update(restored);
+        // Repair durable state after concurrent enqueue writes have settled.
+        await save(restored).catch(() => false);
+        return false;
+      } finally {
+        if (epoch === generation.current) { maintaining.current = false; setItems([...current.current]); }
+      }
     } };
     if (!queueRuntimes.get(scope)?.ready || ready) queueRuntimes.set(scope, runtime);
     return () => { if (queueRuntimes.get(scope) === runtime) queueRuntimes.delete(scope); };
@@ -315,8 +332,7 @@ export function useCliMessageQueue(props: { webview?: boolean; scope?: string; m
         if ([...answers].some(id => sent.has(id))) { props.feedback('This question was already answered. Refresh the conversation before replying again.'); return; }
       }
       const duplicate = current.current.find(item => ['queued', 'sending', 'uncertain'].includes(item.state)
-        && item.draft.text === normalized.text
-        && JSON.stringify(item.draft.attachments) === JSON.stringify(normalized.attachments));
+        && sameCliComposerDraft(item.draft, normalized));
       if (duplicate) {
         props.feedback('This message is already queued or being sent. Review the conversation before retrying.');
         return duplicate.id;

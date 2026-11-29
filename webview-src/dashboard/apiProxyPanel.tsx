@@ -2,6 +2,7 @@ import type { ApiProxySnapshot, ApiProxyRequestLog } from "../../src/domain/dash
 import { useEffect, useRef, useState } from "preact/hooks";
 import { ApiProxyConnection, type ApiProxyKeyAccess } from "./apiProxyConnection";
 import { getSensitiveDisplayValue } from "./helpers";
+import { ClearLogsButton } from "./clearLogsButton";
 
 function RequestTable({
   requests,
@@ -123,16 +124,11 @@ export function ApiProxyPanel(props: {
             </span>
           </div>
           <div class="api-log-actions">
-            <button
-              type="button"
-              aria-label="Clear proxy logs"
-              title="Delete recorded request logs"
+            <ClearLogsButton
+              label="Clear all proxy logs"
               disabled={!props.connected || props.keyAccess.pending || props.keyAccess.uncertain || props.clearing || !requests.length || !props.onClear}
-              onClick={props.onClear}
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7" /></svg>
-              {props.clearing ? 'Clearing…' : 'Clear'}
-            </button>
+              onClear={() => props.onClear?.()}
+            />
 
             <button
               type="button"
@@ -164,7 +160,7 @@ export function ApiProxyPanel(props: {
             </button>
           </div>
         </div>
-        {props.clearNotice ? <p class="api-proxy-clear-notice" role="status">{props.clearNotice}</p> : null}
+        <p class="api-proxy-clear-notice feedback-slot" role="status">{props.clearNotice}</p>
         {props.snapshot ? (
           <RequestTable
             requests={allLogs ? requests : requests.slice(0, 8)}

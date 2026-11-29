@@ -5,12 +5,13 @@ async function fixture() {
   vi.resetModules();
   const records = new Map<string, { key: string; value: unknown; updatedAt: number }>();
   const reads: Array<() => void> = [];
-  let held = false, writes = 0, fail = false;
+  let held = false, writes = 0, fail = false, scans = 0, transactions = 0;
   let transactionError: string | undefined, failuresLeft = 0, openMode = 'success';
   const connections: Array<{ close(): void; onclose?: () => void; onversionchange?: () => void }> = [];
   const opens: Array<{ result: unknown; onsuccess?: () => void; onerror?: () => void; onblocked?: () => void }> = [];
   const database = {
     transaction(_store: string, mode: string) {
+      transactions++;
       if (failuresLeft-- > 0) throw new DOMException('Transaction unavailable', transactionError);
       const tx = { oncomplete: undefined as (() => void) | undefined, onabort: undefined as (() => void) | undefined, onerror: undefined as (() => void) | undefined,
         abort() { queueMicrotask(() => tx.onabort?.()); },
@@ -28,6 +29,7 @@ async function fixture() {
           },
           delete(key: string) { records.delete(key); },
           openCursor() {
+            scans++;
             const entries = [...records.entries()]; let index = 0;
             const request = { result: undefined as unknown, onsuccess: undefined as (() => void) | undefined };
             const advance = () => {
@@ -63,7 +65,7 @@ async function fixture() {
     close: (notify = true) => { const connection = connections.at(-1)!; connection.close(); if (notify) connection.onclose?.(); },
     failTransactions: (name: string, count = 1) => { transactionError = name; failuresLeft = count; },
     opening: (mode: string) => { openMode = mode; },
-    hold: () => { held = true; }, fail: () => { fail = true; }, writes: () => writes };
+    scans: () => scans, transactions: () => transactions, hold: () => { held = true; }, fail: () => { fail = true; }, writes: () => writes };
 }
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -93,7 +95,8 @@ it('recovers queues, composer and file drafts when IndexedDB is unavailable', as
   expect(await reopened.readBrowserCache('message-queue:new')).toEqual([{ state: 'queued' }]);
   expect(await reopened.readCliComposerDraft('one')).toMatchObject({ text: 'Keep this' });
   expect(await reopened.readBrowserCache('workspace-drafts:one')).toMatchObject({ 'file.txt': { text: 'Edited' } });
-  expect(await reopened.listBrowserMessageQueues()).toEqual([{ scope: 'new', value: [{ state: 'queued' }] }]);
+  await expect(reopened.listBrowserMessageQueues()).rejects.toThrow('could not be fully inspected');
+  expect(await reopened.readBrowserCache('message-queue:new')).toEqual([{ state: 'queued' }]);
 });
 
 it('falls back to the database without letting an older journal hide newer queue state', async () => {
@@ -278,4 +281,36 @@ it('ignores close and version-change events from an obsolete connection', async 
   old.onclose?.(); old.onversionchange?.();
   await cache.readBrowserCache('message-queue:one');
   expect(cache.connections).toHaveLength(2);
+});
+
+
+it('persists a multi-peer dashboard snapshot in one transaction and scan while keeping durable records', async () => {
+  const cache = await fixture();
+  cache.records.set('browser:message-queue:keep', { key: 'browser:message-queue:keep', value: [{ id: 'unsent' }], updatedAt: Date.now() });
+  const accounts = [{ id: 'local-account' }];
+  const peerAccounts = Object.fromEntries(Array.from({ length: 10 }, (_, index) => [`peer-${index}`, [{ id: `account-${index}` }]]));
+  await cache.writeDashboardStateCache({ accounts, peerAccounts, connectedPeers: [{ id: 'host', local: true }] } as never);
+  expect(cache.scans()).toBe(1); expect(cache.transactions()).toBe(1);
+  expect(cache.records.get('accounts:host')?.value).toEqual(accounts);
+  for (const [id, value] of Object.entries(peerAccounts)) expect(cache.records.get(`accounts:${id}`)?.value).toEqual(value);
+  expect(cache.records.get('browser:message-queue:keep')?.value).toEqual([{ id: 'unsent' }]);
+  expect(cache.records.has('dashboard-state')).toBe(true);
+});
+
+it.each(['open', 'abort', 'journal'])('does not claim complete queue enumeration after %s failure', async failure => {
+  recoveryStorage(); const cache = await fixture();
+  cache.records.set('browser:message-queue:keep', { key: 'browser:message-queue:keep', value: [{ id: 'keep' }], updatedAt: Date.now() });
+  if (failure === 'open') cache.opening('throw');
+  if (failure === 'abort') cache.fail();
+  if (failure === 'journal') vi.stubGlobal('localStorage', { get length() { throw new Error('Unavailable'); } });
+  await expect(cache.listBrowserMessageQueues()).rejects.toThrow('could not be fully inspected');
+  expect(cache.records.has('browser:message-queue:keep')).toBe(true);
+});
+
+it('reports a genuinely complete empty enumeration and lets journals override database queues', async () => {
+  recoveryStorage(); const cache = await fixture();
+  expect(await cache.listBrowserMessageQueues()).toEqual([]);
+  cache.records.set('browser:message-queue:keep', { key: 'browser:message-queue:keep', value: [{ id: 'old' }], updatedAt: Date.now() });
+  await cache.writeBrowserCache('message-queue:keep', [{ id: 'new' }]);
+  expect(await cache.listBrowserMessageQueues()).toEqual([{ scope: 'keep', value: [{ id: 'new' }] }]);
 });

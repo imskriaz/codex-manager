@@ -13,7 +13,7 @@ export async function checkInlineQueueUi(page, { origin, parentId, output, width
   const input = page.getByRole('textbox', { name: 'Message Codex', exact: true });
   await input.waitFor();
   await page.evaluate(sessionId => {
-    Object.assign(window.__uiSessions.find(item => item.id === sessionId), { status: 'running', steerTurnId: 'inline-queue-turn' });
+    Object.assign(window.__uiSessions.find(item => item.id === sessionId), { status: 'running', steerTurnId: 'inline-queue-turn', model: 'gpt-5', reasoningEffort: 'medium' });
     window.dispatchEvent(new MessageEvent('message', { data: { type: 'dashboard:action-result', action: 'listCodexCliSessions', requestId: 'dashboard-auto-inline-queue', status: 'completed', payload: { cliSessions: window.__uiSessions } } }));
   }, parentId);
   await page.getByRole('button', { name: 'Message settings', exact: true }).click();
@@ -75,7 +75,8 @@ export async function checkInlineQueueUi(page, { origin, parentId, output, width
   await page.getByRole('menu', { name: 'Account menu', exact: true }).getByRole('menuitem', { name: 'Tools', exact: true }).click();
   await page.getByRole('dialog', { name: 'Tools', exact: true }).getByRole('button', { name: /Queue status/ }).click();
   const tools = page.getByRole('dialog', { name: 'Queue status', exact: true });
-  await tools.getByText('1 queue · 1 message', { exact: true }).waitFor();
+  await tools.locator('.queue-tools-summary').getByText('1 queue', { exact: true }).waitFor();
+  await tools.locator('.queue-tools-summary').getByText('1 message', { exact: true }).waitFor();
   await tools.getByRole('button', { name: 'Fix queues', exact: true }).click();
   await tools.getByText(/Checked 1 queue/).waitFor();
   assert.equal(await page.evaluate(() => window.__uiActions.filter(item => item.action === 'steerCodexCliSessionTurn').length), 1, 'Fix never replays an ambiguous delivery');
@@ -83,12 +84,14 @@ export async function checkInlineQueueUi(page, { origin, parentId, output, width
   await tools.getByText('Steering could not be confirmed. Check before retrying.', { exact: true }).waitFor();
   await page.screenshot({ path: path.join(output, `queue-tools-${width}.png`), animations: 'disabled' });
   await tools.getByRole('button', { name: 'Clear all', exact: true }).click();
-  await tools.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const confirmation = page.getByRole('dialog', { name: 'Clear all saved queues?', exact: true });
+  await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click();
   assert.equal(await rows.count(), 1, 'Cancelling Clear all preserves queued messages');
   await tools.getByRole('button', { name: 'Clear all', exact: true }).click();
-  await tools.getByRole('button', { name: 'Confirm clear all', exact: true }).click();
-  await tools.getByText('0 queues · 0 messages', { exact: true }).waitFor();
-  await tools.getByRole('button', { name: 'Close tools', exact: true }).click();
+  await confirmation.getByRole('button', { name: 'Clear all', exact: true }).click();
+  await tools.locator('.queue-tools-summary').getByText('0 queues', { exact: true }).waitFor();
+  await tools.locator('.queue-tools-summary').getByText('0 messages', { exact: true }).waitFor();
+  await tools.getByRole('button', { name: 'Close queue status', exact: true }).click();
   assert.equal(await rows.count(), 0, 'Clear all updates the initiating queue immediately');
   assert.equal(await input.inputValue(), 'Keep my newer draft', 'Tools preserve the current composer draft');
   console.log(`${width}px inline queue controls verified in ${Math.round(performance.now() - started)}ms`);

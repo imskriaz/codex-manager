@@ -88,7 +88,7 @@ import { ShareAccessReview, ShareLinkField } from "./shareControls";
 import { SessionArtifactsModal } from './sessionArtifacts';
 import { getSensitiveDisplayValue } from "./helpers";
 import { readCliComposerDraft, readLegacyCliComposerDraft, writeCliComposerDraft } from "./cliSessionCache";
-import { acknowledgeCliComposerDraft, canRestoreCliComposerDraft, cliComposerDraftKey, cliContextUsage, cliDraftChangesActiveTurnSettings, isCliSubmissionEcho, resolveCliComposerSettings, restoreFailedCliComposerDraft, type CliComposerDraft, type CliSubmissionResult } from "./cliSessionComposerState";
+import { acknowledgeCliComposerDraft, canRestoreCliComposerDraft, cliComposerDraftKey, cliContextUsage, cliDraftChangesActiveTurnSettings, isCliSubmissionEcho, sameCliComposerDraft, resolveCliComposerSettings, restoreFailedCliComposerDraft, type CliComposerDraft, type CliSubmissionResult } from "./cliSessionComposerState";
 
 import type { DashboardLocalNotice } from './toast';
 export type CliSessionFeedback = DashboardLocalNotice & { key: number };
@@ -1479,12 +1479,12 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
       const attachmentPreview = JSON.stringify(chatAttachmentPreviews(value.attachments));
       const duplicatePending = [...submittedDrafts.current.values()].some(submitted =>
         !submitted.failedDraft && sameCliSessionTarget(submitted.session, props.selectedSession)
-        && submitted.text.trim() === value.text.trim()
-        && JSON.stringify(chatAttachmentPreviews(submitted.attachments)) === attachmentPreview);
+        && sameCliComposerDraft(submitted, value));
       const duplicateRecent = [...props.messages].reverse().some(message => {
         if (message.role !== 'user' || (message.kind && message.kind !== 'message') || message.text.trim() !== value.text.trim()) return false;
         const timestamp = message.timestamp ? Date.parse(message.timestamp) : NaN;
-        return Number.isFinite(timestamp) && Date.now() - timestamp <= CLI_DUPLICATE_SUBMISSION_WINDOW_MS
+        return [...submittedDrafts.current.values()].some(submitted => sameCliSessionTarget(submitted.session, props.selectedSession) && sameCliComposerDraft(submitted, value))
+          && Number.isFinite(timestamp) && Date.now() - timestamp <= CLI_DUPLICATE_SUBMISSION_WINDOW_MS
           && JSON.stringify(message.textAttachments ?? []) === attachmentPreview;
       });
       if (duplicatePending || duplicateRecent) {

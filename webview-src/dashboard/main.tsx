@@ -16,6 +16,7 @@ import { CodexSessionRequest } from "./codexSessionRequest";
 import { useAnchoredPopover } from './anchoredPopover';
 import { SessionQueueControl } from './sessionQueueControl';
 import { SystemLogConsole } from "./systemLogConsole";
+import { ClearLogsButton } from "./clearLogsButton";
 import { useTokenHistoryRefresh } from "./tokenHistoryRefresh";
 import { render } from "preact";
 import { BrowserNotifications } from "./browserNotifications";
@@ -473,6 +474,7 @@ function App() {
   const [logConsoleOpen, setLogConsoleOpen] = useState(false);
   const [logConsoleRecords, setLogConsoleRecords] = useState<unknown[]>([]);
   const [logConsoleError, setLogConsoleError] = useState<string>();
+  const [logClearNotice, setLogClearNotice] = useState<string>();
   const [logConsoleLimited, setLogConsoleLimited] = useState(false);
 
   const [browserHostStage, setBrowserHostStage] = useState<Extract<DashboardHostMessage, { type: "dashboard:host-status" }>["stage"]>("connecting");
@@ -527,6 +529,7 @@ function App() {
         logConsoleRequestRef.current = undefined;
         setLogConsoleError("Logs timed out. Saved records are still shown; retrying automatically.");
       }
+      if (action === "clearLogs") setLogConsoleError("Log clearing timed out. Refresh to check the result before retrying.");
       if (action === "getDailyUsage") tokenHistoryRefresh.finish(requestId, false, "Token refresh timed out. Saved history was kept; verify before retrying.");
       if (action === "getCodexCliSessionMessages") {
         const target = messageRequests.current.get(requestId);
@@ -715,7 +718,7 @@ function App() {
     return () => { logConsoleRequestRef.current = undefined; };
   }, [logConsoleOpen, refreshLogConsole]);
   useEffect(() => {
-    setLogConsoleRecords([]); setLogConsoleError(undefined); setLogConsoleLimited(false);
+    setLogConsoleRecords([]); setLogConsoleError(undefined); setLogClearNotice(undefined); setLogConsoleLimited(false);
     logConsoleRequestRef.current = undefined;
   }, [selectedPeerId, snapshot?.settings.persistentLoggingEnabled]);
 
@@ -1094,7 +1097,7 @@ function App() {
         usageGraphRequestRef.current = undefined; setUsageGraphData(undefined); setUsageGraphVersion(current=>current+1);
       }
       if (message.type === "dashboard:action-result" && message.action === "clearLogs") {
-        if (message.status === "completed") { logConsoleRequestRef.current = undefined; setLogConsoleRecords([]); setLogConsoleError(undefined); refreshLogConsole(); }
+        if (message.status === "completed") { logConsoleRequestRef.current = undefined; setLogConsoleRecords([]); setLogConsoleError(undefined); setLogClearNotice("System log cleared."); refreshLogConsole(); }
         else setLogConsoleError(message.error ?? "System log could not be cleared. Retry when storage is available.");
       }
       if (message.type === "dashboard:action-result" && message.action === "downloadJsonFile" && message.status === "completed" && message.payload?.fileDownload && isBrowserDashboard) {
@@ -3161,13 +3164,16 @@ function App() {
         logConsole={logConsoleOpen ? (<section class="log-console-inline" aria-label="System Log">
 <button class="settings-action-btn" type="button" onClick={() => setLogConsoleOpen(false)}>Close log</button>
         <div class="settings-note">Recent redacted logs load when opened. Use Refresh to query again.</div>
-        {logConsoleError && <div role="status" class="settings-note">{logConsoleError}</div>}
+        <div class="system-log-feedback feedback-slot">
+          {logConsoleError ? <div role="alert" class="settings-note">{logConsoleError}</div>
+            : <div role="status" class="settings-note">{logClearNotice}</div>}
+        </div>
         {logConsoleLimited && <div class="settings-note">Showing up to 1,000 recent records; older logs exceed the display limit.</div>}
         <SystemLogConsole open={state.settingsOpen} records={logConsoleRecords} loading={isActionPending("viewLogs")} emptyMessage={logConsoleError && !logConsoleRecords.length ? "No records loaded." : undefined} />
         <div class="settings-actions">
           <button class="settings-action-btn" type="button" disabled={isActionPending("viewLogs")} onClick={refreshLogConsole}>Refresh</button>
           <button class="settings-action-btn" type="button" disabled={isActionPending("downloadLogs")} onClick={() => { logDownloadRequestRef.current = sendAction("downloadLogs"); }}>Download</button>
-          <button class="settings-action-btn" type="button" disabled={isActionPending("clearLogs")} onClick={() => sendAction("clearLogs")}>{isActionPending("clearLogs") ? "Clearing…" : "Clear"}</button>
+          <ClearLogsButton label="Clear all system logs" disabled={connectionUnavailable || isActionPending("clearLogs")} onClear={() => { setLogClearNotice(undefined); setLogConsoleError(undefined); sendAction("clearLogs"); }} />
         </div>
       </section>) : null}
         sendAction={sendAction}

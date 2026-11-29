@@ -18888,6 +18888,8 @@ html[data-theme="light"] .workspace-browser-inspector { --devtools-bg: #fff; --d
 .team-list-toolbar { display: flex; align-items: center; gap: 16px; margin-bottom: 14px; color: var(--muted); }
 .team-list-toolbar input { max-width: 320px; }
 .team-list-toolbar > span { white-space: nowrap; }
+.clear-logs-button { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 32px; height: 32px; padding: 6px; }
+.clear-logs-button svg { display: block; width: 16px; height: 16px; flex: none; }
 .team-user-list { border: 1px solid var(--border-default); border-radius: 7px; overflow: hidden; }
 .team-user-row { display: grid; grid-template-columns: minmax(0, 1fr) 128px 70px auto; align-items: center; gap: 14px; padding: 16px; }
 .team-user-row + .team-user-row, .team-connection-row + .team-connection-row { border-top: 1px solid var(--border-default); }
@@ -19921,3 +19923,15 @@ html[data-theme] body .dashboard-content .saved-card.active:not(.quota-exhausted
   .user-proxy-dialog > .settings-modal-body { padding: 16px; gap: 12px; }
   .settings-modal.office-user-settings.user-proxy button:not(.settings-close) { min-height: 40px; }
 }
+
+/* Action feedback replaces reserved content; it must not move controls or tables. */
+.feedback-slot { box-sizing: border-box; min-width: 0; overflow: auto; overflow-wrap: anywhere; scrollbar-gutter: stable; }
+.team-activity-feedback { block-size: 5rem; flex: 0 0 5rem; }
+.team-activity-feedback .team-notice { margin: 0; }
+.team-activity .team-list-toolbar > .team-button { min-inline-size: 110px; }
+.api-proxy-clear-notice.feedback-slot { block-size: 2rem; flex: 0 0 2rem; margin: 0; }
+.model-result-feedback { block-size: 3rem; margin: 4px 0 0; }
+.model-action-feedback { block-size: 4rem; margin: 8px 0 0; }
+.system-log-feedback { block-size: 4rem; flex: 0 0 4rem; }
+.queue-tools-feedback.feedback-slot { display: block; block-size: 6rem; flex: 0 0 6rem; }
+.action-feedback-toast { position: fixed; z-index: 20000; inset-inline: 16px; bottom: 16px; width: fit-content; max-width: calc(100vw - 32px); max-height: 25vh; overflow: auto; margin-inline: auto; padding: 8px 12px; border: 1px solid var(--border-default); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); box-shadow: 0 4px 18px #0003; pointer-events: none; }

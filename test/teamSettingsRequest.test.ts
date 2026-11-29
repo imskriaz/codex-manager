@@ -21,12 +21,19 @@ it.each([
   { path: "https://external.example/api/office/users", method: "GET" },
   { path: "/api/office/../state", method: "GET" },
   { path: "/api/office/users?target=other", method: "GET" },
-  { path: "/api/office/logs", method: "DELETE" },
+  { path: "/api/office/logs", method: "POST" },
   { path: "/api/office/users", method: "PUT" }
 ])("rejects non-management requests before connecting: $method $path", async request => {
   const fetch = vi.fn(); vi.stubGlobal("fetch", fetch);
   await expect(requestLocalTeamSettings(request)).rejects.toThrow("valid Team settings action");
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each(['/api/office/logs', '/api/office/proxy'])('allows explicit log clearing through the administrator bridge: %s', async path => {
+  const fetch = vi.fn(async () => new Response(JSON.stringify({ message: 'Logs cleared.' })));
+  vi.stubGlobal('fetch', fetch);
+  await expect(requestLocalTeamSettings({ path, method: 'DELETE' })).resolves.toEqual({ message: 'Logs cleared.' });
+  expect(fetch).toHaveBeenCalledWith(expect.stringContaining(path), expect.objectContaining({ method: 'DELETE', redirect: 'error' }));
 });
 
 it("preserves API validation errors and never replays a rejected mutation", async () => {

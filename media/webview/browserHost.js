@@ -351,15 +351,16 @@
       if (startupPrompts) { const prompts = startupPrompts; startupPrompts = undefined; dispatch(prompts); }
       publishConnection();
       if (manual) restartRealtime();
+      let loaded = false;
       const refresh = (async () => { try {
-        const loaded = await loadSnapshot();
+        loaded = await loadSnapshot();
         if (manual && loaded && !isRealtimeOpen()) statusDetail = 'Saved data refreshed. The live connection is still reconnecting.';
       } catch (error) {
         console.error("[codex-manager] dashboard refresh", error);
         // Recovery feedback belongs to the persistent connection surface.
       } })();
       if (!manual) return refresh;
-      retryInFlight = refresh.finally(() => { retrying = false; retryInFlight = undefined; publishStatus(isRealtimeOpen() ? 'live' : 'unreachable'); });
+      retryInFlight = refresh.finally(() => { retrying = false; retryInFlight = undefined; publishStatus(isRealtimeOpen() ? 'live' : loaded ? 'degraded' : 'unreachable'); });
       return retryInFlight;
     }
     let reachedHost = false;

@@ -149,3 +149,11 @@ describe("CLI session cache merging", () => {
     ).projectPath).toBe("D:/Projects/demo");
   });
 });
+
+it('preserves token usage omitted by a partial session refresh and accepts explicit replacements', () => {
+  const previous = { id: 's', title: 'Task', status: 'idle' as const, tokenUsage: { total: 100, contextWindow: 1000 } };
+  const incoming = { id: 's', title: 'Task', status: 'idle' as const };
+  expect(mergeCachedCliSession(incoming, previous).tokenUsage).toEqual(previous.tokenUsage);
+  expect(mergeCachedCliSession({ ...incoming, tokenUsage: { total: 200, contextWindow: 1000 } }, previous).tokenUsage?.total).toBe(200);
+  expect(mergeCachedCliSession({ ...incoming, deviceId: 'other' }, previous).tokenUsage).toBeUndefined();
+});

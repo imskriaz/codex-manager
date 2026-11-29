@@ -8,7 +8,8 @@ export async function requestLocalTeamSettings(request: DashboardActionPayload["
     : /^\/api\/office\/sessions\/[a-f0-9-]{36}(?:\/[a-f0-9-]{36})?$/i.test(path) ? ['GET']
     : /^\/api\/office\/users\/[a-f0-9-]{36}$/i.test(path) ? ["PATCH", "DELETE"]
     : path === "/api/office/mcp" || path === "/api/office/settings" ? ["GET", "PUT"]
-    : path === "/api/office/models" || path === "/api/office/logs" || path === "/api/office/proxy" ? ["GET"]
+    : path === "/api/office/logs" || path === "/api/office/proxy" ? ["GET", "DELETE"]
+    : path === "/api/office/models" ? ["GET"]
     : path === '/api/email/smtp' ? ['GET', 'PUT'] : path === '/api/email/preferences' ? ['GET', 'PUT', 'POST'] : path === '/api/email/test' ? ['POST'] : [];
   if (!allowed.includes(method)) throw new Error("Choose a valid Team settings action.");
   if (body !== undefined && (!body || typeof body !== "object" || Array.isArray(body))) throw new Error("Send a valid Team settings form.");

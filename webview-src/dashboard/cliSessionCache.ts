@@ -107,6 +107,7 @@ export function mergeCachedCliSession(
       !(previous.projectPath && !incoming.projectPath || SESSION_METADATA.some(key=>incoming[key]===undefined && previous[key]!==undefined))) return incoming;
   return { ...incoming,projectPath:incoming.projectPath || previous.projectPath,
     provider: incoming.provider ?? previous.provider, nativeQuota: incoming.nativeQuota ?? previous.nativeQuota,
+    tokenUsage: incoming.tokenUsage ?? previous.tokenUsage,
     access: (incoming.access?.updatedAt ?? 0) >= (previous.access?.updatedAt ?? 0) ? incoming.access : previous.access, sandboxMode: incoming.access ? incoming.access.mode : incoming.sandboxMode ?? previous.sandboxMode,
     model:incoming.model ?? previous.model,reasoningEffort:incoming.reasoningEffort ?? previous.reasoningEffort,
     goal:incoming.goal === undefined ? previous.goal : incoming.goal,
@@ -438,10 +439,10 @@ async function flushDashboardStateWrites(): Promise<void> {
     pendingDashboardState = undefined;
     const updatedAt = Date.now();
     const localId = state.connectedPeers?.find(peer => peer.local)?.id ?? "local";
-    await Promise.all([
-      writeRecord({ key: DASHBOARD_CACHE_KEY, updatedAt, value: { state: scopeDashboardAccounts(state) } }),
+    await writeRecords([
+      { key: DASHBOARD_CACHE_KEY, updatedAt, value: { state: scopeDashboardAccounts(state) } },
       ...Object.entries({ ...state.peerAccounts, [localId]: state.accounts }).filter(([, accounts]) => Array.isArray(accounts)).map(([deviceId, accounts]) =>
-        writeRecord({ key: `accounts:${deviceId}`, updatedAt, value: accounts }))
+        ({ key: `accounts:${deviceId}`, updatedAt, value: accounts }))
     ]);
   }
 }
@@ -470,8 +471,15 @@ async function readRecord(key: string): Promise<CacheRecord | undefined> {
 }
 
 async function writeRecord(record: CacheRecord): Promise<void> {
-  record.sizeBytes = JSON.stringify(record).length * 2;
-  if (record.sizeBytes > 4 * 1024 * 1024) return;
+  return writeRecords([record]);
+}
+
+async function writeRecords(input: CacheRecord[]): Promise<void> {
+  const records = input.filter(record => { record.sizeBytes = JSON.stringify(record).length * 2; return record.sizeBytes <= 4 * 1024 * 1024; });
+  let incomingBytes = records.reduce((total, record) => total + record.sizeBytes!, 0);
+  while (records.length > 80 || incomingBytes > 24 * 1024 * 1024) incomingBytes -= records.shift()!.sizeBytes!;
+  if (!records.length) return;
+  const keys = new Set(records.map(record => record.key));
   const tx = await openCacheTransaction('readwrite'); if (!tx) return;
   await new Promise<void>(resolve => {
     const store = tx.objectStore(STORE_NAME);
@@ -483,19 +491,19 @@ async function writeRecord(record: CacheRecord): Promise<void> {
       if (row) {
         const value = row.value as CacheRecord | undefined;
         if (typeof value?.key !== 'string') { row.continue(); return; }
-        if (!value.key.startsWith('composer:') && !value.key.startsWith('browser:outbox:') && !value.key.startsWith('browser:message-queue:') && !value.key.startsWith('browser:workspace-drafts:') && value.key !== record.key) {
+        if (!value.key.startsWith('composer:') && !value.key.startsWith('browser:outbox:') && !value.key.startsWith('browser:message-queue:') && !value.key.startsWith('browser:workspace-drafts:') && !keys.has(value.key)) {
           if (!Number.isFinite(value.updatedAt) || value.updatedAt > Date.now() || Date.now() - value.updatedAt > MAX_CACHE_AGE_MS) row.delete();
           else prior.push({ key: value.key, at: value.updatedAt, bytes: value.sizeBytes ?? JSON.stringify(value).length * 2 });
         }
         row.continue(); return;
       }
-      let bytes = prior.reduce((total, value) => total + value.bytes, record.sizeBytes!);
+      let bytes = prior.reduce((total, value) => total + value.bytes, records.reduce((total, record) => total + record.sizeBytes!, 0));
       prior.sort((a,b) => a.at - b.at);
-      while (prior.length >= 80 || bytes > 24 * 1024 * 1024) {
+      while (prior.length + records.length > 80 || bytes > 24 * 1024 * 1024) {
         const evicted = prior.shift(); if (!evicted) break;
         store.delete(evicted.key); bytes -= evicted.bytes;
       }
-      try { store.put(record); }
+      try { for (const record of records) store.put(record); }
       catch { clearTimeout(timer); try { tx.abort(); } catch { /* already closed */ } resolve(); }
     };
     tx.oncomplete = tx.onerror = tx.onabort = () => { clearTimeout(timer); resolve(); };
@@ -561,7 +569,6 @@ export async function writeBrowserCache(key: string, value: unknown): Promise<bo
     }
     return saved;
   }
-  if (key.startsWith('message-queue:') && Array.isArray(value) && value.length === 0) return deleteBrowserCache(key);
   const previous = browserReadMemory.get(key);
   browserReadLoads.delete(key);
   rememberBrowserRead(key, value);
@@ -662,12 +669,14 @@ export async function listBrowserOutbox<T>(): Promise<Array<{ key: string; value
 export async function listBrowserMessageQueues(): Promise<Array<{ scope: string; value: unknown }>> {
   const records = new Map<string, unknown>();
   const tx = await openCacheTransaction('readonly');
+  let complete = Boolean(tx);
   if (tx) await new Promise<void>((resolve) => {
-    const timer = setTimeout(() => { try { tx.abort(); } catch { /* settled */ } resolve(); }, 3_000);
-    const finish = () => { clearTimeout(timer); resolve(); };
+    const timer = setTimeout(() => { try { tx.abort(); } catch { /* settled */ } finish(false); }, 3_000);
+    const finish = (success: boolean) => { clearTimeout(timer); complete = success; resolve(); };
     const cursor = tx.objectStore(STORE_NAME).openCursor(IDBKeyRange.bound('browser:message-queue:', 'browser:message-queue:\uffff'));
-    cursor.onsuccess = () => { const row = cursor.result; if (!row) return; const record = row.value as CacheRecord; if (record.key.startsWith('browser:message-queue:')) records.set(record.key.slice('browser:message-queue:'.length), record.value); row.continue(); };
-    tx.oncomplete = tx.onerror = tx.onabort = finish;
+    cursor.onsuccess = () => { const row = cursor.result; if (!row) return; const record = row.value as CacheRecord; if (typeof record?.key === 'string' && record.key.startsWith('browser:message-queue:')) records.set(record.key.slice('browser:message-queue:'.length), record.value); row.continue(); };
+    tx.oncomplete = () => finish(true);
+    tx.onerror = tx.onabort = () => finish(false);
   });
   try {
     const prefix = `${DB_NAME}:recovery:browser:message-queue:`;
@@ -677,7 +686,8 @@ export async function listBrowserMessageQueues(): Promise<Array<{ scope: string;
       try { const record = JSON.parse(localStorage.getItem(key)!) as { value: unknown }; records.set(key.slice(prefix.length), record.value); }
       catch { records.set(key.slice(prefix.length), null); }
     }
-  } catch { /* IndexedDB remains available when web storage is disabled. */ }
+  } catch { complete = false; }
+  if (!complete) throw new Error('Saved queues could not be fully inspected. No blanket clear or repair was performed; retry when browser storage is available.');
   return [...records].filter(([, value]) => !Array.isArray(value) || value.length > 0).map(([scope, value]) => ({ scope, value }));
 }
 export async function deleteBrowserCache(key: string): Promise<boolean> {

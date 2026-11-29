@@ -12,6 +12,14 @@ export type CliComposerDraft = {
 };
 export type CliSubmissionResult = { requestId: string; status: "completed" | "failed" | "cancelled"; message?: string; fileRevision?: string; messages?: DashboardCliSessionMessage[]; session?: { id: string; deviceId?: string } };
 
+/** Captured execution settings are part of a queued submission's identity. */
+export function sameCliComposerDraft(left: CliComposerDraft, right: CliComposerDraft): boolean {
+  return left.text === right.text && JSON.stringify(left.attachments) === JSON.stringify(right.attachments)
+    && left.model === right.model && left.reasoningEffort === right.reasoningEffort
+    && left.sandboxMode === right.sandboxMode && left.autoApprove === right.autoApprove
+    && left.followUpMode === right.followUpMode;
+}
+
 /** An existing running marker alone does not acknowledge a follow-up. */
 export function isCliSubmissionEcho(message: DashboardCliSessionMessage, submitted: CliComposerDraft, seenIds: Set<string>, turnId?: string): boolean {
   if (seenIds.has(message.id) || message.role !== "user" || (message.kind && message.kind !== "message") || (turnId && message.turnId && message.turnId !== turnId)) return false;

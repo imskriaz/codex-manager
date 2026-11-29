@@ -572,3 +572,67 @@ it('explains a blocked manual steer instead of silently waiting on changed setti
  render({canDispatch:false,canSteer:true,canDispatchDraft:()=>false,steer});await flush();const id=queue.enqueue(draft('Six slides'));await flush();queue.steerNow(id);await flush();
  expect(feedback).toHaveBeenCalledWith(expect.stringContaining('changes active task settings'));expect(steer).not.toHaveBeenCalled();expect(queue.items[0]?.steerRequested).toBeFalsy();
 });
+
+
+it.each(['model', 'reasoningEffort', 'sandboxMode', 'autoApprove', 'followUpMode'] as const)('keeps different %s settings as distinct submissions', async key => {
+  render(); await flush();
+  const values = { model: 'another-model', reasoningEffort: 'high', sandboxMode: 'read-only', autoApprove: false, followUpMode: 'steer' };
+  const first = queue.enqueue(draft('Same text'));
+  const changed = { ...draft('Same text'), [key]: values[key] };
+  const second = queue.enqueue(changed as Parameters<typeof queue.enqueue>[0]);
+  expect(second).not.toBe(first); await flush();
+  expect(queue.items).toHaveLength(2);
+  expect(queue.items[1].draft[key]).toBe(values[key]);
+});
+
+it('reports queue contention immediately and retries ownership explicitly', async () => {
+  locks.mockImplementationOnce(async (_name, options, work) => { expect(options.ifAvailable).toBe(true); return work(null); });
+  render(); await flush();
+  expect(queue.ready).toBe(false); expect(queue.error).toContain('already open');
+  queue.retryLoad(); await flush(); expect(queue.ready).toBe(true);
+});
+
+it.each([true, false])('preserves concurrent enqueues after failed maintenance (clear: %s)', async clear => {
+  harness.records.set('message-queue:pc:session', [entry({ state: 'failed', requestId: undefined })]);
+  render(); await flush();
+  let finish!: (saved: boolean) => void;
+  harness.writes.mockImplementationOnce(() => new Promise<boolean>(resolve => { finish = resolve; }));
+  const maintenance = maintainCliQueues(clear); await flush();
+  const id = queue.enqueue(draft('Concurrent new work')); await flush();
+  expect(id).toBeTruthy(); finish(false); await flush();
+  expect(await maintenance).toEqual({ updated: 0, skipped: 1 });
+  expect(queue.items.map(item => item.draft.text)).toEqual(['First', 'Concurrent new work']);
+  expect((harness.records.get('message-queue:pc:session') as CliQueuedMessage[]).map(item => item.draft.text)).toEqual(['First', 'Concurrent new work']);
+});
+
+it('matches long histories without consuming old or wrong-turn echoes', () => {
+  const seenIds = Array.from({ length: 3000 }, (_, index) => `old-${index}`);
+  const messages = seenIds.map(id => ({ id, role: 'user' as const, text: 'First', turnId: 'turn' }));
+  messages.push({ id: 'fresh', role: 'user', text: 'First', turnId: 'turn' });
+  expect(queuedMessageEchoes([entry({ seenIds, turnId: 'turn' })], messages).matched).toEqual(new Set(['one']));
+});
+
+
+it('does not mark a concurrent enqueue durable when only maintenance has been saved', async () => {
+  render(); await flush(); queue.enqueue(draft()); await flush();
+  let finishMaintenance!: (saved: boolean) => void, finishEnqueue!: (saved: boolean) => void;
+  harness.writes.mockImplementationOnce(() => new Promise<boolean>(resolve => { finishMaintenance = resolve; }))
+    .mockImplementationOnce(() => new Promise<boolean>(resolve => { finishEnqueue = resolve; }));
+  const maintenance = maintainCliQueues(true); await flush();
+  const id = queue.enqueue(draft('Later unsaved work')); await flush();
+  finishMaintenance(true); await flush(); expect(await maintenance).toEqual({ updated: 1, skipped: 0 });
+  expect(queue.items.find(item => item.id === id)?.durable).not.toBe(true);
+  finishEnqueue(false); await flush();
+  expect(queue.items.find(item => item.id === id)?.state).toBe('failed');
+});
+
+it('preserves concurrent work when a maintenance write rejects', async () => {
+  render(); await flush(); queue.enqueue(draft()); await flush();
+  let fail!: (error: Error) => void;
+  harness.writes.mockImplementationOnce(() => new Promise<boolean>((_resolve, reject) => { fail = reject; }));
+  const maintenance = maintainCliQueues(true); await flush(); queue.enqueue(draft('New work')); await flush();
+  fail(new Error('Storage disconnected')); await flush();
+  expect(await maintenance).toEqual({ updated: 0, skipped: 1 });
+  expect(queue.items.map(item => item.draft.text)).toEqual(['First', 'New work']);
+  expect((harness.records.get('message-queue:pc:session') as CliQueuedMessage[]).map(item => item.draft.text)).toEqual(['First', 'New work']);
+});

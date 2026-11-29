@@ -144,10 +144,10 @@ export function QueueToolsMenuItem(props: { icon?: ComponentChildren } = {}) {
               <button type="button" class="modal-secondary-btn queue-tools-clear" disabled={busy || !rows?.length} onClick={() => setConfirmClear(true)}>Clear all</button>
             </div>
           </div>
-          <div class="queue-tools-feedback" role="status">
+          <div class="queue-tools-feedback feedback-slot" role="status">
             {notice ? <p class={`queue-tools-notice is-${notice.tone}`}>{notice.text}</p> : null}
+            {loadError ? <p class="queue-tools-notice is-error" role="alert">Could not read saved queues: {loadError}</p> : null}
           </div>
-          {loadError ? <p class="queue-tools-notice is-error" role="alert">Could not read saved queues: {loadError}</p> : null}
           {rows?.length ? <div class="queue-tools-list">
             {rows.map(({ queue, state }) => (
               <details key={queue.scope}>

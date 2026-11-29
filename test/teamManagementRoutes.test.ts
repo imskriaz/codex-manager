@@ -5,9 +5,41 @@ import {
   normalizeWebDashboardReturnPath
 } from "../src/services/webDashboardServer";
 import { updateOfficeUser } from "../src/services/officeUsers";
+import * as audit from '../src/services/officeAudit';
+import * as proxyHistory from '../src/services/aiProxyHistory';
 
 afterEach(() => vi.restoreAllMocks());
 describe("Team management routes", () => {
+  it.each(['/api/office/logs', '/api/office/proxy'])('clears %s only for an authorized administrator and reports storage failures', async path => {
+    const clearAudit = vi.spyOn(audit, 'clearOfficeAudit').mockReturnValue([]);
+    const clearProxy = vi.spyOn(proxyHistory, 'clearApiProxyHistory').mockReturnValue({ capturedAt: 1, requests: [] });
+    const server = new WebDashboardServer({ extensionUri: { fsPath: 'extension' }, secrets: { get: vi.fn(async () => undefined) } } as never, { getDashboardSettings: () => ({ teamWorkspaceEnabled: true }) } as never);
+    const internal = server as any;
+    vi.spyOn(internal, 'isAuthorized').mockResolvedValue(true);
+    const user = vi.spyOn(internal, 'officeUserForRequest');
+    const send = async (actor: unknown, origin = 'http://127.0.0.1:39875') => {
+      user.mockResolvedValue(actor);
+      const response = { statusCode: 200, setHeader: vi.fn(), end: vi.fn() };
+      await internal.handle({ method: 'DELETE', url: path, headers: { host: '127.0.0.1:39875', origin }, socket: { remoteAddress: '127.0.0.1' } }, response);
+      return response;
+    };
+    const master = { id: 'master', role: 'unrestricted-admin', enabled: true };
+    try {
+      expect((await send({ id: 'user', role: 'user', enabled: true })).statusCode).toBe(403);
+      expect((await send({ ...master, enabled: false })).statusCode).toBe(401);
+      expect((await send(master, 'https://external.example')).statusCode).toBe(403);
+      expect(clearAudit).not.toHaveBeenCalled(); expect(clearProxy).not.toHaveBeenCalled();
+      const completed = await send(master);
+      expect(completed.statusCode).toBe(200);
+      expect(JSON.parse(completed.end.mock.calls[0][0])).toMatchObject(path.endsWith('/logs') ? { entries: [], message: 'User audit logs cleared.' } : { requests: [], message: 'Proxy request logs cleared.' });
+      const clear = path.endsWith('/logs') ? clearAudit : clearProxy;
+      expect(clear).toHaveBeenCalledOnce();
+      clear.mockImplementation(() => { throw new Error('Storage unavailable'); });
+      const failed = await send(master);
+      expect(failed.statusCode).toBe(503);
+      expect(JSON.parse(failed.end.mock.calls[0][0])).toEqual({ error: 'Storage unavailable' });
+    } finally { server.dispose(); }
+  });
   it.each([undefined, { id: "disabled", role: "user", enabled: false }])("fails closed when the session user is missing or disabled", async user => {
     const server = new WebDashboardServer({ extensionUri: { fsPath: "extension" }, secrets: { get: vi.fn(async () => undefined) } } as never, { getDashboardSettings: () => ({ teamWorkspaceEnabled: true }) } as never);
     const internal = server as any;

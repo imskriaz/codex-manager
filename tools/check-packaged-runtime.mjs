@@ -42,6 +42,9 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const Module = require('node:module');
 const root = __dirname;
+// Match the standalone launcher while keeping every resolved dependency inside the archive.
+process.env.NODE_PATH = path.join(root, 'tools', 'node-vscode-shim');
+Module._initPaths();
 const resolve = Module._resolveFilename;
 Module._resolveFilename = function (...args) {
   const resolved = resolve.apply(this, args);

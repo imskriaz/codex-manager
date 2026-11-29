@@ -36,6 +36,7 @@ describe("extension manifest configuration", () => {
     expect(changelog.match(/^## (.+)$/m)?.[1]).toBe(manifest.version);
     const releases = changelog.match(/^## \d+\.\d+\.\d+$/gm) ?? [];
     expect(new Set(releases).size).toBe(releases.length);
+    expect(changelog).not.toMatch(/^## .*pre\./m);
     expect(changelog).toContain("## 1.0.7");
     expect(changelog).toContain("## 1.0.3");
   });

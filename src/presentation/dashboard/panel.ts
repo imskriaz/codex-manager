@@ -38,21 +38,10 @@ import { listCodexSessionLiveStates } from "../../services/codexSessionLive";
 import { recordPersistentEvent } from "../../utils/persistentLog";
 import { waitWithin } from "../../utils/concurrency";
 import { withCodexSessionRecovery } from "../../services/codexSessionAutoResume";
+import { isCliSessionWatchPath } from "../../utils/cliSessionWatchPath";
 
 const DASHBOARD_VIEW_TYPE = "codexQuotaSummary";
 const REOPEN_AFTER_HOST_RESTART_KEY = "codexManager.reopenDashboardAfterHostRestart";
-
-function isLocalCliSessionWatchPath(filename: string | Buffer | null): boolean {
-  if (filename === null) return true;
-  const normalized = String(filename).replace(/\\/g, "/").toLowerCase();
-  return (
-    normalized === "session_index.jsonl" ||
-    /^(?:state|goals)_\d+\.sqlite(?:-wal)?$/.test(normalized) ||
-    normalized.startsWith("sessions/") ||
-    normalized.startsWith("archived_sessions/") ||
-    normalized.startsWith("thread-writer-locks/")
-  );
-}
 
 function readQuotaSummaryTabs() { return (vscode.window.tabGroups?.all ?? []).flatMap(group => group.tabs).filter(tab => {
     const type = (tab.input as { viewType?: string })?.viewType;
@@ -562,7 +551,7 @@ export class DashboardPanelController {
     if (!fs.existsSync(codexHome)) return;
     try {
       this.cliSessionWatcher = fs.watch(codexHome, { recursive: true }, (_eventType, filename) => {
-        if (isLocalCliSessionWatchPath(filename)) this.scheduleCliSessionRefresh(1_000);
+        if (isCliSessionWatchPath(filename)) this.scheduleCliSessionRefresh(1_000);
       });
       this.cliSessionWatcher.on("error", () => {
         this.cliSessionWatcher?.close();

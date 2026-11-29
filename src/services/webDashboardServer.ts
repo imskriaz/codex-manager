@@ -77,6 +77,8 @@ import type { DashboardActionPayload } from "../domain/dashboard/types";
 import { ExtensionSettingsStore, getCodexManagerConfiguration } from "../infrastructure/config/extensionSettings";
 import { executeDashboardActionMessage } from "../presentation/dashboard/actionHandlers";
 import { waitWithin } from "../utils/concurrency";
+import { isCliSessionWatchPath } from "../utils/cliSessionWatchPath";
+export { isCliSessionWatchPath } from "../utils/cliSessionWatchPath";
 import { consumeDashboardActionPrompts, withDashboardNotificationSuppression } from "../utils/notificationPolicy";
 import {
   resolveMirroredNotification,
@@ -109,8 +111,8 @@ import {
 } from "./dashboardUsageHistory";
 import { publishDashboardRealtime, subscribeDashboardRealtime } from "./dashboardRealtime";
 import { getCodexManagerStorageRoot } from "../utils/storageRoot";
-import { officeActor, readOfficeAudit, recordOfficeAudit, type OfficeActor } from "./officeAudit";
-import { readApiProxyHistory } from "./aiProxyHistory";
+import { clearOfficeAudit, officeActor, readOfficeAudit, recordOfficeAudit, type OfficeActor } from "./officeAudit";
+import { clearApiProxyHistory, readApiProxyHistory } from "./aiProxyHistory";
 import { readTeamSettings, saveTeamSettings } from "./teamSettings";
 import { officeSkillPrompt } from '../domain/officeSkills';
 import { listPendingCodexAppServerPrompts } from "./codexAppServerPrompts";
@@ -420,18 +422,6 @@ function peerVaultSignaturePayload(message: Omit<PeerVaultMessage, "signature">)
     vault: message.vault,
     ...(message.requestId ? { requestId: message.requestId } : {})
   });
-}
-
-export function isCliSessionWatchPath(filename: string | Buffer | null): boolean {
-  if (filename === null) return true;
-  const normalized = String(filename).replace(/\\/g, "/").toLowerCase();
-  return (
-    normalized === "session_index.jsonl" ||
-    /^(?:state|goals)_\d+\.sqlite(?:-wal)?$/.test(normalized) ||
-    normalized.startsWith("sessions/") ||
-    normalized.startsWith("archived_sessions/") ||
-    normalized.startsWith("thread-writer-locks/")
-  );
 }
 
 const DASHBOARD_CHUNK_PATH = /^\/assets\/chunks\/[A-Za-z0-9_-]+\.js$/;
@@ -1336,8 +1326,13 @@ export class WebDashboardServer implements vscode.Disposable {
       return;
     }
     if (path === "/api/office/logs" || path === "/api/office/proxy") {
-      if (method !== "GET" || !officeUser || !officeUser.enabled || officeUser.role === "user") { response.statusCode = 403; this.sendJson(response, { error: "Management logs are restricted to administrators." }); return; }
-      try { this.sendJson(response, path.endsWith("/logs") ? { entries: readOfficeAudit() } : readApiProxyHistory()); }
+      if (!["GET", "DELETE"].includes(method) || !officeUser || !officeUser.enabled || officeUser.role === "user") { response.statusCode = 403; this.sendJson(response, { error: "Management logs are restricted to administrators." }); return; }
+      try {
+        const audit = path.endsWith("/logs");
+        const cleared = method === "DELETE";
+        const snapshot = audit ? { entries: cleared ? clearOfficeAudit() : readOfficeAudit() } : cleared ? clearApiProxyHistory() : readApiProxyHistory();
+        this.sendJson(response, { ...snapshot, ...(cleared ? { message: audit ? "User audit logs cleared." : "Proxy request logs cleared." } : {}) });
+      }
       catch (error) { response.statusCode = 503; this.sendJson(response, { error: error instanceof Error ? error.message : "Management data is unavailable." }); }
       return;
     }
