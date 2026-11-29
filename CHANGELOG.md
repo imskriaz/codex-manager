@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.1-pre.39
+
+- Report every manual account selection failure even when the same error was recently logged by automatic switching.
+- Preserve Windows batch escaping when updating startup launchers in paths containing percent signs.
+- Update existing per-user startup fallbacks alongside the system boot launcher after standalone updates.
+
 ## 3.0.1-pre.38
 
 - Switch as soon as a pending account passes quota verification. Keep standalone quota sweeps running and preserve ownership and recovery checks when quota warnings are off.

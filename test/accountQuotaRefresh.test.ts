@@ -1801,6 +1801,30 @@ describe("refreshSingleQuota token automation state", () => {
     );
   });
 
+  it.each([true, false])('reports every manual switch failure after a background failure with quota warnings=%s', async quotaWarningEnabled => {
+    vi.spyOn(vscode.workspace, 'getConfiguration').mockReturnValue({
+      get: (key: string, fallback: unknown) => ({
+        autoSwitchEnabled: true, quotaWarningEnabled, autoSwitchWaitForSessionsEnabled: false,
+        autoSwitchHourlyThreshold: 20, autoSwitchWeeklyThreshold: 20
+      } as Record<string, unknown>)[key] ?? fallback
+    } as never);
+    const active = createAccount('manual-error-active', true, 0, 0);
+    const candidate = createAccount('manual-error-next', false, 90, 90);
+    const repo = {
+      listAccounts: vi.fn(async () => [active, candidate]),
+      switchAccount: vi.fn(async () => { throw new Error(`manual claim conflict ${quotaWarningEnabled}`); })
+    };
+    const showError = vi.spyOn(vscode.window, 'showErrorMessage').mockResolvedValue(undefined);
+    showError.mockClear();
+    await maybeAutoSwitchForActiveQuota(repo as never, { refresh: vi.fn() });
+    expect(showError).not.toHaveBeenCalled();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(maybeAutoSwitchForActiveQuota(repo as never, { refresh: vi.fn() }, { userInitiated: true })).resolves.toBe(false);
+      expect(showError).toHaveBeenCalledTimes(attempt + 1);
+      expect(getAutoSwitchRuntimeSnapshot().dashboardNotice).toMatchObject({ level: 'error', message: expect.stringContaining('manual claim conflict') });
+    }
+  });
+
   it("coalesces concurrent auto-switch checks to prevent duplicate switches and reloads", async () => {
     vi.spyOn(vscode.workspace, "getConfiguration").mockReturnValue({
       get: vi.fn((key: string, defaultValue?: unknown) => {

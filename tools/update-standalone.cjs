@@ -55,9 +55,7 @@ function portIsOpen(port) {
   });
 }
 
-function refreshStartupLauncher() {
-  if (process.platform !== 'win32') return '';
-  const launcherPath = path.join(dataDir, 'always-online-relay-start.cmd');
+function refreshStartupLauncher(launcherPath, vbs = false) {
   const temporaryPath = launcherPath + '.' + randomUUID() + '.tmp';
   let launcher;
   try {
@@ -69,10 +67,14 @@ function refreshStartupLauncher() {
   try {
     // Update only this configuration's existing boot launcher. Preserve its
     // executable, logging and task registration while replacing the build path.
-    if (!launcher.toLowerCase().includes(`"${configPath}"`.toLowerCase())) return '';
+    const quote = vbs ? '""' : '"';
+    const quotedConfig = quote + (vbs ? configPath : configPath.replaceAll('%', '%%')) + quote;
+    if (!launcher.toLowerCase().includes(quotedConfig.toLowerCase())) return '';
     const scriptPath = path.join(root, 'tools', 'start-node.cjs');
-    if (/["\r\n%]/.test(scriptPath)) throw new Error('The build path cannot be represented in the startup launcher.');
-    const updated = launcher.replace(/"[^"\r\n]+[\\/]tools[\\/]start-node\.cjs"/i, () => `"${scriptPath}"`);
+    if (/["\r\n]/.test(scriptPath)) throw new Error('The build path cannot be represented in the startup launcher.');
+    const quotedScript = quote + (vbs ? scriptPath : scriptPath.replaceAll('%', '%%')) + quote;
+    const scriptPattern = vbs ? /""[^"\r\n]+[\\/]tools[\\/]start-node\.cjs""/i : /"[^"\r\n]+[\\/]tools[\\/]start-node\.cjs"/i;
+    const updated = launcher.replace(scriptPattern, () => quotedScript);
     if (updated === launcher) return '';
     fs.writeFileSync(temporaryPath, updated, { mode: 0o600 });
     fs.renameSync(temporaryPath, launcherPath);
@@ -83,6 +85,17 @@ function refreshStartupLauncher() {
     try { fs.rmSync(temporaryPath, { force: true }); }
     catch (error) { console.warn(`Startup launcher temporary file cleanup failed: ${error.message}`); }
   }
+}
+
+function refreshStartupLaunchers() {
+  if (process.platform !== 'win32') return '';
+  let warning = refreshStartupLauncher(path.join(dataDir, 'always-online-relay-start.cmd'));
+  if (process.env.APPDATA) {
+    const startup = path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup');
+    warning += refreshStartupLauncher(path.join(startup, 'CodexManagerAlwaysOnline.cmd'));
+    warning += refreshStartupLauncher(path.join(startup, 'CodexManagerAlwaysOnline.vbs'), true);
+  }
+  return warning;
 }
 
 async function restart() {
@@ -110,7 +123,7 @@ async function restart() {
   process.env.CODEX_MANAGER_ADMIN_TOKEN = config.adminToken;
   process.env.CODEX_MANAGER_PID_FILE = config.pidPath || path.join(dataDir, 'always-online-relay.pid');
   run(process.execPath, [path.join(root, 'tools', 'start-node.cjs'), '--background', '--config', configPath]);
-  return `Standalone Codex Manager is running at http://127.0.0.1:${port}.${refreshStartupLauncher()}`;
+  return `Standalone Codex Manager is running at http://127.0.0.1:${port}.${refreshStartupLaunchers()}`;
 }
 
 function launchRestartWorker() {

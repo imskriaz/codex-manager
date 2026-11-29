@@ -8,11 +8,12 @@ import os from 'node:os';
 import path from 'node:path';
 
 // Exercise restart interruption on a disposable host, never the user's dashboard.
-const fixture = await mkdtemp(path.join(os.tmpdir(), 'manager-update-'));
+const fixture = await mkdtemp(path.join(os.tmpdir(), 'manager-update-%literal%-'));
 const storage = path.join(fixture, 'data with spaces');
 const require = createRequire(import.meta.url);
 const environment = { ...process.env };
 for (const key of Object.keys(environment)) if (key.startsWith('CODEX_MANAGER_')) delete environment[key];
+environment.APPDATA = path.join(fixture, 'appdata');
 const pending = new Set();
 let port;
 let token;
@@ -122,13 +123,26 @@ try {
   await writeFile(configPath, JSON.stringify({ mode: 'node', port: 1, adminToken: 'stale' }));
   assert.equal(configModule.readConfig(configPath).port, port, 'SQLite configuration takes priority over a stale disk file');
   const launcherPath = path.join(storage, 'always-online-relay-start.cmd');
-  const oldLauncher = `@echo off\r\nstart "" /b "node.exe" "${path.join(oldTools, 'start-node.cjs')}" "${configPath}"\r\n`;
+  const batchLiteral = value => value.replaceAll('%', '%%');
+  const oldLauncher = `@echo off\r\nstart "" /b "node.exe" "${batchLiteral(path.join(oldTools, 'start-node.cjs'))}" "${batchLiteral(configPath)}"\r\n`;
   await writeFile(launcherPath, oldLauncher);
+  const startupFolder = path.join(environment.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup');
+  await mkdir(startupFolder, { recursive: true });
+  const loginBatch = path.join(startupFolder, 'CodexManagerAlwaysOnline.cmd');
+  const loginVbs = path.join(startupFolder, 'CodexManagerAlwaysOnline.vbs');
+  const oldVbs = `Set shell = CreateObject("WScript.Shell")\r\nshell.Run """node.exe"" ""${path.join(oldTools, 'start-node.cjs')}"" ""${configPath}""", 0, False\r\n`;
+  await writeFile(loginBatch, oldLauncher);
+  await writeFile(loginVbs, oldVbs);
   const restarted = await launch('update-standalone.cjs', ['--restart-only', '--data-dir', storage]).done;
   assert.equal(restarted.code, 0, restarted.output);
   if (process.platform === 'win32') assert.equal(await readFile(launcherPath, 'utf8'),
-    oldLauncher.replace(path.join(oldTools, 'start-node.cjs'), path.join(fixture, 'tools', 'start-node.cjs')),
+    oldLauncher.replace(batchLiteral(path.join(oldTools, 'start-node.cjs')), batchLiteral(path.join(fixture, 'tools', 'start-node.cjs'))),
     'Successful standalone updates also move the existing boot launcher to the verified build');
+  if (process.platform === 'win32') {
+    assert.equal(await readFile(loginBatch, 'utf8'), await readFile(launcherPath, 'utf8'), 'Legacy per-user batch startup moves to the updated build');
+    assert.equal(await readFile(loginVbs, 'utf8'), oldVbs.replace(path.join(oldTools, 'start-node.cjs'), path.join(fixture, 'tools', 'start-node.cjs')),
+      'Per-user hidden startup moves to the updated build while preserving VBScript quoting');
+  }
   const secondPid = (await state()).pid;
   assert.notEqual(secondPid, firstPid, 'Restart selects the saved custom port and starts a new process');
 
@@ -166,8 +180,15 @@ try {
   assert.equal(startupFailure.code, 1, startupFailure.output);
   assert.match(await readFile(path.join(storage, 'standalone-update.log'), 'utf8'), /Fixture startup failure/, 'Background startup preserves its original error');
   await rm(path.join(storage, 'fail-start'));
+  const unrelatedVbs = oldVbs.replace(configPath, path.join(fixture, 'another-storage', 'always-online-relay.json'));
+  await writeFile(loginVbs, unrelatedVbs);
+  await rm(loginBatch);
+  await mkdir(loginBatch);
   const recovered = await launch('update-standalone.cjs', ['--restart-only', '--data-dir', storage]).done;
   assert.equal(recovered.code, 0, recovered.output);
+  if (process.platform === 'win32') assert.match(recovered.output, /Startup launcher update could not be confirmed/,
+    'A fallback startup write failure is reported while the updated host remains available');
+  assert.equal(await readFile(loginVbs, 'utf8'), unrelatedVbs, 'Startup entries for another storage directory remain intact');
   await state();
   await stop();
   await new Promise(resolve => setTimeout(resolve, 1_500));

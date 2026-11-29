@@ -1707,6 +1707,7 @@ function showAutoSwitchFailure(error: unknown, userInitiated = false): void {
   const key = detail.trim().toLowerCase();
   const now = Date.now();
   if (
+    !userInitiated &&
     lastAutoSwitchFailure?.key === key &&
     now - lastAutoSwitchFailure.shownAt < AUTO_SWITCH_FAILURE_NOTICE_COOLDOWN_MS
   ) {
