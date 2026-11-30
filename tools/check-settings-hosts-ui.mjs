@@ -16,7 +16,7 @@ const team = { users: [], servers: [], workspaceRoot: 'D:/team', databaseProvide
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
 try {
   for (const host of ['browser', 'webview'].filter(value=>!process.argv.includes('--webview-phone-only')||value==='webview')) for (const [width, height] of [[1440, 900], [390, 844], [844, 390]].filter(([width])=>!process.argv.includes('--webview-phone-only')||width<1000)) {
-    const state = { ...original, accounts: [], connectedPeers: [{ id: 'local-fixture', local: true, connected: true, name: 'This system' }], peerAccounts: {}, office: host === 'browser' ? { id: 'master', role: 'unrestricted-admin', displayName: 'Administrator', features: [] } : undefined, onboardingCompleted: true,
+    const state = { ...original, lang: 'en', encryptedSyncNeedsConfiguration: false, accounts: [], connectedPeers: [{ id: 'local-fixture', local: true, connected: true, name: 'This system' }], peerAccounts: {}, office: host === 'browser' ? { id: 'master', role: 'unrestricted-admin', displayName: 'Administrator', features: [] } : undefined, onboardingCompleted: true,
       settings: { ...original.settings, dashboardTheme: 'dark', cliIntegrationEnabled: true, webDashboardEnabled: true, teamWorkspaceEnabled: true, persistentLoggingEnabled: true, dailyTokenUsageEnabled: true, codexAppRestartEnabled: true, encryptedSyncEnabled: true, webSocketServerEnabled: true, apiAccessEnabled: true, autoSwitchEnabled: true, modelCapacityAutoSwitchEnabled: true } };
     const context = await browser.newContext({ viewport: { width, height }, hasTouch: width < 760, serviceWorkers: 'block' });
     const page = await context.newPage(); page.setDefaultTimeout(12_000);
@@ -43,6 +43,10 @@ try {
           if(message.type==='dashboard:setting'){state.settings[message.key]=message.value;dispatch({type:'dashboard:snapshot',state});return;}
           if(message.type!=='dashboard:action')return;
           let payload={},error;
+          if(message.action==='syncNow') {
+            if(window.__syncConfirmed)payload={notice:{level:'info',message:'Cross-PC claim sync completed.'}};
+            else error='Connect another PC with the same dashboard address and shared password, then retry sync.';
+          }
           if(message.action==='listCodexCliSessions')payload={cliSessions:[],cliComposerConfig:{models:[],projects:[],terminalSupported:false}};
           if(message.action==='getMasterUsername')payload={masterUsername:'fixture-admin'};
           if(message.action==='viewLogs')payload={logDownload:{text:JSON.stringify({records:[{timestamp:new Date().toISOString(),level:'error',scope:'fixture',message:'Fixture system log',sequence:1}]})}};
@@ -78,6 +82,16 @@ try {
     };
     const sections = await picker.locator('option').evaluateAll(options => options.map(option => option.value));
     assert.ok(sections.includes('users') && sections.includes('tools'), `${host}: same sections are available`);
+    await select('sync');
+    const sync = settings.locator('#settings-panel-sync');
+    const syncButton = sync.getByRole('button', {name:'Sync now', exact:true});
+    await syncButton.click();
+    const syncProblem = 'Connect another PC with the same dashboard address and shared password, then retry sync.';
+    await sync.getByRole('status').getByText(syncProblem, {exact:true}).waitFor();
+    assert.equal(await page.getByText(syncProblem, {exact:true}).count(), 1, 'Sync guidance stays in the initiating panel');
+    await page.evaluate(() => { window.__syncConfirmed = true; });
+    await syncButton.click();
+    await sync.getByRole('status').getByText('Cross-PC claim sync completed.', {exact:true}).waitFor();
     for (const section of sections) {
       await select(section); await settings.locator(`#settings-panel-${section}`).waitFor();
       assert.ok(await settings.locator('.settings-modal-body').evaluate(element => element.scrollWidth <= element.clientWidth + 1), `${host}/${width}/${section}: no horizontal scroll`);

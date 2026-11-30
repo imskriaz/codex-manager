@@ -804,26 +804,19 @@ async function runDashboardAction(
       // shared in-screen password flow.
       ctx.schedulePublishState();
       throw new Error("Enter and confirm the shared password in the dashboard.");
-    case "syncNow":
-      if (ctx.hostKind === "browser" && ctx.syncEncryptedAccounts) {
-        if (!(await ctx.syncEncryptedAccounts())) {
-          throw new Error(
-            getEncryptedSyncSettingsFailure() ??
-              "Cross-PC sync has no authenticated connection. In VS Code, open Accounts > Turn on Settings Sync; or check the shared address and password in Codex Manager > Settings > General."
-          );
-        }
-        ctx.schedulePublishState();
-        return { notice: { level: "info" as const, message: "Cross-PC claim sync completed." } };
-      }
-      if ((await vscode.commands.executeCommand<boolean>("codexManager.syncNow")) !== true) {
-        ctx.schedulePublishState();
+    case "syncNow": {
+      const synced = ctx.hostKind === "browser" && ctx.syncEncryptedAccounts
+        ? await ctx.syncEncryptedAccounts()
+        : await vscode.commands.executeCommand<boolean>("codexManager.syncNow");
+      ctx.schedulePublishState();
+      if (synced !== true) {
         throw new Error(
-          getEncryptedSyncSettingsFailure() ??
+          consumeDashboardActionNotice()?.message ?? getEncryptedSyncSettingsFailure() ??
             "Cross-PC sync has no authenticated connection. In VS Code, open Accounts > Turn on Settings Sync; or check the shared address and password in Codex Manager > Settings > General."
         );
       }
-      ctx.schedulePublishState();
-      return undefined;
+      return { notice: consumeDashboardActionNotice() ?? { level: "info" as const, message: "Cross-PC claim sync completed." } };
+    }
     case "setEncryptedSyncRegistryOverride":
       if (typeof payload?.enabled !== "boolean") {
         throw new Error("The rescue override request is invalid.");

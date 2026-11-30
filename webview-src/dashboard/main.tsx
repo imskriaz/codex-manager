@@ -240,6 +240,7 @@ function App() {
   const [apiToken, setApiToken] = useState<string>();
   const [apiTokenId, setApiTokenId] = useState<string>();
   const [apiNotice, setApiNotice] = useState<string>();
+  const [syncNotice, setSyncNotice] = useState<DashboardLocalNotice>();
   const [apiProxy, setApiProxy] = useState<import('../../src/domain/dashboard/apiProxy').ApiProxySnapshot>();
   const [apiError,setApiError]=useState<string>(), [apiUncertain,setApiUncertain]=useState(false);
   const [apiProjects,setApiProjects]=useState<import('../../src/domain/dashboard/types').DashboardCliProject[]>([]);
@@ -518,6 +519,7 @@ function App() {
     (action: DashboardActionName, requestId: string) => {
       finishOptimisticSession(requestId, true);
       sessionActionRequests.current.delete(requestId);
+      if (action === "syncNow") setSyncNotice({ level: "warning", message: "Sync could not be confirmed. Check the connection before retrying." });
       if (action === "respondCodexServerRequest") codexPromptTimeoutRef.current?.(requestId);
       if (['generateApiToken','editApiToken','copyApiToken','clearApiProxyLogs','listApiTokens','saveApiProxyModelMapping','revokeApiToken'].includes(action) && [apiRequests.current.list,apiRequests.current.mutation].includes(requestId)) {
         setApiError('The host did not confirm this request. Refresh keys and models before retrying.');
@@ -857,6 +859,7 @@ function App() {
     sendAction,
     importJsonFileReadError: snapshot?.copy.importJsonFileReadError ?? "Failed to read JSON file.",
     onNotice: showNotice,
+    onSyncNotice: setSyncNotice,
     isBrowserDashboard
   });
   useDashboardHostSync({
@@ -2194,6 +2197,10 @@ function App() {
     accountId?: string,
     payload?: DashboardActionPayload
   ): void => {
+    if (action === "syncNow") {
+      handleSyncNow();
+      return;
+    }
     const targetDeviceId = payload && Object.hasOwn(payload, 'targetDeviceId') ? payload.targetDeviceId : selectedPeer?.local ? undefined : selectedPeer?.id;
     const accountsForAction = targetDeviceId ? snapshot.peerAccounts?.[targetDeviceId] ?? [] : snapshot.accounts;
     if (action === "switch" && accountId) {
@@ -2456,6 +2463,8 @@ function App() {
   };
 
   const handleSyncNow = (): void => {
+    if (syncPending) return;
+    setSyncNotice(undefined);
     if (snapshot.encryptedSyncNeedsConfiguration === true) {
       handleConfigureEncryptedSync();
       return;
@@ -2593,6 +2602,10 @@ function App() {
       onSubmitImport={modals.handleSubmitImport}
     />
   );
+
+  const syncFeedback = !state.settingsOpen && (syncPending || syncNotice)
+    ? <p class="account-sync-feedback" role="status">{syncPending ? "Syncing account claims…" : syncNotice?.message}</p>
+    : null;
 
   const renderAccountSection = (compact = false) => {
     const view = compact ? accountCenterView : uiPreferences.view;
@@ -2840,6 +2853,7 @@ function App() {
                 </div>
               </>}
             </div>
+            {compact ? syncFeedback : null}
             <div class="accounts-grid">
               {sortedAccounts.map((account) => (
                 renderSavedAccount(account, view === "list")
@@ -3029,7 +3043,7 @@ function App() {
             resumeSessionsPending={isActionPending("resumeCodexSessions")}
             codexOpenPending={isActionPending("openNewCodexWebview")}
           />
-
+          {syncFeedback}
         </section>
         {displayedAccounts.length > 0 ? (
           renderAccountSection()
@@ -3145,6 +3159,7 @@ function App() {
         tokenAutomation={snapshot.tokenAutomation}
         encryptedSyncNeedsConfiguration={Boolean(snapshot.encryptedSyncNeedsConfiguration)}
         encryptedSyncNeedsSettingsSync={Boolean(snapshot.encryptedSyncNeedsSettingsSync)}
+        syncNotice={syncPending ? undefined : syncNotice}
         usageHistoryCount={snapshot.usageSummary?.count ?? 0}
         onClose={() => dispatch({ type: "close-settings" })}
         webviewZoom={webviewZoom}

@@ -8,6 +8,7 @@ import {UserWorkspaceProxy} from './userWorkspaceProxy';
 import { UserWorkspaceInstructions } from "./userWorkspaceInstructions";
 import type {
   DashboardCopy,
+  DashboardNotice,
   DashboardOfficeView,
   DashboardSettingKey,
   DashboardSettings,
@@ -111,6 +112,7 @@ export function SettingsOverlay(props: {
   onConfigureSync: () => void;
   onSyncNow: () => void;
   syncPending: boolean;
+  syncNotice?: DashboardNotice;
   onSetCrossPcSyncEnabled: (enabled: boolean) => void;
   crossPcSyncPending: boolean;
   onSetRegistryOverride: (enabled: boolean) => void;
@@ -532,7 +534,7 @@ export function SettingsOverlay(props: {
                   >
                     {props.syncPending ? `${transferCopy.syncNow}…` : transferCopy.syncNow}
                   </button>
-                </div><SettingsToggleBlock
+                </div>{props.syncNotice ? <div role="status" class={`settings-note${props.syncNotice.level === "info" ? "" : " settings-notice-warning"}`}>{props.syncNotice.message}</div> : null}<SettingsToggleBlock
                   title="Reserve all accounts"
                   sub="Reserve every enabled account for this PC."
                   enabled={props.settings.encryptedSyncClaimAllAccountsEnabled === true}

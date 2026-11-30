@@ -9745,6 +9745,8 @@ html[data-theme="dark"] .cli-terminal-panel {
   backdrop-filter: blur(8px);
 }
 
+.account-sync-feedback { margin: 0 0 8px; color: var(--text-secondary); }
+
 .accounts-section-actions {
   display: flex;
   align-items: center;
@@ -18106,15 +18108,19 @@ html[data-theme="light"] .workspace-browser-inspector { --devtools-bg: #fff; --d
 .api-connection-field { display: flex; align-items: center; gap: 8px; }
 .api-connection-field input { flex: 1; min-width: 0; padding: 9px; border: 1px solid var(--border-default); border-radius: 6px; color: var(--text-primary); background: var(--bg-base); font: calc(12px * var(--dashboard-text-scale,1)) var(--font-mono); }
 .api-connection-field button,.api-proxy-connection button { min-height: 32px; padding: 6px 10px; border: 1px solid var(--border-default); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); font: inherit; cursor: pointer; }
+.api-connection-field .api-connection-copy { display: grid; place-items: center; align-self: stretch; flex: 0 0 36px; padding: 0; }
 .api-proxy-connection button:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
 .api-workspace-screen [aria-label="Proxy connection settings"] { padding: 5px; min-height: 28px; border-color: transparent; background: transparent; }
 .api-workspace-screen [aria-label="Proxy connection settings"] svg { width: 16px; height: 16px; }
 
-.api-connection-guide { display: grid; gap: 18px; }
-.api-model-settings,.api-claude-config { display: grid; gap: 8px; min-width: 0; }
-.api-model-settings-toolbar,.api-model-settings-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
-.api-model-settings-toolbar h3,.api-model-settings > p,.api-claude-config > p { margin: 0; }
-.api-claude-config summary { width: fit-content; color: var(--text-secondary); cursor: pointer; }
+.api-proxy-connection,.api-connection-guide { display: grid; gap: 12px; }
+.api-model-settings,.api-connection-section { display: grid; gap: 6px; min-width: 0; }
+.api-model-settings-toolbar,.api-model-settings-footer,.api-connection-section-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; }
+.api-model-settings-toolbar h3,.api-model-settings > p,.api-connection-section h3 { margin: 0; }
+.api-connection-section :is(summary,small) { color: var(--text-secondary); }
+.api-connection-section summary { width: fit-content; cursor: pointer; }
+.api-connection-section pre { margin: 4px 0; }
+.api-codex-guide > section + section { padding-top: 8px; border-top: 1px solid var(--border-default); }
 .api-model-settings-controls,.api-model-catalogue,.api-model-settings-controls label { display: flex; align-items: center; gap: 8px; }
 .api-model-settings-controls { flex-wrap: wrap; }
 .api-model-catalogue,.api-model-settings-controls label,.api-model-settings-footer small { color: var(--text-secondary); font-size: calc(11px * var(--dashboard-text-scale,1)); }
@@ -18122,11 +18128,11 @@ html[data-theme="light"] .workspace-browser-inspector { --devtools-bg: #fff; --d
 .api-model-refresh svg { width: 14px; height: 14px; fill: currentColor; }
 .api-model-settings-footer small { flex: 1 1 160px; }
 .api-model-settings-footer button { margin-inline-start: auto; }
-.api-connection-keys { display: grid; gap: 12px; padding: 12px; border: 1px solid var(--border-default); border-radius: 7px; background: var(--bg-base); }
-.api-connection-keys label { display: grid; gap: 6px; font-weight: 500; }
-.api-connection-keys :is(input,select) { box-sizing: border-box; min-width: 0; width: 100%; min-height: 36px; padding: 8px; border: 1px solid var(--border-default); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); font: inherit; }
+.api-connection-keys { display: grid; gap: 4px; padding: 8px; border: 1px solid var(--border-default); border-radius: 7px; background: var(--bg-base); }
+.api-connection-keys label { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 8px; font-weight: 500; }
+.api-connection-keys select { box-sizing: border-box; min-width: 0; width: 100%; min-height: 32px; padding: 4px 8px; border: 1px solid var(--border-default); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); font: inherit; }
 .api-connection-keys small { color: var(--text-muted); font-size: calc(11px * var(--dashboard-text-scale,1)); font-weight: 400; }
-.api-connection-create { display: grid; justify-items: start; gap: 10px; }
+.api-connection-key-actions,.api-connection-create { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .api-key-error { color: var(--accent-red); }
 .api-proxy-connection [hidden] { display: none !important; }
 .api-connection-toolbar { position: sticky; top: 0; z-index: 3; display: grid; gap: 6px; padding-bottom: 8px; background: var(--bg-surface); }

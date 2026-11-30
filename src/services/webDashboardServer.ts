@@ -2876,7 +2876,7 @@ export class WebDashboardServer implements vscode.Disposable {
             // dashboard opens its password modal when configuration is needed;
             // a non-interactive sync is the safe fallback for stale snapshots.
             syncEncryptedAccounts: this.encryptedSync
-              ? () => this.encryptedSync!.syncNow(false, false, true)
+              ? () => this.encryptedSync!.syncNow(true, false)
               : undefined,
             setEncryptedSyncRegistryOverride: this.encryptedSync
               ? (enabled, passphrase) => this.encryptedSync!.setRegistryOverrideEnabled(enabled, { passphrase })
@@ -4476,7 +4476,7 @@ export class WebDashboardServer implements vscode.Disposable {
               ? (passphrase, confirmation, currentPassphrase) =>
                   this.encryptedSync!.configure({ passphrase, confirmation, currentPassphrase })
               : undefined,
-            syncEncryptedAccounts: this.encryptedSync ? () => this.encryptedSync!.syncNow(false, false, true) : undefined,
+            syncEncryptedAccounts: this.encryptedSync ? () => this.encryptedSync!.syncNow(true, false) : undefined,
             setEncryptedSyncRegistryOverride: this.encryptedSync
               ? (enabled, passphrase) => this.encryptedSync!.setRegistryOverrideEnabled(enabled, { passphrase })
               : undefined

@@ -75,7 +75,7 @@ export function useDashboardActions(
         readRequests.current.delete(request.requestId);
         fileMutations.current.delete(request.requestId);
         dispatch({ type: "resolve-action", requestId: request.requestId });
-        if (!isAutomaticRequest(request.requestId) && request.action !== "getDailyUsage" && request.action !== "getUsageGraph" && request.action !== "listCodexCliSessions") onNotice(noticeFromActionTimeout(request.action));
+        if (!isAutomaticRequest(request.requestId) && request.action !== "getDailyUsage" && request.action !== "getUsageGraph" && request.action !== "listCodexCliSessions" && request.action !== "syncNow") onNotice(noticeFromActionTimeout(request.action));
         onActionTimeoutRef.current?.(request.action, request.requestId);
       }, request.timeoutMs ?? getActionTimeoutMs(request.action));
 

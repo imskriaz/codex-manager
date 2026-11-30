@@ -1556,6 +1556,11 @@ export class EncryptedSyncManager implements vscode.Disposable {
   }
 
   private async ensureSettingsSyncReady(showFailure = true): Promise<boolean> {
+    if (vscode.env.appHost === "node") {
+      encryptedSyncNeedsSettingsSync = false;
+      encryptedSyncSettingsFailure = "Connect another PC with the same dashboard address and shared password, then retry sync.";
+      return false;
+    }
     if (this.settingsSyncSuspended) {
       encryptedSyncNeedsSettingsSync = true;
       encryptedSyncSettingsFailure = SETTINGS_SYNC_SUSPENDED_MESSAGE;

@@ -615,12 +615,9 @@ describe("normalizeCloudflaredDomain", () => {
 });
 
 describe("peer WebSocket failure handling", () => {
-  it("runs durable Settings Sync for user-initiated browser sync actions", () => {
+  it("starts user-initiated browser sync with the same confirmation requirements as VS Code", () => {
     const source = readFileSync("src/services/webDashboardServer.ts", "utf8");
-    expect(source.match(/syncNow\(false, false, true\)/g)).toHaveLength(2);
-    expect(source).not.toContain(
-      "syncEncryptedAccounts: this.encryptedSync ? () => this.encryptedSync!.syncNow(false, false)"
-    );
+    expect(source.match(/\(\) => this\.encryptedSync!\.syncNow\(true, false\)/g)).toHaveLength(2);
   });
 
   it("keeps peer presence through three missed heartbeats", () => {

@@ -2,7 +2,7 @@ import {MobileSectionPicker} from './mobileSectionPicker';
 import { CLAUDE_PROXY_MODELS, CLAUDE_PROXY_MODEL_OVERRIDES, claudeProxyContextConfig, claudeProxyModelName, DEFAULT_CLAUDE_PROXY_CONTEXT_WINDOW, MAX_CLAUDE_PROXY_CONTEXT_WINDOW, MIN_CLAUDE_PROXY_CONTEXT_WINDOW, type ClaudeProxyContextWindows, type ClaudeProxyMapping, type SaveClaudeProxyMapping } from "../../src/domain/dashboard/apiProxy";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { handleTabKeyDown, ModalShell } from "./primitives";
-import { renderRefreshIcon } from "./icons";
+import { CopyIcon, renderRefreshIcon } from "./icons";
 import { apiTokenProjects, type DashboardApiToken } from "../../src/domain/dashboard/apiActions";
 import {
   mapClaudeModels,
@@ -229,7 +229,7 @@ export function ApiProxyConnection(props: {
           {proxyKeys.length ? (
             <>
               <label>
-                Proxy API key
+                <span>Proxy API key</span>
                 <select
                   aria-label="Proxy API key"
                   value={selectedId}
@@ -246,13 +246,15 @@ export function ApiProxyConnection(props: {
                 </select>
               </label>
               {freshKey ? (
-                <p role="status">Selected API key loaded. The configuration is ready to copy and paste.</p>
+                <small role="status">Key ready to copy.</small>
               ) : (
-                <div role="status">
-                  {busy ? 'Loading selected API key...' : 'The selected API key is not loaded. Retry, or create a replacement from API keys.'}
-                  <button type="button" disabled={busy || !keyAccess.enabled || !!keyAccess.uncertain} onClick={() => keyAccess.onLoad(selectedId)}>Retry loading key</button>
-                  <button type="button" disabled={busy || !keyAccess.enabled || !!keyAccess.uncertain} onClick={createKey}>Create replacement key</button>
-                </div>
+                <>
+                  <small role="status">{busy ? 'Loading key…' : 'Key unavailable.'}</small>
+                  {!busy ? <div class="api-connection-key-actions">
+                    <button type="button" disabled={!keyAccess.enabled || !!keyAccess.uncertain} onClick={() => keyAccess.onLoad(selectedId)}>Retry loading key</button>
+                    <button type="button" disabled={!keyAccess.enabled || !!keyAccess.uncertain} onClick={createKey}>Create replacement key</button>
+                  </div> : null}
+                </>
               )}
             </>
           ) : (
@@ -274,9 +276,9 @@ export function ApiProxyConnection(props: {
           id="proxy-config-codex"
           aria-labelledby="proxy-client-codex"
           hidden={client !== "codex"}
-          class="api-connection-guide"
+          class="api-connection-guide api-codex-guide"
         >
-          <section>
+          <section class="api-connection-section">
             <h3>Base URL</h3>
             <div class="api-connection-field">
               <input
@@ -288,36 +290,37 @@ export function ApiProxyConnection(props: {
               />
               <button
                 type="button"
+                class="api-connection-copy"
                 aria-label="Copy proxy base URL"
+                title="Copy base URL"
                 disabled={!proxyUrl}
                 onClick={() => copy(proxyUrl)}
               >
-                Copy
+                <CopyIcon />
               </button>
             </div>
-            <p>Codex uses /v1/responses. Keep /v1 in the base URL.</p>
+            <small>Keep <code>/v1</code> in the base URL.</small>
           </section>
-          <section>
-            <h3>~/.codex/config.toml</h3>
-            <pre tabIndex={0} aria-label="Codex configuration">
-              {codexConfig}
-            </pre>
-            <button type="button" aria-label="Copy Codex configuration" onClick={() => copy(codexConfig)}>
-              Copy configuration
-            </button>
+          <section class="api-connection-section">
+            <header class="api-connection-section-header">
+              <h3>~/.codex/config.toml</h3>
+              <button type="button" aria-label="Copy Codex configuration" onClick={() => copy(codexConfig)}>Copy configuration</button>
+            </header>
+            <details>
+              <summary>Preview configuration</summary>
+              <pre tabIndex={0} aria-label="Codex configuration">{codexConfig}</pre>
+            </details>
           </section>
-          <section>
-            <h3>Set the key and start Codex</h3>
-            <pre tabIndex={0} aria-label="Codex PowerShell setup">
-              {launchCommand}
-            </pre>
-            <button type="button" aria-label="Copy Codex launch command" disabled={!freshKey || busy} onClick={() => copy(launchCommand)}>
-              Copy launch command
-            </button>
-            <p>
-              PowerShell shown. For Bash or Zsh, use export MANAGER_API_KEY="YOUR_MANAGER_API_KEY" before starting
-              codex.
-            </p>
+          <section class="api-connection-section">
+            <header class="api-connection-section-header">
+              <h3>Launch Codex</h3>
+              <button type="button" aria-label="Copy Codex launch command" disabled={!freshKey || busy} onClick={() => copy(launchCommand)}>Copy launch command</button>
+            </header>
+            <details>
+              <summary>View terminal commands</summary>
+              <pre tabIndex={0} aria-label="Codex PowerShell setup">{launchCommand}</pre>
+              <p>For Bash or Zsh, run <code>export MANAGER_API_KEY="YOUR_MANAGER_API_KEY"</code>, then <code>codex</code>.</p>
+            </details>
           </section>
           <p>
             <a href="https://developers.openai.com/codex/config-reference/" target="_blank" rel="noreferrer">
@@ -412,8 +415,8 @@ export function ApiProxyConnection(props: {
             </div>
             <p>Use the host URL without /v1.</p>
           </section>
-          <section class="api-claude-config">
-            <header class="api-model-settings-toolbar">
+          <section class="api-connection-section">
+            <header class="api-connection-section-header">
               <h3>~/.claude/settings.json</h3>
               <button type="button" aria-label="Copy Claude configuration" disabled={!freshKey || busy} onClick={() => copy(claudeConfig)}>Copy configuration</button>
             </header>

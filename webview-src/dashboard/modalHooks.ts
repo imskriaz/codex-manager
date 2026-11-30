@@ -11,6 +11,7 @@ export function useDashboardModals(params: {
   sendAction: SendAction;
   importJsonFileReadError: string;
   onNotice: (notice: DashboardNotice) => void;
+  onSyncNotice: (notice: DashboardNotice) => void;
   isBrowserDashboard: boolean;
 }) {
   const feedback = useCopyFeedback();
@@ -34,7 +35,8 @@ export function useDashboardModals(params: {
         params.dispatch({ type: "resolve-action", requestId: message.requestId, commit: message.status === "completed" });
         const notice = noticeFromActionResult(message, isAutomaticRequest(message.requestId));
         if (notice) {
-          params.onNotice(notice);
+          if (message.action === "syncNow") params.onSyncNotice(notice);
+          else params.onNotice(notice);
         }
         if (accountModal.applyActionResult(message)) {
           return;

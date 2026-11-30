@@ -10,6 +10,7 @@ import {
   decryptSyncPayload,
   EncryptedSyncManager,
   encryptSyncPayload,
+  getEncryptedSyncSettingsFailure,
   mergeSyncAccountDeletions,
   mergeSyncAccounts,
   syncAccountsFingerprint,
@@ -307,6 +308,28 @@ describe("encrypted account sync", () => {
     expect(vscode.authentication.getAccounts).not.toHaveBeenCalled();
     expect(vscode.window.showErrorMessage).not.toHaveBeenCalled();
     manager.dispose();
+  });
+
+  it.each([false, true])("standalone requires peer confirmation without invoking VS Code (confirmed: %s)", async (confirmed) => {
+    const previousHost = Object.getOwnPropertyDescriptor(vscode.env, "appHost");
+    Object.defineProperty(vscode.env, "appHost", { configurable: true, value: "node" });
+    vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
+      get: (key: string, fallback?: unknown) => key === "encryptedSyncEnabled" ? true : fallback
+    } as vscode.WorkspaceConfiguration);
+    vi.mocked(vscode.commands.executeCommand).mockClear();
+    const manager = new EncryptedSyncManager({} as vscode.ExtensionContext, {} as never);
+    const publish = vi.fn(async () => confirmed);
+    manager.setRealtimeSyncPublisher(publish);
+    try {
+      await expect(manager.syncNow(true, false)).resolves.toBe(confirmed);
+      expect(publish).toHaveBeenCalledOnce();
+      expect(vscode.commands.executeCommand).not.toHaveBeenCalled();
+      expect(getEncryptedSyncSettingsFailure()).toBe(confirmed ? undefined : "Connect another PC with the same dashboard address and shared password, then retry sync.");
+    } finally {
+      manager.dispose();
+      if (previousHost) Object.defineProperty(vscode.env, "appHost", previousHost);
+      else Reflect.deleteProperty(vscode.env, "appHost");
+    }
   });
 
   it.each([false, true])("restores credentials from the encrypted user-owned vault after reinstall (SQLite: %s)", async (sqlite) => {
