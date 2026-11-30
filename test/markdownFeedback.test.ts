@@ -71,6 +71,18 @@ it('uses scoped transcript feedback for unsupported links without adding an inli
   expect(source).toContain('<MarkdownPreview content={draft} fileLinks=');
 });
 
+it('offers confirmation before reading a linked file outside the project', () => {
+  const confirmOutsideFile = vi.fn().mockReturnValue(true), downloadFile = vi.fn();
+  fixture.links = { confirmOutsideFile, downloadFile };
+  const filePath = 'C:/Temp/usage-reset.png';
+  const link = { dataset: { workspaceFile: filePath }, hasAttribute: () => false };
+  const preventDefault = vi.fn();
+  markdown().props.onClick({ preventDefault, target: { closest: () => link } });
+  expect(preventDefault).toHaveBeenCalledOnce();
+  expect(confirmOutsideFile).toHaveBeenCalledExactlyOnceWith(filePath);
+  expect(downloadFile).not.toHaveBeenCalled();
+});
+
 it('opens and downloads Markdown file links in their workspace and sends external URLs to the host', () => {
   const open = vi.fn(), download = vi.fn(), feedback = vi.fn(), external = vi.fn();
   fixture.links = { external };

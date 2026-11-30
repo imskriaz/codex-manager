@@ -94,6 +94,9 @@ const messages = [
   { id: "assistant", kind: "message", role: "assistant", text: `The workspace is ready.\n\n\`\`\`ts\nconst answer = 42;\n\`\`\`\n\n[Documentation](https://example.com/docs)\n\n| Item | State |\n| --- | --- |\n| Chat | Ready |\n\n![Markdown preview](${previewImage})` }
 ];
 messages.at(-1).text+='\n\nInspect [Source file](src/app.ts:12), [Native source](file:///D:/demo/src/app.ts#L12), or [absolute source](/outside/example.ts).';
+if (process.argv.includes('--session-file-links')) {
+  messages.splice(0, messages.length, { id: 'linked-files', kind: 'message', role: 'assistant', text: '[Desktop preview](C:/Users/fixture/AppData/Local/Temp/UI%20checks/usage-reset.png) · [VSIX](D:/releases/codex-manager-3.0.4.vsix)' });
+}
 if (process.argv.includes('--composer-resume')) messages.push({id:'short-bubble',kind:'message',role:'user',text:'30px'});
 if (process.argv.includes('--images')) {
   messages[0].images.push({src:'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100"><rect width="160" height="100" fill="steelblue"/></svg>'),alt:'Second image'});
@@ -277,6 +280,10 @@ const mockHost = `(() => {
         else if(message.action==='revokeApiToken') {const index=apiTokens.findIndex(token=>token.id===message.payload.tokenId);if(index>=0)apiTokens.splice(index,1);payload={apiTokens};}
         else if(message.action==='setAutoSwitchLock') {if(window.__failUnlock)error='Lock storage unavailable';else{const account=state.accounts.find(account=>account.id===message.accountId);account.autoSwitchLockedUntil=message.payload.lockMinutes?Date.now()+message.payload.lockMinutes*60000:undefined;dispatch({type:'dashboard:snapshot',state:structuredClone(state)});payload={notice:{level:'info',message:'Auto-switch lock removed.'}};}}
         else if(message.action==='setCodexSessionAutoResume'||message.action==='setCodexSessionQueue') {const session=sessions.find(item=>item.id===message.payload.sessionId);if(window.__failQueue && message.action==='setCodexSessionQueue')error='The session queue is full. Remove an entry before adding another.';else if(session){if(message.action==='setCodexSessionAutoResume'){if(window.__failResume){error='Session preference storage is unavailable. The change was not saved.';}else Object.assign(session,{autoResumeEnabled:message.payload.autoResumeEnabled,queueEnabled:false,queuePriority:undefined});}else Object.assign(session,{...(message.payload.queueEnabled?{autoResumeEnabled:false}:{}),queueEnabled:message.payload.queueEnabled,queuePriority:message.payload.queueEnabled?message.payload.sessionQueuePriority:undefined,queueError:undefined});payload={cliSession:session};}}
+        else if(${process.argv.includes('--session-file-links')} && message.action==='readWorkspaceFile' && message.payload.fileDownloadOffset !== undefined) {
+          if (window.__failLinkedFile) { window.__failLinkedFile = false; error = 'The linked file could not be found.'; }
+          else payload = { workspaceFileDownload: { path: message.payload.filePath, offset: 0, size: 4, revision: 'fixture-download', data: 'dGVzdA==' } };
+        }
         else if(message.action==='readWorkspaceFile' && message.payload.filePath.startsWith('@manager-attachment/')) {
           const file=uploadFiles.get(decodeURIComponent(message.payload.filePath.split('/').at(-1)));
           if(!file) error='This attachment is unavailable.';
@@ -349,7 +356,7 @@ const mockHost = `(() => {
         else if(message.action === 'getCodexCliSessionMessages') {
           messageReads++;
           if(location.search.includes('missing-transcript')) error = 'The session transcript was not found on this PC.';
-          payload = {cliSession:sessions.find(s => s.id === message.payload.sessionId),cliSessionMessages:window.__newSessionHistories?.[message.payload.sessionId] ?? window.__questionHistory ?? (messageReads > 1 ? [...messages,{id:'live',kind:'message',role:'assistant',text:'Live transcript update'}] : messages),...(window.__steerState?.sessionId===message.payload.sessionId?{cliSessionLive:window.__steerState}:{})};
+          payload = {cliSession:sessions.find(s => s.id === message.payload.sessionId),cliSessionMessages:window.__newSessionHistories?.[message.payload.sessionId] ?? window.__questionHistory ?? (messageReads > 1 && !${process.argv.includes('--session-file-links')} ? [...messages,{id:'live',kind:'message',role:'assistant',text:'Live transcript update'}] : messages),...(window.__steerState?.sessionId===message.payload.sessionId?{cliSessionLive:window.__steerState}:{})};
         } else if(message.action === 'getCodexSubAgentMessages' && window.__failAgentRead) error='Agent transcript unavailable. Saved messages were kept.';
         else if(message.action === 'getCodexSubAgentMessages') payload = {cliSubAgentSession:sessions.find(s => s.id === message.payload.sessionId),cliSubAgentMessages:window.__agentHistory ?? [{id:'agent-msg',kind:'message',role:'assistant',text:'Agent reviewer message'}]};
         else if(message.action === 'saveWorkspaceFile') {if(window.__failFileSave)error='Simulated revision conflict. Your draft was kept.';else payload={workspaceFile:{path:message.payload.filePath,content:message.payload.fileContent,kind:'text',language:'typescript',mimeType:'text/plain',size:message.payload.fileContent.length,revision:'saved-revision'},notice:{level:'info',message:'File saved.'}};}
@@ -1880,6 +1887,47 @@ try {
       assert.equal(await page.locator('.cli-session-message').filter({hasText:'The session action completed, but the session list could not refresh:'}).count(),0,'Refresh warnings are never conversation messages');
       assert.deepEqual(errors,[]);
       results.push({width,height,checks:'Top-layer queue, no layout shift, consistent icons, validation, keyboard, custom priority, update/remove, queue full, disconnect/reconnect'});
+      await context.close(); continue;
+    }
+    if (process.argv.includes('--session-file-links')) {
+      page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+      await page.route(`${origin}/api/email/preferences`, route => route.fulfill({ json: {
+        preferences: { address: '', revision: 'fixture', enabled: false, ready: false, needsAnswer: false, failed: false, includeResult: false },
+        watches: [], available: false,
+      } }));
+      await page.goto(`${origin}/workspace/${parentId}`);
+      const screenshot = page.getByRole('link', { name: 'Desktop preview', exact: true });
+      const vsix = page.getByRole('link', { name: 'VSIX', exact: true });
+      const dialog = page.getByRole('dialog', { name: 'Download linked file', exact: true });
+      const reads = () => page.evaluate(() => window.__uiActions.filter(action => action.action === 'readWorkspaceFile' && action.payload.fileDownloadOffset !== undefined).map(action => action.payload));
+      const openedAt = performance.now();
+      await screenshot.click();
+      await dialog.getByText('C:/Users/fixture/AppData/Local/Temp/UI checks/usage-reset.png', { exact: true }).waitFor();
+      const dialogOpenMs = Math.round(performance.now() - openedAt);
+      assert.equal((await reads()).length, 0, 'No file read starts before confirmation');
+      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await dialog.waitFor({ state: 'hidden' });
+      assert.equal((await reads()).length, 0, 'Cancelling does not read the file');
+      await screenshot.click();
+      await page.evaluate(() => { window.__failLinkedFile = true; });
+      await dialog.getByRole('button', { name: 'Download file', exact: true }).click();
+      await dialog.getByRole('alert').filter({ hasText: 'The linked file could not be found.' }).waitFor();
+      await page.screenshot({ path: path.join(output, `session-file-download-${width}x${height}.png`) });
+      const [imageDownload] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'Retry download', exact: true }).click()]);
+      assert.equal(imageDownload.suggestedFilename(), 'usage-reset.png');
+      assert.equal(await imageDownload.failure(), null);
+      await vsix.click();
+      await dialog.getByText('D:/releases/codex-manager-3.0.4.vsix', { exact: true }).waitFor();
+      const [vsixDownload] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'Download file', exact: true }).click()]);
+      assert.equal(vsixDownload.suggestedFilename(), 'codex-manager-3.0.4.vsix');
+      assert.equal(await vsixDownload.failure(), null);
+      assert.deepEqual((await reads()).map(({ projectPath, filePath }) => [projectPath, filePath]), [
+        ['C:/Users/fixture/AppData/Local/Temp/UI checks/', 'usage-reset.png'],
+        ['C:/Users/fixture/AppData/Local/Temp/UI checks/', 'usage-reset.png'],
+        ['D:/releases/', 'codex-manager-3.0.4.vsix'],
+      ]);
+      assert.deepEqual(errors, [], 'Session download console and runtime errors');
+      results.push({ width, height, dialogOpenMs, checks: 'Absolute transcript file downloads, confirmation, cancellation, failure and retry' });
       await context.close(); continue;
     }
     if (process.argv.includes('--account-warning')) {

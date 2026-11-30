@@ -33,6 +33,15 @@ function relativeToWorkspaceRoot(file: string, projectPath: string | undefined):
   return root && comparableFile.startsWith(`${comparableRoot}/`) ? file.slice(root.length + 1) : file;
 }
 
+/** Scope a confirmed native download to the file's parent directory. */
+export function outsideWorkspaceFile(file: string, projectPath: string | undefined): { folder: string; name: string } | undefined {
+  const windows = /^[a-z]:\//i.test(file);
+  if ((!windows && !/^\/(?!\/)/.test(file)) || relativeToWorkspaceRoot(file, projectPath) !== file) return;
+  const name = file.split('/').at(-1);
+  if (!name || /(?:^|\/)\.{1,2}(?:\/|$)|[\0\r\n]/.test(file) || (windows && file.slice(2).includes(':'))) return;
+  return { folder: file.slice(0, -name.length), name };
+}
+
 /** References in a Markdown file resolve from its directory within the project. */
 export function workspaceDocumentLink(link: string, documentPath: string, projectPath?: string): string | undefined {
   const relative = relativeToWorkspaceRoot(link, projectPath);

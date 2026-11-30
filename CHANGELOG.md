@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.4
+
+- Redesign the usage reset dialog with a clear account summary, readable expiration dates, and a Reset button on each available credit row.
+- Show reset success and cancellation in the dashboard and offer a retry when credit availability cannot be confirmed.
+- Download files linked from a session, including outputs saved outside its project, after confirming the exact path and system.
+
 ## 3.0.3
 
 - Compact the Codex proxy setup, add a Base URL copy icon, and show configuration and terminal commands on demand.

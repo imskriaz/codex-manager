@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {workspaceDocumentLink, workspaceFileFromLink, workspaceRelativePath} from '../webview-src/dashboard/workspaceFileLink';
+import {outsideWorkspaceFile, workspaceDocumentLink, workspaceFileFromLink, workspaceRelativePath} from '../webview-src/dashboard/workspaceFileLink';
 
 describe('chat file references',()=>{
   it.each([
@@ -25,6 +25,16 @@ describe('chat file references',()=>{
     ['src/main.ts?raw=1','src/main.ts'],['../outside.ts','../outside.ts']
   ])('keeps %s inside the workspace reader', (link,file)=>expect(workspaceFileFromLink(link)).toBe(file));
   it.each(['https://example.com/file.ts','http://example.com','//example.com/file.ts','mailto:test@example.com','javascript:alert(1)','data:text/html,test','#heading','?page=2','file:///tmp/%00secret','file://user:password@host/file',''])('does not reinterpret %s as a file',link=>expect(workspaceFileFromLink(link)).toBeUndefined());
+});
+
+it('scopes outside transcript files to their own directory and basename', () => {
+  const screenshot = workspaceFileFromLink('C:/Users/fixture/AppData/Local/Temp/UI%20checks/usage-reset.png');
+  expect(outsideWorkspaceFile(screenshot!, 'D:/work/project')).toEqual({ folder: 'C:/Users/fixture/AppData/Local/Temp/UI checks/', name: 'usage-reset.png' });
+  expect(outsideWorkspaceFile('D:/release.vsix', 'C:/work')).toEqual({ folder: 'D:/', name: 'release.vsix' });
+  expect(outsideWorkspaceFile('/tmp/report.pdf', '/workspace')).toEqual({ folder: '/tmp/', name: 'report.pdf' });
+  for (const file of ['D:/WORK/PROJECT/output/report.pdf', 'src/report.pdf', '../report.pdf', 'D:/work/../report.pdf', '//server/share/report.pdf', 'D:/report.pdf:private']) {
+    expect(outsideWorkspaceFile(file, 'd:/work/project')).toBeUndefined();
+  }
 });
 
 it.each([

@@ -25,7 +25,7 @@ import { useWorkspaceRequest } from "./workspaceRequest";
 import { useWorkspaceSurface } from './workspaceSurface';
 import { WORKSPACE_TOOL_KINDS, type WorkspaceToolKind } from '../../src/domain/workspaceSurface';
 import { readBrowserCache, writeBrowserCache } from './cliSessionCache';
-import { workspaceDocumentLink, workspaceRelativePath } from './workspaceFileLink';
+import { outsideWorkspaceFile, workspaceDocumentLink, workspaceRelativePath } from './workspaceFileLink';
 import { readCliSessionStarts, writeCliSessionStarts } from './cliSessionStarts';
 import { ACCOUNT_CENTER_SIZE_KEY, loadAccountCenterSize, type AccountCenterSize } from './preferences';
 import { CreateProjectModal } from './createProjectModal';
@@ -548,6 +548,14 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
   const draftKey = cliComposerDraftKey(selectedDevice, props.selectedSession?.id, newChatProject ?? projectPath, props.browser && window.self !== window.top);
   const currentDraftKey = useRef(draftKey);
   currentDraftKey.current = draftKey;
+  const [outsideDownload, setOutsideDownload] = useState<{ filePath: string; folder: string; name: string; scope: string; busy?: boolean; error?: string }>();
+  const linkedFile = outsideDownload?.scope === draftKey && props.selectedSession && !props.dashboardMode && !props.taskBoardActive ? outsideDownload : undefined;
+  const linkedFileRequest = useWorkspaceRequest(linkedFile?.folder, selectedDevice === 'local' ? undefined : selectedDevice, props.connected !== false, props.selectedSession?.id);
+  const activeLinkedFile = useRef<AbortController>();
+  useEffect(() => {
+    setOutsideDownload(undefined);
+    return () => activeLinkedFile.current?.abort();
+  }, [draftKey, props.dashboardMode, props.taskBoardActive]);
   const [composerDrafts, setComposerDrafts] = useState<Record<string, ComposerDraft>>({});
   const composerDraftsRef = useRef(composerDrafts);
   composerDraftsRef.current = composerDrafts;
@@ -1381,15 +1389,36 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     link.remove();
     reportLocalFeedback({ level: "info", message: "Download started." });
   };
-  const downloadWorkspacePath = (filePath: string): Promise<boolean> => {
-    return downloadWorkspaceFile(filePath, payload => workspaceDownloadRequest("readWorkspaceFile", payload), (blob, name) => {
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url; link.download = name; link.hidden = true;
-      document.body.append(link); link.click(); link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-      reportLocalFeedback({ level: "info", message: "Download started." });
-    }).then(() => true).catch(error => { reportLocalFeedback({ level: "error", message: error instanceof Error ? error.message : "File download failed." }); return false; });
+  const saveSessionFile = (blob: Blob, name: string): void => {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url; link.download = name; link.hidden = true;
+    document.body.append(link); link.click(); link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    reportLocalFeedback({ level: "info", message: "Download started." });
+  };
+  const downloadWorkspacePath = (filePath: string): Promise<boolean> => downloadWorkspaceFile(filePath, payload => workspaceDownloadRequest("readWorkspaceFile", payload), saveSessionFile)
+    .then(() => true).catch(error => { reportLocalFeedback({ level: "error", message: error instanceof Error ? error.message : "File download failed." }); return false; });
+  const cancelLinkedFile = (): void => {
+    activeLinkedFile.current?.abort();
+    setOutsideDownload(undefined);
+    reportLocalFeedback({ level: 'info', message: 'File download cancelled.' });
+  };
+  const downloadLinkedFile = async (): Promise<void> => {
+    if (!linkedFile || linkedFile.busy) return;
+    const download = new AbortController();
+    activeLinkedFile.current?.abort();
+    activeLinkedFile.current = download;
+    setOutsideDownload({ ...linkedFile, busy: true, error: undefined });
+    try {
+      await downloadWorkspaceFile(linkedFile.name, payload => {
+        download.signal.throwIfAborted();
+        return linkedFileRequest('readWorkspaceFile', payload);
+      }, (blob, name) => { download.signal.throwIfAborted(); saveSessionFile(blob, name); });
+      setOutsideDownload(undefined);
+    } catch (error) {
+      if (!download.signal.aborted) setOutsideDownload({ ...linkedFile, error: error instanceof Error ? error.message : 'File download failed.' });
+    }
   };
   const sessionLinkActions = {
     privateWorkspace:!!props.officeUser,
@@ -1397,6 +1426,13 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     openInternal: openSessionUrl,
     download: downloadSessionUrl,
     downloadFile: downloadWorkspacePath,
+    confirmOutsideFile: (filePath: string): boolean => {
+      if (props.officeUser || !props.selectedSession) return false;
+      const file = outsideWorkspaceFile(filePath, props.selectedSession.projectPath);
+      if (!file) return false;
+      setOutsideDownload({ ...file, filePath, scope: draftKey });
+      return true;
+    },
     browserNeeded: (url: string) => browserPages.some(page => page.openedBy === 'ai' && page.url === url),
     external: (url: string) => {
       if (props.onOpenExternalLink) props.onOpenExternalLink(url, 'local');
@@ -2081,6 +2117,22 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
         /></SessionLinkContext.Provider>
       </div>
       {props.browser && window.self === window.top ? <BrowserWorkWindow simple={!!props.officeUser} buttonTarget={workWindowButtonTarget} path={props.selectedSession ? buildCliSessionPath(props.selectedSession) : '/workspace'} onFeedback={reportLocalFeedback} /> : null}
+      {linkedFile ? (
+        <ModalShell open title="Download linked file" closeLabel="Close file download" className="dashboard-confirm-modal dashboard-modal-compact" onClose={cancelLinkedFile}>
+          <div class="modal-stack">
+            <div class="modal-note">This file is outside the session project on {workspaceSystemName}.</div>
+            <div class="modal-note" style={{ overflowWrap: 'anywhere' }}>{linkedFile.filePath}</div>
+            {linkedFile.error ? <div class="modal-error" role="alert">{linkedFile.error}</div> : null}
+            {props.connected === false ? <div class="modal-note" role="status">Reconnect to download this file.</div> : null}
+            <div class="modal-actions">
+              <button type="button" class="modal-secondary-btn" onClick={cancelLinkedFile}>Cancel</button>
+              <button type="button" class="modal-primary-btn" disabled={linkedFile.busy || props.connected === false} onClick={() => void downloadLinkedFile()}>
+                {linkedFile.busy ? 'Downloading…' : linkedFile.error ? 'Retry download' : 'Download file'}
+              </button>
+            </div>
+          </div>
+        </ModalShell>
+      ) : null}
       {shareOpen && props.selectedSession ? <SessionShareModal onFeedback={props.onActionFeedback} connected={props.connected !== false} key={cliSessionTargetKey(props.selectedSession)} title={props.selectedSession.title} sessionKey={cliSessionTargetKey(props.selectedSession)} messages={props.messages} onClose={() => setShareOpen(false)} /> : null}
       {artifactSession && props.selectedSession && artifactSession === cliSessionTargetKey(props.selectedSession)
         ? <SessionArtifactsModal key={artifactSession} request={workspaceDownloadRequest} onClose={() => setArtifactSession(undefined)} />
@@ -2365,7 +2417,7 @@ const SessionQuotaRecoveryContext = createContext<string | undefined>(undefined)
 const SessionFeedbackContext = createContext<((notice: DashboardNotice) => void) | undefined>(undefined);
 const SessionAgentContext = createContext<{ open: (id?: string) => void; names: Record<string, string> } | undefined>(undefined);
 const SessionImagesContext = createContext<SessionImage[]>([]);
-const SessionLinkContext = createContext<{ privateWorkspace?:boolean; connected?:boolean; browserNeeded?: (url: string) => boolean; openInternal: (url: string) => void; download: (url: string) => void; downloadFile: (path: string) => Promise<boolean>; external: (url: string) => void }>({ openInternal: () => undefined, download: () => undefined, downloadFile: () => Promise.resolve(false), external: () => undefined });
+const SessionLinkContext = createContext<{ privateWorkspace?:boolean; connected?:boolean; browserNeeded?: (url: string) => boolean; openInternal: (url: string) => void; download: (url: string) => void; downloadFile: (path: string) => Promise<boolean>; confirmOutsideFile?: (path: string) => boolean; external: (url: string) => void }>({ openInternal: () => undefined, download: () => undefined, downloadFile: () => Promise.resolve(false), external: () => undefined });
 
 function uniqueMessageImages(message: DashboardCliSessionMessage): SessionImage[] {
   const seen = new Set<string>();
@@ -2577,6 +2629,7 @@ function MarkdownMessage({ text, onOpenFile, onFeedback, fileLinks }: { text: st
         else onOpenFile?.(resolved);
         return;
       }
+      if (links.confirmOutsideFile?.(path)) return;
       if (file.hasAttribute?.('data-workspace-download') || isWorkspaceDownloadPath(path)) void links.downloadFile(path);
       else if (onOpenFile) onOpenFile(path);
       else feedback?.({ level: 'warning', message: 'Open this conversation in its workspace to view this file.' });
