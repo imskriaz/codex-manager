@@ -2,6 +2,8 @@
 
 ## 3.0.3
 
+- Compact the Codex proxy setup, add a Base URL copy icon, and show configuration and terminal commands on demand.
+- Use authenticated peer sync in standalone mode and show manual sync results inline.
 - Set the Claude auto-compaction window per model beside the gateway mappings in both admin and User Workspace settings. The generated Claude Code configuration defaults to 200K tokens.
 - Use a compact gateway mapping table with inline refresh and effort controls, and preview the Claude configuration on demand.
 - Confirm native `/compact` from Claude's completion event and show recovery steps for blocked conversations.
