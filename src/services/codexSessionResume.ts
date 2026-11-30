@@ -12,6 +12,7 @@ import { readSavedCodexSessionAccess, saveCodexSessionAccess } from './codexSess
 import { parseCodexSessionAccess, recordedCodexSandboxPolicy, codexSessionAccessPolicy, type CodexSessionAccess } from '../domain/codexSessionAccess';
 import { readSessionQuestions } from '../domain/sessionQuestions';
 import { parseCodexTokenUsage } from '../domain/codexSessionLive';
+import { readNativeCapacityRetry } from './codexNativeCapacityLog';
 import { sqliteConfiguration } from "../storage/sqliteContext";
 import { clearExplicitSessionGoalPause, isExplicitSessionGoalPause, markExplicitSessionGoalPause, readCodexSessionGoals } from "./codexSessionGoals";
 import { getCodexHomeStateKey } from "../codex/authFile";
@@ -192,12 +193,15 @@ function nativeTurnStarted(home: string, id: string, turnId: string): void {
   publishNativeTurnState(home, id, "running", turnId);
 }
 
-function publishNativeTurnState(home: string, sessionId: string, status: "running" | "completed" | "cancelled" | "failed" | "disconnected", turnId?: string, streamId?: string, error?: string): void {
+function publishNativeTurnState(home: string, sessionId: string, status: "running" | "completed" | "cancelled" | "failed" | "disconnected", turnId?: string, streamId?: string, error?: string, capacityRetry = false): void {
   if (home !== resolveCodexHome()) return;
   let updatedAt = Date.now();
-  try { updatedAt = Math.max(updatedAt, (getCodexSessionLiveState(sessionId)?.updatedAt ?? 0) + 1); }
+  let previous: DashboardCodexSessionLiveState | undefined;
+  try { previous = getCodexSessionLiveState(sessionId); updatedAt = Math.max(updatedAt, (previous?.updatedAt ?? 0) + 1); }
   catch (error) { recordPersistentEvent("debug", "session-resume", "Earlier live state unavailable for native update", { sessionRef: toSessionLogRef(sessionId) }, error); }
-  const state = { sessionId, streamId: streamId ?? ownedNativeTurn(home, sessionId)?.streamId ?? randomUUID(), sequence: status === "running" ? 1 : 2, status, turnId, updatedAt, messages: [], ...(error ? { error } : {}) };
+  const currentStreamId = streamId ?? ownedNativeTurn(home, sessionId)?.streamId ?? randomUUID();
+  const messages: DashboardCliSessionMessage[] = capacityRetry ? [{ id: `${turnId ?? currentStreamId}-capacity-retry`, kind: 'error', title: 'Retry attempt', text: 'Selected model is at capacity. Codex is retrying. You can stop this turn and choose another model.', status: 'inProgress' }] : [];
+  const state = { sessionId, streamId: currentStreamId, sequence: previous?.streamId === currentStreamId ? previous.sequence + 1 : 1, status, turnId, updatedAt, messages, ...(error ? { error } : {}) };
   try { recordSessionLive(state); }
   catch (error) { recordPersistentEvent("warning", "session-resume", "Native update could not be saved", { sessionRef: toSessionLogRef(sessionId) }, error); }
   publishDashboardRealtime({ type: "dashboard:codex-session-live", state });
@@ -1826,6 +1830,9 @@ export function observeRunningCodexSession(session: DashboardCliSessionSummary):
 async function waitForNativeSessionTurn(sessionId: string, transcript: string | undefined, previous: string | undefined, expectedTurnId?: string, home = resolveCodexHome(), streamId?: string): Promise<void> {
   const startedAt = Date.now();
   let deadline = startedAt + CLI_TURN_TIMEOUT_MS;
+  let nextCapacityCheck = startedAt;
+  let capacityLogCursor = 0;
+  let capacityReported = false;
   let status: "completed" | "cancelled" | "failed" | "disconnected" = "disconnected";
   let failure: unknown;
   const owned = ownedNativeTurn(home, sessionId);
@@ -1837,6 +1844,17 @@ async function waitForNativeSessionTurn(sessionId: string, transcript: string | 
         throw new CodexCliTurnCancelledError();
       }
       const state = await readRecentTranscriptTurnState(transcript);
+      if (expectedTurnId && Date.now() >= nextCapacityCheck && !capacityReported) {
+        nextCapacityCheck = Date.now() + 2_000;
+        try {
+          const result = await waitWithin(readNativeCapacityRetry(home, sessionId, expectedTurnId, capacityLogCursor), 1_000, 'Native retry diagnostics are busy.');
+          capacityLogCursor = result.cursor;
+          if (result.retrying) {
+            capacityReported = true;
+            publishNativeTurnState(home, sessionId, 'running', expectedTurnId, streamId, undefined, true);
+          }
+        } catch { /* The live turn remains usable when optional diagnostics are unavailable. */ }
+      }
       const turn = transcript ? cliTranscriptTurnStateCache.get(transcript)?.turnId : undefined;
       if (turn && turn !== previous) {
         if (expectedTurnId && turn !== expectedTurnId) throw new Error("The native turn changed before its outcome could be verified. Refresh the conversation.");

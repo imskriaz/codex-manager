@@ -2,6 +2,7 @@
 
 ## 3.0.4
 
+- Show native Codex model-capacity retries in the live browser and VS Code conversation while the turn remains active, with a Stop and model-change path instead of an unexplained Thinking state.
 - Redesign the usage reset dialog with a clear account summary, readable expiration dates, and a Reset button on each available credit row.
 - Show reset success and cancellation in the dashboard and offer a retry when credit availability cannot be confirmed.
 - Download files linked from a session, including outputs saved outside its project, after confirming the exact path and system.
