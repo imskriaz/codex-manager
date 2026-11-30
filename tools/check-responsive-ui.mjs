@@ -197,6 +197,13 @@ const mockHost = `(() => {
           }
         }
         else if(message.action==='refreshToken') {if(window.__failTokenRefresh) error='Refresh token was revoked. Reauthorize this account.';else payload={notice:{level:'info',message:'Account token refreshed.'}};}
+        else if(message.action==='getResetCredits') {
+          if (window.__resetCreditLookupError) error = window.__resetCreditLookupError;
+          else payload = { resetCredits: window.__resetCreditSnapshot };
+        }
+        else if(message.action==='consumeResetCredit') {
+          payload = { notice: { level: 'info', message: 'Usage reset confirmed.' } };
+        }
         else if(['setAccountQueuePriority', 'toggleAccountEnabled'].includes(message.action)) {
           const account = (message.payload.targetDeviceId ? state.peerAccounts?.[message.payload.targetDeviceId] : state.accounts)?.find(account => account.id === message.accountId);
           if (!account) error = 'That account no longer exists.';
@@ -701,7 +708,8 @@ try {
     if(process.argv.includes('--tags')) await page.addInitScript(()=>{window.__tagFixture=true;});
     if(process.argv.includes('--workspace-ui') || process.argv.includes('--scroll-ui')) await page.addInitScript(()=>{window.__workspaceUiFixture=true;window.__catalogRace=true;});
     if(process.argv.includes('--scroll-ui')) await page.addInitScript(()=>{window.__scrollFixture=true;});
-    if(process.argv.includes('--dark')) await page.addInitScript(()=>{window.__tagTheme='dark';});
+    const theme = process.argv.includes('--dark') ? 'dark' : process.argv.includes('--light') ? 'light' : undefined;
+    if (theme) await page.addInitScript(value => { window.__tagTheme = value; }, theme);
     page.setDefaultTimeout(30_000);
     console.log(`Checking ${width}x${height}: session list`);
     const errors = [];
@@ -1875,6 +1883,7 @@ try {
       await context.close(); continue;
     }
     if (process.argv.includes('--account-warning')) {
+      page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
       await page.goto(`${origin}/`);
       await page.locator('#dashboard-main').waitFor();
       await page.evaluate(() => {
@@ -1916,13 +1925,69 @@ try {
       await page.waitForFunction(() => !!window.__heldSwitch);
       assert.deepEqual(await page.evaluate(() => ({account:window.__heldSwitch.accountId,target:window.__heldSwitch.payload?.targetDeviceId})),{account:'remote-ready',target:'warning-remote'},'Remote warnings retain their originating PC');
       await failSwitch();
+      await page.getByRole('button', { name: 'Dismiss notification', exact: true }).click();
       await warn();
-      const resetsBefore=await page.evaluate(()=>window.__uiActions.filter(message=>message.action==='consumeResetCredit').length);
-      await warning.getByRole('button',{name:'Reset usage',exact:true}).click();
-      const reset=page.getByRole('dialog',{name:'Reset your usage?',exact:true});
+      await page.evaluate(() => {
+        window.__resetCreditLookupError = 'Reset availability could not be confirmed.';
+        window.__resetCreditSnapshot = {
+          availableCount: 4,
+          credits: [1, 2, 12, 26].map(day => ({
+            id: `fixture-credit-${day}`,
+            reset_type: 'codex_rate_limits',
+            status: 'available',
+            expires_at: Date.now() / 1000 + day * 86400,
+          })),
+        };
+      });
+      const resetActions = () => page.evaluate(() => window.__uiActions.filter(message => message.action === 'consumeResetCredit'));
+      const reset = page.getByRole('dialog', { name: 'Reset usage', exact: true });
+      const closeReset = reset.getByRole('button', { name: snapshot.copy.closeModal, exact: true });
+      const cancelReset = reset.getByRole('button', { name: 'Cancel', exact: true });
+      const resetButtons = reset.getByRole('button', { name: /^Reset usage\./ });
+      const resetOpenedAt = performance.now();
+      await warning.getByRole('button', { name: 'Reset usage', exact: true }).click();
       await reset.waitFor();
-      await reset.getByRole('button',{name:snapshot.copy.closeModal,exact:true}).click();
-      assert.equal(await page.evaluate(()=>window.__uiActions.filter(message=>message.action==='consumeResetCredit').length),resetsBefore,'Cancelling a reset from the warning consumes no credit');
+      const resetOpenMs = Math.round(performance.now() - resetOpenedAt);
+      await reset.getByRole('alert').filter({ hasText: 'Reset availability could not be confirmed.' }).waitFor();
+      assert.equal(await resetButtons.count(), 0, 'Unconfirmed availability offers a retry');
+      await page.evaluate(() => { window.__resetCreditLookupError = undefined; });
+      const resetRetryStartedAt = performance.now();
+      await reset.getByRole('button', { name: 'Retry availability check', exact: true }).click();
+      await reset.getByText('4 available', { exact: true }).waitFor();
+      const resetRetryMs = Math.round(performance.now() - resetRetryStartedAt);
+      await reset.getByText('Codex usage reset', { exact: true }).first().waitFor();
+      assert.equal(await reset.getByRole('listitem').count(), 4);
+      assert.equal(await resetButtons.count(), 4, 'Each available credit row presents a reset action');
+      assert.equal(await resetButtons.and(reset.locator(':enabled')).count(), 4);
+      assert.equal(await reset.locator('.reset-usage-account').innerText().then(value => value.includes('active@example.com')), false, 'The dialog respects privacy mode');
+      assert.ok(await reset.evaluate(dialog => {
+        const bounds = dialog.getBoundingClientRect();
+        const content = dialog.querySelector('.reset-usage-content');
+        return bounds.left >= 0 && bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight &&
+          content.scrollWidth <= content.clientWidth && Array.from(dialog.querySelectorAll('.reset-credit-details > span')).every(expiry => {
+            const row = expiry.closest('li').getBoundingClientRect();
+            const date = expiry.getBoundingClientRect();
+            return date.bottom <= row.bottom && date.right <= row.right && expiry.scrollWidth <= expiry.clientWidth;
+          });
+      }), 'Dialog fits the viewport and expiry text fits its rows');
+      await page.screenshot({ path: path.join(output, `usage-reset-${width}x${height}${theme ? `-${theme}` : ''}.png`) });
+      await closeReset.focus();
+      await page.keyboard.press('Tab');
+      assert.ok(await resetButtons.first().evaluate(button => button === document.activeElement && button.matches(':focus-visible')));
+      await cancelReset.focus();
+      await page.keyboard.press('Tab');
+      assert.ok(await closeReset.evaluate(button => button === document.activeElement));
+      await cancelReset.click();
+      await page.getByText('Reset usage cancelled.', { exact: true }).waitFor();
+      assert.deepEqual(await resetActions(), [], 'Cancelling a reset from the warning consumes no credit');
+      await warn();
+      await warning.getByRole('button', { name: 'Reset usage', exact: true }).click();
+      await resetButtons.last().click();
+      await page.getByText('Usage reset confirmed.', { exact: true }).waitFor();
+      const [resetAction, ...unexpectedResets] = await resetActions();
+      assert.equal(unexpectedResets.length, 0);
+      assert.equal(resetAction.accountId, 'warning-active');
+      assert.equal(resetAction.payload.confirmed, true);
       await page.evaluate(() => { window.__uiSnapshot.peerAccounts['warning-remote'][0].runningDeviceName='Another PC'; window.dispatchEvent(new MessageEvent('message',{data:{type:'dashboard:snapshot',state:window.__uiSnapshot}})); });
       await warn('warning-remote');
       await warning.getByRole('button',{name:'Switch account',exact:true}).click();
@@ -1944,13 +2009,16 @@ try {
       await warn();
       await page.screenshot({path:path.join(output,`account-warning-${width}x${height}.png`)});
       await warning.getByRole('button',{name:snapshot.copy.closeModal,exact:true}).click();
-      await page.evaluate(() => { window.__uiSnapshot.accounts[1].enabled=false; window.dispatchEvent(new MessageEvent('message',{data:{type:'dashboard:snapshot',state:window.__uiSnapshot}})); });
+      await page.evaluate(() => {
+        window.__uiSnapshot.accounts = window.__uiSnapshot.accounts.filter(account => account.id !== 'warning-ready');
+        window.dispatchEvent(new MessageEvent('message', { data: { type: 'dashboard:snapshot', state: window.__uiSnapshot } }));
+      });
       await warn();
       await warning.getByRole('button',{name:'Select Account',exact:true}).click();
-      await page.getByText('No account to switch — no capable account has enough quota remaining.',{exact:true}).waitFor();
+      await page.getByText('No other saved account is available. Add an account in Dashboard or wait for the current switch to finish.',{exact:true}).waitFor();
       assert.equal(await picker.count(),0,'Missing or unavailable candidates never fall back to a native picker');
       assert.deepEqual(errors,[],'Browser account warning runtime errors');
-      results.push({width,height,checks:'No Later, browser picker, local/remote affinity, claimed-account password, reset cancellation, offline target'});
+      results.push({width,height,resetOpenMs,resetRetryMs,checks:'Account warning routing, reset layout and keyboard flow, availability retry, cancellation, and confirmed reset'});
       await context.close(); continue;
     }
     if (process.argv.includes('--share-menu')) {

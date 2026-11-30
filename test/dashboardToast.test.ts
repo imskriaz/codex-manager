@@ -84,6 +84,18 @@ describe("dashboard toast", () => {
     expect(source).toContain("notice.level === 'info' ? DASHBOARD_INFO_TOAST_DURATION_MS : DASHBOARD_TOAST_DURATION_MS");
   });
 
+  it("shows explicitly requested informational feedback for the short timeout", () => {
+    vi.useFakeTimers();
+    const changed = vi.fn();
+    const controller = createDashboardToastController(changed);
+    controller.show({ level: "info", message: "Reset usage cancelled." }, true);
+    vi.advanceTimersByTime(DASHBOARD_INFO_TOAST_DURATION_MS - 1);
+    expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ message: "Reset usage cancelled." }));
+    vi.advanceTimersByTime(1);
+    expect(changed).toHaveBeenLastCalledWith(undefined);
+    controller.dispose();
+  });
+
   it("auto-dismisses after ten seconds", () => {
     vi.useFakeTimers();
     const onDismiss = vi.fn();

@@ -499,11 +499,11 @@ function App() {
   }, []);
   const noticeRoute = useRef(browserPath); noticeRoute.current = browserPath;
   const showNotice = useCallback(
-    (next: DashboardLocalNotice) => {
+    (next: DashboardLocalNotice, showInfo = false) => {
       if (next.level === 'error' || /private app-server process/i.test(next.message)) next = { ...next, message: sessionFailureMessage(next.message, noticeRoute.current === '/tasks' ? 'Task management' : isCliSessionsPath(noticeRoute.current) ? 'Workspace' : 'Dashboard') };
-      if (isCodexSessionInspectionNotice(next.message) || next.level === "info") return;
-      noticeControllerRef.current?.show(next);
-      if (!offlineNoticeMode.current) pushBrowserNotification(next);
+      if (isCodexSessionInspectionNotice(next.message)) return;
+      noticeControllerRef.current?.show(next, showInfo);
+      if (next.level !== "info" && !offlineNoticeMode.current) pushBrowserNotification(next);
     },
     [pushBrowserNotification]
   );
@@ -2244,15 +2244,15 @@ function App() {
     }
     if (action === "consumeResetCredit" && accountId) {
       const account = accountsForAction.find((candidate) => candidate.id === accountId);
-      const available = account?.resetCreditsAvailable ?? 0;
       const request: BrowserActionRequest = {
         kind: "confirm",
         action,
         accountId,
         targetDeviceId,
-        title: "Reset your usage?",
-        message: `Reset the rate limit for ${getSensitiveDisplayValue(account?.email, state.privacyMode, "email", "this account")}? ${available} reset${available === 1 ? "" : "s"} available.`,
-        confirmLabel: "Reset Rate Limit",
+        title: "Reset usage",
+        message: "Each reset uses one available credit. Codex chooses which credit to apply.",
+        confirmLabel: "Reset",
+        resetAccountLabel: getSensitiveDisplayValue(account?.email, state.privacyMode, "email", "Selected account"),
         resetCreditsLoading: true
       };
       setBrowserActionRequest(request);
@@ -2437,7 +2437,7 @@ function App() {
               : request.kind === "disabledActiveAccount"
                 ? "The disabled account stays loaded until you manually choose Unload, including after restart."
                 : `${request.title} cancelled.`;
-    showNotice({ level: "info", message });
+    showNotice({ level: "info", message }, request.kind === "confirm" && request.action === "consumeResetCredit");
   };
 
   const retryResetCredits = (request: BrowserActionRequest): void => {
@@ -3055,11 +3055,11 @@ function App() {
       <a class="skip-link" href="#dashboard-main">
         Skip to main content
       </a>
-      {(notice && notice.level !== 'info') || (hasBrowserWorkspaceShell(browserPath) && connectionBannerStage)
+      {notice || (hasBrowserWorkspaceShell(browserPath) && connectionBannerStage)
         ? createPortal(
             <div class="dashboard-notice-stack" aria-label="Notifications" aria-live="polite">
               {hasBrowserWorkspaceShell(browserPath) && connectionBannerStage && (!notice || notice.level === 'info') ? <WorkspaceConnectionBanner stage={connectionBannerStage} /> : null}
-              {notice && notice.level !== 'info' ? <div
+              {notice ? <div
                 key={notice.id}
                 class={`dashboard-notice is-${notice.level}`}
                 role={notice.level === "error" ? "alert" : "status"}

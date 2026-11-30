@@ -10,7 +10,7 @@ export function useDashboardModals(params: {
   dispatch: AppDispatch;
   sendAction: SendAction;
   importJsonFileReadError: string;
-  onNotice: (notice: DashboardNotice) => void;
+  onNotice: (notice: DashboardNotice, showInfo?: boolean) => void;
   onSyncNotice: (notice: DashboardNotice) => void;
   isBrowserDashboard: boolean;
 }) {
@@ -36,7 +36,7 @@ export function useDashboardModals(params: {
         const notice = noticeFromActionResult(message, isAutomaticRequest(message.requestId));
         if (notice) {
           if (message.action === "syncNow") params.onSyncNotice(notice);
-          else params.onNotice(notice);
+          else params.onNotice(notice, message.action === "consumeResetCredit");
         }
         if (accountModal.applyActionResult(message)) {
           return;

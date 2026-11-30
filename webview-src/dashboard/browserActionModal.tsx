@@ -53,6 +53,7 @@ export type BrowserActionRequest =
       message: string;
       confirmLabel: string;
       danger?: boolean;
+      resetAccountLabel?: string;
       resetCredits?: CodexResetCreditsSnapshot;
       resetCreditsLoading?: boolean;
       resetCreditsError?: string;
@@ -333,6 +334,76 @@ export function BrowserActionModal(props: {
     );
   }
 
+  if (request.action === "consumeResetCredit") {
+    const credits = request.resetCredits?.credits ?? [];
+    const availableCount = request.resetCredits?.availableCount ?? 0;
+
+    return (
+      <Shell
+        open
+        title={request.title}
+        closeLabel={props.closeLabel}
+        className="dashboard-confirm-modal reset-usage-modal"
+        onClose={() => props.onCancel(request)}
+      >
+        <div class="reset-usage-content">
+          <div class="reset-usage-account">
+            <span>Account</span>
+            <strong>{request.resetAccountLabel}</strong>
+          </div>
+          <p class="reset-usage-description">{request.message}</p>
+          <section class="reset-credit-list" aria-label="Reset credits" aria-live="polite">
+            <div class="reset-credit-list-heading">
+              <h3>Reset credits</h3>
+              {request.resetCredits ? <span>{availableCount} available</span> : null}
+            </div>
+            {request.resetCreditsLoading ? (
+              <div class="modal-note">Checking reset availability…</div>
+            ) : request.resetCreditsError ? (
+              <div class="modal-error" role="alert">{request.resetCreditsError}</div>
+            ) : credits.length ? (
+              <ul>
+                {credits.map((credit, index) => {
+                  const expiry = formatResetExpiry(credit.expires_at);
+                  const available = credit.status === undefined || credit.status === "available";
+                  return (
+                    <li key={credit.id ?? index}>
+                      <div class="reset-credit-details">
+                        <strong>{credit.reset_type === "codex_rate_limits" ? "Codex usage reset" : credit.reset_type?.replaceAll("_", " ") || "Usage reset"}</strong>
+                        <span>{expiry}</span>
+                      </div>
+                      {available ? (
+                        <button
+                          aria-label={`${request.title}. ${expiry}`}
+                          class="modal-secondary-btn"
+                          type="button"
+                          disabled={availableCount <= 0}
+                          onClick={() => props.onConfirm(request)}
+                        >
+                          {request.confirmLabel}
+                        </button>
+                      ) : (
+                        <span class="reset-credit-status">{credit.status?.replaceAll("_", " ")}</span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <div class="modal-note">{availableCount ? "Individual reset credit details are unavailable." : "No reset credits are available."}</div>
+            )}
+          </section>
+        </div>
+        <div class="reset-usage-footer">
+          <button class="modal-secondary-btn" type="button" onClick={() => props.onCancel(request)}>{cancelLabel}</button>
+          {request.resetCreditsError && props.onRetry ? (
+            <button class="modal-primary-btn" type="button" onClick={() => props.onRetry?.(request)}>Retry availability check</button>
+          ) : null}
+        </div>
+      </Shell>
+    );
+  }
+
   return (
     <Shell
       open
@@ -343,39 +414,19 @@ export function BrowserActionModal(props: {
     >
       <div class="modal-stack">
         <div class="modal-note">{request.message}</div>
-        {request.action === "consumeResetCredit" ? (
-          <div class="reset-credit-list" aria-live="polite">
-            <div class="reset-credit-list-heading"><strong>Available resets</strong><span>{request.resetCredits?.availableCount ?? "—"}</span></div>
-            {request.resetCreditsLoading ? <div class="modal-note">Checking reset availability…</div> : request.resetCreditsError ? <div class="modal-error" role="alert">{request.resetCreditsError}</div> : request.resetCredits?.credits.length ? (
-              <ul>
-                {request.resetCredits.credits.map((credit, index) => <li key={credit.id ?? `${credit.status ?? "reset"}-${index}`}>
-                  <button
-                    class="reset-credit-row"
-                    type="button"
-                    disabled={request.resetCreditsLoading === true || (credit.status !== undefined && credit.status !== "available")}
-                    onClick={() => props.onConfirm(request, credit.id ? [credit.id] : undefined)}
-                  >
-                    <span class="reset-credit-row-main"><strong>{credit.reset_type || "Usage reset"}</strong><small>{credit.status || "available"} · {formatResetExpiry(credit.expires_at)}</small></span>
-                    <span class="reset-credit-row-action">Reset</span>
-                  </button>
-                </li>)}
-              </ul>
-            ) : <div class="modal-note">No reset credits are available.</div>}
-            {request.resetCreditsError && props.onRetry ? <button class="modal-secondary-btn" type="button" onClick={() => props.onRetry?.(request)}>Retry availability check</button> : null}
-          </div>
-        ) : null}
-        {request.action !== "consumeResetCredit" ? <div class="modal-actions">
+        <div class="modal-actions">
           <button class="modal-secondary-btn" type="button" onClick={() => props.onCancel(request)}>{cancelLabel}</button>
           <button class={`modal-primary-btn ${request.danger ? "danger" : ""}`} type="button" onClick={() => props.onConfirm(request)}>{request.confirmLabel}</button>
-        </div> : null}
+        </div>
       </div>
     </Shell>
   );
 }
 
 function formatResetExpiry(value: number | undefined): string {
-  if (!value) return "Expiry unavailable";
-  return `expires ${new Date(value * 1000).toLocaleString()}`;
+  const expiry = new Date((value ?? NaN) * 1000);
+  if (Number.isNaN(expiry.getTime())) return "Expiry unavailable";
+  return `Expires ${expiry.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`;
 }
 
 function ActionPopoverShell(props: {

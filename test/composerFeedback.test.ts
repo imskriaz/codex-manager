@@ -159,7 +159,7 @@ it('uses a compact interruption toast and keeps startup recovery available', () 
   expect(banner).toContain("'Interrupted'");
   expect(banner).not.toContain('<button');
   expect(source).toContain("onRetry={() => postMessageToHost({ type: 'dashboard:retry-connection' })}");
-  expect(source).toContain("notice && notice.level !== 'info'");
+  expect(source).toContain("(!notice || notice.level === 'info') ? <WorkspaceConnectionBanner");
 });
 
 it('shows Stop only without a follow-up draft or attachments, with pending and connection guards', () => {

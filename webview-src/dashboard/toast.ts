@@ -25,9 +25,9 @@ export function createDashboardToastController(onChange: (toast: DashboardToast 
   };
 
   return {
-    show(notice: DashboardLocalNotice): void {
+    show(notice: DashboardLocalNotice, showInfo = false): void {
       if (!notice.actions?.length && !notice.actionPrompt && (notice.message === "Stop requested. Waiting for Codex to end the turn." || /^The connection (?:closed|failed) before this action was confirmed\./.test(notice.message))) return;
-      if (disposed || isCodexSessionInspectionNotice(notice.message) || notice.level === "info") {
+      if (disposed || isCodexSessionInspectionNotice(notice.message) || (notice.level === "info" && !showInfo)) {
         return;
       }
       if (current?.level === notice.level && current.message === notice.message && current.notificationId === notice.notificationId && current.systemName === notice.systemName && current.cancel === notice.cancel) return;
@@ -42,7 +42,7 @@ export function createDashboardToastController(onChange: (toast: DashboardToast 
         cancelDismiss = undefined;
         current = undefined;
         onChange(undefined);
-      }, DASHBOARD_TOAST_DURATION_MS);
+      }, notice.level === "info" ? DASHBOARD_INFO_TOAST_DURATION_MS : DASHBOARD_TOAST_DURATION_MS);
     },
     dismiss(id: number): void {
       if (disposed || current?.id !== id) {
