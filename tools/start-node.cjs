@@ -50,7 +50,7 @@ function readConfigText(databasePath, configPath) {
       return fileSystem.readFileSync(configPath, "utf8");
     } catch (error) {
       const code = error?.code;
-      if (!/SQLITE_BUSY|SQLITE_LOCKED|EAGAIN|EACCES|EPERM|EIO/.test(`${code ?? ""} ${error?.message ?? ""}`) || attempt === 4) throw error;
+      if (!/SQLITE_BUSY|SQLITE_LOCKED|database is locked|EAGAIN|EACCES|EPERM|EIO/i.test(`${code ?? ""} ${error?.message ?? ""}`) || attempt === 4) throw error;
       waitForStorage(250 * (attempt + 1));
     }
   }
@@ -78,29 +78,6 @@ if (!configPath && !process.env.CODEX_MANAGER_ADMIN_TOKEN) {
   });
 }
 
-if (configPath) {
-  startupLog("Node host process started");
-  const databasePath = path.join(path.dirname(configPath), "manager.sqlite");
-  try {
-    const config = JSON.parse(readConfigText(databasePath, configPath));
-    if (!process.env.CODEX_MANAGER_STORAGE_ROOT) process.env.CODEX_MANAGER_STORAGE_ROOT = path.dirname(configPath);
-    // A boot task runs as SYSTEM, so os.homedir() would otherwise resolve to
-    // the SYSTEM profile instead of the user's Codex home. Keep the detached
-    // host pointed at the same account data that created the configuration.
-    if (!process.env.CODEX_HOME) process.env.CODEX_HOME = path.dirname(configPath);
-    if (!process.env.CODEX_MANAGER_PORT && Number.isInteger(config.port)) process.env.CODEX_MANAGER_PORT = String(config.port);
-    if (!process.env.CODEX_MANAGER_ADMIN_TOKEN && config.adminToken) process.env.CODEX_MANAGER_ADMIN_TOKEN = String(config.adminToken);
-    if (!process.env.CODEX_MANAGER_PID_FILE && config.pidPath) process.env.CODEX_MANAGER_PID_FILE = path.resolve(String(config.pidPath));
-    if (config.workspaceStoragePath) process.env.CODEX_MANAGER_WORKSPACE_STORAGE = String(config.workspaceStoragePath);
-    if (config.mode === "node" && handoffRequested) process.env.CODEX_MANAGER_HANDOFF = "1";
-    startupLog("Node host configuration loaded");
-  } catch (error) {
-    startupLog("Node host configuration could not be read", error);
-    console.error(`[codexManager] Node host config could not be read: ${error instanceof Error ? error.message : String(error)}`);
-    process.exit(1);
-  }
-}
-
 if (args.includes("--background")) {
   const { spawn } = require("node:child_process");
   const child = spawn(process.execPath, [__filename, ...args.filter(value => value !== "--background")], {
@@ -112,7 +89,7 @@ if (args.includes("--background")) {
     console.error("Codex Manager background startup timed out. Run without --background to inspect the failure.");
     child.kill();
     process.exitCode = 1;
-  }, 15_000);
+  }, 45_000);
   child.once("error", error => { clearTimeout(timer); console.error(`Background startup failed: ${error.message}`); process.exitCode = 1; });
   child.once("exit", code => {
     clearTimeout(timer);
@@ -134,6 +111,31 @@ const shim = path.join(__dirname, "node-vscode-shim");
 if (!args.includes('--host-worker')) {
   require('./standalone-supervisor.cjs').supervise(args, startupLog);
   return;
+}
+
+if (configPath) {
+  startupLog("Node host process started");
+  const databasePath = path.join(path.dirname(configPath), "manager.sqlite");
+  try {
+    const config = JSON.parse(readConfigText(databasePath, configPath));
+    if (!process.env.CODEX_MANAGER_STORAGE_ROOT) process.env.CODEX_MANAGER_STORAGE_ROOT = path.dirname(configPath);
+    // A boot task runs as SYSTEM, so os.homedir() would otherwise resolve to
+    // the SYSTEM profile instead of the user's Codex home. Keep the detached
+    // host pointed at the same account data that created the configuration.
+    if (!process.env.CODEX_HOME) process.env.CODEX_HOME = path.dirname(configPath);
+    if (!process.env.CODEX_MANAGER_PORT && Number.isInteger(config.port)) process.env.CODEX_MANAGER_PORT = String(config.port);
+    if (!process.env.CODEX_MANAGER_ADMIN_TOKEN && config.adminToken) process.env.CODEX_MANAGER_ADMIN_TOKEN = String(config.adminToken);
+    if (!process.env.CODEX_MANAGER_PID_FILE && config.pidPath) process.env.CODEX_MANAGER_PID_FILE = path.resolve(String(config.pidPath));
+    if (config.workspaceStoragePath) process.env.CODEX_MANAGER_WORKSPACE_STORAGE = String(config.workspaceStoragePath);
+    if (config.mode === "node" && handoffRequested) process.env.CODEX_MANAGER_HANDOFF = "1";
+    startupLog("Node host configuration loaded");
+  } catch (error) {
+    startupLog("Node host configuration could not be read", error);
+    console.error(`[codexManager] Node host config could not be read: ${error instanceof Error ? error.message : String(error)}`);
+    if (process.connected) process.send({ type: "codex-manager-startup-error", error: error instanceof Error ? error.message : String(error) });
+    process.exitCode = 1;
+    return;
+  }
 }
 
 process.env.NODE_PATH = [shim, process.env.NODE_PATH].filter(Boolean).join(path.delimiter);

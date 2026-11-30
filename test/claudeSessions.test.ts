@@ -54,6 +54,29 @@ describe('Claude native sessions',()=>{
     await expect(start()).rejects.toThrow('Claude Code was not found. Install and sign in to Claude Code, then retry.');
     expect(mocks.query).not.toHaveBeenCalled();
   });
+  it.each([true, false])('confirms a resumed /compact only when the SDK emits a boundary (%s)', async boundary => {
+    const id = await start();
+    finish();
+    await until(() => sessions.readClaudeSession(id)?.status === 'idle');
+    mocks.query.mockImplementation(({ prompt, options }) => ({
+      initializationResult: async () => ({ models: [{ value: 'opus', displayName: 'Opus', supportedEffortLevels: ['high'] }] }),
+      close: vi.fn(),
+      async *[Symbol.asyncIterator]() {
+        const input = await prompt[Symbol.asyncIterator]().next();
+        expect(options.resume).toBe(id);
+        expect(input.value.message.content).toBe('/compact');
+        if (boundary) yield { type: 'system', subtype: 'compact_boundary', session_id: id, uuid: randomUUID() };
+        yield { type: 'result', subtype: 'success', session_id: id, is_error: false, result: 'Not enough messages to compact.', usage: {}, modelUsage: {} };
+      },
+    }));
+    const compact = sessions.sendClaudeMessage(id, { text: '/compact' });
+    if (boundary) {
+      await expect(compact).resolves.toBeUndefined();
+      expect(getCodexSessionLiveState(id)?.messages).toContainEqual(expect.objectContaining({ kind: 'compaction', status: 'completed' }));
+    } else {
+      await expect(compact).rejects.toThrow('Not enough messages to compact.');
+    }
+  });
   it.each(['assistant', 'stream_event', 'result'])('accepts a matching %s reply without waiting for user replay',async type=>{
     mocks.query.mockImplementation(({prompt,options})=>({
       initializationResult:async()=>({models:[{value:'opus',supportedEffortLevels:['high']}]}),

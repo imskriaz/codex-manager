@@ -1443,9 +1443,9 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
   const messageQueue = useCliMessageQueue({ webview: !props.browser, connected: props.connected !== false,
     scope: props.selectedSession && !props.dashboardMode && !props.taskBoardActive ? draftKey : undefined, messages: props.messages, results: props.submissionResults ?? [],
     // The host rechecks ownership; a stale display status must not strand a manual send.
-    canDispatch: queueDispatchReady && (followUpMode === 'steer' || !currentTurnRunning),
+    canDispatch: queueDispatchReady && !props.stopping && (followUpMode === 'steer' || !currentTurnRunning),
     canDispatchDraft: draft => !currentTurnRunning || !cliDraftChangesActiveTurnSettings(draft, props.selectedSession),
-    canSteer: queueDispatchReady,
+    canSteer: queueDispatchReady && !props.stopping,
     dispatchReason: queueDispatchReason,
     turnId: canSteer ? steeringTurnId : undefined,
     send: value => followUpMode === 'steer' && canSteer && steeringTurnId
@@ -1491,7 +1491,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
         reportLocalFeedback({ level: 'warning', message: 'This message was just sent. Check the conversation before sending it again.' });
         return;
       }
-      const id = messageQueue.enqueue(value);
+      const id = messageQueue.enqueue(value, followUpMode === 'steer' && currentTurnRunning);
       if (id) {
         setComposerFeedback(undefined);
         markDraftFields(['text', 'attachments']);
@@ -3894,21 +3894,25 @@ export function QueuedMessages({ queue, onRefresh }: { queue: ReturnType<typeof 
   const items = queue.items;
   if (!items.length) return null;
   return <div class="cli-local-queue" aria-label="Local message queue">
-    {items.map(item => <details key={item.id} class={`cli-goal-strip cli-queued-message is-${item.state}`} >
+    {items.map(item => {
+      const text = parseQuestionReply(item.draft.text)?.map(({ question, answer }) => `${question} ${answer}`).join('\n') ?? item.draft.text;
+      return <details key={item.id} class={`cli-goal-strip cli-queued-message is-${item.state}`} >
       <summary title="Expand message, attachments, and error details">
         <span class="cli-goal-mark" aria-hidden="true">{item.state === 'sending' ? <span class="cli-live-spinner" /> : item.draft.attachments[0]?.kind === 'image' ? <img class="cli-queued-message-thumb" src={item.draft.attachments[0].data} alt="" /> : <QueueIcon />}</span>
-        <span class="cli-queued-message-copy">{item.draft.text || item.draft.attachments[0]?.name || 'Attachment'}</span>
+        <span class="cli-queued-message-copy">{text || item.draft.attachments[0]?.name || 'Attachment'}</span>
         {item.error ? <span role="alert" class="cli-queue-error-icon" title={item.error} aria-label={item.error}><WarningIcon /></span> : null}
       <span class="cli-queued-message-actions" onClick={event => { event.preventDefault(); event.stopPropagation(); }}>
-        {item.state === 'queued' ? <button type="button" class="cli-queued-steer" disabled={!queue.ready} onClick={() => queue.steerNow(item.id)}>↪ <span>Steer</span></button> : null}
+        {item.state === 'queued' && !item.steerRequested ? <button type="button" class="cli-queued-steer" disabled={!queue.ready} onClick={() => queue.steerNow(item.id)}>↪ <span>Steer</span></button> : null}
+        {item.state === 'queued' && item.steerRequested ? <button type="button" class="cli-queued-steer" disabled={!queue.ready} aria-label="Cancel queued steer" onClick={() => { void queue.cancelSteer(item.id); }}><QueueIcon /><span>Stop</span></button> : null}
         {item.state === 'uncertain' ? <button type="button" class="cli-icon-button cli-goal-control" aria-label="Check session" title="Check session" onClick={onRefresh}><RetryIcon /></button> : null}
         {queue.connected && (item.state === 'failed' || item.state === 'uncertain') ? <button type="button" class="cli-icon-button cli-goal-control" aria-label="Resend queued message" title="Resend" onClick={() => queue.resend(item.id)}><SendIcon /></button> : null}
-        {item.state !== 'sending' ? <button type="button" class="cli-icon-button cli-goal-control is-danger" aria-label="Delete queued message" title="Delete" onClick={() => { void queue.remove(item.id); }}><TrashIcon /></button> : null}
+        {item.state !== 'sending' && !(item.state === 'queued' && item.steerRequested) ? <button type="button" class="cli-icon-button cli-goal-control is-danger" aria-label="Delete queued message" title="Delete" onClick={() => { void queue.remove(item.id); }}><TrashIcon /></button> : null}
         {item.state !== 'sending' ? <button type="button" class="cli-icon-button cli-goal-control" aria-label="Edit queued message" title="Edit queued message" onClick={() => { void queue.remove(item.id, true); }}><PencilIcon /></button> : null}
       </span>
       <ChevronIcon />
       </summary>
-      <div class="cli-queued-message-expanded">{item.error ? <p class="cli-queued-message-error">{item.error}</p> : null}{item.draft.text ? <p>{item.draft.text}</p> : null}{item.draft.attachments.length ? <div class="cli-queued-attachments">{item.draft.attachments.map(attachment => attachment.kind === 'image' ? <img key={attachment.id} src={attachment.data} alt={attachment.name} /> : <span key={attachment.id}>{attachment.name}</span>)}</div> : null}</div>
-    </details>)}
+      <div class="cli-queued-message-expanded">{item.error ? <p class="cli-queued-message-error">{item.error}</p> : null}{text ? <p>{text}</p> : null}{item.draft.attachments.length ? <div class="cli-queued-attachments">{item.draft.attachments.map(attachment => attachment.kind === 'image' ? <img key={attachment.id} src={attachment.data} alt={attachment.name} /> : <span key={attachment.id}>{attachment.name}</span>)}</div> : null}</div>
+    </details>;
+    })}
   </div>;
 }

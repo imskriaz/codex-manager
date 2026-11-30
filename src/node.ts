@@ -3,7 +3,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { initializeSqliteContextWithRetry } from "./storage/sqliteContext";
-import { deleteSqliteStateFile, getSqliteStateStore, readSqliteStateFile, writeSqliteStateFile } from "./storage/sqliteState";
+import { deleteSqliteStateFile, getSqliteStateStore, isSqliteBusy, readSqliteStateFile, writeSqliteStateFile } from "./storage/sqliteState";
 import { AccountsRepository } from "./storage";
 import { WebDashboardServer } from "./services/webDashboardServer";
 import { configureCrossWindowOperationCoordinator } from "./utils/crossWindowOperations";
@@ -101,8 +101,9 @@ export async function startNodeHost(): Promise<void> {
     await configureCrossWindowOperationCoordinator(getCodexManagerStorageRoot());
     await initializeCodexProxyEnvironment().catch(error => console.warn("[codexManager] standalone provider connection settings failed:", error));
     await repo.init();
-    const deadline = Date.now() + (process.env["CODEX_MANAGER_HANDOFF"] === "1" ? 8_000 : 0);
-    let waitingForPort = false;
+    const deadline = Date.now() + 8_000;
+    const handoff = process.env["CODEX_MANAGER_HANDOFF"] === "1";
+    let waitingForStartup = false;
     for (;;) {
       try {
         await dashboard.start();
@@ -111,9 +112,10 @@ export async function startNodeHost(): Promise<void> {
         break;
       }
       catch (error) {
-        if (closing || Date.now() >= deadline || !(error instanceof Error) || !error.message.includes("already owned by another host")) throw error;
-        if (!waitingForPort) recordPersistentEvent("info", "node-host", "Waiting for the current dashboard host to release the port", { pid: process.pid });
-        waitingForPort = true;
+        const portBusy = handoff && error instanceof Error && error.message.includes("already owned by another host");
+        if (closing || Date.now() >= deadline || !portBusy && !isSqliteBusy(error)) throw error;
+        if (!waitingForStartup) recordPersistentEvent("info", "node-host", portBusy ? "Waiting for the current dashboard host to release the port" : "Waiting for dashboard startup storage", { pid: process.pid });
+        waitingForStartup = true;
         await new Promise(resolve => setTimeout(resolve, 150));
       }
     }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { OFFICE_PROXY_DEFAULTS, type OfficeProxyAlias, type OfficeProxySnapshot, type OfficeProxySettings, type OfficeProxyKey } from '../../src/domain/officeProxy';
 import { officeProfileLabel } from '../../src/domain/officeModels';
-import { CLAUDE_PROXY_MODEL_OVERRIDES } from '../../src/domain/dashboard/apiProxy';
+import { CLAUDE_PROXY_COMPACTION_ENV, CLAUDE_PROXY_MODEL_OVERRIDES } from '../../src/domain/dashboard/apiProxy';
 import { request } from './teamSettingsRequest';
 import { handleTabKeyDown, ModalShell } from './primitives';
 import { ToolIcon, CopyIcon, renderRefreshIcon } from './icons';
@@ -41,6 +41,7 @@ export function UserWorkspaceProxy({ connected }: { connected: boolean }) {
   const feedback = status ? <p class={`user-proxy-notice${failed ? ' is-error' : ''}`} role={failed ? 'alert' : 'status'}>{status}</p> : null;
   const origin = window.location.origin;
   const config = client === 'claude' ? JSON.stringify({ env: {
+    ...CLAUDE_PROXY_COMPACTION_ENV,
     ANTHROPIC_BASE_URL: origin, ANTHROPIC_AUTH_TOKEN: '<YOUR_PROXY_KEY>', ANTHROPIC_MODEL: 'claude-sonnet',
     ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus', ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku'
   }, modelOverrides: CLAUDE_PROXY_MODEL_OVERRIDES }, null, 2) :
@@ -92,6 +93,7 @@ export function UserWorkspaceProxy({ connected }: { connected: boolean }) {
     </> : null}
     <ModalShell open={!!client} title={client === 'claude' ? 'Claude settings' : 'Codex settings'} closeLabel="Close client settings" onClose={closeClient} className="office-user-settings user-proxy user-proxy-dialog">
       <p class="user-proxy-dialog-intro">{client === 'claude' ? 'Merge this configuration into your Claude Code settings.' : 'Merge this configuration into your Codex settings.'}</p>
+      {client === 'claude' ? <p class="user-proxy-dialog-intro">Restart Claude Code after updating these settings. The 200K context window gives Claude room for automatic compaction.</p> : null}
       {feedback}
       <div class="user-proxy-code"><div class="user-proxy-code-heading"><code>{client === 'claude' ? 'settings.json' : 'config.toml'}</code><button type="button" aria-label="Copy configuration" onClick={() => void copy(config)}><CopyIcon />Copy</button></div><textarea aria-label="Client configuration" readOnly rows={12} wrap="off" value={config} spellcheck={false} onFocus={event => event.currentTarget.select()} /></div>
       <div class="user-proxy-dialog-help"><ToolIcon kind="key" /><p>{client === 'claude' ? 'Replace <YOUR_PROXY_KEY> with a key from Proxy → Keys.' : 'Set MANAGER_API_KEY in your environment to a key from Proxy → Keys.'} Never share your key.</p></div>

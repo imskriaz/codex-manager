@@ -51,12 +51,13 @@ export function registerNodeBackgroundServices(context: vscode.ExtensionContext,
       maybeAutoSwitchForActiveQuota(repo, view, { quotaRejectedAccountId: accountId, canUseAccount })),
     registerAutoRefreshScheduler({ context, repo, onRefresh: refresh, canRefreshAccount: canUseAccount }),
     registerTokenRefreshScheduler({ context, repo, view, checkIntervalMs: 15 * 60_000, skewSeconds: 5 * 60, canRefreshAccount: canUseAccount }),
-    scheduleCodexSessionAutoResume(async () => {
+    scheduleCodexSessionAutoResume(async signal => {
       if (!(await canResume())) return true;
+      if (signal.aborted) return;
       const result = await resumePersistedCodexSessions(context, undefined, undefined, canResume);
       // Automatic standalone recovery is reflected by live session/account state; it must not block the UI with a toast.
       return result.failed.length > 0;
-    })
+    }, 0)
   );
   // Standalone has no VS Code activation refresh pass; check quotas once after
   // ownership is established instead of waiting for the first interval.

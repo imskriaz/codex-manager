@@ -1,10 +1,12 @@
 import * as path from "path";
 import type * as vscode from "vscode";
 import type { DashboardCliProject, DashboardCliSessionSummary } from "../domain/dashboard/types";
-import { getSqliteStateStore } from "../storage/sqliteState";
+import { getSqliteStateStore, isSqliteBusy, type SqliteStateStore } from "../storage/sqliteState";
+import { recordPersistentEvent } from "../utils/persistentLog";
 
 const SESSION_PROJECT_BINDINGS_KEY = "codexManager.cliSessionProjectBindings.v1";
 const MAX_BINDINGS = 500;
+const writeCooldown = new WeakMap<SqliteStateStore, number>();
 
 type SessionProjectBinding = { projectPath: string; updatedAt: number };
 
@@ -14,11 +16,23 @@ export async function stabilizeSessionProjectPaths(
   projects: DashboardCliProject[] = []
 ): Promise<DashboardCliSessionSummary[]> {
   const store = getSqliteStateStore();
-  if (store) return store.transaction(() => {
-    const result = stabilizeSessionProjectPathsInternal(store.get("global", SESSION_PROJECT_BINDINGS_KEY), sessions, projects);
-    if (result.bindings) store.set("global", SESSION_PROJECT_BINDINGS_KEY, result.bindings);
-    return result.sessions;
-  });
+  if (store) {
+    const read = () => stabilizeSessionProjectPathsInternal(store.get("global", SESSION_PROJECT_BINDINGS_KEY), sessions, projects);
+    const result = read();
+    if (!result.bindings || Date.now() < (writeCooldown.get(store) ?? 0)) return result.sessions;
+    try {
+      return await store.writeTransaction(() => {
+        const latest = read();
+        if (latest.bindings) store.set("global", SESSION_PROJECT_BINDINGS_KEY, latest.bindings);
+        return latest.sessions;
+      }, 400);
+    } catch (error) {
+      if (!isSqliteBusy(error)) throw error;
+      writeCooldown.set(store, Date.now() + 5_000);
+      recordPersistentEvent('debug', 'session-list', 'Project path cache write deferred while storage is busy');
+      return read().sessions;
+    }
+  }
   const result = stabilizeSessionProjectPathsInternal(context.globalState.get(SESSION_PROJECT_BINDINGS_KEY), sessions, projects);
   if (result.bindings) await context.globalState.update(SESSION_PROJECT_BINDINGS_KEY, result.bindings);
   return result.sessions;

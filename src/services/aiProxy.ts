@@ -37,6 +37,43 @@ type Json = Record<string, unknown>;
 type Model = { id: string; name: string; claudeId?: string; reasoningEfforts?:string[]; defaultReasoningEffort?:string };
 export const isAiProxyPath = (path: string): boolean => path === "/v1" || path.startsWith("/v1/");
 
+const contextLimitCode = 'context_length_exceeded';
+
+function isContextLimit(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const { code, message } = value as Json;
+  return code === contextLimitCode || (typeof message === 'string' &&
+    /^(?:your input exceeds the context window|prompt is too long\b|this model's maximum context length is\b)/i.test(message));
+}
+
+function contextLimitError(protocol: AiProtocol): AiProxyError {
+  const message = protocol === 'claude'
+    ? 'Prompt is too long for the mapped model. Use /rewind to return to an earlier message and then /compact, or start a new session with a short handoff.'
+    : 'The input exceeds the context window of the selected model. Shorten or compact the input before retrying.';
+  return new AiProxyError(400, message, contextLimitCode);
+}
+
+async function hasContextLimitBody(body: ReadableStream<Uint8Array> | null, signal: AbortSignal): Promise<boolean> {
+  if (!body) return false;
+  const reader = body.getReader(), decoder = new TextDecoder();
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(2_000)]);
+  let text = '', bytes = 0;
+  try {
+    while (true) {
+      const part = await waitWithin(reader.read(), 2_000, 'Backend error details timed out.', deadline);
+      if (part.done) return isContextLimit((JSON.parse(text + decoder.decode()) as Json | null)?.['error']);
+      bytes += part.value.byteLength;
+      if (bytes > 16 * 1024) return false;
+      text += decoder.decode(part.value, { stream: true });
+    }
+  } catch {
+    signal.throwIfAborted();
+    return false;
+  } finally {
+    void reader.cancel().catch(() => undefined);
+  }
+}
+
 function countClaudeValue(value: unknown): number {
   let total = 0;
   const pending: unknown[] = [value];
@@ -373,7 +410,7 @@ export class AiProxy {
       log.upstreamModel = String(normalized.body["model"]);
       signal.throwIfAborted();
       officeSubmitted = !!tokenClaim;
-      const upstream = await this.fetchBackend("/responses", normalized.body, signal, log);
+      const upstream = await this.fetchBackend("/responses", normalized.body, signal, log, generationProtocol);
       acceptedGeneration = true;
       const contentType = upstream.headers.get("content-type");
       if (!upstream.body || (contentType && !contentType.includes("text/event-stream"))) {
@@ -399,12 +436,15 @@ export class AiProxy {
         const toolStart = type === 'response.output_item.added' && item?.['type'] === 'function_call';
         if (normalized.stream && log.firstOutputMs === undefined && (contentDelta || toolStart))
           log.firstOutputMs = Math.max(0, Date.now() - log.startedAt);
-        if (type === "error" || type === "response.failed")
+        if (type === "error" || type === "response.failed") {
+          if (isContextLimit(event) || isContextLimit(event['error']) || isContextLimit((event['response'] as Json | undefined)?.['error']))
+            throw contextLimitError(generationProtocol);
           throw new AiProxyError(
             502,
             "The AI backend could not complete the response. No retry was attempted.",
             "api_error"
           );
+        }
         if (type === "response.completed" || type === "response.incomplete") {
           const usage = object(event["response"], "AI response")["usage"] as Record<string, unknown> | undefined;
           for (const [source, target] of [
@@ -473,7 +513,7 @@ export class AiProxy {
       if (!response.destroyed && !response.writableEnded) {
         const reason = signal.aborted && signal.reason instanceof AiProxyError ? signal.reason : error instanceof OfficeQuotaError ? new AiProxyError(429, error.message, 'rate_limit_error') : error instanceof OfficeEntitlementError ? new AiProxyError(403, error.message, 'permission_error') : error;
         const failure =
-          reason instanceof AiProxyError && !(acceptedGeneration && reason.status === 400)
+          reason instanceof AiProxyError && !(acceptedGeneration && reason.status === 400 && reason.code !== contextLimitCode)
             ? reason
             : new AiProxyError(
                 502,
@@ -487,7 +527,7 @@ export class AiProxy {
         log.errorStatus = failure.status;
         const envelope =
           protocol === "claude"
-            ? { type: "error", error: { type: failure.code, message: failure.message }, request_id: requestId }
+            ? { type: "error", error: { type: failure.code === contextLimitCode ? 'invalid_request_error' : failure.code, message: failure.message }, request_id: requestId }
             : { error: { message: failure.message, type: failure.code, code: failure.code, param: null } };
         if (response.headersSent) response.end(`event: error\ndata: ${JSON.stringify(envelope)}\n\n`);
         else {
@@ -543,7 +583,8 @@ export class AiProxy {
     path: string,
     body: Json | undefined,
     signal: AbortSignal,
-    route?: Pick<ApiProxyRequestLog, "accountId" | "accountEmail">
+    route?: Pick<ApiProxyRequestLog, "accountId" | "accountEmail">,
+    protocol?: AiProtocol
   ): Promise<Awaited<ReturnType<typeof upstreamFetch>>> {
     const tried = new Set<string>();
     const view = { refresh: this.refresh, deferHostReload: true };
@@ -616,7 +657,9 @@ export class AiProxy {
         if (result.ok) return result;
         const status = result.status;
         const retryAfter=result.headers.get('retry-after');
-        await result.body?.cancel();
+        if (status === 400 && protocol) {
+          if (await hasContextLimitBody(result.body as ReadableStream<Uint8Array> | null, signal)) throw contextLimitError(protocol);
+        } else await result.body?.cancel();
         if (status === 401 && renewal === 0 && account.tokenRefreshEnabled === true && tokens.refreshToken) {
           tokens = await waitWithin(
             this.repo.refreshAccountTokens(account.id, { force: true }),

@@ -11,6 +11,8 @@ export const CLAUDE_PROXY_MODEL_OVERRIDES = {
   'claude-haiku-5-5': CLAUDE_PROXY_MODELS.haiku,
   'claude-fable-5-2': CLAUDE_PROXY_MODELS.fable
 };
+// Leave room for token-count differences and the summarization request on the gateway.
+export const CLAUDE_PROXY_COMPACTION_ENV = { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '200000' };
 export type ClaudeProxyMapping = Record<keyof typeof CLAUDE_PROXY_MODELS, string>;
 
 export function claudeProxyModelName(role: keyof ClaudeProxyMapping, target: { id: string; name: string }): string {

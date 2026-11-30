@@ -47,6 +47,7 @@ function filterSessionAutoResumeIds(home: string, ids: readonly string[]): strin
 const openRecoveryIds = new WeakMap<object, string[]>();
 const unrestoredOpenSnapshots = new WeakSet<object>();
 const restoreControllers = new Set<AbortController>();
+const scheduledControllers = new Set<AbortController>();
 const startupTimers = new Set<ReturnType<typeof setTimeout>>();
 let recoveryCancellation = 0;
 const autoResumeTitles = new WeakMap<object, Array<{ sessionId: string; title: string; status: "opened" | "failed" }>>();
@@ -57,11 +58,13 @@ export function cancelCodexSessionAutoResume(reason = "Auto Resume was cancelled
   recoveryCancellation++;
   for (const timer of startupTimers) clearTimeout(timer);
   startupTimers.clear();
+  for (const controller of scheduledControllers) controller.abort(new Error(reason));
   for (const controller of restoreControllers) controller.abort(new Error(reason));
 }
 
-export function scheduleCodexSessionAutoResume(start: () => void | Promise<boolean | void>): vscode.Disposable {
+export function scheduleCodexSessionAutoResume(start: (signal: AbortSignal) => void | Promise<boolean | void>, initialDelayMs = 1_000): vscode.Disposable {
   const cancellation = recoveryCancellation;
+  const controller = new AbortController();
   let disposed = false, attempts = 0;
   let timer: ReturnType<typeof setTimeout>;
   const schedule = (ms: number) => {
@@ -69,15 +72,18 @@ export function scheduleCodexSessionAutoResume(start: () => void | Promise<boole
       startupTimers.delete(timer);
       if (disposed || cancellation !== recoveryCancellation) return;
       attempts++;
-      void Promise.resolve().then(start).then(retry => {
+      scheduledControllers.add(controller);
+      void Promise.resolve().then(() => controller.signal.aborted ? undefined : start(controller.signal)).then(retry => {
         if (retry && attempts < 3 && !disposed && cancellation === recoveryCancellation) schedule(30_000);
-      }).catch(error => console.warn("[codexManager] scheduled Auto Resume failed; recovery retained", error));
+      }).catch(error => {
+        if (!controller.signal.aborted) console.warn("[codexManager] scheduled Auto Resume failed; recovery retained", error);
+      }).finally(() => scheduledControllers.delete(controller));
     }, ms);
     timer.unref?.();
     startupTimers.add(timer);
   };
-  schedule(1_000);
-  return { dispose: () => { disposed = true; clearTimeout(timer); startupTimers.delete(timer); } };
+  schedule(initialDelayMs);
+  return { dispose: () => { disposed = true; controller.abort(); clearTimeout(timer); startupTimers.delete(timer); } };
 }
 
 // Repeated requests for the same operation join; different operations run in order.
@@ -217,7 +223,9 @@ async function writeIds(context: AutoResumeContext, ids: string[], deadline: num
   const storage = getSqliteMementoStorage(context.workspaceState);
   if (storage) {
     const { store, namespace } = storage;
-    store.transaction(() => {
+    const home = path.resolve(resolveCodexHome());
+    await store.writeTransaction(() => {
+      if (path.resolve(resolveCodexHome()) !== home) throw new Error("The Codex home changed. Saved recovery was retained.");
       readPersistedSessionIds(context, open);
       const remove = new Set(options.remove ?? []);
       const next = open ? ids : normalizeIds([
@@ -229,14 +237,14 @@ async function writeIds(context: AutoResumeContext, ids: string[], deadline: num
         const remaining = normalizeIds(store.get(namespace, AUTO_RESUME_OPEN_SESSION_IDS_KEY)).filter(id => !consumed.has(id));
         store.set(namespace, AUTO_RESUME_OPEN_SESSION_IDS_KEY, remaining.length ? remaining : undefined);
       }
-      store.set(namespace, AUTO_RESUME_HOME_KEY, path.resolve(resolveCodexHome()));
+      store.set(namespace, AUTO_RESUME_HOME_KEY, home);
       const retained = new Set([...next, ...normalizeIds(store.get(namespace, open ? AUTO_RESUME_SESSION_IDS_KEY : AUTO_RESUME_OPEN_SESSION_IDS_KEY))]);
       const titles = readSavedMetadata(context);
       for (const [id,entry] of Object.entries(options.titles ?? {}))
         if (!titles[id] || entry.updatedAt >= titles[id]!.updatedAt) titles[id] = entry;
       const keptTitles = Object.fromEntries(Object.entries(titles).filter(([id]) => retained.has(id)));
       store.set(namespace, AUTO_RESUME_METADATA_KEY, Object.keys(keptTitles).length ? keptTitles : undefined);
-    });
+    }, Math.max(0, Math.min(STORAGE_TIMEOUT_MS, deadline - Date.now())));
     recoveryIds.delete(context.workspaceState);
     openRecoveryIds.delete(context.workspaceState);
     return;
@@ -288,10 +296,10 @@ async function clearIds(context: AutoResumeContext, deadline: number): Promise<v
       context.workspaceState.get(AUTO_RESUME_METADATA_KEY) === undefined) return;
   const storage = getSqliteMementoStorage(context.workspaceState);
   if (storage) {
-    storage.store.transaction(() => {
+    await storage.store.writeTransaction(() => {
       for (const key of [AUTO_RESUME_SESSION_IDS_KEY, AUTO_RESUME_OPEN_SESSION_IDS_KEY, AUTO_RESUME_METADATA_KEY, AUTO_RESUME_HOME_KEY])
         storage.store.set(storage.namespace, key, undefined);
-    });
+    }, Math.max(0, Math.min(STORAGE_TIMEOUT_MS, deadline - Date.now())));
     recoveryIds.delete(context.workspaceState);
     openRecoveryIds.delete(context.workspaceState);
     unrestoredOpenSnapshots.delete(context.workspaceState);

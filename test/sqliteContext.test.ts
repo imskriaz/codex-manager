@@ -23,7 +23,7 @@ it("retries a transient storage lock and completes initialization", async () => 
 });
 it("bounds persistent lock retries and preserves permanent storage failures", async () => {
   const open = vi.spyOn(SqliteStateStore, "open").mockRejectedValue(Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" }));
-  await expect(initializeSqliteContextWithRetry(context())).rejects.toThrow("locked"); expect(open).toHaveBeenCalledTimes(3);
+  await expect(initializeSqliteContextWithRetry(context())).rejects.toThrow("locked"); expect(open).toHaveBeenCalledTimes(5);
   open.mockClear().mockRejectedValue(new Error("database disk image is malformed"));
   await expect(initializeSqliteContextWithRetry(context())).rejects.toThrow("malformed"); expect(open).toHaveBeenCalledOnce();
 });

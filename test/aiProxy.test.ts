@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { apiKeyUsage, CLAUDE_PROXY_MODEL_OVERRIDES, CLAUDE_PROXY_MODELS } from "../src/domain/dashboard/apiProxy";
+import { apiKeyUsage, CLAUDE_PROXY_COMPACTION_ENV, CLAUDE_PROXY_MODEL_OVERRIDES, CLAUDE_PROXY_MODELS } from "../src/domain/dashboard/apiProxy";
 import { readClaudeAdaptiveEffort, readClaudeProxyMapping, saveClaudeProxyMapping } from "../src/services/aiProxyModelMapping";
 import { createServer, type Server } from "node:http";
 import { mkdtemp, writeFile } from "node:fs/promises";
@@ -999,6 +999,36 @@ it("translates Responses reasoning deltas into Claude thinking blocks", () => {
 });
 
 const savedRoutes = { opus: 'gpt-fast', sonnet: 'gpt-codex', haiku: 'gpt-fast', fable: 'gpt-codex' };
+it.each(['HTTP rejection', 'stream failure', 'failure after partial output'])('shows Claude context recovery for %s', async (kind) => {
+  await saveClaudeProxyMapping(context, savedRoutes, undefined, ['gpt-fast', 'gpt-codex']);
+  const error = { code: 'context_length_exceeded', message: 'private upstream detail' };
+  const partial = kind === 'failure after partial output';
+  const failure = { type: 'response.failed', response: { error } };
+  vi.mocked(upstream).mockResolvedValueOnce((kind === 'HTTP rejection'
+    ? Response.json({ error }, { status: 400 })
+    : events(...(partial ? [{ type: 'response.output_text.delta', delta: 'Partial' }] : []), failure)) as never);
+  const response = await post('/v1/messages', { ...chat({ model: 'claude-sonnet', stream: true }), max_tokens: 160 });
+  expect(response.status).toBe(partial ? 200 : 400);
+  const body = await response.text();
+  expect(body).toContain(partial ? 'event: error' : '"type":"invalid_request_error"');
+  expect(body).toContain('Prompt is too long for the mapped model');
+  expect(body).toContain('/rewind');
+  expect(body).toContain('/compact');
+  expect(body).not.toContain(error.message);
+  expect(upstream).toHaveBeenCalledOnce();
+  expect(readApiProxyHistory().requests.find(row => row.id === response.headers.get('x-request-id'))).toMatchObject({
+    status: 'failed', errorStatus: 400, errorDetail: expect.stringContaining('Prompt is too long')
+  });
+});
+
+it('keeps unrelated upstream bad requests generic without exposing the upstream body', async () => {
+  await saveClaudeProxyMapping(context, savedRoutes, undefined, ['gpt-fast', 'gpt-codex']);
+  vi.mocked(upstream).mockResolvedValueOnce(Response.json({ error: { code: 'invalid_model', message: 'private upstream detail' } }, { status: 400 }) as never);
+  const response = await post('/v1/messages', { ...chat({ model: 'claude-sonnet' }), max_tokens: 160 });
+  expect(response.status).toBe(400);
+  expect(await response.json()).toMatchObject({ error: { type: 'invalid_request_error', message: 'The Codex backend rejected this model or request parameter.' } });
+});
+
 it('adapts the Claude Desktop one-token Haiku probe to the backend minimum', async () => {
   await saveClaudeProxyMapping(context, savedRoutes, undefined, ['gpt-fast', 'gpt-codex']);
   const response = await post('/v1/messages', { ...chat({ model: 'claude-haiku' }), max_tokens: 1 });
@@ -1076,7 +1106,7 @@ it.runIf(process.env.CODEX_MANAGER_TEST_CLAUDE === '1').each(
 )('installed Claude CLI uses the Manager gateway: $role / $scheme', async ({ role, scheme }) => {
   await saveClaudeProxyMapping(context, savedRoutes, undefined, ['gpt-fast', 'gpt-codex']);
   const cliRoot = await mkdtemp(join(root, 'claude-'));
-  await writeFile(join(cliRoot, 'settings.json'), JSON.stringify({ modelOverrides: CLAUDE_PROXY_MODEL_OVERRIDES }));
+  await writeFile(join(cliRoot, 'settings.json'), JSON.stringify({ modelOverrides: CLAUDE_PROXY_MODEL_OVERRIDES, env: CLAUDE_PROXY_COMPACTION_ENV }));
   const seen: Array<{ path: string; authenticated: boolean }> = [];
   server.on('request', request => seen.push({ path: request.url!, authenticated: scheme === 'bearer' ? request.headers.authorization === 'Bearer ' + key : request.headers['x-api-key'] === key }));
   const child = spawn(process.env.ComSpec!, ['/d', '/s', '/c', 'claude --print --no-session-persistence --model ' + CLAUDE_PROXY_MODELS[role] + ' --output-format text'], {

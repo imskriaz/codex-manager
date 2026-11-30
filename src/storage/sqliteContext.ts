@@ -34,9 +34,9 @@ export async function initializeSqliteContextWithRetry(context: vscode.Extension
     catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const code = (error as NodeJS.ErrnoException | undefined)?.code;
-      if (attempt >= 2 || !/SQLITE_BUSY|SQLITE_LOCKED|EAGAIN|EACCES|EPERM|EIO|database is locked|storage migration.*(?:running|progress)|unable to open database|cannot open database/i.test(`${code ?? ""} ${message}`)) throw error;
+      if (attempt >= 4 || !/SQLITE_BUSY|SQLITE_LOCKED|EAGAIN|EACCES|EPERM|EIO|database is locked|storage migration.*(?:running|progress)|unable to open database|cannot open database/i.test(`${code ?? ""} ${message}`)) throw error;
       console.warn("[codexManager] storage startup delayed; retrying", { attempt: attempt + 1, code });
-      await new Promise<void>(resolve => setTimeout(resolve, attempt ? 1_000 : 250));
+      await new Promise<void>(resolve => setTimeout(resolve, Math.min(1_000, 250 * 2 ** attempt)));
     }
   }
 }

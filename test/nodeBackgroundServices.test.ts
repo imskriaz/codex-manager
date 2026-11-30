@@ -30,7 +30,7 @@ vi.mock('../src/application/accounts/quota', () => ({
 }));
 vi.mock("../src/services/codexSessionAutoResume", () => ({
   registerCodexSessionAutoResumeTracking: () => disposable("tracking"), resumePersistedCodexSessions: fixture.resume,
-  scheduleCodexSessionAutoResume: (start: () => Promise<boolean>) => { fixture.recovery = start; return disposable("recovery"); },
+  scheduleCodexSessionAutoResume: (start: (signal: AbortSignal) => Promise<boolean>) => { fixture.recovery = () => start(new AbortController().signal); return disposable("recovery"); },
   formatAutoResumeResult: () => "Recovery checked."
 }));
 vi.mock("../src/services/dashboardRealtime", () => ({ publishDashboardRealtime: fixture.publish }));

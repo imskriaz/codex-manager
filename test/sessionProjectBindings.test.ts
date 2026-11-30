@@ -28,6 +28,26 @@ describe("session project bindings", () => {
       await expect(stabilizeSessionProjectPaths(context as never, [{ id: "broken", title: "Session", status: "idle" }]))
         .resolves.toEqual([{ id: "broken", title: "Session", status: "idle" }]);
     });
+  it('lists saved and newly discovered paths while another process owns the writer', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "codex-project-bindings-busy-"));
+    const view = await SqliteStateStore.open(path.join(root, "manager.sqlite"));
+    const writer = await SqliteStateStore.open(view.file);
+    const context = { globalState: { get: () => undefined } } as never;
+    const a = { id: "a", title: "A", status: "idle" as const, projectPath: "D:/Projects/A" };
+    const b = { id: "b", title: "B", status: "idle" as const, projectPath: "D:/Projects/B" };
+    try {
+      configureSqliteStateStore(view);
+      await stabilizeSessionProjectPaths(context, [a]);
+      const write = vi.spyOn(view, 'writeTransaction');
+      writer.database.exec('BEGIN IMMEDIATE');
+      await expect(stabilizeSessionProjectPaths(context, [{ ...a, projectPath: undefined }])).resolves.toEqual([a]);
+      expect(write).not.toHaveBeenCalled();
+      await expect(stabilizeSessionProjectPaths(context, [b])).resolves.toEqual([b]);
+      await expect(stabilizeSessionProjectPaths(context, [b])).resolves.toEqual([b]);
+      expect(write).toHaveBeenCalledOnce();
+      writer.database.exec('ROLLBACK');
+    } finally { configureSqliteStateStore(undefined); view.close(); writer.close(); await removeTestDirectory(root); }
+  });
   it("keeps path casing on case-sensitive systems and preserves filesystem roots", async () => {
     const path = await import("node:path");
     const root = path.parse(process.cwd()).root;

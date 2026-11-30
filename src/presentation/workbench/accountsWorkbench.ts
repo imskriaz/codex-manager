@@ -289,14 +289,16 @@ export class AccountsWorkbench {
     );
     this.scheduleAlwaysOnlinePreparation();
     // Let activation and the restored dashboard paint before optional recovery.
-    const recoveryTimer = scheduleCodexSessionAutoResume(() => {
+    const recoveryTimer = scheduleCodexSessionAutoResume(signal => {
       if (this.disposed) return;
       return measureStep("autoResumeCodexSessions", async () => {
         try {
           if (!(await prepareAccountForAutoResume(this.repo, refreshers, id => this.encryptedSync.canAutomateAccount(id)))) {
             return true;
           }
+          if (signal.aborted) return;
           const result = await resumePersistedCodexSessions(this.context);
+          if (signal.aborted) return;
           const message = formatAutoResumeResult(result);
           if (!message) {
             return result.failed.length > 0;
@@ -309,6 +311,7 @@ export class AccountsWorkbench {
           }
           return result.failed.length > 0;
         } catch (error) {
+          if (signal.aborted) return;
           const detail = error instanceof Error ? error.message : String(error);
           console.warn("[codexManager] auto resume failed", error);
           console.warn("[codexManager] automatic session resume could not restore running sessions", detail);

@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.3
+
+- Give Claude Code a 200K context window in generated gateway settings. Confirm native `/compact` from Claude's completion event and show recovery steps for blocked conversations.
+- Keep safely rejected Steer requests visible in the queue with a Stop control. Show queued question answers as readable text and ask for review when delivery cannot be confirmed.
+- Retry transient Windows standalone startup failures and begin background recovery as soon as the host is ready. Keep intentional Auto Resume cancellations quiet during manual work.
+- Keep healthy dashboard sockets through host stalls and show a compact Interrupted toast during outages.
+- Use bounded SQLite lock cooldowns and keep session listings available when an optional project path cache write is delayed.
+
 ## 3.0.2
 
 - Keep API key request, token, error, and last-used totals after proxy logs are cleared or the host restarts.

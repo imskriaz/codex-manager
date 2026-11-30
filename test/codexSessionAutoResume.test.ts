@@ -68,10 +68,11 @@ it("retries incomplete startup recovery at most three times and cancels retries 
     expect(retry).toHaveBeenCalledTimes(3);
     registration.dispose();
     let finish!: (value: boolean) => void;
-    const pending = vi.fn(() => new Promise<boolean>(resolve => { finish = resolve; }));
+    const pending = vi.fn((_signal: AbortSignal) => new Promise<boolean>(resolve => { finish = resolve; }));
     scheduleCodexSessionAutoResume(pending);
     await vi.advanceTimersByTimeAsync(1_000);
     cancelCodexSessionAutoResume(); finish(true);
+    expect(pending.mock.calls[0]?.[0].aborted).toBe(true);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(pending).toHaveBeenCalledOnce();
     const success = vi.fn(async () => false);

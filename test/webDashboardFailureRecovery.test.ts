@@ -537,6 +537,27 @@ it('does not wait for optional legacy cleanup or resurrect a listener after shut
   } finally { internal.encryptedSync = undefined; await server.stop(); server.dispose(); }
 });
 
+it('gives the client a fresh ping after a stalled host and still closes a silent socket', async () => {
+  vi.useFakeTimers();
+  const { server } = createServer(), internal = server as any;
+  const socket = { readyState: 1, ping: vi.fn(), terminate: vi.fn() };
+  const clients = internal.webSocketServer.clients as Set<unknown>;
+  clients.add(socket);
+  internal.webSocketLastPong.set(socket, Date.now());
+  vi.spyOn(internal, 'refreshCliSessionRealtimeLifecycle').mockImplementation(() => undefined);
+  vi.spyOn(internal, 'closeInvalidRemoteBrowserSockets').mockResolvedValue(undefined);
+  vi.spyOn(internal, 'publishRealtimeState').mockImplementation(() => undefined);
+  try {
+    internal.startWebSocketHeartbeat();
+    vi.setSystemTime(Date.now() + 60_000);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(socket.ping).toHaveBeenCalledOnce();
+    expect(socket.terminate).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(socket.terminate).toHaveBeenCalledOnce();
+  } finally { clients.delete(socket); await server.stop(); server.dispose(); vi.useRealTimers(); }
+});
+
 it('bounds required startup identity lookup and reports an explicit browser-open failure', async () => {
   vi.useFakeTimers();
   const { server } = createServer(), internal = server as any;

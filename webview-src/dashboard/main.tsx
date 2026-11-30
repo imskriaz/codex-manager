@@ -1392,7 +1392,7 @@ function App() {
         if (target && !sameCliSessionTarget(target, currentSessionTarget())) {
           return;
         }
-        if (target && message.status === 'completed') requestCliSessionMessages(target.id, target.deviceId, true);
+        if (target) requestCliSessionMessages(target.id, target.deviceId, true);
       }
       if (message.type === "dashboard:action-result" && message.action === "cancelCodexCliSessionTurn") {
         showCliSessionFeedback({
@@ -1949,7 +1949,7 @@ function App() {
   };
   const transition = hostReload?.toAccountId && hostReload.toAccountId !== hostReload.fromAccountId
     ? `Switching from ${accountLabel(hostReload.fromAccountId)} to ${accountLabel(hostReload.toAccountId)}.` : undefined;
-  const connectionBannerStage: ConnectionStage | undefined = reloadStatus ?? connectionIssue ?? (selectedPeerOffline ? 'system-offline' : browserHostStage === 'offline' ? 'offline' : browserHostStage === 'unreachable' ? 'unreachable' : browserHostStatus.detail ? 'degraded' : undefined);
+  const connectionBannerStage: ConnectionStage | undefined = reloadStatus ?? connectionIssue ?? (selectedPeerOffline ? 'system-offline' : browserHostStage === 'offline' ? 'offline' : browserHostStage === 'unreachable' ? 'unreachable' : undefined);
   const dashboardUnavailable = reloadInProgress || selectedPeerOffline || isBrowserDashboard && (browserHostStage === "offline" || browserHostStage === "unreachable");
   offlineNoticeMode.current = dashboardUnavailable;
   const dismissReload = () => setHostReloads(current => Object.fromEntries(Object.entries(current).filter(([, reload]) => reload !== hostReload)));
@@ -1973,7 +1973,7 @@ function App() {
         id="dashboard-main"
       >
         <section class="section loading-section">
-          {connectionFailed ? isBrowserDashboard && hasBrowserWorkspaceShell(browserPath) ? <WorkspaceConnectionBanner stage={reloadStatus ?? (browserHostStage === 'offline' ? 'offline' : 'unreachable')} onReload={() => window.location.reload()} /> : <ConnectionRecovery stage={reloadStatus ?? (browserHostStage === 'offline' ? 'offline' : 'unreachable')} transition={transition} status={browserHostStatus} onRetry={() => postMessageToHost({ type: 'dashboard:retry-connection' })} /> : <div class="loading-screen" role="status" aria-live="polite" aria-label="Loading…">
+          {connectionFailed ? <ConnectionRecovery stage={reloadStatus ?? (browserHostStage === 'offline' ? 'offline' : 'unreachable')} transition={transition} status={browserHostStatus} onRetry={() => postMessageToHost({ type: 'dashboard:retry-connection' })} /> : <div class="loading-screen" role="status" aria-live="polite" aria-label="Loading…">
             <div class="loading-logo-wrap" aria-hidden="true">
               {isBrowserDashboard ? (
                 <img class="loading-logo" src="/assets/codex.svg" alt="" width="72" height="72" />
@@ -3044,7 +3044,7 @@ function App() {
       {(notice && notice.level !== 'info') || (hasBrowserWorkspaceShell(browserPath) && connectionBannerStage)
         ? createPortal(
             <div class="dashboard-notice-stack" aria-label="Notifications" aria-live="polite">
-              {hasBrowserWorkspaceShell(browserPath) && connectionBannerStage && (!notice || notice.level === 'info') ? <WorkspaceConnectionBanner stage={connectionBannerStage} onReload={() => window.location.reload()} /> : null}
+              {hasBrowserWorkspaceShell(browserPath) && connectionBannerStage && (!notice || notice.level === 'info') ? <WorkspaceConnectionBanner stage={connectionBannerStage} /> : null}
               {notice && notice.level !== 'info' ? <div
                 key={notice.id}
                 class={`dashboard-notice is-${notice.level}`}
@@ -3584,13 +3584,10 @@ function App() {
   );
 }
 
-function WorkspaceConnectionBanner(props: { stage: ConnectionStage; onReload: () => void }) {
-  const title = props.stage === 'offline' ? 'You are offline'
-    : props.stage === 'system-offline' ? 'System offline'
-    : props.stage === 'reloading' ? 'Reloading…' : 'Connection interrupted';
+function WorkspaceConnectionBanner(props: { stage: ConnectionStage }) {
+  const title = props.stage === 'reloading' ? 'Reloading…' : 'Interrupted';
   return <aside class={`dashboard-connection-banner is-${props.stage}`} role="alert" aria-live="polite">
     <span class="dashboard-connection-copy"><strong>{title}</strong></span>
-    {props.stage === 'reloading' ? <span class="dashboard-connection-progress" aria-label="Reload in progress" /> : <button type="button" onClick={props.onReload}>Reload</button>}
   </aside>;
 }
 

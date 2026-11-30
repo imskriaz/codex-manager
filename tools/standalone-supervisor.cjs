@@ -1,5 +1,6 @@
 const { spawn } = require('node:child_process');
 const path = require('node:path');
+const transientStartup = error => /database (?:is )?locked|SQLITE_(?:BUSY|LOCKED)|storage migration.*(?:running|progress)|startup timed out/i.test(error ?? '');
 
 // Keep crash recovery alive after VS Code and the launching terminal close.
 exports.supervise = function supervise(args, log) {
@@ -22,10 +23,10 @@ exports.supervise = function supervise(args, log) {
     });
     log(`Standalone worker process started (PID ${child.pid ?? 'unavailable'}).`);
     deadline = setTimeout(() => {
-      startupError = 'Standalone startup timed out after 15 seconds.';
+      startupError = 'Standalone startup timed out after 30 seconds.';
       log(startupError);
       child.kill();
-    }, 15_000);
+    }, 30_000);
     child.on('message', message => {
       if (message?.type === 'codex-manager-ready') {
         clearTimeout(deadline);
@@ -46,7 +47,7 @@ exports.supervise = function supervise(args, log) {
       child = undefined;
       if (stopping || intentional) { log('Standalone supervisor stopped after requested shutdown'); return; }
       // Startup failures and competing owners must remain visible to the caller.
-      if (!wasReady || /already owned by another host/.test(startupError ?? '')) {
+      if ((!wasReady && !transientStartup(startupError)) || /already owned by another host/.test(startupError ?? '')) {
         const error = startupError ?? `Standalone exited before ready (${code ?? signal}).`;
         console.error(error);
         send({ type: 'codex-manager-startup-error', error });
@@ -54,7 +55,7 @@ exports.supervise = function supervise(args, log) {
         return;
       }
       if (readyAt && Date.now() - readyAt >= 30_000) failures = 0;
-      const delay = Math.min(30_000, 1000 * 2 ** Math.min(failures++, 5));
+      const delay = Math.min(30_000, 500 * 2 ** Math.min(failures++, 6));
       log(`Standalone worker exited unexpectedly (${code ?? signal}); restarting in ${delay}ms`, startupError);
       retry = setTimeout(launch, delay);
     });

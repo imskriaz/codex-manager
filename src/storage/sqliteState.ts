@@ -21,6 +21,7 @@ export function isSqliteBusy(error: unknown): boolean {
   return typeof code === 'number' && [5, 6].includes(code & 255);
 }
 type ChangeListener = { topics: ReadonlySet<SqliteTopic>; changed: (topics: ReadonlySet<SqliteTopic>) => void };
+const SQLITE_BUSY_TIMEOUT_MS = 100;
 
 export class SqliteStateStore {
   private readonly statements = new Map<string, ReturnType<Database["prepare"]>>();
@@ -155,7 +156,7 @@ export class SqliteStateStore {
     const sqlite = await import(moduleName) as { DatabaseSync: new (file: string) => Database };
     const database = new sqlite.DatabaseSync(file);
     try {
-      database.exec("PRAGMA busy_timeout = 100;");
+      database.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`);
       const version = database.prepare("PRAGMA user_version").get()?.["user_version"];
       if (typeof version !== "number" || version > 1) throw new Error("This storage database requires a newer Codex Manager version.");
       // Existing WAL readers must open while the other host still owns a write transaction.
@@ -248,11 +249,20 @@ export class SqliteStateStore {
   async writeTransaction<T>(write: () => T, timeoutMs = 1_000): Promise<T> {
     if (this.depth) return this.transaction(write);
     const deadline = Date.now() + timeoutMs;
+    let cooldown = 25;
     while (true) {
-      try { this.database.exec('BEGIN IMMEDIATE'); break; }
+      try {
+        // SQLite's busy handler blocks the host thread. Let other work run between attempts.
+        this.database.exec('PRAGMA busy_timeout = 0');
+        try { this.database.exec('BEGIN IMMEDIATE'); }
+        finally { this.database.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`); }
+        break;
+      }
       catch (error) {
-        if (!isSqliteBusy(error) || Date.now() >= deadline) throw error;
-        await new Promise<void>(resolve => setTimeout(resolve, 25));
+        const remaining = deadline - Date.now();
+        if (!isSqliteBusy(error) || remaining <= 0) throw error;
+        await new Promise<void>(resolve => setTimeout(resolve, Math.min(remaining, cooldown + Math.random() * 20)));
+        cooldown = Math.min(cooldown * 2, 200);
       }
     }
     return this.finishTransaction(write, 'write', true);

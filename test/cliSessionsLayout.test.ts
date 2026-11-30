@@ -206,7 +206,7 @@ describe("sessions sidebar layout", () => {
     const css = readFileSync("media/webview/quotaSummary.css", "utf8");
     expect(source).toContain("items: queue.items.filter(item => item.state !== 'sent')");
     expect(source).not.toContain('> <span>Steering…</span>');
-    expect(source).toContain('canDispatch: queueDispatchReady && (followUpMode');
+    expect(source).toContain("canDispatch: queueDispatchReady && !props.stopping && (followUpMode");
     expect(css).toContain("@media (max-width: 480px)");
     expect(css).toContain(".cli-turn-quota small { display: none; }");
     expect(source).toContain("item.state !== 'sending' ? <button type=\"button\" class=\"cli-icon-button cli-goal-control\" aria-label=\"Edit queued message\"");
@@ -1158,7 +1158,7 @@ it('keeps startup visible in workspace routes and removes the remote transport b
   const startup=source.slice(source.indexOf('  const selectedPeerOffline ='),source.indexOf('  const cliListLoading'));
   expect(startup).not.toContain('workspace-route-dashboard-hidden');
   expect(startup).toContain('if (!snapshot)');
-  expect(startup).toContain('isBrowserDashboard && hasBrowserWorkspaceShell(browserPath)');
+  expect(startup).toContain('connectionFailed ? <ConnectionRecovery');
   expect(startup).toContain('"Starting…"');
   expect(source).not.toContain('actions are relayed over the secure connection');
 });

@@ -92,7 +92,9 @@ it('retries a verified unreachable owner in the background without retrying ambi
 it.each([
   'This window does not own an active Codex turn to steer. Refresh the session.',
   'The active Codex turn changed or is stopping. Refresh before sending guidance.',
-  'The active Codex turn changed. Refresh before sending guidance.'
+  'The active Codex turn changed. Refresh before sending guidance.',
+  'The Claude turn changed. Your follow-up was not sent.',
+  'Answer Codex question is still in progress. The new request was not started; retry after the current operation finishes.'
 ])('retains unsent guidance and sends once after the active turn ends: %s', async message => {
   render({ canDispatch: false, canSteer: true, turnId: 'native-turn', steer }); await flush();
   queue.enqueue(draft()); await flush(); queue.steerNow(queue.items[0]!.id); await flush();
@@ -105,8 +107,34 @@ it.each([
   expect(queue.items[0]?.state).toBe('sending');
 });
 
+it('keeps a rejected steer visible and cancellable during backoff', async () => {
+  render({ canDispatch: false, canSteer: true, turnId: 'active', steer }); await flush();
+  const id = queue.enqueue(draft(), true)!; await flush();
+  expect(steer).toHaveBeenCalledOnce();
+  const failure = 'The active Codex turn changed. Refresh before sending guidance.';
+  render({ results: [{ requestId: 'steer-1', status: 'failed', message: failure }] }); await flush();
+  expect(queue.items[0]).toMatchObject({ id, state: 'queued', steerRequested: true, error: failure });
+  await queue.cancelSteer(id);
+  await vi.advanceTimersByTimeAsync(65_000); await flush();
+  expect(queue.items).toEqual([]);
+  expect(feedback).toHaveBeenCalledWith('Queued steer cancelled.');
+  expect(steer).toHaveBeenCalledOnce();
+});
+
+it('retains a question steer with unknown delivery without retrying it', async () => {
+  render({ canDispatch: false, canSteer: true, turnId: 'active', steer }); await flush();
+  queue.enqueue(draft(), true); await flush();
+  const failure = 'The active Codex turn changed. Refresh before sending guidance. The answer was not confirmed; check the conversation before retrying.';
+  render({ results: [{ requestId: 'steer-1', status: 'failed', message: failure }] }); await flush();
+  expect(queue.items[0]).toMatchObject({ state: 'uncertain', error: failure });
+  await vi.advanceTimersByTimeAsync(65_000); await flush();
+  expect(steer).toHaveBeenCalledOnce();
+});
+
 it('lists active queues and clears waiting messages while preserving in-flight delivery', async () => {
-  render({ canDispatch: true }); await flush(); queue.enqueue(draft()); queue.enqueue(draft('Later')); await flush();
+  render({ canDispatch: true }); await flush(); queue.enqueue(draft()); await flush();
+  expect(queue.items[0]?.state).toBe('sending');
+  queue.enqueue(draft('Later')); await flush();
   const statuses = await readCliQueueStatuses();
   expect(statuses.find(status => status.scope === 'pc:session')?.items).toHaveLength(2);
   const clearing = maintainCliQueues(true); await flush();

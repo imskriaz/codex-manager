@@ -16,7 +16,8 @@ vi.mock("../src/infrastructure/config/proxyEnvironment", () => ({ initializeCode
 vi.mock("../src/services/webDashboardServer", () => ({ WebDashboardServer: class { start = host.start; isListening = host.listening; stop = host.stop; dispose = host.dispose; prepareForShutdown() {} publishLocalStateChange() {} getUrl() { return "http://127.0.0.1:39875"; } } }));
 vi.mock("../src/storage/sqliteState", () => ({
   getSqliteStateStore: () => ({ close: host.close }), readSqliteStateFile: host.readPid,
-  writeSqliteStateFile: host.writePid, deleteSqliteStateFile: host.deletePid
+  writeSqliteStateFile: host.writePid, deleteSqliteStateFile: host.deletePid,
+  isSqliteBusy: (error: { errcode?: number }) => error.errcode === 5
 }));
 vi.mock("../src/utils/crossWindowOperations", () => ({ configureCrossWindowOperationCoordinator: host.coordinate }));
 vi.mock("../src/utils/persistentLog", () => ({ registerPersistentLogging: host.registerLogs, disposePersistentLogging: host.closeLogs, recordPersistentEvent: host.log }));
@@ -100,6 +101,20 @@ it("refuses a competing direct launch and leaves the active owner's PID intact",
   expect(host.deletePid).not.toHaveBeenCalled();
   expect(host.repoDispose).toHaveBeenCalledOnce();
   expect(host.close).toHaveBeenCalledOnce();
+});
+
+it('retries a locked startup database before exposing readiness or running recovery', async () => {
+  vi.useFakeTimers();
+  host.start.mockRejectedValueOnce(Object.assign(new Error('database is locked'), { errcode: 5 })).mockResolvedValue(undefined);
+  const launch = startNodeHost();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(host.writePid).not.toHaveBeenCalled();
+  expect(host.background).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(150);
+  await launch;
+  expect(host.start).toHaveBeenCalledTimes(2);
+  expect(host.writePid).toHaveBeenCalledOnce();
+  expect(host.background).toHaveBeenCalledOnce();
 });
 
 it("reports an inactive dashboard as a startup failure before saving its PID or starting recovery", async () => {

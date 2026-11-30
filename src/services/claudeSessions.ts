@@ -117,6 +117,8 @@ async function runTurn(id: string, options: ClaudeTurnOptions, resume: boolean, 
     const prepared = prepareChatInput(options.text, options.attachments);
     const completeText = await materializeChatAttachments(prepared.text, prepared.attachments, cwd, signal, { home: path.resolve(claudeConfigHome()), sessionId: id });
     const input = claudeUserMessage(id, options.text, options.attachments, completeText);
+    const compactRequested = resume && /^\/compact(?:\s|$)/.test(prepared.text.trim()) && !prepared.attachments.length;
+    if (compactRequested) input.message.content = prepared.text.trim();
     input.uuid = randomUUID();
     const queue: SDKUserMessage[] = []; let wake: (() => void) | undefined;
     async function* prompts(): AsyncGenerator<SDKUserMessage> {
@@ -141,6 +143,7 @@ async function runTurn(id: string, options: ClaudeTurnOptions, resume: boolean, 
     const abort = () => { controller.abort(signal.reason); wake?.(); };
     signal.addEventListener('abort', abort, { once: true });
     let stopped = false, resultReceived = false, inputAccepted = false, accountKey: string | undefined, messageId = '', contextTokens: number | undefined;
+    let compacted = false;
     const blocks = new Map<number, DashboardCliSessionMessage>();
     try {
       connection = sdk.query({ prompt: prompts(), options: queryOptions });
@@ -173,7 +176,8 @@ async function runTurn(id: string, options: ClaudeTurnOptions, resume: boolean, 
       for await (const raw of connection) {
         if (raw.session_id !== id) throw new Error('Claude returned a different session identity. No further input was sent.');
         const reply = raw.type === 'assistant' || raw.type === 'stream_event' || raw.type === 'result' ? raw : undefined;
-        const confirmed = raw.type === 'user' && raw.uuid ? [raw.uuid] : reply && (reply.type === 'result' || !reply.parent_tool_use_id)
+        const compactBoundary = raw.type === 'system' && raw.subtype === 'compact_boundary';
+        const confirmed: readonly string[] = compactRequested && compactBoundary ? [input.uuid!] : raw.type === 'user' && raw.uuid ? [raw.uuid] : reply && (reply.type === 'result' || !reply.parent_tool_use_id)
           ? reply.user_message_uuids ?? (reply.user_message_uuid ? [reply.user_message_uuid] : []) : [];
         if (confirmed.includes(input.uuid!) && !inputAccepted) {
           inputAccepted = true; clearTimeout(timer);
@@ -182,6 +186,11 @@ async function runTurn(id: string, options: ClaudeTurnOptions, resume: boolean, 
           timer = setTimeout(() => controller.abort(new Error('The Claude connection did not complete within 30 minutes. Its outcome is unconfirmed; refresh before retrying.')), 30 * 60_000);
         }
         for (const uuid of confirmed) { running.pendingInputs.delete(uuid); running.acknowledgements.get(uuid)?.resolve(); running.acknowledgements.delete(uuid); }
+        if (compactBoundary) {
+          compacted = true;
+          contextTokens = undefined;
+          publish({ id: `claude-compaction-${raw.uuid}`, kind: 'compaction', status: 'completed', text: 'Claude condensed earlier context.' });
+        }
         if (raw.type === 'assistant' || raw.type === 'user') for (const message of claudeMessage(raw)) publish(message);
         if (raw.type === 'stream_event') {
           const event = object(raw.event);
@@ -214,6 +223,8 @@ async function runTurn(id: string, options: ClaudeTurnOptions, resume: boolean, 
           const usage = entry.summary.tokenUsage;
           emit('thread/tokenUsage/updated', { tokenUsage: { total: { totalTokens: usage?.total, inputTokens: usage?.input, outputTokens: usage?.output, cachedInputTokens: usage?.cachedInput }, last: { totalTokens: contextTokens }, modelContextWindow: usage?.contextWindow } });
           if (raw.is_error && !stopped) throw new Error('errors' in raw ? raw.errors.join('\n') : raw.result || 'Claude failed to complete the turn.');
+          if (compactRequested && !compacted && !stopped)
+            throw new Error(('result' in raw && raw.result) || 'Claude did not confirm compaction. If the session is full, resume an earlier message or start a new session with a short handoff.');
           if (!resultReceived) continue;
           break;
         }
@@ -242,7 +253,7 @@ async function runTurn(id: string, options: ClaudeTurnOptions, resume: boolean, 
         write(id, entry);
         live.finish(stopped ? 'cancelled' : entry.failure ? failureStatus : 'completed', entry.failure);
       } finally { live.dispose(); }
-      publishDashboardRealtime({ type: 'dashboard:notice', level: stopped ? 'warning' : entry.failure ? 'error' : 'info', message: stopped ? 'Claude turn stopped.' : entry.failure ? `Claude failed: ${entry.failure}` : 'Claude completed the turn.' });
+      publishDashboardRealtime({ type: 'dashboard:notice', level: stopped ? 'warning' : entry.failure ? 'error' : 'info', message: stopped ? 'Claude turn stopped.' : entry.failure ? `Claude failed: ${entry.failure}` : compactRequested ? 'Claude context compacted.' : 'Claude completed the turn.' });
     }
     if (stopped) throw new ClaudeTurnCancelledError();
   });

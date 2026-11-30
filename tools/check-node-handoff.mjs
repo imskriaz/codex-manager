@@ -69,13 +69,19 @@ function launch(args, script = 'start-node.cjs') {
   return { child, done, get output() { return output; } };
 }
 async function ready() {
-  const deadline = Date.now() + 15_000;
+  const deadline = Date.now() + 35_000;
+  let lastStatus;
   while (Date.now() < deadline) {
-    try { if ((await fetch(`${origin}/login`, { redirect: "manual", signal: AbortSignal.timeout(1_000), headers: { host: "dashboard.example", "x-forwarded-proto": "https" } })).status === 200) return; }
+    try {
+      const response = await fetch(`${origin}/login`, { redirect: "manual", signal: AbortSignal.timeout(1_000), headers: { host: "dashboard.example", "x-forwarded-proto": "https" } });
+      lastStatus = response.status;
+      await response.body?.cancel();
+      if (lastStatus === 200) return;
+    }
     catch { /* Port handoff is expected until the owner releases it. */ }
     await new Promise(resolve => setTimeout(resolve, 100));
   }
-  throw new Error("Standalone did not become ready.");
+  throw new Error(`Standalone did not become ready. Last HTTP status: ${lastStatus ?? "none"}.`);
 }
 const remote = (url, options = {}) => fetch(`${origin}${url}`, {
   ...options, redirect: "manual", signal: AbortSignal.timeout(5_000),
@@ -118,7 +124,7 @@ try {
   const cookie = response.headers.get("set-cookie").split(";")[0];
   assert.equal((await remote("/api/state", { headers: { cookie } })).status, 200);
   process.kill(Number(workerPid), 'SIGKILL');
-  const recoveryDeadline = Date.now() + 15_000;
+  const recoveryDeadline = Date.now() + 35_000;
   while (readSqliteStateFile(pidPath) === workerPid) {
     assert.ok(Date.now() < recoveryDeadline, 'Standalone must recover a killed worker without VS Code');
     await new Promise(resolve => setTimeout(resolve, 100));

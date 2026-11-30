@@ -1,5 +1,5 @@
 import {MobileSectionPicker} from './mobileSectionPicker';
-import { CLAUDE_PROXY_MODELS, CLAUDE_PROXY_MODEL_OVERRIDES, claudeProxyModelName, type ClaudeProxyMapping } from "../../src/domain/dashboard/apiProxy";
+import { CLAUDE_PROXY_COMPACTION_ENV, CLAUDE_PROXY_MODELS, CLAUDE_PROXY_MODEL_OVERRIDES, claudeProxyModelName, type ClaudeProxyMapping } from "../../src/domain/dashboard/apiProxy";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { handleTabKeyDown, ModalShell } from "./primitives";
 import { apiTokenProjects, type DashboardApiToken } from "../../src/domain/dashboard/apiActions";
@@ -151,6 +151,7 @@ export function ApiProxyConnection(props: {
     {
       modelOverrides: CLAUDE_PROXY_MODEL_OVERRIDES,
       env: {
+        ...CLAUDE_PROXY_COMPACTION_ENV,
         ANTHROPIC_BASE_URL: baseUrl || "https://YOUR_MANAGER_HOST",
         ANTHROPIC_AUTH_TOKEN: keyValue,
         ANTHROPIC_MODEL: CLAUDE_PROXY_MODELS.sonnet,
@@ -342,6 +343,7 @@ export function ApiProxyConnection(props: {
           </section>
           <section>
             <h3>~/.claude/settings.json</h3>
+            <p>Restart Claude Code after updating these settings. The 200K context window gives Claude room to run automatic compaction before the backend limit.</p>
             <pre tabIndex={0} aria-label="Claude configuration">
               {claudeConfig}
             </pre>

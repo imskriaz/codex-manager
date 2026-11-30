@@ -237,6 +237,7 @@
       reconnectDelayMs = 500;
       if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
       reconnectTimer = undefined;
+      statusDetail = undefined;
       dispatch({ type: "dashboard:connection", transport: "websocket", connected: true });
       publishStatus("live");
       reconnectStartedAt = undefined;

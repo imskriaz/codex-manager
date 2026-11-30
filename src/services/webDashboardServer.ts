@@ -775,11 +775,14 @@ export class WebDashboardServer implements vscode.Disposable {
       waitWithin(this.auth.refresh(), 5_000, 'Dashboard authentication is unavailable. Retry shortly.')
     ]);
     if (revision !== this.serverStartRevision || this.peerStopped || !this.isEnabled()) return;
-    await runCrossWindowExclusive("identity:dashboard", "Dashboard device identity", async () => {
+    const identityKey = "codexManager.webDashboard.deviceId";
+    const savedDeviceId = this.context.globalState?.get<string>(identityKey);
+    if (savedDeviceId && (!deviceId || savedDeviceId === deviceId)) this.deviceId = savedDeviceId;
+    else await runCrossWindowExclusive("identity:dashboard", "Dashboard device identity", async () => {
       if (revision !== this.serverStartRevision || this.peerStopped) return;
-      const saved = this.context.globalState?.get<string>("codexManager.webDashboard.deviceId");
+      const saved = this.context.globalState?.get<string>(identityKey);
       this.deviceId = deviceId ?? saved ?? this.deviceId;
-      if (saved !== this.deviceId) await this.context.globalState?.update("codexManager.webDashboard.deviceId", this.deviceId);
+      if (saved !== this.deviceId) await this.context.globalState?.update(identityKey, this.deviceId);
     }, { waitMs: 2_000 });
     if (revision !== this.serverStartRevision || this.peerStopped || !this.isEnabled()) return;
     this.server = http.createServer((request, response) => {
@@ -2760,9 +2763,12 @@ export class WebDashboardServer implements vscode.Disposable {
 
   private startWebSocketHeartbeat(): void {
     if (this.webSocketHeartbeatTimer) return;
+    let previousTick = Date.now();
     this.webSocketHeartbeatTimer = setInterval(() => {
       this.projectShareEvents.heartbeat();
       const now = Date.now();
+      const hostStalled = now - previousTick > PEER_HEARTBEAT_INTERVAL_MS * 2;
+      previousTick = now;
       const systemSignature = JSON.stringify(getSystemStatus()) ?? '';
       if (systemSignature !== this.systemStatusSignature) {
         this.systemStatusSignature = systemSignature;
@@ -2787,6 +2793,8 @@ export class WebDashboardServer implements vscode.Disposable {
       );
       for (const socket of this.webSocketServer.clients) {
         if (socket.readyState !== WebSocket.OPEN) continue;
+        // Give clients a fresh ping after sleep or a blocked extension host.
+        if (hostStalled) this.webSocketLastPong.set(socket, now);
         if (now - (this.webSocketLastPong.get(socket) ?? 0) > 45_000) {
           socket.terminate();
           continue;
