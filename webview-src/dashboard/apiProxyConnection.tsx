@@ -1,10 +1,13 @@
 import {MobileSectionPicker} from './mobileSectionPicker';
-import { CLAUDE_PROXY_COMPACTION_ENV, CLAUDE_PROXY_MODELS, CLAUDE_PROXY_MODEL_OVERRIDES, claudeProxyModelName, type ClaudeProxyMapping } from "../../src/domain/dashboard/apiProxy";
+import { CLAUDE_PROXY_MODELS, CLAUDE_PROXY_MODEL_OVERRIDES, claudeProxyContextConfig, claudeProxyModelName, DEFAULT_CLAUDE_PROXY_CONTEXT_WINDOW, MAX_CLAUDE_PROXY_CONTEXT_WINDOW, MIN_CLAUDE_PROXY_CONTEXT_WINDOW, type ClaudeProxyContextWindows, type ClaudeProxyMapping, type SaveClaudeProxyMapping } from "../../src/domain/dashboard/apiProxy";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { handleTabKeyDown, ModalShell } from "./primitives";
+import { renderRefreshIcon } from "./icons";
 import { apiTokenProjects, type DashboardApiToken } from "../../src/domain/dashboard/apiActions";
 import {
   mapClaudeModels,
+  claudeContextWindowDraft,
+  readClaudeContextWindowDraft,
   MODEL_PLACEHOLDER,
   type ApiProxyModel
 } from "./apiProxyModelMapping";
@@ -32,8 +35,9 @@ export function ApiProxyConnection(props: {
   models?: ApiProxyModel[];
   modelsWarning?: string;
   mapping?: ClaudeProxyMapping;
+  contextWindows?: ClaudeProxyContextWindows;
   adaptiveEffort?: string;
-  onSaveMapping?: (mapping: ClaudeProxyMapping, adaptiveEffort?: string) => void;
+  onSaveMapping?: SaveClaudeProxyMapping;
   keyAccess: ApiProxyKeyAccess;
   onClose: () => void;
 }) {
@@ -45,6 +49,9 @@ export function ApiProxyConnection(props: {
   const [claudeMapping, setClaudeMapping] = useState<ClaudeProxyMapping>({ opus: initial.opus, sonnet: initial.sonnet, haiku: initial.haiku, fable: initial.fable });
   const [customModels, setCustomModels] = useState<Record<string, boolean>>({});
   const [adaptiveEffort, setAdaptiveEffort] = useState(props.adaptiveEffort ?? "high");
+  const [contextDraft, setContextDraft] = useState(() => claudeContextWindowDraft(props.contextWindows));
+  const savedContextKey = JSON.stringify(props.contextWindows);
+  useEffect(() => setContextDraft(claudeContextWindowDraft(props.contextWindows)), [savedContextKey]);
   useEffect(() => setAdaptiveEffort(props.adaptiveEffort ?? "high"), [props.adaptiveEffort]);
   const savedMappingKey = JSON.stringify(props.mapping);
   useEffect(() => { if (props.mapping) setClaudeMapping(props.mapping); }, [savedMappingKey]);
@@ -118,6 +125,11 @@ export function ApiProxyConnection(props: {
   const baseUrl = props.baseUrl?.replace(/\/+$/, "");
   const proxyUrl = baseUrl ? baseUrl + "/v1" : "";
   const modelMapping = mapClaudeModels(models);
+  const roles = Object.keys(CLAUDE_PROXY_MODELS) as Array<keyof ClaudeProxyMapping>;
+  const contextWindows = readClaudeContextWindowDraft(contextDraft);
+  const contextDirty = contextWindows && roles.some(role => contextWindows[role] !== props.contextWindows?.[role]);
+  const mappingDirty = roles.some(role => (props.mapping ?? modelMapping)[role] !== claudeMapping[role]);
+  const effortDirty = adaptiveEffort !== (props.adaptiveEffort ?? "high");
   useEffect(() => {
     const available = new Set(models.map((model) => model.id));
     setClaudeMapping((current) => {
@@ -149,9 +161,9 @@ export function ApiProxyConnection(props: {
   ].join("\n");
   const claudeConfig = JSON.stringify(
     {
+      ...claudeProxyContextConfig(props.contextWindows),
       modelOverrides: CLAUDE_PROXY_MODEL_OVERRIDES,
       env: {
-        ...CLAUDE_PROXY_COMPACTION_ENV,
         ANTHROPIC_BASE_URL: baseUrl || "https://YOUR_MANAGER_HOST",
         ANTHROPIC_AUTH_TOKEN: keyValue,
         ANTHROPIC_MODEL: CLAUDE_PROXY_MODELS.sonnet,
@@ -320,57 +332,42 @@ export function ApiProxyConnection(props: {
           hidden={client !== "claude"}
           class="api-connection-guide"
         >
-          <section>
-            <h3>Host URL</h3>
-            <div class="api-connection-field">
-              <input
-                aria-label="Claude host URL"
-                value={baseUrl ?? ""}
-                placeholder="Host address unavailable"
-                readOnly
-                onFocus={(event) => event.currentTarget.select()}
-              />
-              <button
-                type="button"
-                aria-label="Copy Claude host URL"
-                disabled={!baseUrl}
-                onClick={() => copy(baseUrl!)}
-              >
-                Copy
-              </button>
-            </div>
-            <p>Claude Code appends /v1/messages. Use the host URL without /v1.</p>
-          </section>
-          <section>
-            <h3>~/.claude/settings.json</h3>
-            <p>Restart Claude Code after updating these settings. The 200K context window gives Claude room to run automatic compaction before the backend limit.</p>
-            <pre tabIndex={0} aria-label="Claude configuration">
-              {claudeConfig}
-            </pre>
-            <button type="button" aria-label="Copy Claude configuration" disabled={!freshKey || busy} onClick={() => copy(claudeConfig)}>
-              Copy configuration
-            </button>
-          </section>
-          <section aria-label="Claude model mapping">
-            <h3>Model mapping</h3>
-            <p>Choose a discovered model or Custom model to enter an ID. Custom model access is verified when a request completes.</p>
-            <button type="button" disabled={keyAccess.loading} onClick={keyAccess.onRefresh}>Refresh Codex models</button>
-            {keyAccess.loading ? <p role="status">Loading Codex models…</p> : null}
-            {!keyAccess.loading && models.length > 0 ? <p role="status">{models.length} Codex models available.</p> : null}
+          <section class="api-model-settings" aria-label="Claude model mapping">
+            <header class="api-model-settings-toolbar">
+              <h3>Model mapping</h3>
+              <div class="api-model-settings-controls">
+                <div class="api-model-catalogue">
+                  <span role="status">{keyAccess.loading ? 'Loading models…' : `${models.length} models`}</span>
+                  <button class="api-model-refresh" type="button" aria-label="Refresh Codex models" title="Refresh Codex models" disabled={keyAccess.loading} onClick={keyAccess.onRefresh}>
+                    {renderRefreshIcon()}
+                  </button>
+                </div>
+                <label title="Used when Claude requests adaptive thinking without specifying effort.">
+                  Adaptive effort
+                  <select aria-label="Adaptive thinking effort" value={adaptiveEffort} disabled={busy} onChange={event => setAdaptiveEffort(event.currentTarget.value)}>
+                    {['low', 'medium', 'high', 'xhigh', 'max'].map(effort => <option value={effort} key={effort}>{effort}</option>)}
+                  </select>
+                </label>
+              </div>
+            </header>
             {props.modelsWarning ? <p role="alert">{props.modelsWarning}</p> : null}
-            <label>Adaptive thinking effort <select aria-label="Adaptive thinking effort" value={adaptiveEffort} disabled={busy} onChange={event => setAdaptiveEffort(event.currentTarget.value)}>{['low', 'medium', 'high', 'xhigh', 'max'].map(effort => <option value={effort} key={effort}>{effort}</option>)}</select></label>
-            <p>Used when Claude sends adaptive thinking without an explicit effort. Explicit effort always takes precedence.</p>
+            {!models.length && !keyAccess.loading && !props.modelsWarning ? <p>No Codex models found. Refresh to retry or enter a custom ID.</p> : null}
+            {!contextWindows ? <p role="alert">Enter a whole number from 100,000 to 1,000,000 tokens.</p> : null}
             <table class="api-model-mapping">
+                  <colgroup><col class="api-model-claude-col" /><col /><col class="api-model-context-col" /></colgroup>
                   <thead>
                     <tr>
                       <th scope="col">Claude model</th>
                       <th scope="col">Codex model</th>
+                      <th scope="col" aria-label="Context tokens">Context</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {Object.entries(CLAUDE_PROXY_MODELS).map(([key, label]) => (
+                    {roles.map(key => {
+                      const label = CLAUDE_PROXY_MODELS[key];
+                      return (
                       <tr key={label}>
-                        <th scope="row"><code>{claudeProxyModelName(key as keyof ClaudeProxyMapping, models.find(model => model.id === claudeMapping[key as keyof ClaudeProxyMapping]) ?? { id: claudeMapping[key as keyof ClaudeProxyMapping], name: claudeMapping[key as keyof ClaudeProxyMapping] })}</code></th>
+                        <th scope="row" aria-label={label} title={label}>{key.charAt(0).toUpperCase() + key.slice(1)}</th>
                         <td>
                           <select
                             aria-label={`Proxy model for ${label}`}
@@ -384,28 +381,48 @@ export function ApiProxyConnection(props: {
                             }}
                           >
                             {models.length ? models.map((model) => (
-                              <option key={model.id} value={model.id}>
-                                {model.id}{model.name !== model.id ? ` — ${model.name}` : ""}
-                              </option>
+                              <option key={model.id} value={model.id} title={model.name}>{model.id}</option>
                             )) : <option value="" disabled>No Codex models discovered</option>}
                             <option value="__custom__">Custom model</option>
                           </select>
-                          {customModels[key] || !models.some(model => model.id === claudeMapping[key as keyof ClaudeProxyMapping]) ? <input aria-label={`Custom model for ${label}`} value={claudeMapping[key as keyof ClaudeProxyMapping]} disabled={busy} maxLength={128} placeholder="Enter model ID" onInput={event => setClaudeMapping(current => ({ ...current, [key]: event.currentTarget.value }))} /> : null}
+                          {customModels[key] || !models.some(model => model.id === claudeMapping[key as keyof ClaudeProxyMapping]) ? <input aria-label={`Custom model for ${label}`} title="Custom model access is checked on the first request." value={claudeMapping[key as keyof ClaudeProxyMapping]} disabled={busy} maxLength={128} placeholder="Enter model ID" onInput={event => setClaudeMapping(current => ({ ...current, [key]: event.currentTarget.value }))} /> : null}
                         </td>
+                        <td><input aria-label={`Context tokens for ${label}`} type="number" min={MIN_CLAUDE_PROXY_CONTEXT_WINDOW} max={MAX_CLAUDE_PROXY_CONTEXT_WINDOW} step={1}
+                          value={contextDraft[key] ?? ''} placeholder={String(DEFAULT_CLAUDE_PROXY_CONTEXT_WINDOW)} disabled={busy}
+                          onInput={event => setContextDraft(current => ({ ...current, [key]: event.currentTarget.value }))} /></td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
             </table>
-            <button type="button" disabled={busy || keyAccess.loading || !!keyAccess.uncertain || !keyAccess.enabled || !props.onSaveMapping || !Object.values(claudeMapping).every(id => /^[a-z0-9][a-z0-9._:/-]{0,127}$/i.test(id)) || (savedMappingKey === JSON.stringify(claudeMapping) && adaptiveEffort === (props.adaptiveEffort ?? "high"))} onClick={() => { props.onSaveMapping?.(claudeMapping, adaptiveEffort); }}>
-              {keyAccess.pending ? "Saving..." : "Save model mapping"}
-            </button>
-            {!models.length && !keyAccess.loading && !props.modelsWarning ? (
-              <p>No Codex models available. Refresh models to retry.</p>
-            ) : null}
+            <footer class="api-model-settings-footer">
+              <small>Auto-compaction at 200K by default. Stay below the Codex limit.</small>
+              <button type="button" disabled={busy || !!keyAccess.uncertain || !keyAccess.enabled || !props.onSaveMapping || !contextWindows || !(mappingDirty || effortDirty || contextDirty) || (mappingDirty && !Object.values(claudeMapping).every(id => id !== MODEL_PLACEHOLDER && /^[a-z0-9][a-z0-9._:/-]{0,127}$/i.test(id)))} onClick={() => {
+                props.onSaveMapping?.(mappingDirty ? claudeMapping : undefined, effortDirty ? adaptiveEffort : undefined, contextWindows);
+              }}>
+                {keyAccess.pending ? "Saving..." : "Save model mapping"}
+              </button>
+            </footer>
           </section>
-          <p>
-            This proxy serves Codex models through the Claude-compatible protocol. It does not provide Anthropic models.
-          </p>
+          <section>
+            <h3>Host URL</h3>
+            <div class="api-connection-field">
+              <input aria-label="Claude host URL" value={baseUrl ?? ""} placeholder="Host address unavailable" readOnly onFocus={event => event.currentTarget.select()} />
+              <button type="button" aria-label="Copy Claude host URL" disabled={!baseUrl} onClick={() => copy(baseUrl!)}>Copy</button>
+            </div>
+            <p>Use the host URL without /v1.</p>
+          </section>
+          <section class="api-claude-config">
+            <header class="api-model-settings-toolbar">
+              <h3>~/.claude/settings.json</h3>
+              <button type="button" aria-label="Copy Claude configuration" disabled={!freshKey || busy} onClick={() => copy(claudeConfig)}>Copy configuration</button>
+            </header>
+            <p>Merge these settings, remove any earlier <code>CLAUDE_CODE_AUTO_COMPACT_WINDOW</code> override, then restart Claude Code.</p>
+            <details>
+              <summary>Preview configuration</summary>
+              <pre tabIndex={0} aria-label="Claude configuration">{claudeConfig}</pre>
+            </details>
+          </section>
           <p>
             <a href="https://code.claude.com/docs/en/llm-gateway-connect" target="_blank" rel="noreferrer">
               Claude Code gateway guide

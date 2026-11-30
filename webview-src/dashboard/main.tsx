@@ -1007,7 +1007,7 @@ function App() {
             if(list && apiUncertainRef.current) apiRequests.current.mutation=undefined;
             apiUncertainRef.current=false;setApiUncertain(false);setApiError(undefined);
             if(message.action==='copyApiToken') {setApiToken(message.payload!.apiToken);setApiTokenId(message.payload!.apiTokenId);setApiNotice('Key loaded for copying.');}
-            if(message.action==='saveApiProxyModelMapping') setApiNotice('Claude model mapping saved. Discovery and inference now use these routes.');
+            if(message.action==='saveApiProxyModelMapping') setApiNotice('Claude gateway settings saved.');
             if(message.action==='editApiToken') setApiNotice('API key updated.');
             if(message.action==='generateApiToken') {setApiToken(message.payload!.apiToken);setApiTokenId(message.payload!.apiTokenId);setApiNotice('API key created. Copy it now.');showNotice({level:'info',message:'API token created. Copy its value now.'});}
             if(message.action==='revokeApiToken') {setApiToken(undefined);setApiTokenId(undefined);setApiNotice('API key revoked.');showNotice({level:'info',message:'API token revoked.'});}
@@ -3111,7 +3111,7 @@ function App() {
         onGenerate={(name, projectPaths, permissions) => sendApiRequest('generateApiToken', { tokenName:name, tokenProjectPaths:projectPaths, tokenPermissions:permissions })}
         onEdit={(token, name, projectPaths, permissions) => sendApiRequest('editApiToken', { tokenId: token.id, expectedApiToken: token, tokenName: name, tokenProjectPaths: projectPaths, tokenPermissions: permissions })}
         onCopy={tokenId => { setApiToken(undefined); setApiTokenId(undefined); sendApiRequest('copyApiToken', {tokenId}); }}
-        onSaveMapping={(claudeMapping, adaptiveEffort) => sendApiRequest("saveApiProxyModelMapping", { claudeMapping, expectedClaudeMapping: apiProxy?.claudeMapping, adaptiveEffort, expectedAdaptiveEffort: apiProxy?.adaptiveEffort ?? "high" })}
+        onSaveMapping={(claudeMapping, adaptiveEffort, claudeContextWindows) => sendApiRequest("saveApiProxyModelMapping", { claudeMapping, expectedClaudeMapping: apiProxy?.claudeMapping, adaptiveEffort, expectedAdaptiveEffort: apiProxy?.adaptiveEffort ?? "high", claudeContextWindows, expectedClaudeContextWindows: apiProxy?.claudeContextWindows })}
         onRevoke={tokenId => sendApiRequest('revokeApiToken',{tokenId})}
       />
         </div>

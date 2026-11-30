@@ -11,9 +11,34 @@ export const CLAUDE_PROXY_MODEL_OVERRIDES = {
   'claude-haiku-5-5': CLAUDE_PROXY_MODELS.haiku,
   'claude-fable-5-2': CLAUDE_PROXY_MODELS.fable
 };
-// Leave room for token-count differences and the summarization request on the gateway.
-export const CLAUDE_PROXY_COMPACTION_ENV = { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '200000' };
 export type ClaudeProxyMapping = Record<keyof typeof CLAUDE_PROXY_MODELS, string>;
+export type ClaudeProxyContextWindows = Partial<Record<keyof ClaudeProxyMapping, number>>;
+export type SaveClaudeProxyMapping = (mapping?: ClaudeProxyMapping, adaptiveEffort?: string, contextWindows?: ClaudeProxyContextWindows) => void;
+export const DEFAULT_CLAUDE_PROXY_CONTEXT_WINDOW = 200_000;
+export const MIN_CLAUDE_PROXY_CONTEXT_WINDOW = 100_000;
+export const MAX_CLAUDE_PROXY_CONTEXT_WINDOW = 1_000_000;
+
+export function validateClaudeProxyContextWindows(value: unknown): ClaudeProxyContextWindows {
+  const error = 'Enter a whole-number context window from 100,000 to 1,000,000 tokens for each Claude model.';
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(error);
+  const windows: ClaudeProxyContextWindows = {};
+  for (const [role, tokens] of Object.entries(value)) {
+    if (!Object.hasOwn(CLAUDE_PROXY_MODELS, role) || typeof tokens !== 'number' || !Number.isSafeInteger(tokens) ||
+      tokens < MIN_CLAUDE_PROXY_CONTEXT_WINDOW || tokens > MAX_CLAUDE_PROXY_CONTEXT_WINDOW) throw new Error(error);
+    if (tokens !== DEFAULT_CLAUDE_PROXY_CONTEXT_WINDOW) windows[role as keyof ClaudeProxyMapping] = tokens;
+  }
+  return windows;
+}
+
+export function claudeProxyContextConfig(windows?: ClaudeProxyContextWindows) {
+  const modelSettings: Record<string, { autoCompactWindow: number }> = {};
+  for (const [model, alias] of Object.entries(CLAUDE_PROXY_MODEL_OVERRIDES)) {
+    const role = alias.slice('claude-'.length) as keyof ClaudeProxyMapping;
+    const tokens = windows?.[role] ?? DEFAULT_CLAUDE_PROXY_CONTEXT_WINDOW;
+    modelSettings[model] = modelSettings[alias] = { autoCompactWindow: tokens };
+  }
+  return { autoCompactWindow: DEFAULT_CLAUDE_PROXY_CONTEXT_WINDOW, modelSettings };
+}
 
 export function claudeProxyModelName(role: keyof ClaudeProxyMapping, target: { id: string; name: string }): string {
   const name = target.name === target.id && /^gpt[-_]/i.test(target.id)
@@ -54,6 +79,7 @@ export interface ApiProxySnapshot {
   models?: Array<{ id: string; name: string }>;
   modelDiscoveryWarning?: string;
   claudeMapping?: ClaudeProxyMapping;
+  claudeContextWindows?: ClaudeProxyContextWindows;
   adaptiveEffort?: string;
 }
 

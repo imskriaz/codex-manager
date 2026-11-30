@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
-import { apiKeyUsage, CLAUDE_PROXY_COMPACTION_ENV, CLAUDE_PROXY_MODEL_OVERRIDES, CLAUDE_PROXY_MODELS } from "../src/domain/dashboard/apiProxy";
-import { readClaudeAdaptiveEffort, readClaudeProxyMapping, saveClaudeProxyMapping } from "../src/services/aiProxyModelMapping";
+import { apiKeyUsage, claudeProxyContextConfig, CLAUDE_PROXY_MODEL_OVERRIDES, CLAUDE_PROXY_MODELS } from "../src/domain/dashboard/apiProxy";
+import { readClaudeAdaptiveEffort, readClaudeProxyContextWindows, readClaudeProxyMapping, saveClaudeProxyMapping } from "../src/services/aiProxyModelMapping";
 import { createServer, type Server } from "node:http";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -999,6 +999,32 @@ it("translates Responses reasoning deltas into Claude thinking blocks", () => {
 });
 
 const savedRoutes = { opus: 'gpt-fast', sonnet: 'gpt-codex', haiku: 'gpt-fast', fable: 'gpt-codex' };
+it('saves per-model context windows independently of automatic routes and rejects stale updates', async () => {
+  const windows = { sonnet: 160_000, opus: 240_000 };
+  expect(await saveClaudeProxyMapping(context, undefined, undefined, [], undefined, undefined, { value: windows, expected: {} })).toBeUndefined();
+  expect(readClaudeProxyMapping(context)).toBeUndefined();
+  expect(readClaudeProxyContextWindows(context)).toEqual(windows);
+  expect(claudeProxyContextConfig(readClaudeProxyContextWindows(context))).toMatchObject({
+    autoCompactWindow: 200_000,
+    modelSettings: {
+      'claude-sonnet': { autoCompactWindow: 160_000 },
+      'claude-sonnet-5-5': { autoCompactWindow: 160_000 },
+      'claude-opus': { autoCompactWindow: 240_000 },
+      'claude-haiku': { autoCompactWindow: 200_000 }
+    }
+  });
+  await expect(saveClaudeProxyMapping(context, undefined, undefined, [], undefined, undefined, { value: {}, expected: {} })).rejects.toThrow('context windows changed');
+  await saveClaudeProxyMapping(context, savedRoutes, undefined, []);
+  expect(readClaudeProxyContextWindows(context)).toEqual(windows);
+  await saveClaudeProxyMapping(context, undefined, savedRoutes, [], undefined, undefined, { value: { sonnet: 200_000 }, expected: windows });
+  expect(readClaudeProxyContextWindows(context)).toEqual({});
+  expect(readClaudeProxyMapping(context)).toEqual(savedRoutes);
+});
+
+it.each([{ sonnet: 99_999 }, { opus: 1_000_001 }, { haiku: 100_000.5 }, { sonnet: '200000' }, { unknown: 160_000 }, []].map(value => ({ value })))('rejects invalid gateway context settings $value', async ({ value }) => {
+  await expect(saveClaudeProxyMapping(context, undefined, undefined, [], undefined, undefined, { value, expected: {} })).rejects.toThrow('context window');
+  expect(readClaudeProxyContextWindows(context)).toEqual({});
+});
 it.each(['HTTP rejection', 'stream failure', 'failure after partial output'])('shows Claude context recovery for %s', async (kind) => {
   await saveClaudeProxyMapping(context, savedRoutes, undefined, ['gpt-fast', 'gpt-codex']);
   const error = { code: 'context_length_exceeded', message: 'private upstream detail' };
@@ -1106,27 +1132,35 @@ it.runIf(process.env.CODEX_MANAGER_TEST_CLAUDE === '1').each(
 )('installed Claude CLI uses the Manager gateway: $role / $scheme', async ({ role, scheme }) => {
   await saveClaudeProxyMapping(context, savedRoutes, undefined, ['gpt-fast', 'gpt-codex']);
   const cliRoot = await mkdtemp(join(root, 'claude-'));
-  await writeFile(join(cliRoot, 'settings.json'), JSON.stringify({ modelOverrides: CLAUDE_PROXY_MODEL_OVERRIDES, env: CLAUDE_PROXY_COMPACTION_ENV }));
+  const contextWindow = role === 'sonnet' ? 235_000 : 160_000;
+  await writeFile(join(cliRoot, 'settings.json'), JSON.stringify({ modelOverrides: CLAUDE_PROXY_MODEL_OVERRIDES, ...claudeProxyContextConfig({ [role]: contextWindow }) }));
   const seen: Array<{ path: string; authenticated: boolean }> = [];
   server.on('request', request => seen.push({ path: request.url!, authenticated: scheme === 'bearer' ? request.headers.authorization === 'Bearer ' + key : request.headers['x-api-key'] === key }));
-  const child = spawn(process.env.ComSpec!, ['/d', '/s', '/c', 'claude --print --no-session-persistence --model ' + CLAUDE_PROXY_MODELS[role] + ' --output-format text'], {
-    cwd: cliRoot,
-    env: { ...process.env, ANTHROPIC_BASE_URL: origin, ANTHROPIC_API_KEY: scheme === 'x-api-key' ? key : '', ANTHROPIC_AUTH_TOKEN: scheme === 'bearer' ? key : '', ANTHROPIC_MODEL: CLAUDE_PROXY_MODELS[role], CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', CLAUDE_CONFIG_DIR: cliRoot },
-    stdio: ['pipe', 'pipe', 'pipe']
-  });
-  let output = '', errors = '';
-  child.stdout.on('data', data => { output += data; });
-  child.stderr.on('data', data => { errors += data; });
-  child.stdin.end('Say hello. Do not use tools.');
-  const timer = setTimeout(() => child.kill(), 20_000);
-  const code = await new Promise((resolve, reject) => { child.once('close', resolve); child.once('error', reject); }).finally(() => clearTimeout(timer));
+  const invokeClaude = async (prompt: string) => {
+    const child = spawn(process.env.ComSpec!, ['/d', '/s', '/c', 'claude --print --no-session-persistence --model ' + CLAUDE_PROXY_MODELS[role] + ' --output-format text'], {
+      cwd: cliRoot,
+      env: { ...process.env, ANTHROPIC_BASE_URL: origin, ANTHROPIC_API_KEY: scheme === 'x-api-key' ? key : '', ANTHROPIC_AUTH_TOKEN: scheme === 'bearer' ? key : '', ANTHROPIC_MODEL: CLAUDE_PROXY_MODELS[role], CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', CLAUDE_CODE_AUTO_COMPACT_WINDOW: '', CLAUDE_CONFIG_DIR: cliRoot },
+      stdio: ['pipe', 'pipe', 'pipe']
+    });
+    let output = '', errors = '';
+    child.stdout.on('data', data => { output += data; });
+    child.stderr.on('data', data => { errors += data; });
+    child.stdin.end(prompt);
+    const timer = setTimeout(() => child.kill(), 20_000);
+    const code = await new Promise((resolve, reject) => { child.once('close', resolve); child.once('error', reject); }).finally(() => clearTimeout(timer));
+    return { code, output, errors };
+  };
+  const { code, output, errors } = await invokeClaude('Say hello. Do not use tools.');
   expect({ code, output, errors }).toMatchObject({ code: 0, output: expect.stringContaining('Hello') });
   expect(output + errors).not.toMatch(/unrecognized_model|isn't recognized|is not recognized/);
   expect(seen.some(request => request.path.startsWith('/v1/models') && request.authenticated)).toBe(true);
   expect(seen.some(request => request.path.startsWith('/v1/messages') && request.authenticated)).toBe(true);
   expect(vi.mocked(upstream).mock.calls.some(call => JSON.parse(String(call[1]?.body)).model === savedRoutes[role])).toBe(true);
   expect(vi.mocked(upstream).mock.calls.some(call => JSON.stringify(JSON.parse(String(call[1]?.body)).input).includes('Say hello. Do not use tools.'))).toBe(true);
-}, 30_000);
+  if (scheme === 'bearer') {
+    expect(await invokeClaude('/context')).toMatchObject({ code: 0, output: expect.stringContaining(`/ ${contextWindow / 1000}k`) });
+  }
+}, 45_000);
 
 it('keeps Claude mid-conversation system reminders in order and omits empty control messages', () => {
   const result = normalizeAiRequest({ model: 'claude-fable', max_tokens: 100, system: 'Initial instruction', messages: [

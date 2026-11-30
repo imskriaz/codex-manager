@@ -1,3 +1,17 @@
+import { validateClaudeProxyContextWindows, type ClaudeProxyContextWindows, type ClaudeProxyMapping } from '../../src/domain/dashboard/apiProxy';
+
+export type ClaudeContextWindowDraft = Partial<Record<keyof ClaudeProxyMapping, string>>;
+
+export function claudeContextWindowDraft(windows?: ClaudeProxyContextWindows): ClaudeContextWindowDraft {
+  return Object.fromEntries(Object.entries(windows ?? {}).map(([role, tokens]) => [role, String(tokens)]));
+}
+
+export function readClaudeContextWindowDraft(draft: ClaudeContextWindowDraft): ClaudeProxyContextWindows | undefined {
+  try {
+    return validateClaudeProxyContextWindows(Object.fromEntries(Object.entries(draft).filter(([, tokens]) => tokens !== '').map(([role, tokens]) => [role, Number(tokens)])));
+  } catch { return undefined; }
+}
+
 export type ApiProxyModel = { id: string; name: string };
 
 export type ClaudeModelMapping = {

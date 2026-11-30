@@ -35,7 +35,7 @@ try {
       if(method==='PUT'){
         submitted=input;
         if(uncertain){uncertain=false;return route.fulfill({status:409,json:{error:'Proxy settings changed in another window. Reload before saving.'}});}
-        snapshot={...snapshot,settings:{revision:'1',mappings:input.mappings,customModels:input.customModels}};
+        snapshot={...snapshot,settings:{revision:'1',mappings:input.mappings,customModels:input.customModels,claudeContextWindows:input.claudeContextWindows}};
         return route.fulfill({json:{...snapshot,message:'Proxy settings saved.'}});
       }
       assert.equal(input.confirmed,true);snapshot={...snapshot,keys:[]};return route.fulfill({json:{...snapshot,message:'Key revoked.'}});
@@ -89,14 +89,20 @@ try {
     const sonnet=proxy.getByRole('button',{name:'Map claude-sonnet',exact:true});await sonnet.focus();await sonnet.press('ArrowDown');
     const search=page.getByRole('combobox',{name:'Search map claude-sonnet',exact:true});await search.fill('Expert');await search.press('Enter');
     assert.match(await sonnet.innerText(),/Expert/);
+    const sonnetContext=proxy.getByLabel('Context tokens for claude-sonnet',{exact:true});
+    await sonnetContext.fill('99999');
+    assert.equal(await proxy.getByRole('button',{name:'Save mappings',exact:true}).isDisabled(),true);
+    await sonnetContext.fill('175000');
     await proxy.getByRole('button',{name:'Save mappings',exact:true}).click();
     await proxy.getByRole('alert').filter({hasText:'changed in another window'}).waitFor();
     assert.match(await sonnet.innerText(),/Expert/);
+    assert.equal(await sonnetContext.inputValue(),'175000');
     await proxy.getByRole('button',{name:'Refresh proxy',exact:true}).click();
     await proxy.getByRole('status').filter({hasText:'Your mapping draft is kept'}).waitFor();
     assert.match(await sonnet.innerText(),/Expert/);
     await proxy.getByRole('button',{name:'Save mappings',exact:true}).click();
     await proxy.getByRole('status').filter({hasText:'Proxy settings saved.'}).waitFor();assert.equal(submitted.mappings['claude-sonnet'],'expert');assert.equal(submitted.mappings.regular,'expert','Hidden saved settings are not deleted by a UI-only edit');
+    assert.deepEqual(submitted.claudeContextWindows,{sonnet:175000});
     await sonnet.click();
     await page.getByRole('option', {name:'Custom model',exact:true}).click();
     const custom = proxy.getByRole('combobox', {name:'Custom model for claude-sonnet',exact:true});
@@ -115,6 +121,9 @@ try {
       await proxy.getByRole('button',{name:`${client} settings`,exact:true}).click();const dialog=page.getByRole('dialog',{name:`${client} settings`,exact:true});await dialog.waitFor();
       const config=await dialog.getByRole('textbox',{name:'Client configuration',exact:true}).inputValue();assert.ok(config.includes(origin));assert.ok(config.includes(client==='Claude'?'claude-sonnet':'wire_api = "responses"'));
       if(client==='Claude'){
+        const claude=JSON.parse(config);
+        assert.equal(claude.modelSettings['claude-sonnet'].autoCompactWindow,175000);
+        assert.equal(claude.modelSettings['claude-opus'].autoCompactWindow,200000);
         await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw new Error('Clipboard blocked');}}}));
         await dialog.getByRole('button',{name:'Copy configuration',exact:true}).click();
         await dialog.getByRole('alert').filter({hasText:'Select and copy the displayed text manually.'}).waitFor();

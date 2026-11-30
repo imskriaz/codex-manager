@@ -6,6 +6,7 @@ import { checkOfficeEntitlement, getOfficeUser, OfficeEntitlementError, type Off
 import { DEFAULT_CODEX_FALLBACK_MODEL_IDS } from '../domain/codexModelFallback';
 import { readTeamSettings } from './teamSettings';
 import { beginOfficeTokens, claimOfficeRequest } from './officeQuota';
+import { validateClaudeProxyContextWindows } from '../domain/dashboard/apiProxy';
 
 type StoredKey = OfficeProxyKey & { hash: string; requestId: string };
 export type OfficeProxyAccess = { user: OfficeUser; key: OfficeProxyKey };
@@ -84,8 +85,10 @@ export function saveOfficeProxySettings(user: OfficeUser, input: Record<string, 
   }
   const store = storage();
   store.transaction(() => {
-    if (input['expected'] !== readOfficeProxySettings(user.id).revision) throw new Error('Proxy settings changed in another window. Reload before saving.');
-    store.set('office-proxy-settings', user.id, { revision: randomUUID(), mappings, customModels });
+    const current = readOfficeProxySettings(user.id);
+    if (input['expected'] !== current.revision) throw new Error('Proxy settings changed in another window. Reload before saving.');
+    const claudeContextWindows = input['claudeContextWindows'] === undefined ? current.claudeContextWindows : validateClaudeProxyContextWindows(input['claudeContextWindows']);
+    store.set('office-proxy-settings', user.id, { revision: randomUUID(), mappings, customModels, claudeContextWindows });
   });
 }
 export function officeProxyModels(user: OfficeUser, availableModels: string[], claude: boolean): Array<{id:string;name:string;model:string;profile?:OfficeProfile}> {

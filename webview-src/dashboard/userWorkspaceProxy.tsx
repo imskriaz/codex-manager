@@ -1,18 +1,20 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { OFFICE_PROXY_DEFAULTS, type OfficeProxyAlias, type OfficeProxySnapshot, type OfficeProxySettings, type OfficeProxyKey } from '../../src/domain/officeProxy';
 import { officeProfileLabel } from '../../src/domain/officeModels';
-import { CLAUDE_PROXY_COMPACTION_ENV, CLAUDE_PROXY_MODEL_OVERRIDES } from '../../src/domain/dashboard/apiProxy';
+import { CLAUDE_PROXY_MODEL_OVERRIDES, CLAUDE_PROXY_MODELS, claudeProxyContextConfig, DEFAULT_CLAUDE_PROXY_CONTEXT_WINDOW, MAX_CLAUDE_PROXY_CONTEXT_WINDOW, MIN_CLAUDE_PROXY_CONTEXT_WINDOW } from '../../src/domain/dashboard/apiProxy';
+import { claudeContextWindowDraft, readClaudeContextWindowDraft } from './apiProxyModelMapping';
 import { request } from './teamSettingsRequest';
 import { handleTabKeyDown, ModalShell } from './primitives';
 import { ToolIcon, CopyIcon, renderRefreshIcon } from './icons';
 import { ApiChoicePicker } from './apiChoicePicker';
 
 type Snapshot = OfficeProxySnapshot & { key?: {id: string; value: string}; message?: string };
-const CLAUDE_ALIASES = ['claude-opus', 'claude-sonnet', 'claude-haiku', 'claude-fable'] as const;
+const CLAUDE_ROUTES = Object.entries(CLAUDE_PROXY_MODELS) as [keyof typeof CLAUDE_PROXY_MODELS, typeof CLAUDE_PROXY_MODELS[keyof typeof CLAUDE_PROXY_MODELS]][];
 export function UserWorkspaceProxy({ connected }: { connected: boolean }) {
   const [tab, setTab] = useState('keys'), [snapshot, setSnapshot] = useState<Snapshot>();
   const [mappings, setMappings] = useState<OfficeProxySettings['mappings']>({});
   const [customModels, setCustomModels] = useState<NonNullable<OfficeProxySettings['customModels']>>({});
+  const [contextDraft, setContextDraft] = useState(claudeContextWindowDraft);
   const [name, setName] = useState(''), [secret, setSecret] = useState('');
   const [client, setClient] = useState<'codex' | 'claude'>(), [revoking, setRevoking] = useState<OfficeProxyKey>();
   const [busy, setBusy] = useState(false), [status, setStatus] = useState(''), [failed, setFailed] = useState(false);
@@ -24,7 +26,11 @@ export function UserWorkspaceProxy({ connected }: { connected: boolean }) {
       const result = await request<Snapshot>('/api/workspace/proxy', method, input);
       if (!alive.current) return;
       setSnapshot({ ...result, key: undefined });
-      if (!snapshot || method === 'PUT') { setMappings(result.settings.mappings); setCustomModels(result.settings.customModels ?? {}); }
+      if (!snapshot || method === 'PUT') {
+        setMappings(result.settings.mappings);
+        setCustomModels(result.settings.customModels ?? {});
+        setContextDraft(claudeContextWindowDraft(result.settings.claudeContextWindows));
+      }
       setRevoking(undefined);
       if (result.key) { setSecret(result.key.value); setName(''); createId.current = crypto.randomUUID(); }
       if (method === 'DELETE') setSecret('');
@@ -40,10 +46,9 @@ export function UserWorkspaceProxy({ connected }: { connected: boolean }) {
   };
   const feedback = status ? <p class={`user-proxy-notice${failed ? ' is-error' : ''}`} role={failed ? 'alert' : 'status'}>{status}</p> : null;
   const origin = window.location.origin;
-  const config = client === 'claude' ? JSON.stringify({ env: {
-    ...CLAUDE_PROXY_COMPACTION_ENV,
+  const config = client === 'claude' ? JSON.stringify({ ...claudeProxyContextConfig(snapshot?.settings.claudeContextWindows), env: {
     ANTHROPIC_BASE_URL: origin, ANTHROPIC_AUTH_TOKEN: '<YOUR_PROXY_KEY>', ANTHROPIC_MODEL: 'claude-sonnet',
-    ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus', ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku'
+    ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus', ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku', ANTHROPIC_DEFAULT_FABLE_MODEL: 'claude-fable'
   }, modelOverrides: CLAUDE_PROXY_MODEL_OVERRIDES }, null, 2) :
     `model = "professional"\nmodel_provider = "workspace_proxy"\n\n[model_providers.workspace_proxy]\nname = "Workspace Proxy"\nbase_url = ${JSON.stringify(`${origin}/v1`)}\nenv_key = "MANAGER_API_KEY"\nwire_api = "responses"\nrequires_openai_auth = false`;
   const closeClient = () => { setClient(undefined); setFailed(false); setStatus('Client configuration closed.'); };
@@ -51,8 +56,10 @@ export function UserWorkspaceProxy({ connected }: { connected: boolean }) {
     const profile = snapshot?.profiles.find(choice => choice.profile === OFFICE_PROXY_DEFAULTS[alias])?.profile ?? snapshot?.profiles[0]?.profile;
     return profile ? officeProfileLabel(profile) : 'Unavailable';
   };
-  const dirty = CLAUDE_ALIASES.some(alias => mappings[alias] !== snapshot?.settings.mappings[alias] || customModels[alias] !== snapshot?.settings.customModels?.[alias]);
-  const customCount = CLAUDE_ALIASES.filter(alias => mappings[alias] || customModels[alias] !== undefined).length;
+  const contextWindows = readClaudeContextWindowDraft(contextDraft);
+  const dirty = CLAUDE_ROUTES.some(([role, alias]) => mappings[alias] !== snapshot?.settings.mappings[alias] ||
+    customModels[alias] !== snapshot?.settings.customModels?.[alias] || contextWindows?.[role] !== snapshot?.settings.claudeContextWindows?.[role]);
+  const customCount = CLAUDE_ROUTES.filter(([role, alias]) => mappings[alias] || customModels[alias] !== undefined || snapshot?.settings.claudeContextWindows?.[role] !== undefined).length;
   return <section class="settings-block settings-block-wide user-proxy" aria-label="Proxy">
     <header class="user-proxy-heading"><div><h3 class="settings-block-title">Proxy</h3></div><button class="user-proxy-refresh" type="button" aria-label="Refresh proxy" disabled={busy || !connected} onClick={() => void run()}>{renderRefreshIcon()}<span>Refresh</span></button></header>
     {!connected ? <p class="user-proxy-notice is-error" role="alert">Disconnected. Reconnect before changing Proxy.</p> : null}
@@ -76,24 +83,27 @@ export function UserWorkspaceProxy({ connected }: { connected: boolean }) {
         <div class="user-proxy-section-heading"><h4>Connect a client</h4></div>
         <div class="user-proxy-clients">{(['claude', 'codex'] as const).map(value => <div class="user-proxy-client" key={value}><span class="user-proxy-client-icon"><ToolIcon kind="terminal" /></span><div><h4>{value === 'claude' ? 'Claude Code' : 'Codex'}</h4></div><button type="button" aria-label={value === 'claude' ? 'Claude settings' : 'Codex settings'} onClick={() => { setStatus(''); setClient(value); }}>Configure</button></div>)}</div>
         <details class="user-proxy-mappings"><summary><span>Claude model mapping<small>{customCount ? `${customCount} custom ${customCount === 1 ? 'mapping' : 'mappings'}` : 'Auto'}</small></span><ToolIcon kind="down" /></summary>
-          <p>Choose a profile or enter a model allowed by your plan.</p>
-          <form onSubmit={event => { event.preventDefault(); void run('PUT', { mappings, customModels, expected: snapshot.settings.revision }); }}>
-            <div class="user-proxy-mapping-table"><div class="user-proxy-mapping-head" aria-hidden="true"><span>Claude model</span><span>Model</span></div>{CLAUDE_ALIASES.map(alias => <div class="user-proxy-map-row" key={alias}><span>{alias.slice(7).replace(/^./, character => character.toUpperCase())}<code>{alias}</code></span><div class="user-proxy-model-choice"><ApiChoicePicker label={`Map ${alias}`} value={customModels[alias] !== undefined ? '__custom__' : mappings[alias] ?? ''} disabled={busy || !connected} placeholder={mappings[alias] ? `${officeProfileLabel(mappings[alias]!)} (unavailable)` : 'Choose a profile'} choices={[
+          <p>Choose a model allowed by your plan. Leave context tokens blank to use 200,000.</p>
+          {!contextWindows ? <p role="alert">Enter a whole number from 100,000 to 1,000,000 tokens.</p> : null}
+          <form onSubmit={event => { event.preventDefault(); if (contextWindows) void run('PUT', { mappings, customModels, claudeContextWindows: contextWindows, expected: snapshot.settings.revision }); }}>
+            <div class="user-proxy-mapping-table"><div class="user-proxy-mapping-head" aria-hidden="true"><span>Claude model</span><span>Model</span><span>Context tokens</span></div>{CLAUDE_ROUTES.map(([role, alias]) => <div class="user-proxy-map-row" key={alias}><span>{role.replace(/^./, character => character.toUpperCase())}<code>{alias}</code></span><div class="user-proxy-model-choice"><ApiChoicePicker label={`Map ${alias}`} value={customModels[alias] !== undefined ? '__custom__' : mappings[alias] ?? ''} disabled={busy || !connected} placeholder={mappings[alias] ? `${officeProfileLabel(mappings[alias]!)} (unavailable)` : 'Choose a profile'} choices={[
               {id:'',label:'Auto',detail:autoLabel(alias)},
               ...snapshot.profiles.map(({profile})=>({id:profile,label:officeProfileLabel(profile)})),
               {id:'__custom__',label:'Custom model'}
             ]} onChange={value=>{const next={...mappings},custom={...customModels};if(value==='__custom__'){delete next[alias];custom[alias]='';}else{delete custom[alias];if(value)next[alias]=value as typeof OFFICE_PROXY_DEFAULTS[OfficeProxyAlias];else delete next[alias];}setMappings(next);setCustomModels(custom);}} />
               {customModels[alias] !== undefined ? <input aria-label={`Custom model for ${alias}`} list="user-proxy-model-options" placeholder="Model ID" maxLength={128} value={customModels[alias]} disabled={busy || !connected} onInput={event => setCustomModels(current => ({...current,[alias]:event.currentTarget.value}))} /> : null}
-            </div></div>)}</div>
+            </div><input type="number" aria-label={`Context tokens for ${alias}`} min={MIN_CLAUDE_PROXY_CONTEXT_WINDOW} max={MAX_CLAUDE_PROXY_CONTEXT_WINDOW} step={1}
+              value={contextDraft[role] ?? ''} placeholder={String(DEFAULT_CLAUDE_PROXY_CONTEXT_WINDOW)} disabled={busy || !connected}
+              onInput={event => setContextDraft(current => ({ ...current, [role]: event.currentTarget.value }))} /></div>)}</div>
             <datalist id="user-proxy-model-options">{snapshot.models?.map(model => <option value={model} key={model} />)}</datalist>
-            <div class="user-proxy-save"><span>{dirty ? 'Unsaved changes' : 'Mappings up to date'}</span><button class="user-proxy-primary" type="submit" disabled={busy || !connected || !dirty || !Object.values(customModels).every(model => /^[a-z0-9][a-z0-9._:/-]{0,127}$/i.test(model))}>Save mappings</button></div>
+            <div class="user-proxy-save"><span>{dirty ? 'Unsaved changes' : 'Mappings up to date'}</span><button class="user-proxy-primary" type="submit" disabled={busy || !connected || !dirty || !contextWindows || !Object.values(customModels).every(model => /^[a-z0-9][a-z0-9._:/-]{0,127}$/i.test(model))}>Save mappings</button></div>
           </form>
         </details>
       </div>
     </> : null}
     <ModalShell open={!!client} title={client === 'claude' ? 'Claude settings' : 'Codex settings'} closeLabel="Close client settings" onClose={closeClient} className="office-user-settings user-proxy user-proxy-dialog">
       <p class="user-proxy-dialog-intro">{client === 'claude' ? 'Merge this configuration into your Claude Code settings.' : 'Merge this configuration into your Codex settings.'}</p>
-      {client === 'claude' ? <p class="user-proxy-dialog-intro">Restart Claude Code after updating these settings. The 200K context window gives Claude room for automatic compaction.</p> : null}
+      {client === 'claude' ? <p class="user-proxy-dialog-intro">Remove any earlier <code>CLAUDE_CODE_AUTO_COMPACT_WINDOW</code> override, then restart Claude Code.</p> : null}
       {feedback}
       <div class="user-proxy-code"><div class="user-proxy-code-heading"><code>{client === 'claude' ? 'settings.json' : 'config.toml'}</code><button type="button" aria-label="Copy configuration" onClick={() => void copy(config)}><CopyIcon />Copy</button></div><textarea aria-label="Client configuration" readOnly rows={12} wrap="off" value={config} spellcheck={false} onFocus={event => event.currentTarget.select()} /></div>
       <div class="user-proxy-dialog-help"><ToolIcon kind="key" /><p>{client === 'claude' ? 'Replace <YOUR_PROXY_KEY> with a key from Proxy → Keys.' : 'Set MANAGER_API_KEY in your environment to a key from Proxy → Keys.'} Never share your key.</p></div>

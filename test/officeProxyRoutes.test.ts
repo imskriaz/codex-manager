@@ -54,3 +54,14 @@ it('reports disabled, invalid and conflicting changes and preserves Auto default
   moduleEnabled=false;expect((await call('GET')).status).toBe(403);
   moduleEnabled=true;user={...user,role:'unrestricted-admin'};expect((await call('GET')).status).toBe(403);
 });
+
+it('persists per-user Claude context sizes and preserves them when an older client saves mappings', async () => {
+  const saved = await call('PUT', { expected: '0', mappings: {}, claudeContextWindows: { fable: 240_000, sonnet: 160_000 } });
+  expect(saved.status).toBe(200);
+  expect(saved.value.settings.claudeContextWindows).toEqual({ fable: 240_000, sonnet: 160_000 });
+  const revision = saved.value.settings.revision;
+  expect((await call('PUT', { expected: revision, mappings: {}, claudeContextWindows: { opus: 2 } })).status).toBe(400);
+  expect((await call('PUT', { expected: revision, mappings: {} })).value.settings.claudeContextWindows).toEqual(saved.value.settings.claudeContextWindows);
+  user = { ...user, id: 'other' };
+  expect((await call('GET')).value.settings).toEqual({ revision: '0', mappings: {} });
+});

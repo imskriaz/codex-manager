@@ -23,6 +23,7 @@ const compiled = await build({ stdin: { contents: `
     const [tokenId,setTokenId]=useState();
     const [saved,setSaved]=useState();
     const [adaptive,setAdaptive]=useState("high");
+    const [windows,setWindows]=useState({});
     window.keyRequests ??= [];
     const [pending,setPending]=useState(false);
     const [error,setError]=useState();
@@ -32,10 +33,10 @@ const compiled = await build({ stdin: { contents: `
       {id:'existing',name:'Existing key',permissions:['aiProxy'],createdAt:1},
       {id:'other',name:'Other key',permissions:['aiProxy'],createdAt:1},
       {id:'legacy',name:'Legacy key',permissions:['aiProxy'],createdAt:1}
-    ]} proxy={{capturedAt:Date.now(),requests:[],models:catalogue,modelDiscoveryWarning:warning,claudeMapping:saved,adaptiveEffort:adaptive}}
+    ]} proxy={{capturedAt:Date.now(),requests:[],models:catalogue,modelDiscoveryWarning:warning,claudeMapping:saved,adaptiveEffort:adaptive,claudeContextWindows:windows}}
       token={token} tokenId={tokenId} enabled connected pending={pending} loading={loading} error={error} notice={notice}
       onRefresh={()=>{setError(undefined);setLoading(true);setTimeout(()=>{setCatalogue(models);setWarning(undefined);setLoading(false);},30);}}
-      onSaveMapping={(mapping,effort)=>{setPending(true);setError(undefined);setTimeout(()=>{setPending(false);if(window.rejectSave){setError('Mapping storage unavailable');return;}setSaved(mapping);setAdaptive(effort);window.savedEffort=effort;setNotice('Claude model mapping saved.');window.savedMapping=mapping;},30);}}
+      onSaveMapping={(mapping,effort,contextWindows)=>{setPending(true);setError(undefined);setTimeout(()=>{setPending(false);if(window.rejectSave){setError('Mapping storage unavailable');return;}if(mapping){setSaved(mapping);window.savedMapping=mapping;}if(effort){setAdaptive(effort);window.savedEffort=effort;}setWindows(contextWindows);setNotice('Claude model mapping saved.');},30);}}
       onGenerate={()=>{throw new Error('Model discovery must not create a key');}}
       onCopy={id=>{window.keyRequests.push(id);setPending(true);setToken(undefined);setTokenId(undefined);setError(undefined);setTimeout(()=>{setPending(false);if(id==='legacy'){setError('This older key has only a saved hash and cannot be copied. Create a replacement key.');return;}if(window.rejectKey){setError('Key storage unavailable');return;}setToken('cm_'+(id==='existing'?'a':'b').repeat(64));setTokenId(id);},100);}}
       onEdit={()=>{}} onRevoke={()=>{}}/>;
@@ -82,6 +83,20 @@ try {
     const mapping = dialog.getByRole('region', { name: 'Claude model mapping' });
     const opus = mapping.getByLabel('Proxy model for claude-opus', { exact: true });
     await opus.waitFor();
+    assert.deepEqual(await mapping.getByRole('rowheader').allTextContents(), ['Opus', 'Sonnet', 'Haiku', 'Fable']);
+    assert.equal(await mapping.getByRole('status').innerText(), '2 models');
+    const mappingHeight = Math.round((await mapping.boundingBox()).height);
+    const config = dialog.getByLabel('Claude configuration', { exact: true });
+    assert.equal(await config.isVisible(), false, 'Configuration preview is collapsed by default');
+    const preview = dialog.getByText('Preview configuration', { exact: true });
+    await preview.click();
+    await config.waitFor({ state: 'visible' });
+    await preview.click();
+    await config.waitFor({ state: 'hidden' });
+    await mapping.evaluate(element => element.scrollIntoView({ block: 'center' }));
+    await page.screenshot({ path: path.join(output, 'compact-' + width + '.png') });
+    const maxHeight = width <= 320 ? 430 : width < 450 ? 400 : 310;
+    assert.ok(mappingHeight <= maxHeight, `${width}px mapping height ${mappingHeight}px fits the panel`);
     assert.deepEqual(await opus.locator('option').evaluateAll(rows => rows.map(row => row.value)), ['gpt-codex', 'gpt-fast', '__custom__']);
     await opus.selectOption('gpt-fast');
     await mapping.getByLabel('Adaptive thinking effort', { exact: true }).selectOption('max');
@@ -95,10 +110,15 @@ try {
     await dialog.getByRole('button', { name: 'Retry loading key', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('[aria-label="Claude configuration"]').textContent.includes('cm_'+'b'.repeat(64)));
     assert.equal(await opus.inputValue(), 'gpt-fast', 'Changing existing keys retains available models and mapping');
+    const opusContext = mapping.getByLabel('Context tokens for claude-opus', { exact: true });
+    await opusContext.fill('99999');
+    assert.equal(await mapping.getByRole('button', { name: 'Save model mapping', exact: true }).isDisabled(), true);
+    await opusContext.fill('160000');
     await page.evaluate(() => { window.rejectSave=true; });
     await mapping.getByRole('button', { name: 'Save model mapping', exact: true }).click();
     await dialog.getByRole('alert').filter({ hasText: 'Mapping storage unavailable' }).waitFor();
     assert.equal(await opus.inputValue(), 'gpt-fast', 'Save failure retains the draft');
+    assert.equal(await opusContext.inputValue(), '160000');
     await page.evaluate(() => { window.rejectSave=false; });
     await mapping.getByRole('button', { name: 'Save model mapping', exact: true }).click();
     await page.getByRole('status').filter({ hasText: 'Claude model mapping saved.' }).waitFor();
@@ -110,6 +130,10 @@ try {
     assert.equal(copied.env.ANTHROPIC_DEFAULT_OPUS_MODEL, 'claude-opus');
     assert.equal(copied.env.ANTHROPIC_DEFAULT_OPUS_MODEL_NAME, 'claude-opus (GPT Fast)');
     assert.equal(copied.modelOverrides['claude-opus-5-5'], 'claude-opus');
+    assert.equal(copied.autoCompactWindow, 200000);
+    assert.equal(copied.modelSettings['claude-opus'].autoCompactWindow, 160000);
+    assert.equal(copied.modelSettings['claude-sonnet'].autoCompactWindow, 200000);
+    assert.equal(copied.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, undefined);
     assert.equal(copied.env.ANTHROPIC_AUTH_TOKEN, 'cm_'+'b'.repeat(64), 'Ready-to-paste configuration includes the selected stored API key');
     assert.ok(!JSON.stringify(copied).includes('YOUR_MANAGER_API_KEY'));
     await opus.selectOption('__custom__');
@@ -138,7 +162,7 @@ try {
     assert.deepEqual(apiRequests.filter(value => value !== '/favicon.ico'), [], 'No direct model or secret API calls from the browser');
     assert.equal(await page.evaluate(() => window.keyRequests.length), keyLoadCount, 'Model refresh does not reload key secrets');
     assert.deepEqual(errors, []);
-    results.push({ width, elapsedMs: Date.now() - started });
+    results.push({ width, mappingHeight, elapsedMs: Date.now() - started });
     await page.close();
   }
   console.log(JSON.stringify({ results, screenshots: output }, null, 2));

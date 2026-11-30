@@ -90,7 +90,7 @@ function RequestTable({
 
 export function ApiProxyPanel(props: {
   snapshot?: ApiProxySnapshot;
-  onSaveMapping?: (mapping: import("../../src/domain/dashboard/apiProxy").ClaudeProxyMapping, adaptiveEffort?: string) => void;
+  onSaveMapping?: import("../../src/domain/dashboard/apiProxy").SaveClaudeProxyMapping;
   connected: boolean;
   baseUrl?: string;
   keyAccess: ApiProxyKeyAccess;
@@ -183,6 +183,7 @@ export function ApiProxyPanel(props: {
         models={props.snapshot?.models}
         modelsWarning={props.snapshot?.modelDiscoveryWarning}
         mapping={props.snapshot?.claudeMapping}
+        contextWindows={props.snapshot?.claudeContextWindows}
         adaptiveEffort={props.snapshot?.adaptiveEffort}
         onSaveMapping={props.onSaveMapping}
         baseUrl={props.baseUrl}

@@ -2,7 +2,9 @@
 
 ## 3.0.3
 
-- Give Claude Code a 200K context window in generated gateway settings. Confirm native `/compact` from Claude's completion event and show recovery steps for blocked conversations.
+- Set the Claude auto-compaction window per model beside the gateway mappings in both admin and User Workspace settings. The generated Claude Code configuration defaults to 200K tokens.
+- Use a compact gateway mapping table with inline refresh and effort controls, and preview the Claude configuration on demand.
+- Confirm native `/compact` from Claude's completion event and show recovery steps for blocked conversations.
 - Keep safely rejected Steer requests visible in the queue with a Stop control. Show queued question answers as readable text and ask for review when delivery cannot be confirmed.
 - Retry transient Windows standalone startup failures and begin background recovery as soon as the host is ready. Keep intentional Auto Resume cancellations quiet during manual work.
 - Keep healthy dashboard sockets through host stalls and show a compact Interrupted toast during outages.
