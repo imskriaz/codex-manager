@@ -46,6 +46,8 @@ it.each(['error', 'tool-call', 'compaction', 'review'] as const)('shows %s capac
 });
 
 it('recognizes capacity in tool results while preserving ordinary errors and command transcripts', () => {
+  expect(activity({ id: 'saved-warning', kind: 'tool-call', title: 'Used Session warning', status: 'unknown', text: 'Falling back from WebSockets to HTTPS transport. Selected model is at capacity.' }).props.class).toBe('cli-capacity-notice');
+  expect(activity({ id: 'warning', kind: 'tool-call', title: 'Session warning', status: 'unknown', text: 'Falling back from WebSockets to HTTPS transport. Selected model is at capacity.' }).props.class).toBe('cli-capacity-notice');
   expect(activity({ id: 'result', kind: 'tool-call', text: '', result: '{"error":"model_overloaded"}', status: 'failed' }).props.class).toBe('cli-capacity-notice');
   for (const message of [
     { id: 'ordinary', kind: 'error' as const, text: 'Connection failed.' },

@@ -10,6 +10,7 @@ import { listStoredSessionLive, readStoredSessionLive, isConfirmedSessionDeleted
 import { getCodexHome } from "../codex/authFile";
 import { hydrateSessionImages } from './codexSessionImages';
 import { activeApiAccount } from './apiAccounts';
+import { readNativeCapacityRetry } from './codexNativeCapacityLog';
 
 const MAX_STREAMS = 30;
 const TERMINAL_TTL_MS = 5 * 60_000;
@@ -60,6 +61,10 @@ export function reserveCodexSessionLive(provider: 'codex' | 'claude' = 'codex') 
   let off: (() => void) | undefined;
   let offDisconnect: (() => void) | undefined;
   let disposed = false;
+  let capacityTimer: NodeJS.Timeout | undefined;
+  let capacityCursor = 0;
+  let capacityChecking = false;
+  let capacityFound = false;
   const imageSources = new Map<string, string>();
   const imageReads = new Set<string>();
   const flush = () => {
@@ -85,6 +90,23 @@ export function reserveCodexSessionLive(provider: 'codex' | 'claude' = 'codex') 
       }).catch(error => console.warn('[codexManager] live image preview unavailable', error));
     }
   };
+  const stopCapacityCheck = () => { if (capacityTimer) clearInterval(capacityTimer); capacityTimer = undefined; };
+  const checkCapacity = async () => {
+    const turnId = entry?.reducer.snapshot().turnId;
+    if (!sessionId || !turnId || capacityFound || capacityChecking || disposed) return;
+    capacityChecking = true;
+    try {
+      const result = await readNativeCapacityRetry(getCodexHome(), sessionId, turnId, capacityCursor);
+      capacityCursor = result.cursor;
+      if (result.retrying && entry && !disposed) {
+        capacityFound = true;
+        stopCapacityCheck();
+        entry.reducer.noteCapacityRetry();
+        flush();
+      }
+    } catch { /* Retry diagnostics are optional; the live turn remains available. */ }
+    finally { capacityChecking = false; }
+  };
   return {
     attach(id: string, rpc: Pick<CodexAppServerRpc, 'onNotification' | 'onDisconnect'>, parseItems: (value: unknown) => DashboardCliSessionMessage[], isCancelled = () => false) {
       if (entry) throw new Error("The live Codex stream is already attached.");
@@ -100,11 +122,16 @@ export function reserveCodexSessionLive(provider: 'codex' | 'claude' = 'codex') 
       streams.set(sessionId, entry);
       off = rpc.onNotification((method, params) => {
         if (!entry?.reducer.accept(method, params)) return;
-        if (method === "turn/completed") { entry.finishedAt = Date.now(); flush(); }
+        if (method === "turn/completed") { stopCapacityCheck(); entry.finishedAt = Date.now(); flush(); }
         else if (!entry.timer) entry.timer = setTimeout(flush, 100);
+        if (method === 'error' && (params as { willRetry?: unknown } | undefined)?.willRetry === true && !capacityTimer && !capacityFound) {
+          void checkCapacity();
+          capacityTimer = setInterval(() => { void checkCapacity(); }, 2_000);
+        }
       });
       offDisconnect = rpc.onDisconnect?.((error) => {
         if (!entry) return;
+        stopCapacityCheck();
         entry.reducer.finish(isCancelled() ? "cancelled" : "disconnected", error.message);
         entry.finishedAt = Date.now();
         flush();
@@ -118,6 +145,7 @@ export function reserveCodexSessionLive(provider: 'codex' | 'claude' = 'codex') 
     dispose(discard = false) {
       if (disposed) return;
       disposed = true;
+      stopCapacityCheck();
       off?.();
       offDisconnect?.();
       if (discard) {

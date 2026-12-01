@@ -5,7 +5,7 @@ import { normalizeCliComposerDraft, sameCliComposerDraft, type CliComposerDraft,
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { readBrowserCache, writeBrowserCache, listBrowserMessageQueues } from './cliSessionCache';
 
-export type CliQueuedMessage = { id: string; draft: CliComposerDraft; state: 'queued' | 'sending' | 'sent' | 'failed' | 'uncertain'; createdAt: number; requestId?: string; seenIds: string[]; turnId?: string; durable?: boolean; steerRequested?: boolean; retryAt?: number; retryCount?: number; error?: string };
+export type CliQueuedMessage = { id: string; draft: CliComposerDraft; state: 'queued' | 'sending' | 'sent' | 'failed' | 'uncertain'; createdAt: number; requestId?: string; seenIds: string[]; turnId?: string; durable?: boolean; steerRequested?: boolean; waitForIdle?: boolean; retryAt?: number; retryCount?: number; error?: string };
 export const CLI_MESSAGE_QUEUE_LIMIT = 20;
 export const MAX_CLI_MESSAGE_QUEUE_BYTES = MAX_CHAT_WIRE_BYTES * 2;
 const fallbackQueueOwners = new Map<string, symbol>();
@@ -70,7 +70,7 @@ export function normalizeCliMessageQueue(value: unknown): CliQueuedMessage[] {
     const draft = normalizeCliComposerDraft(item?.draft);
     if (!draft || !item || typeof item.id !== 'string' || item.id.length > 256 || ids.has(item.id) || typeof item.createdAt !== 'number' || !Number.isFinite(item.createdAt) || item.createdAt < 0 || item.createdAt > 8.64e15 || typeof item.state !== 'string' || !['queued','sending','sent','failed','uncertain'].includes(item.state) || !Array.isArray(item.seenIds) || item.seenIds.length > 3000 || item.seenIds.some((id: unknown) => typeof id !== 'string' || id.length > 256) || (!draft.text.trim() && !draft.attachments.length)) throw new Error('The saved message queue contains unreadable content. It was kept for recovery.');
     ids.add(item.id);
-    return { id: item.id, draft, state: item.state === 'sending' || item.state === 'sent' ? 'uncertain' : item.state, createdAt: item.createdAt, seenIds: item.seenIds, ...(typeof item.requestId === 'string' ? { requestId: item.requestId } : {}), ...(typeof item.turnId === 'string' ? { turnId: item.turnId } : {}), durable: true, ...(isRetryableCliSubmissionFailure(item.error) && Number.isFinite(item.retryAt) && item.retryAt! > 0 ? { retryAt: item.retryAt, retryCount: Math.min(6, Math.max(0, item.retryCount ?? 0)) } : {}), ...(item.steerRequested === true ? { steerRequested: true } : {}), ...(typeof item.error === 'string' ? { error: item.error } : {}) };
+    return { id: item.id, draft, state: item.state === 'sending' || item.state === 'sent' ? 'uncertain' : item.state, createdAt: item.createdAt, seenIds: item.seenIds, ...(typeof item.requestId === 'string' ? { requestId: item.requestId } : {}), ...(typeof item.turnId === 'string' ? { turnId: item.turnId } : {}), durable: true, ...(isRetryableCliSubmissionFailure(item.error) && Number.isFinite(item.retryAt) && item.retryAt! > 0 ? { retryAt: item.retryAt, retryCount: Math.min(6, Math.max(0, item.retryCount ?? 0)) } : {}), ...(item.waitForIdle === true ? { waitForIdle: true } : item.steerRequested === true ? { steerRequested: true } : {}), ...(typeof item.error === 'string' ? { error: item.error } : {}) };
   });
 }
 export function queuedMessageEchoes(items: CliQueuedMessage[], messages: DashboardCliSessionMessage[]) {
@@ -106,7 +106,7 @@ export function withAcceptedQueuedMessages(messages: DashboardCliSessionMessage[
 }
 
 /** Save the dispatch fence first; reopened in-flight messages require review. */
-export function useCliMessageQueue(props: { webview?: boolean; scope?: string; messages: DashboardCliSessionMessage[]; results: CliSubmissionResult[]; canDispatch: boolean; canDispatchDraft?: (draft: CliComposerDraft) => boolean; canSteer?: boolean; dispatchReason?: string; connected?: boolean; turnId?: string; send: (draft: CliComposerDraft) => string | undefined; steer?: (draft: CliComposerDraft) => string | undefined; restore: (draft: CliComposerDraft) => boolean; feedback: (message: string, cancel?: () => Promise<boolean>) => void }) {
+export function useCliMessageQueue(props: { webview?: boolean; scope?: string; messages: DashboardCliSessionMessage[]; results: CliSubmissionResult[]; canDispatch: boolean; canDispatchDraft?: (draft: CliComposerDraft) => boolean; canSteer?: boolean; turnRunning?: boolean; dispatchReason?: string; connected?: boolean; turnId?: string; send: (draft: CliComposerDraft) => string | undefined; steer?: (draft: CliComposerDraft) => string | undefined; restore: (draft: CliComposerDraft) => boolean; feedback: (message: string, level?: 'info' | 'warning') => void }) {
   const [items, setItems] = useState<CliQueuedMessage[]>([]), [ready, setReady] = useState(false), [error, setError] = useState<string>(), [loadAttempt, setLoadAttempt] = useState(0);
   const [notice, setNotice] = useState<string>();
   const current = useRef(items), options = useRef(props), noticeVersion = useRef(0); options.current = props;
@@ -198,7 +198,7 @@ export function useCliMessageQueue(props: { webview?: boolean; scope?: string; m
     if (!props.canDispatch && !steerAnswer) return;
     if (current.current.some(item => item.state === 'sending' || item.state === 'uncertain')) return;
     // A waiting turn needs its answer before ordinary queued follow-ups can run.
-    const canDispatchDraft = (item: CliQueuedMessage) => options.current.canDispatchDraft?.(item.draft) !== false;
+    const canDispatchDraft = (item: CliQueuedMessage) => !(item.waitForIdle && props.turnRunning) && options.current.canDispatchDraft?.(item.draft) !== false;
     const next = steerAnswer ? current.current.find(item => item.state === 'queued' && canDispatchDraft(item) && (item.steerRequested && (props.turnId || !answeredSessionQuestionIds([queuedMessageView(item)]).size) || props.turnId && answeredSessionQuestionIds([queuedMessageView(item)]).size > 0)) : current.current.find(item => item.state === 'queued' && item.steerRequested && canDispatchDraft(item)) ?? current.current.find(item => item.state !== 'sent' && canDispatchDraft(item));
     if (!next || next.state !== 'queued' || !next.durable || next.retryAt) return;
     draining.current = true;
@@ -210,8 +210,8 @@ export function useCliMessageQueue(props: { webview?: boolean; scope?: string; m
       if (!current.current.some(item => item.id === next.id && item.state === 'sending')) return;
       if (!saved) throw new Error('Browser storage could not save the send state. Your message was kept and was not sent. Free storage before retrying.');
       const currentOptions = options.current;
-      const steer = (next.steerRequested && (currentOptions.turnId || !answeredSessionQuestionIds([queuedMessageView(next)]).size) || currentOptions.turnId && answeredSessionQuestionIds([queuedMessageView(next)]).size > 0) && (currentOptions.canSteer ?? currentOptions.canDispatch) ? currentOptions.steer : undefined;
-      if (currentOptions.canDispatchDraft?.(next.draft) === false || currentOptions.connected === false || !currentOptions.canDispatch && !steer) { const paused = current.current.map(item => item.id === next.id ? { ...item, state: 'queued' as const } : item); update(paused); void save(paused); return; }
+      const steer = !next.waitForIdle && (next.steerRequested && (currentOptions.turnId || !answeredSessionQuestionIds([queuedMessageView(next)]).size) || currentOptions.turnId && answeredSessionQuestionIds([queuedMessageView(next)]).size > 0) && (currentOptions.canSteer ?? currentOptions.canDispatch) ? currentOptions.steer : undefined;
+      if (next.waitForIdle && currentOptions.turnRunning || currentOptions.canDispatchDraft?.(next.draft) === false || currentOptions.connected === false || !currentOptions.canDispatch && !steer) { const paused = current.current.map(item => item.id === next.id ? { ...item, state: 'queued' as const } : item); update(paused); void save(paused); return; }
       const turnId = currentOptions.turnId;
       const requestId = steer ? steer(next.draft) : currentOptions.send(next.draft);
       if (!requestId) {
@@ -229,7 +229,7 @@ export function useCliMessageQueue(props: { webview?: boolean; scope?: string; m
       const failed = current.current.map(item => item.id === next.id ? { ...item, state: 'failed' as const, error: message } : item);
       update(failed); void save(failed);
     }).finally(() => { if (epoch === generation.current) { draining.current = false; setItems([...current.current]); releaseInBackground.current(); } });
-  }, [items, ready, props.canDispatch, props.canDispatchDraft, props.canSteer, props.turnId, props.connected]);
+  }, [items, ready, props.canDispatch, props.canDispatchDraft, props.canSteer, props.turnId, props.turnRunning, props.connected]);
   useEffect(() => {
     const pending = items.find(item => item.state === 'sending');
     if (!pending) return;
@@ -303,14 +303,51 @@ export function useCliMessageQueue(props: { webview?: boolean; scope?: string; m
     return () => { if (queueRuntimes.get(scope) === runtime) queueRuntimes.delete(scope); };
   }, [props.scope, items, ready, error]);
   return { items, ready, error, notice, reason: props.dispatchReason, connected: props.connected !== false, retryLoad: () => setLoadAttempt(value => value + 1),
-    cancelSteer: async (id: string) => {
+    queueForLater: async (id: string) => {
       const item = current.current.find(entry => entry.id === id);
-      if (!item?.steerRequested || item.state !== 'queued') return;
-      if (await remove(id)) options.current.feedback('Queued steer cancelled.');
+      if (!owned.current || !ready || !item?.steerRequested || item.state !== 'queued') {
+        options.current.feedback('This message is no longer waiting to steer. Check its delivery status.'); return;
+      }
+      const epoch = generation.current;
+      const next = current.current.map(entry => entry.id === id ? { ...entry, steerRequested: undefined, waitForIdle: true, durable: false, error: undefined, retryAt: undefined, retryCount: undefined } : entry);
+      update(next);
+      const saved = await save(next).catch(() => false);
+      if (epoch !== generation.current || !current.current.some(entry => entry.id === id && entry.waitForIdle && entry.state === 'queued')) return;
+      const failure = 'Could not save Queue. The message is kept here. Check storage before reopening the conversation.';
+      update(current.current.map(entry => entry.id === id ? { ...entry, durable: saved, ...(!saved ? { state: 'failed' as const, error: failure } : {}) } : entry));
+      options.current.feedback(saved ? 'Message queued for after the active turn.' : failure, saved ? 'info' : 'warning');
+    },
+    reorder: async (id: string, targetId: string) => {
+      if (id === targetId) return;
+      const before = current.current.filter(item => item.state === 'queued' && item.durable);
+      const from = before.findIndex(item => item.id === id), to = before.findIndex(item => item.id === targetId);
+      if (!owned.current || !ready || maintaining.current || from < 0 || to < 0) {
+        options.current.feedback('The queue changed or is saving. Try reordering the waiting messages again.'); return;
+      }
+      const epoch = generation.current;
+      const moved = [...before];
+      moved.splice(to, 0, moved.splice(from, 1)[0]!);
+      let position = 0;
+      const next = current.current.map(item => before.includes(item) ? moved[position++]! : item);
+      maintaining.current = true;
+      update(next);
+      try {
+        const saved = await save(next).catch(() => false);
+        if (epoch !== generation.current) return;
+        if (saved) { options.current.feedback('Message order saved.', 'info'); return; }
+        const rank = new Map(before.map((item, index) => [item.id, index]));
+        const restored = current.current.filter(item => rank.has(item.id)).sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+        position = 0;
+        update(current.current.map(item => rank.has(item.id) ? restored[position++]! : item));
+        void save(current.current).catch(() => false);
+        options.current.feedback('Could not save the new order. Restored the previous message order.');
+      } finally {
+        if (epoch === generation.current) { maintaining.current = false; setItems([...current.current]); }
+      }
     },
     steerNow: (id: string) => {
       const item = current.current.find(entry => entry.id === id);
-      if (!owned.current || !ready || !item || item.state !== 'queued' || item.steerRequested) return;
+      if (!owned.current || !ready || !item || item.state !== 'queued' || item.steerRequested || item.durable === false) return;
       if (options.current.canDispatchDraft?.(item.draft) === false) {
         options.current.feedback('This message changes active task settings. It stays queued until the task finishes.'); return;
       }
@@ -318,7 +355,7 @@ export function useCliMessageQueue(props: { webview?: boolean; scope?: string; m
         options.current.feedback('Reconnecting. Your message stays queued; try Steer after reconnecting.'); return;
       }
       const epoch = generation.current;
-      update(current.current.map(entry => entry.id === id ? { ...entry, steerRequested: true, durable: false } : entry));
+      update(current.current.map(entry => entry.id === id ? { ...entry, steerRequested: true, waitForIdle: undefined, durable: false } : entry));
       void save(current.current).catch(() => false).then(saved => {
         if (epoch !== generation.current) return;
         update(current.current.map(entry => entry.id === id ? { ...entry, durable: saved, ...(!saved ? { state: 'failed' as const, error: 'Steer could not be saved. The message is kept here.' } : {}) } : entry));

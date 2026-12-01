@@ -1482,6 +1482,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     canDispatch: queueDispatchReady && !props.stopping && (followUpMode === 'steer' || !currentTurnRunning),
     canDispatchDraft: draft => !currentTurnRunning || !cliDraftChangesActiveTurnSettings(draft, props.selectedSession),
     canSteer: queueDispatchReady && !props.stopping,
+    turnRunning: currentTurnRunning || canSteer,
     dispatchReason: queueDispatchReason,
     turnId: canSteer ? steeringTurnId : undefined,
     send: value => followUpMode === 'steer' && canSteer && steeringTurnId
@@ -1496,7 +1497,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
       composerDraftsRef.current = { ...composerDraftsRef.current, [draftKey]: restoreFailedCliComposerDraft(current, value) };
       setComposerDrafts(composerDraftsRef.current); return true;
     },
-    feedback: (message, cancel) => reportLocalFeedback({ level: 'warning', message, cancel })
+    feedback: (message, level = 'warning') => reportLocalFeedback({ level, message })
   });
 
   const queuedQuestionAnswers = messageQueue.items.filter(item => item.state !== 'failed').map(queuedMessageView);
@@ -1846,6 +1847,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
               {props.selectedSession ? <ConversationHeader key={`${props.selectedSession.deviceId ?? 'local'}:${props.selectedSession.id}`} projectLabel={props.officeUser ? userProjectLabel(props.selectedSession?.projectPath,composerProjects) : undefined} privateWorkspace={!!props.officeUser}
                 workWindow={props.browser && window.self === window.top ? <span class="cli-work-window-slot" ref={setWorkWindowButtonTarget} /> : null}
                 session={props.selectedSession}
+                capacityRetry={currentTurnRunning && Boolean(props.liveState?.messages.some(message => isCapacityMessage(message)))}
                 archived={selectedArchived}
                 busy={props.mutating}
                 sending={props.sending}
@@ -2142,6 +2144,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
 }
 
 export function ConversationHeader(props: {
+  capacityRetry?: boolean;
   privateWorkspace?: boolean;
   projectLabel?: string;
   workWindow?: preact.ComponentChildren;
@@ -2169,11 +2172,12 @@ export function ConversationHeader(props: {
   useEffect(() => { if (props.privateWorkspace) setRenaming(false); }, [props.session.id]);
   const cancelRename = () => { setName(props.session.title); setRenaming(false); props.onRenameCancelled?.(); };
   const renameForm = <form class="user-editor-form" onSubmit={(event) => { event.preventDefault(); const normalized = name.trim(); if (normalized && !props.busy && !props.sending) { props.onRename?.(normalized); setRenaming(false); } }}><input value={name} maxLength={160} autoFocus aria-label="Session name" onInput={(event) => setName(event.currentTarget.value)} /><div class="user-page-actions"><button type="button" onClick={cancelRename}>Cancel</button><button type="submit" disabled={!name.trim() || props.busy || props.sending}>Save</button></div></form>;
-  const statusLabel = props.archived ? "Archived" : props.session.status === "unknown" ? "Status unavailable" : props.session.status === "running" ? "Running" : "Ready";
+  const statusLabel = props.archived ? "Archived" : props.capacityRetry ? "Model at capacity" : props.session.status === "unknown" ? "Status unavailable" : props.session.status === "running" ? "Running" : "Ready";
   return <header class="cli-conversation-header">
-    {!props.readOnly ? <span id="session-sidebar-toggle-slot" class="content-sidebar-slot" /> : null}<div class="cli-conversation-title"><div class="cli-conversation-title-line"><h1>{props.session.title}</h1>{(!props.privateWorkspace || props.archived || props.session.status !== "idle") && (!props.readOnly || props.session.status !== 'unknown') ? <span title={statusLabel} aria-label={statusLabel} class={`cli-state-pill ${props.archived ? "is-archived" : props.session.status === "running" ? "is-running" : ""}`}>{statusLabel}</span> : null}</div>{props.session.projectPath ? <div class="cli-conversation-project" title={props.privateWorkspace ? props.projectLabel : props.session.projectPath}><EmptyFolderIcon /><strong>{props.privateWorkspace ? props.projectLabel || "My Workspace" : projectDisplayName(props.session.projectPath)}</strong>{!props.privateWorkspace ? <span>{props.session.projectPath}</span> : null}</div> : null}</div>
+    {!props.readOnly ? <span id="session-sidebar-toggle-slot" class="content-sidebar-slot" /> : null}<div class="cli-conversation-title"><div class="cli-conversation-title-line"><h1>{props.session.title}</h1>{(!props.privateWorkspace || props.archived || props.session.status !== "idle") && (!props.readOnly || props.session.status !== 'unknown') ? <span title={statusLabel} aria-label={statusLabel} class={`cli-state-pill ${props.archived ? "is-archived" : props.capacityRetry ? "is-capacity" : props.session.status === "running" ? "is-running" : ""}`}>{statusLabel}</span> : null}</div>{props.session.projectPath ? <div class="cli-conversation-project" title={props.privateWorkspace ? props.projectLabel : props.session.projectPath}><EmptyFolderIcon /><strong>{props.privateWorkspace ? props.projectLabel || "My Workspace" : projectDisplayName(props.session.projectPath)}</strong>{!props.privateWorkspace ? <span>{props.session.projectPath}</span> : null}</div> : null}</div>
     <div class="cli-conversation-actions">
       {props.workWindow}
+      <button type="button" class="cli-icon-button" aria-label="Reload conversation" title="Reload conversation" onClick={props.onRefresh}><RetryIcon /></button>
       {emailWatch.feedback}
       {!props.readOnly && props.archived ? <button type="button" class="cli-secondary-button" disabled={props.busy} onClick={props.onRestore}><RestoreIcon /> Restore</button> : null}
       {!props.readOnly ? <>{props.toolsAvailable!==false?<button type="button" class="cli-icon-button cli-inspector-toggle" aria-label={props.terminalCollapsed ? "Show workspace tools" : "Hide workspace tools"} title={props.privateWorkspace ? "Workspace context" : "Workspace tools"} aria-expanded={!props.terminalCollapsed} onClick={() => props.onToggleTerminal?.()}><PanelIcon /></button>:null}
@@ -2736,7 +2740,7 @@ function sessionNotice(label: JSX.Element | string, diagnostics?: string, classN
 }
 
 function isCapacityMessage(message: DashboardCliSessionMessage): boolean {
-  return message.kind !== 'command' && (message.kind === 'error' || message.status === 'failed' || message.status === 'interrupted') && isCodexCapacityInterruption([message.text, message.result, message.kind === 'error' ? message.debug : undefined].filter(Boolean).join(' '));
+  return message.kind !== 'command' && (message.kind === 'error' || message.status === 'failed' || message.status === 'interrupted' || /^(?:Used )?Session warning$/i.test(message.title ?? '')) && isCodexCapacityInterruption([message.text, message.result, message.kind === 'error' ? message.debug : undefined].filter(Boolean).join(' '));
 }
 
 function ActivityMessage({ message, onOpenFile, onOpenReviews }: { message: DashboardCliSessionMessage; onOpenFile?: (filePath: string) => void; onOpenReviews?: (filePath?: string) => void }) {
@@ -3945,18 +3949,35 @@ function QuoteIcon() { return <Icon><path d="M4 6h6v7H7c0 2-1 3-3 4m10-11h6v7h-3
 export function QueuedMessages({ queue, onRefresh }: { queue: ReturnType<typeof useCliMessageQueue>; onRefresh: () => void }) {
   queue = { ...queue, items: queue.items.filter(item => item.state !== 'sent') };
   const items = queue.items;
+  const movable = items.filter(item => item.state === 'queued' && item.durable);
+  const rowUnderPointer = (event: PointerEvent) => {
+    const row = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-queue-item]');
+    const id = row?.dataset['queueItem'];
+    return movable.find(item => item.id === id)?.id;
+  };
   if (!items.length) return null;
   return <div class="cli-local-queue" aria-label="Local message queue">
     {items.map(item => {
       const text = parseQuestionReply(item.draft.text)?.map(({ question, answer }) => `${question} ${answer}`).join('\n') ?? item.draft.text;
-      return <details key={item.id} class={`cli-goal-strip cli-queued-message is-${item.state}`} >
+      const position = movable.indexOf(item);
+      return <details key={item.id} data-queue-item={item.id} class={`cli-goal-strip cli-queued-message is-${item.state}`}>
       <summary title="Expand message, attachments, and error details">
-        <span class="cli-goal-mark" aria-hidden="true">{item.state === 'sending' ? <span class="cli-live-spinner" /> : item.draft.attachments[0]?.kind === 'image' ? <img class="cli-queued-message-thumb" src={item.draft.attachments[0].data} alt="" /> : <QueueIcon />}</span>
+        {queue.ready && position >= 0 && movable.length > 1 ? <button type="button" class="cli-goal-mark cli-queue-drag-handle"
+          aria-label={`Reorder queued message ${position + 1} of ${movable.length}`} title="Drag to reorder or use Up and Down arrows" onClick={event => { event.preventDefault(); event.stopPropagation(); }}
+          onPointerDown={event => { if (event.button === 0 && event.isPrimary) event.currentTarget.setPointerCapture(event.pointerId); }}
+          onPointerUp={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) { const target = rowUnderPointer(event); if (target) void queue.reorder(item.id, target); } }}
+          onKeyDown={event => {
+            if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+            event.preventDefault();
+            const target = movable[position + (event.key === 'ArrowUp' ? -1 : 1)];
+            if (target) void queue.reorder(item.id, target.id);
+          }}><QueueIcon /></button> : <span class="cli-goal-mark" aria-hidden="true">{item.state === 'sending' ? <span class="cli-live-spinner" /> : <QueueIcon />}</span>}
         <span class="cli-queued-message-copy">{text || item.draft.attachments[0]?.name || 'Attachment'}</span>
+        {item.draft.attachments[0]?.kind === 'image' && item.state !== 'sending' ? <img class="cli-queued-message-thumb" src={item.draft.attachments[0].data} alt="" /> : null}
         {item.error ? <span role="alert" class="cli-queue-error-icon" title={item.error} aria-label={item.error}><WarningIcon /></span> : null}
       <span class="cli-queued-message-actions" onClick={event => { event.preventDefault(); event.stopPropagation(); }}>
-        {item.state === 'queued' && !item.steerRequested ? <button type="button" class="cli-queued-steer" disabled={!queue.ready} onClick={() => queue.steerNow(item.id)}>↪ <span>Steer</span></button> : null}
-        {item.state === 'queued' && item.steerRequested ? <button type="button" class="cli-queued-steer" disabled={!queue.ready} aria-label="Cancel queued steer" onClick={() => { void queue.cancelSteer(item.id); }}><QueueIcon /><span>Stop</span></button> : null}
+        {item.state === 'queued' && !item.steerRequested ? <button type="button" class="cli-queued-steer" disabled={!queue.ready || item.durable === false} onClick={() => queue.steerNow(item.id)}>↪ <span>Steer</span></button> : null}
+        {item.state === 'queued' && item.steerRequested ? <button type="button" class="cli-queued-steer" disabled={!queue.ready} title="Keep this message queued until the active turn finishes" onClick={() => { void queue.queueForLater(item.id); }}><QueueIcon /><span>Queue</span></button> : null}
         {item.state === 'uncertain' ? <button type="button" class="cli-icon-button cli-goal-control" aria-label="Check session" title="Check session" onClick={onRefresh}><RetryIcon /></button> : null}
         {queue.connected && (item.state === 'failed' || item.state === 'uncertain') ? <button type="button" class="cli-icon-button cli-goal-control" aria-label="Resend queued message" title="Resend" onClick={() => queue.resend(item.id)}><SendIcon /></button> : null}
         {item.state !== 'sending' && !(item.state === 'queued' && item.steerRequested) ? <button type="button" class="cli-icon-button cli-goal-control is-danger" aria-label="Delete queued message" title="Delete" onClick={() => { void queue.remove(item.id); }}><TrashIcon /></button> : null}

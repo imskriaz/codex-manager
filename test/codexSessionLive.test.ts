@@ -171,6 +171,21 @@ describe("Codex live current turn", () => {
     live.accept("item/started", params({ item: { id: "reply", type: "agentMessage", text: "Resumed" } }));
     expect(live.snapshot().messages.map(item => item.id)).toEqual(["reply"]);
   });
+  it("shows the native capacity cause during generic app server reconnects", () => {
+    const live = reducer(); live.started("turn-1");
+    live.accept("error", params({ error: { message: "Reconnecting... 1/5" }, willRetry: true }));
+    live.noteCapacityRetry();
+    expect(live.snapshot()).toMatchObject({ status: "running", messages: [{ title: "Retry attempt", text: expect.stringContaining("Selected model is at capacity"), status: "inProgress" }] });
+    live.accept("error", params({ error: { message: "Reconnecting... 2/5" }, willRetry: true }));
+    expect(live.snapshot().messages[0]?.text).toContain("Selected model is at capacity");
+    live.accept("item/started", params({ item: { id: "reply", type: "agentMessage", text: "Resumed" } }));
+    expect(live.snapshot().messages.map(item => item.id)).toEqual(["reply"]);
+  });
+  it("presents capacity transport warnings as active retries", () => {
+    const live = reducer(); live.started("turn-1");
+    live.accept('warning', { threadId: sessionId, message: 'Falling back from WebSockets to HTTPS transport. Selected model is at capacity. Please try a different model.' });
+    expect(live.snapshot()).toMatchObject({ status: 'running', messages: [{ kind: 'error', title: 'Retry attempt', status: 'inProgress', text: expect.stringContaining('model is at capacity') }] });
+  });
   it.each(["completed", "cancelled", "failed", "disconnected"] as const)("clears retry notices on %s and ignores late errors", status => {
     const live = reducer(); live.started("turn-1");
     live.accept("error", params({ error: { message: "Selected model is at capacity." }, willRetry: true }));

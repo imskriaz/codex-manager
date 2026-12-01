@@ -107,18 +107,41 @@ it.each([
   expect(queue.items[0]?.state).toBe('sending');
 });
 
-it('keeps a rejected steer visible and cancellable during backoff', async () => {
-  render({ canDispatch: false, canSteer: true, turnId: 'active', steer }); await flush();
+it('converts a rejected steer to a saved follow-up even in Steer mode', async () => {
+  render({ canDispatch: true, canSteer: true, turnId: 'active', turnRunning: true, steer }); await flush();
   const id = queue.enqueue(draft(), true)!; await flush();
   expect(steer).toHaveBeenCalledOnce();
   const failure = 'The active Codex turn changed. Refresh before sending guidance.';
   render({ results: [{ requestId: 'steer-1', status: 'failed', message: failure }] }); await flush();
   expect(queue.items[0]).toMatchObject({ id, state: 'queued', steerRequested: true, error: failure });
-  await queue.cancelSteer(id);
+  await queue.queueForLater(id);
   await vi.advanceTimersByTimeAsync(65_000); await flush();
-  expect(queue.items).toEqual([]);
-  expect(feedback).toHaveBeenCalledWith('Queued steer cancelled.');
+  const saved = harness.records.get('message-queue:pc:session');
+  expect(normalizeCliMessageQueue(saved)).toMatchObject([{ id, draft: draft(), state: 'queued', waitForIdle: true }]);
+  expect(feedback).toHaveBeenCalledWith('Message queued for after the active turn.', 'info');
+  expect(send).not.toHaveBeenCalled();
   expect(steer).toHaveBeenCalledOnce();
+  render({ scope: 'another-session' }); await flush();
+  render({ scope: 'pc:session' }); await flush();
+  expect(send).not.toHaveBeenCalled();
+  render({ turnRunning: false, turnId: undefined }); await flush();
+  expect(send).toHaveBeenCalledExactlyOnceWith(draft());
+});
+
+it('persists the order of waiting messages and restores it if a later reorder fails', async () => {
+  render(); await flush();
+  const first = queue.enqueue(draft('First'))!;
+  const second = queue.enqueue(draft('Second'))!;
+  const third = queue.enqueue(draft('Third'))!;
+  await flush();
+  await queue.reorder(third, first); await flush();
+  expect(normalizeCliMessageQueue(harness.records.get('message-queue:pc:session')).map(item => item.id)).toEqual([third, first, second]);
+  harness.writes.mockResolvedValueOnce(false);
+  await queue.reorder(first, second); await flush();
+  expect(queue.items.map(item => item.id)).toEqual([third, first, second]);
+  expect(feedback).toHaveBeenLastCalledWith(expect.stringContaining('Could not save the new order'));
+  render({ canDispatch: true }); await flush();
+  expect(send).toHaveBeenCalledExactlyOnceWith(draft('Third'));
 });
 
 it('retains a question steer with unknown delivery without retrying it', async () => {

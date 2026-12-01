@@ -79,6 +79,7 @@ export function TaskSessionConversation(props: {
     canDispatch: props.connected && !access.pending && !resume.pending && !props.session.archived && !stopping && (!running || followUpMode === 'steer'),
     canDispatchDraft: draft => !running || !cliDraftChangesActiveTurnSettings(draft, session),
     canSteer: props.connected && !access.pending && !resume.pending && !props.session.archived && !stopping,
+    turnRunning: running,
     dispatchReason: !props.connected ? 'Reconnecting… your message is saved and will continue automatically.' : followUpMode === 'queue' && running ? 'Waiting for the current turn to finish. Use Steer to send this message now.' : undefined,
     turnId: running ? steerTurnId : undefined,
     send: value => props.sendAction(followUpMode === 'steer' && running && steerTurnId ? 'steerCodexCliSessionTurn' : 'sendCodexCliSessionMessage', undefined, { ...value, sandboxMode: undefined, sessionId: props.session.id, projectPath: props.session.projectPath, targetDeviceId: props.session.deviceId, ...(followUpMode === 'steer' && running && steerTurnId ? { expectedTurnId: steerTurnId } : {}) }),
@@ -86,7 +87,7 @@ export function TaskSessionConversation(props: {
       ? props.sendAction('steerCodexCliSessionTurn', undefined, { ...value, sandboxMode: undefined, sessionId: props.session.id, projectPath: props.session.projectPath, targetDeviceId: props.session.deviceId, expectedTurnId: steerTurnId })
       : props.sendAction('sendCodexCliSessionMessage', undefined, { ...value, sandboxMode: undefined, sessionId: props.session.id, projectPath: props.session.projectPath, targetDeviceId: props.session.deviceId }),
     restore: value => { if (!canRestoreCliComposerDraft(current.current, value)) { report({ level: 'warning', message: 'Your newer draft was kept. Clear or send it before moving the failed message from the queue.' }); return false; } current.current = restoreFailedCliComposerDraft(current.current, value); setDraft(current.current); return true; },
-    feedback: (message, cancel) => report({ level: 'warning', message, cancel })
+    feedback: (message, level = 'warning') => report({ level, message })
   });
   useEffect(() => {
     const receive = (event: MessageEvent<DashboardHostMessage>) => {

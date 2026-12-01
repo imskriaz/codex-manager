@@ -3055,10 +3055,9 @@ function App() {
       <a class="skip-link" href="#dashboard-main">
         Skip to main content
       </a>
-      {notice || (hasBrowserWorkspaceShell(browserPath) && connectionBannerStage)
-        ? createPortal(
-            <div class="dashboard-notice-stack" aria-label="Notifications" aria-live="polite">
-              {hasBrowserWorkspaceShell(browserPath) && connectionBannerStage && (!notice || notice.level === 'info') ? <WorkspaceConnectionBanner stage={connectionBannerStage} /> : null}
+      {notice && !hasBrowserWorkspaceShell(browserPath)
+        ? (
+            <div class="dashboard-inline-notices" aria-label="Notifications" aria-live="polite">
               {notice ? <div
                 key={notice.id}
                 class={`dashboard-notice is-${notice.level}`}
@@ -3076,8 +3075,7 @@ function App() {
                   ×
                 </button>
               </div> : null}
-            </div>,
-            document.body
+            </div>
           )
         : null}
       {isCliSessionsPath(browserPath) && backgroundCodexRequest && (backgroundCodexRequest.kind === 'question' || !activeCodexRequest)
@@ -3304,7 +3302,7 @@ function App() {
               hostConnected={!connectionUnavailable && !reloadInProgress}
               systemInfoEnabled={snapshot?.settings.systemInfoEnabled !== false}
               quotaWarningSettings={snapshot?.settings}
-              connectionStatus={null}
+              connectionStatus={notice ? <div class="workspace-inline-notice" role={notice.level === 'error' ? 'alert' : 'status'}><span>{notice.message}</span><button type="button" aria-label="Dismiss notification" onClick={() => noticeControllerRef.current?.dismiss(notice.id)}>×</button></div> : null}
               browser={isBrowserDashboard}
               standalone={cliComposerConfig?.standalone}
               dashboardMode={browserPath === "/" || browserPath === "/tasks" || apiTokenOpen}
@@ -3597,13 +3595,6 @@ function App() {
       />
     </>
   );
-}
-
-function WorkspaceConnectionBanner(props: { stage: ConnectionStage }) {
-  const title = props.stage === 'reloading' ? 'Reloading…' : 'Interrupted';
-  return <aside class={`dashboard-connection-banner is-${props.stage}`} role="alert" aria-live="polite">
-    <span class="dashboard-connection-copy"><strong>{title}</strong></span>
-  </aside>;
 }
 
 function sortAccounts(

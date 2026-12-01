@@ -117,6 +117,7 @@ export class CodexSessionLiveReducer {
   private retainedItemBytes = 0;
   private snapshotJson: string | undefined;
   private errorItem: Record<string, unknown> | undefined;
+  private capacityRetry = false;
   private readonly earlyCompletions = new Map<string, unknown>();
   private state: DashboardCodexSessionLiveState;
 
@@ -196,7 +197,8 @@ export class CodexSessionLiveReducer {
       const warning = method === 'warning' ? string(params['message']) : 'Account verification is required to continue.';
       if (!warning) return false;
       const id = `session-notice-${this.state.sequence}`;
-      this.putItem(id, { id, type: 'dynamicToolCall', tool: method === 'warning' ? 'Session warning' : 'Account verification', progress: warning, status: 'unknown' });
+      if (isCodexCapacityInterruption(warning)) this.noteCapacityRetry();
+      else this.putItem(id, { id, type: 'dynamicToolCall', tool: method === 'warning' ? 'Session warning' : 'Account verification', progress: warning, status: 'unknown' });
     } else if (method === "turn/plan/updated") {
       if (!Array.isArray(params["plan"])) return false;
       this.state.plan = { explanation: string(params["explanation"]), steps: params["plan"].slice(0, 100).flatMap((value) => { const step = record(value); return step && typeof step["step"] === "string" && ["pending", "inProgress", "completed"].includes(String(step["status"])) ? [{ step: step["step"].slice(0, 1000), status: step["status"] as "pending" | "inProgress" | "completed" }] : []; }) };
@@ -272,10 +274,19 @@ export class CodexSessionLiveReducer {
 
   refreshPresentation(): void { this.changed(); }
 
+  noteCapacityRetry(): void {
+    if (this.capacityRetry || this.state.status !== "running") return;
+    this.capacityRetry = true;
+    this.setError({ message: "Selected model is at capacity. Codex is retrying. You can stop this turn and choose another model." }, true);
+    this.changed();
+  }
+
   private setError(value: unknown, retrying: boolean): boolean {
-    const error = record(value);
+    let error = record(value);
     const message = errorMessage(value);
     if (!message?.trim()) return false;
+    if (retrying && this.capacityRetry && !isCodexCapacityInterruption(message))
+      error = { ...error, message: "Selected model is at capacity. Codex is retrying. You can stop this turn and choose another model." };
     this.state.error = retrying ? undefined : message;
     this.errorItem = { id: retrying ? `retry-${this.state.streamId}` : `${(this.state.turnId ?? this.state.streamId).slice(0, 250)}-error`, type: "error", error: bounded(error, 0, () => { this.state.truncated = true; }), willRetry: retrying, status: retrying ? "inProgress" : "failed" };
     return true;

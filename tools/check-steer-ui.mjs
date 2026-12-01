@@ -27,6 +27,15 @@ export async function checkInlineQueueUi(page, { origin, parentId, output, width
   const first = rows.filter({ hasText: 'First queued message' }), second = rows.filter({ hasText: 'Second queued message' });
   await second.getByRole('button', { name: /Steer$/ }).waitFor();
   assert.equal(await rows.count(), 2, 'Every waiting message has an inline row');
+  await second.getByRole('button', { name: 'Reorder queued message 2 of 2', exact: true }).press('ArrowUp');
+  await page.waitForFunction(() => document.querySelector('.cli-queued-message-copy')?.textContent === 'Second queued message');
+  const handle = await second.locator('.cli-queue-drag-handle').boundingBox();
+  const target = await first.locator('summary').boundingBox();
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(target.x + 40, target.y + target.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForFunction(() => document.querySelector('.cli-queued-message-copy')?.textContent === 'First queued message');
   assert.equal(await first.isVisible(), true);
   assert.equal(await first.evaluate(row => row.open), false, 'Queue rows start collapsed');
   const queueHeight = await first.locator('summary').evaluate(row => row.getBoundingClientRect().height);

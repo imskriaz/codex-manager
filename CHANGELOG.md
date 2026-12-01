@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.5-pre.1
+
+- Show capacity transport warnings as retry notices and identify the capacity wait in the conversation header. Add a reload control and move floating notifications into inline feedback.
+- Keep a waiting steer message with Queue so it sends after the active turn. Reorder waiting messages by dragging their handles or using the arrow keys.
+- Show the model capacity reason when the Codex app server reports a generic reconnect during a capacity retry.
+
 ## 3.0.4
 
 - Show native Codex model-capacity retries in the live browser and VS Code conversation while the turn remains active, with a Stop and model-change path instead of an unexplained Thinking state.

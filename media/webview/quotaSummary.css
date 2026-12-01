@@ -17322,6 +17322,8 @@ html[data-dashboard-host="browser"] { --dashboard-text-scale: 1.155; }
 .cli-workspace .cli-queued-message > summary { height: auto; min-height: 42px; padding: 5px 8px; gap: 8px; font-size: calc(12px * var(--dashboard-text-scale, 1)); line-height: 1.4; }
 .cli-workspace .cli-queued-message .cli-goal-control { width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 6px; }
 .cli-queued-message .cli-queued-steer { min-height: 28px; padding: 4px 7px; border: 0; border-radius: 5px; background: var(--bg-hover); color: var(--text-primary); cursor: pointer; }
+.cli-workspace .cli-queued-message .cli-queue-drag-handle { width: 24px; height: 26px; padding: 0; color: inherit; cursor: grab; touch-action: none; }
+.cli-queue-drag-handle:active { cursor: grabbing; }
 .cli-workspace .cli-queued-message > summary > svg { flex: none; }
 .cli-workspace .cli-queued-message > .cli-queued-message-expanded { padding: 8px 10px; border-top: 1px solid var(--border-default); font-size: calc(12px * var(--dashboard-text-scale, 1)); }
 @media (max-width: 760px) {
@@ -20069,6 +20071,11 @@ html[data-theme] body .dashboard-content .saved-card.active:not(.quota-exhausted
 .model-action-feedback { block-size: 4rem; margin: 8px 0 0; }
 .queue-tools-feedback.feedback-slot { display: block; block-size: 6rem; flex: 0 0 6rem; }
 .action-feedback-toast { position: fixed; z-index: 20000; inset-inline: 16px; bottom: 16px; width: fit-content; max-width: calc(100vw - 32px); max-height: 25vh; overflow: auto; margin-inline: auto; padding: 8px 12px; border: 1px solid var(--border-default); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); box-shadow: 0 4px 18px #0003; pointer-events: none; }
+.dashboard-inline-notices, .workspace-inline-notice { position: static; display: flex; gap: 8px; align-items: center; padding: 6px 12px; overflow-wrap: anywhere; }
+.dashboard-inline-notices .dashboard-notice { position: static; width: 100%; margin: 0; box-shadow: none; }
+.workspace-inline-notice span { flex: 1; }
+.workspace-inline-notice button { flex: none; }
+.cli-state-pill.is-capacity { color: var(--warning); }
 
 .user-proxy-model-choice { display: grid; gap: 6px; min-width: 0; }
 .user-proxy-model-choice input { box-sizing: border-box; width: 100%; min-width: 0; }
