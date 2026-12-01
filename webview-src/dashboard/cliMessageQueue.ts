@@ -40,22 +40,24 @@ export async function readCliQueueStatuses(): Promise<CliQueueStatus[]> {
   for (const [scope, runtime] of queueRuntimes) if (runtime.items.length || runtime.error) statuses.set(scope, { scope, ...runtime, active: true });
   return [...statuses.values()];
 }
-export async function maintainCliQueues(clear: boolean): Promise<{ updated: number; skipped: number }> {
+export async function maintainCliQueues(clear: boolean, onlyScope?: string): Promise<{ updated: number; skipped: number }> {
   let updated = 0, skipped = 0;
-  for (const status of await readCliQueueStatuses()) {
-    const runtime = queueRuntimes.get(status.scope);
+  const scopes = onlyScope === undefined ? (await readCliQueueStatuses()).map(status => status.scope) : [onlyScope];
+  for (const scope of scopes) {
+    const runtime = queueRuntimes.get(scope);
+    const key = `message-queue:${scope}`;
     const work = async () => {
       if (runtime?.ready) return runtime.maintain(clear);
-      if (clear) return writeBrowserCache(`message-queue:${status.scope}`, []);
-      const value = await readBrowserCache(`message-queue:${status.scope}`, Number.MAX_SAFE_INTEGER);
+      if (clear) return writeBrowserCache(key, []);
+      const value = await readBrowserCache(key, Number.MAX_SAFE_INTEGER);
       const items = normalizeCliMessageQueue(value ?? []);
       // Unconfirmed sends require an echo or explicit resend, never a blind repair replay.
       const next = items.map(item => item.state === 'failed' && (!item.requestId || isRetryableCliSubmissionFailure(item.error)) ? { ...item, state: 'queued' as const, error: undefined, requestId: undefined, turnId: undefined, retryAt: undefined } : item);
-      return writeBrowserCache(`message-queue:${status.scope}`, next);
+      return writeBrowserCache(key, next);
     };
     try {
       const saved = runtime?.ready ? await work() : typeof navigator.locks?.request === 'function'
-        ? await navigator.locks.request(`codex-message-queue:${status.scope}`, { ifAvailable: true }, lock => lock ? work() : false) : false;
+        ? await navigator.locks.request(`codex-message-queue:${scope}`, { ifAvailable: true }, lock => lock ? work() : false) : false;
       if (saved) { updated++; if (runtime && !runtime.ready) runtime.reload(); } else skipped++;
     } catch { skipped++; }
   }

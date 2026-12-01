@@ -1,4 +1,5 @@
 import { request as requestFolderPermission } from './teamSettingsRequest';
+import { copyWorkspaceText } from "./clipboard";
 import type { LocalFolderPermission } from '../../src/domain/localFolder';
 import { folderPermissionChanged, LocalFolderPermissionControl } from './localFolderPermission';
 import { ensureLocalFolderConnection, localFolderConnectedEvent } from './localFolderConnection';
@@ -114,26 +115,6 @@ import { isCodexQuotaInterruption, canConfigureCodexSessionAutoResume, canResume
 export { filterCliSessionsBySection, countPeerSessions } from "../../src/domain/codexSessionState";
 
 const CLI_DUPLICATE_SUBMISSION_WINDOW_MS = 15_000;
-
-export async function copyWorkspaceText(text: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return;
-  } catch {
-    const textarea = document.createElement("textarea");
-    textarea.value = text;
-    textarea.setAttribute("readonly", "");
-    textarea.style.position = "fixed";
-    textarea.style.opacity = "0";
-    document.body.appendChild(textarea);
-    textarea.select();
-    try {
-      if (!document.execCommand("copy")) throw new Error("copy failed");
-    } finally {
-      textarea.remove();
-    }
-  }
-}
 
 export function getMessagePrompt(messages: DashboardCliSessionMessage[], id: string): string | undefined {
   const index = messages.findIndex((message) => message.id === id);
@@ -651,7 +632,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
   const toastedSessionErrors = useRef(new Set<string>());
   useEffect(() => {
     const failure = props.messages.filter(message => message.kind === 'error' || message.role === 'user' || message.role === 'assistant').at(-1);
-    if (failure?.kind !== 'error') return;
+    if (failure?.kind !== 'error' || isInlineSessionNotice(failure)) return;
     const key = JSON.stringify([props.selectedSession?.deviceId, props.selectedSession?.id, failure.id, failure.text]);
     if (toastedSessionErrors.current.has(key)) return;
     toastedSessionErrors.current.add(key);
@@ -1853,6 +1834,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                 sending={props.sending}
                 onBack={returnToSessionList}
                 onRefresh={props.onRefreshMessages}
+                onUnlock={() => props.onStop(props.selectedSession!)}
                 onRename={props.onRename}
                 onFork={props.onFork}
                 onOpenInCodex={props.standalone || props.selectedSession?.provider === 'claude' ? undefined : () => props.onOpenInCodex(props.selectedSession!)}
@@ -1879,7 +1861,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                     const agent = relatedAgents.find(session => session.id === id);
                     if (!agent) { props.onActionFeedback({ level: 'warning', message: 'This agent is not in the saved session list. Refresh sessions and try again.' }); return; }
                     openContextTab('agents', id);
-                  }} messages={withAcceptedQueuedMessages(props.messages, messageQueue.items).filter(message => message.kind !== 'error')} openQuestionId={props.openQuestionId} onQuestionOpened={props.onQuestionOpened} onQuestionReply={!selectedArchived ? text => messageQueue.enqueue({ text, attachments: [] }) : undefined} questionDisabled={!messageQueue.ready} questionScope={draftKey} queuedAnswers={messageQueue.items.filter(item => item.state !== 'failed').map(queuedMessageView)} running={transcriptRunning} logoUri={props.officeUser?undefined:props.logoUri} onActionFeedback={reportLocalFeedback} onRetryPrompt={!props.sending && !currentTurnRunning && !props.selectedSession?.archived ? retryMessage : undefined} onDraftMessage={!props.sending && !currentTurnRunning && !props.selectedSession?.archived ? draftFromMessage : undefined} onOpenFile={openDeliverable} onOpenReviews={filePath => openContextTab('reviews', filePath)} /></SessionLinkContext.Provider>
+                  }} messages={withAcceptedQueuedMessages(props.messages, messageQueue.items).filter(message => message.kind !== 'error' || isInlineSessionNotice(message))} openQuestionId={props.openQuestionId} onQuestionOpened={props.onQuestionOpened} onQuestionReply={!selectedArchived ? text => messageQueue.enqueue({ text, attachments: [] }) : undefined} questionDisabled={!messageQueue.ready} questionScope={draftKey} queuedAnswers={messageQueue.items.filter(item => item.state !== 'failed').map(queuedMessageView)} running={transcriptRunning} logoUri={props.officeUser?undefined:props.logoUri} onActionFeedback={reportLocalFeedback} onRetryPrompt={!props.sending && !currentTurnRunning && !props.selectedSession?.archived ? retryMessage : undefined} onDraftMessage={!props.sending && !currentTurnRunning && !props.selectedSession?.archived ? draftFromMessage : undefined} onOpenFile={openDeliverable} onOpenReviews={filePath => openContextTab('reviews', filePath)} /></SessionLinkContext.Provider>
                    {renderPendingMessages()}
                   {showWorking ? <WorkingMessage /> : null}
                   {quotaWaiting ? sessionNotice(quotaWaiting, quotaError ? sessionErrorDiagnostics(quotaError) : undefined) : null}
@@ -2145,6 +2127,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
 
 export function ConversationHeader(props: {
   capacityRetry?: boolean;
+  onUnlock?: () => void;
   privateWorkspace?: boolean;
   projectLabel?: string;
   workWindow?: preact.ComponentChildren;
@@ -2184,6 +2167,7 @@ export function ConversationHeader(props: {
       <div class="cli-session-menu-wrap" ref={menuRef}>
         <button type="button" class="cli-icon-button" aria-label="Session actions" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}><MoreIcon /></button>
         {menuOpen ? <div class="cli-session-menu" role="menu">
+          {props.onUnlock && !props.archived ? <button type="button" role="menuitem" title="Request the active owner to stop and release this session" onClick={() => { setMenuOpen(false); props.onUnlock?.(); }}><RestoreIcon /> Unlock session</button> : null}
           {props.onArtifacts ? <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); props.onArtifacts?.(); }}><LinkIcon /> Artifacts</button> : null}
           {!props.archived ? <>
 
@@ -2736,11 +2720,15 @@ function sessionErrorDiagnostics(message: DashboardCliSessionMessage): string {
 }
 
 function sessionNotice(label: JSX.Element | string, diagnostics?: string, className = 'cli-capacity-notice') {
-  return <div class={className} role={className.includes('is-error') ? 'alert' : undefined}>{typeof label === 'string' ? <span role="status" title={label}>{label}</span> : label}{diagnostics ? <details class="cli-debug-details"><summary aria-label="Show diagnostics" title="Show diagnostics"><MoreIcon /></summary><ActivityCode text={diagnostics} label="Debug details" copyLabel="Copy debug details" /></details> : null}</div>;
+  return <div class={className} role={className.includes('is-error') ? 'alert' : undefined}>{typeof label === 'string' ? <span role="status" title={label}>{label}</span> : label}{diagnostics ? <details class="cli-debug-details"><summary aria-label="Show diagnostics" title="Show diagnostics">Debug details</summary><ActivityCode text={diagnostics} label="Debug details" copyLabel="Copy debug details" /></details> : null}</div>;
 }
 
 function isCapacityMessage(message: DashboardCliSessionMessage): boolean {
   return message.kind !== 'command' && (message.kind === 'error' || message.status === 'failed' || message.status === 'interrupted' || /^(?:Used )?Session warning$/i.test(message.title ?? '')) && isCodexCapacityInterruption([message.text, message.result, message.kind === 'error' ? message.debug : undefined].filter(Boolean).join(' '));
+}
+
+export function isInlineSessionNotice(message: DashboardCliSessionMessage): boolean {
+  return isCapacityMessage(message) || message.kind === 'error' && (message.status === 'inProgress' || message.title === 'Retry attempt');
 }
 
 function ActivityMessage({ message, onOpenFile, onOpenReviews }: { message: DashboardCliSessionMessage; onOpenFile?: (filePath: string) => void; onOpenReviews?: (filePath?: string) => void }) {
@@ -3676,15 +3664,17 @@ function SessionAccountFooter(props: {
     };
   }, [open]);
   return <footer class={`cli-account-footer ${props.standalone ? 'is-standalone' : ''}`} ref={rootRef}>
-    {props.standalone ? null : <WorkspaceMenu attached label="Account menu" icon={<>
+    {props.standalone ? null : <WorkspaceMenu panelClass="cli-account-actions" label="Account menu" icon={<>
       <span class="cli-account-footer-copy"><span class="cli-account-footer-account"><strong title={footerTitle}>{footerName}</strong>{props.account?.planTypeLabel ? <em>{props.account.planTypeLabel}</em> : null}</span><span class="cli-account-footer-quota"><AccountQuota account={props.account} saved={!connected} /></span></span>
       <ChevronIcon />
     </>}>
-      <button type="button" role="menuitem" onClick={props.onDashboard}><DashboardIcon />Dashboard</button>
+      <div role="group" aria-label="Workspace navigation">
+      <button type="button" role="menuitem" onClick={props.onDashboard}><DashboardIcon /><span>Dashboard</span></button>
       <button type="button" role="menuitem" aria-label="Open account center" onClick={() => props.onOpenPanel ? props.onOpenPanel() : openMenu(true)}><Icon><circle cx="12" cy="8" r="4" stroke="currentColor" stroke-width="1.7" /><path d="M4 21v-2a8 8 0 0 1 16 0v2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></Icon>Account center</button>
       <button type="button" role="menuitem" onClick={props.onSettings}><Icon><path d="m9 3-.5 2-1.7 1L5 5.5 3 9l1.5 1.5v2L3 14l2 3.5 1.8-.5 1.7 1L9 20h4l.5-2 1.7-1 1.8.5 2-3.5-1.5-1.5v-2L19 9l-2-3.5-1.8.5-1.7-1L13 3Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /><circle cx="11" cy="11.5" r="3" stroke="currentColor" stroke-width="1.6" /></Icon>Settings</button>
       <QueueToolsMenuItem icon={<Icon><path d="M14.5 6.5 18 10l3-3a6 6 0 0 1-7.5 7.5l-6.8 6.8a2.1 2.1 0 0 1-3-3l6.8-6.8A6 6 0 0 1 18 4Z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></Icon>} />
-      {props.showLogout ? <form method="post" action="/logout"><button type="submit" role="menuitem"><SignOutIcon />Sign out</button></form> : null}
+      </div>
+      {props.showLogout ? <form method="post" action="/logout" class="cli-account-actions-signout"><button type="submit" role="menuitem"><SignOutIcon />Sign out</button></form> : null}
     </WorkspaceMenu>}
     {open ? createPortal(<div ref={node => { menuRef.current = node; accessibility.modalRef.current = node; }} onKeyDown={modal ? accessibility.onKeyDown : undefined} tabIndex={-1} aria-modal={modal || undefined} style={{ ...(size ? { '--account-center-width': `${size.width}px`, height: `min(${size.height}px, calc(100dvh - 24px))` } : {}), ...(position && !mobile ? { '--account-center-left': `${position.left}px`, '--account-center-top': `${position.top}px` } : {}) }} class={`cli-account-menu cli-account-center ${props.standalone ? "is-standalone" : ""} ${position && !mobile ? 'is-moved' : ''}`} role="dialog" aria-label="Account center" >
       <header class="cli-account-center-header" onPointerDown={event => {

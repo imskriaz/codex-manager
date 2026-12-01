@@ -1,0 +1,14 @@
+*
+!out/
+!out/**
+!media/
+!media/**
+!tools/
+!tools/**
+!skills/
+!skills/**
+!README.md
+!CHANGELOG.md
+!LICENSE.txt
+!OPERATIONS.md
+!STORAGE.md

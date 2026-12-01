@@ -3343,6 +3343,7 @@ export function getCodexCliPathCandidates(
     const appData = environment["APPDATA"] ?? pathApi.join(os.homedir(), "AppData", "Roaming");
     const programFiles = environment["ProgramFiles"];
     const programFilesX86 = environment["ProgramFiles(x86)"];
+    candidates.push(pathApi.join(localAppData, 'CodexManager', 'node_modules', '@openai', 'codex', 'bin', 'codex.js'));
     for (const root of [localAppData, programFiles, programFilesX86]) {
       if (!root) continue;
       candidates.push(

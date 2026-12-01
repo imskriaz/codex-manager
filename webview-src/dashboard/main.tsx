@@ -510,7 +510,7 @@ function App() {
   const showCliSessionFeedback = useCallback((feedback: CliSessionFeedback): void => {
     // Quota failures belong to the originating conversation. A global toast can
     // appear over whichever chat is open when a background turn finishes.
-    if (isCodexQuotaInterruption(feedback.message)) return;
+    if (isCodexQuotaInterruption(feedback.message) || /model.*(?:capacity|overload)|^Reconnecting(?:\.\.\.)?\s+\d+\/\d+$/i.test(feedback.message)) return;
     showNotice(feedback);
   }, [showNotice]);
   const lastTerminalNoticeAtRef = useRef<number>();
@@ -3055,9 +3055,9 @@ function App() {
       <a class="skip-link" href="#dashboard-main">
         Skip to main content
       </a>
-      {notice && !hasBrowserWorkspaceShell(browserPath)
-        ? (
-            <div class="dashboard-inline-notices" aria-label="Notifications" aria-live="polite">
+      {notice
+        ? createPortal(
+            <div class="dashboard-notice-stack" aria-label="Notifications" aria-live="polite">
               {notice ? <div
                 key={notice.id}
                 class={`dashboard-notice is-${notice.level}`}
@@ -3075,7 +3075,7 @@ function App() {
                   ×
                 </button>
               </div> : null}
-            </div>
+            </div>, document.body
           )
         : null}
       {isCliSessionsPath(browserPath) && backgroundCodexRequest && (backgroundCodexRequest.kind === 'question' || !activeCodexRequest)
@@ -3302,7 +3302,7 @@ function App() {
               hostConnected={!connectionUnavailable && !reloadInProgress}
               systemInfoEnabled={snapshot?.settings.systemInfoEnabled !== false}
               quotaWarningSettings={snapshot?.settings}
-              connectionStatus={notice ? <div class="workspace-inline-notice" role={notice.level === 'error' ? 'alert' : 'status'}><span>{notice.message}</span><button type="button" aria-label="Dismiss notification" onClick={() => noticeControllerRef.current?.dismiss(notice.id)}>×</button></div> : null}
+              connectionStatus={null}
               browser={isBrowserDashboard}
               standalone={cliComposerConfig?.standalone}
               dashboardMode={browserPath === "/" || browserPath === "/tasks" || apiTokenOpen}

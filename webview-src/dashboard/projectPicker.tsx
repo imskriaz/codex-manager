@@ -64,7 +64,7 @@ export function ProjectPicker(props: {
   useLayoutEffect(() => { if (open) panel.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' }); }, [open, active, query]);
   const show = () => { setQuery(''); setActive(0); if (!failed) setNotice(''); setOpen(true); };
   return <div class="project-picker">
-    {toast ? (<div class="dashboard-inline-notices project-picker-feedback" aria-live="polite"><div class="dashboard-notice is-info" role="status"><span>{toast.message}</span><button type="button" aria-label="Dismiss project notification" onClick={() => setToast(undefined)}>×</button></div></div>) : null}
+    {toast ? createPortal(<div class="dashboard-notice-stack project-picker-toast" aria-live="polite"><div class="dashboard-notice is-info" role="status"><span>{toast.message}</span><button type="button" aria-label="Dismiss project notification" onClick={() => setToast(undefined)}>×</button></div></div>, document.body) : null}
     <button ref={trigger} type="button" role="combobox" name={props.name} class="project-picker-trigger" aria-label={props.label} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? `${id}-list` : undefined} disabled={props.disabled} title={props.title ?? props.value} data-value={props.value} onClick={() => open ? close() : show()} onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); show(); } }}>
       <span>{selected?.label ?? 'My Workspace'}</span><svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="m5 8 5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
     </button>

@@ -942,12 +942,12 @@ try {
       results.push({ width, height, checks: process.argv.includes('--transcript-only') ? 'Session formatting and bold file action labels' : 'Session formatting and compact General-only zoom' });
       await context.close(); continue;
     }
-    if (process.argv.includes('--message-types') || process.argv.includes('--session-errors')) {
+    if (process.argv.includes('--message-types') || process.argv.includes('--session-errors') || process.argv.includes('--capacity')) {
       await page.goto(origin + '/workspace/' + parentId);
       await page.getByRole('textbox', { name: 'Message Codex', exact: true }).waitFor();
-      await checkMessageTypesUi(page, { parentId, agentId, width, output, errorsOnly: process.argv.includes('--session-errors') });
+      await checkMessageTypesUi(page, { parentId, agentId, width, output, errorsOnly: process.argv.includes('--session-errors'), capacityOnly: process.argv.includes('--capacity') });
       assert.deepEqual(errors, [], 'Message presentation has no browser runtime errors');
-      results.push({ width, height, checks: 'Every transcript kind, wrapped tool output, capacity notice, agent links, slash skills and failure recovery' });
+      results.push({ width, height, checks: process.argv.includes('--capacity') ? 'Red inline capacity label, expandable diagnostics below, native retry and completion without a banner' : 'Every transcript kind, wrapped tool output, capacity notice, agent links, slash skills and failure recovery' });
       await context.close(); continue;
     }
     if (process.argv.includes('--questions')) {

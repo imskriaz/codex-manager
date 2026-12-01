@@ -3,7 +3,7 @@ const path = require('node:path');
 const transientStartup = error => /database (?:is )?locked|SQLITE_(?:BUSY|LOCKED)|storage migration.*(?:running|progress)|startup timed out/i.test(error ?? '');
 
 // Keep crash recovery alive after VS Code and the launching terminal close.
-exports.supervise = function supervise(args, log) {
+exports.supervise = function supervise(args, log, cwd) {
   let child, retry, deadline, stopping = false, wasReady = false, failures = 0;
   const stop = () => {
     stopping = true;
@@ -19,7 +19,7 @@ exports.supervise = function supervise(args, log) {
   const launch = () => {
     let readyAt, intentional = false, startupError;
     child = spawn(process.execPath, [path.join(__dirname, 'start-node.cjs'), ...args, '--host-worker'], {
-      windowsHide: true, stdio: ['ignore', 'inherit', 'inherit', 'ipc'], env: process.env
+      cwd, windowsHide: true, stdio: ['ignore', 'inherit', 'inherit', 'ipc'], env: process.env
     });
     log(`Standalone worker process started (PID ${child.pid ?? 'unavailable'}).`);
     deadline = setTimeout(() => {

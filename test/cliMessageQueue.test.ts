@@ -160,9 +160,20 @@ it('lists active queues and clears waiting messages while preserving in-flight d
   queue.enqueue(draft('Later')); await flush();
   const statuses = await readCliQueueStatuses();
   expect(statuses.find(status => status.scope === 'pc:session')?.items).toHaveLength(2);
-  const clearing = maintainCliQueues(true); await flush();
+  harness.records.set('message-queue:other', [entry({ state: 'queued' })]);
+  const clearing = maintainCliQueues(true, 'pc:session'); await flush();
   expect(await clearing).toEqual({ updated: 1, skipped: 0 });
+  expect(harness.records.get('message-queue:other')).toHaveLength(1);
   expect(queue.items.map(item => item.draft.text)).toEqual(['First']); expect(send).toHaveBeenCalledOnce();
+});
+
+it('deletes only the selected saved queue under its storage lock', async () => {
+  harness.records.set('message-queue:first', [entry({ state: 'queued' })]);
+  harness.records.set('message-queue:second', [entry({ state: 'queued' })]);
+  expect(await maintainCliQueues(true, 'first')).toEqual({ updated: 1, skipped: 0 });
+  expect(harness.records.get('message-queue:first')).toEqual([]);
+  expect(harness.records.get('message-queue:second')).toHaveLength(1);
+  expect(locks).toHaveBeenCalledExactlyOnceWith('codex-message-queue:first', { ifAvailable: true }, expect.any(Function));
 });
 
 it('repairs only known unsent failures and preserves ambiguous delivery', async () => {

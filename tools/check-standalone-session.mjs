@@ -11,15 +11,15 @@ assert.ok(process.argv.includes("--mutate"), "Pass --mutate for disposable real 
 const sourceHome = process.env.CODEX_HOME || path.join(homedir(), ".codex");
 const root = await mkdtemp(path.join(tmpdir(), "manager-standalone-session-"));
 const project = path.join(root, "project"); await mkdir(project);
-const repository = path.resolve(import.meta.dirname, "..");
+const repository = path.resolve(process.env.CODEX_MANAGER_PACKAGE_ROOT || path.join(import.meta.dirname, ".."));
 process.env.CODEX_MANAGER_STORAGE_ROOT = root;
 process.env.NODE_PATH = path.join(repository, "tools", "node-vscode-shim");
-const require = createRequire(import.meta.url);
+const require = createRequire(path.join(repository, 'tools', 'check-standalone-session.mjs'));
 require("node:module").Module._initPaths();
 const { SqliteStateStore, configureSqliteStateStore } = require("../out/storage/sqliteState.js");
 const store = await SqliteStateStore.open(path.join(root, "manager.sqlite"));
 configureSqliteStateStore(store);
-for (const [key, value] of Object.entries({ webDashboardEnabled: true, cliIntegrationEnabled: true, webSocketServerEnabled: false, autoResumeEnabled: false, autoSwitchEnabled: false, autoResetEnabled: false }))
+for (const [key, value] of Object.entries({ webDashboardEnabled: true, cliIntegrationEnabled: true, codexModuleEnabled: true, webSocketServerEnabled: false, autoResumeEnabled: false, autoSwitchEnabled: false, autoResetEnabled: false }))
   store.set("settings-overrides:global", key, value);
 const reservation = createServer();
 await new Promise(resolve => reservation.listen(0, "127.0.0.1", resolve));

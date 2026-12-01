@@ -27,6 +27,31 @@ it('keeps master data local while including every Office namespace and splitting
   expect(JSON.parse(rows[0].value)).toEqual([{actor:{id:'alex'}}]);
 });
 
+it('does not migrate notification subscriptions solely because their master login expired', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(),'office-push-owner-'));
+  const file = path.join(root,'migration-rows.json');
+  const workerFile = path.join(root,'worker.cjs');
+  await fs.writeFile(workerFile, `const {workerData}=require('node:worker_threads');const fs=require('node:fs');workerData.port.on('message',request=>{fs.writeFileSync(${JSON.stringify(file)},JSON.stringify(request.args[1]));workerData.port.postMessage({});Atomics.store(request.signal,0,1);Atomics.notify(request.signal,0);});`);
+  const store = await SqliteStateStore.open(path.join(root,'manager.sqlite'));
+  let service: ReturnType<typeof configureOfficeStorage> | undefined;
+  try {
+    const master = {owner:'a'.repeat(64)}, member = {owner:'b'.repeat(64)}, unknown = {owner:'c'.repeat(64)};
+    store.set('dashboard-auth','sessions',JSON.stringify([{fingerprint:master.owner,officeUserId:'master'},{fingerprint:member.owner,officeUserId:'alex'}]));
+    store.set('secrets','codexManager.browserPush.v1',JSON.stringify({subscriptions:[master,member,unknown]}));
+    service = configureOfficeStorage(store,()=>({provider:'postgres',url:'postgres://localhost/test'}),workerFile);
+    await service.ready();
+    const rows = JSON.parse(await fs.readFile(file,'utf8')) as Array<{namespace:string;value:string}>;
+    expect(JSON.parse(rows.find(row=>row.namespace==='office-push')!.value)).toEqual([member]);
+    expect(JSON.parse(store.get<string>('secrets','codexManager.browserPush.v1')!).subscriptions).toEqual([master,unknown]);
+    service.dispose(); store.set('dashboard-auth','sessions','[]');
+    service = configureOfficeStorage(store,()=>({provider:'postgres',url:'postgres://localhost/test'}),workerFile);
+    await service.ready();
+    const restarted = JSON.parse(await fs.readFile(file,'utf8')) as Array<{namespace:string}>;
+    expect(restarted.some(row=>row.namespace==='office-push')).toBe(false);
+    expect(JSON.parse(store.get<string>('secrets','codexManager.browserPush.v1')!).subscriptions).toEqual([master,unknown]);
+  } finally { service?.dispose(); store.close(); await removeTestDirectory(root); }
+});
+
 const adminUrl = process.env.CODEX_MANAGER_TEST_POSTGRES_URL;
 describe.skipIf(!adminUrl)('PostgreSQL Office storage (isolated test database)', () => {
   let root: string, store: SqliteStateStore, admin: Client, inspect: Client;
@@ -93,6 +118,20 @@ describe.skipIf(!adminUrl)('PostgreSQL Office storage (isolated test database)',
     service.dispose(); await start();
     expect(store.get('office-sessions:alex','fixture')).toBeUndefined();
     expect((await inspect.query('SELECT count(*)::int AS count FROM codex_manager_office_migrations')).rows[0].count).toBe(1);
+  });
+  it('retains subscriptions with expired or unknown owners locally across migrated host restarts', async () => {
+    const master = {owner:'a'.repeat(64)}, member = {owner:'b'.repeat(64)}, unknown = {owner:'c'.repeat(64)};
+    store.set('dashboard-auth','sessions',JSON.stringify([{fingerprint:master.owner,officeUserId:'master'},{fingerprint:member.owner,officeUserId:'alex'}]));
+    store.set('secrets','codexManager.browserPush.v1',JSON.stringify({keys:{publicKey:'key',privateKey:'private'},subscriptions:[master,member,unknown]}));
+    await start();
+    expect(await remote('office-push','subscriptions')).toEqual([member]);
+    expect(JSON.parse(store.get<string>('secrets','codexManager.browserPush.v1')!).subscriptions).toEqual([master,unknown]);
+    service.dispose();
+    store.set('dashboard-auth','sessions','[]');
+    await start();
+    expect(await remote('office-push','subscriptions')).toEqual([member]);
+    expect(JSON.parse(store.get<string>('secrets','codexManager.browserPush.v1')!).subscriptions).toEqual([master,unknown]);
+    expect(()=>store.set('office-memory','alex',{text:'Workspace is available'})).not.toThrow();
   });
   it('keeps earlier PostgreSQL user membership authoritative and rolls back multi-record changes and nested transactions', async () => {
     await inspect.query('CREATE TABLE codex_manager_office_users (id TEXT PRIMARY KEY,record JSONB NOT NULL)');

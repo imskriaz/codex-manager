@@ -70,7 +70,7 @@ try {
           fs.writeFileSync(path.join(process.env.CODEX_MANAGER_STORAGE_ROOT, 'stopping'), '1');
           setTimeout(() => server.close(() => process.exit(0)), 1500);
         } else if (request.url === '/crash') { response.end('Exiting'); setTimeout(() => process.exit(0), 10); }
-        else response.end(JSON.stringify({ pid: process.pid }));
+        else response.end(JSON.stringify({ pid: process.pid, cwd: process.cwd() }));
       });
       server.once('error', reject);
       server.listen(Number(process.env.CODEX_MANAGER_PORT), '127.0.0.1', () => {
@@ -92,6 +92,7 @@ try {
   token = configModule.readConfig(configPath).adminToken;
   assert.ok(token.length >= 43, 'Fresh standalone launch saves restart credentials even with an existing database');
   const initialPid = (await state()).pid;
+  assert.equal((await state()).cwd, storage, 'The host uses its data directory so its package directory is not locked during Windows npm updates');
   process.kill(initialPid, 'SIGKILL');
   const crashPid = await until(async () => { const current = await state(); return current.pid !== initialPid && current.pid; });
   assert.notEqual(crashPid, initialPid, 'A killed standalone host restarts without VS Code');
@@ -133,7 +134,7 @@ try {
   const oldVbs = `Set shell = CreateObject("WScript.Shell")\r\nshell.Run """node.exe"" ""${path.join(oldTools, 'start-node.cjs')}"" ""${configPath}""", 0, False\r\n`;
   await writeFile(loginBatch, oldLauncher);
   await writeFile(loginVbs, oldVbs);
-  const restarted = await launch('update-standalone.cjs', ['--restart-only', '--data-dir', storage]).done;
+  const restarted = await launch('start-node.cjs', ['--restart', '--data-dir', storage]).done;
   assert.equal(restarted.code, 0, restarted.output);
   if (process.platform === 'win32') assert.equal(await readFile(launcherPath, 'utf8'),
     oldLauncher.replace(batchLiteral(path.join(oldTools, 'start-node.cjs')), batchLiteral(path.join(fixture, 'tools', 'start-node.cjs'))),

@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.0.5-pre.3
+
+- Rebuild the account menu with aligned compact rows, a separated Sign out action and keyboard navigation.
+- Restore floating dashboard toasts and readable capacity diagnostics. Add an owner-checked Unlock session action.
+- Preserve native capacity errors and live retry notices inside the conversation instead of filtering them out or duplicating them as toasts.
+- Include the compiled standalone host and browser assets in Node.js packages with version and help commands.
+- Add `codex-manager --restart` to update the shared host using its saved port, credentials and startup launchers.
+- Run background hosts from their data directory so their working directory does not lock the installed npm package on Windows.
+- Keep notification subscriptions with unknown or expired owners in their existing local store so a host restart cannot misclassify them and block workspace storage migration.
+- Redesign the Tools and Queue status dialogs with a compact empty state, readable queue details and inline results.
+- Copy message text or delete individual queues from Queue status using compact row icons.
+
 ## 3.0.5-pre.2
 
 - Keep the conversation reload icon visible in the mobile header.

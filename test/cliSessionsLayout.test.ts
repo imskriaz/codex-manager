@@ -19,7 +19,8 @@ import {
   shouldShowLatestButton,
   canonicalWebPath,
   cliSessionIndicator,
-  sessionQuotaWaitingMessage
+  sessionQuotaWaitingMessage,
+  isInlineSessionNotice
 } from "../webview-src/dashboard/cliSessionsModal";
 import { reconcileCliSessionStatus, reconcileCliSessionStatuses } from "../webview-src/dashboard/cliSessionLiveState";
 import { shouldPatchDashboardSettingOptimistically } from "../webview-src/dashboard/settingsOverlay";
@@ -27,6 +28,14 @@ import { getDashboardCopy } from "../src/application/dashboard/copy";
 import { canConfigureCodexSessionAutoResume, codexGoalActivityLabel, isCodexSessionRunning, isCodexSessionRunningForDisplay, showsCodexSessionAutoResume } from "../src/domain/codexSessionState";
 
 describe("sessions sidebar layout", () => {
+  it('keeps native capacity errors and retry events in the transcript while ordinary failures use toasts', () => {
+    expect(isInlineSessionNotice({ id: 'capacity', kind: 'error', text: 'Selected model is at capacity.', status: 'failed' })).toBe(true);
+    expect(isInlineSessionNotice({ id: 'retry', kind: 'error', text: 'Reconnecting... 2/5', status: 'inProgress' })).toBe(true);
+    expect(isInlineSessionNotice({ id: 'retry-done', kind: 'error', title: 'Retry attempt', text: 'Retry in 5 seconds.', status: 'completed' })).toBe(true);
+    expect(isInlineSessionNotice({ id: 'warning', kind: 'tool-call', title: 'Used Session warning', text: 'Selected model is at capacity.', status: 'unknown' })).toBe(true);
+    expect(isInlineSessionNotice({ id: 'tool', kind: 'tool-call', text: 'Selected model is at capacity.', status: 'completed' })).toBe(false);
+    expect(isInlineSessionNotice({ id: 'failure', kind: 'error', text: 'File save failed.', status: 'failed' })).toBe(false);
+  });
   it("uses the compact browser toolbar and anchored three-dot menu", () => {
     const source = readFileSync("webview-src/dashboard/workspaceBrowser.tsx", "utf8");
     expect(source).toMatch(/import \{ WorkspaceMenu \} from ['"]\.\/workspaceMenu['"]/);
@@ -111,7 +120,7 @@ describe("sessions sidebar layout", () => {
   });
   it('keeps usage-limit failures inside the originating conversation', () => {
     const source = readFileSync('webview-src/dashboard/main.tsx', 'utf8');
-    expect(source).toContain('if (isCodexQuotaInterruption(feedback.message)) return;');
+    expect(source).toContain('if (isCodexQuotaInterruption(feedback.message) ||');
   });
   it('shares task actions across every view and keeps task details docked with a single-line header', () => {
     const source = readFileSync('webview-src/dashboard/taskBoard.tsx', 'utf8');
@@ -779,7 +788,7 @@ describe("sessions sidebar layout", () => {
   });
   it("keeps code copy usable when browser clipboard permission is unavailable", () => {
     const source = readFileSync("webview-src/dashboard/cliSessionsModal.tsx", "utf8");
-    expect(source).toContain('document.execCommand("copy")');
+    expect(readFileSync("webview-src/dashboard/clipboard.ts", "utf8")).toContain('document.execCommand("copy")');
     expect(source).toContain("copyWorkspaceText");
   });
 

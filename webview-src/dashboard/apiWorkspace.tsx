@@ -1,6 +1,7 @@
 import {MobileSectionPicker} from './mobileSectionPicker';
 import { ProjectPicker } from './projectPicker';
 import { useEffect, useRef, useState } from "preact/hooks";
+import { createPortal } from "preact/compat";
 import type { DashboardCliProject, DashboardNotice } from "../../src/domain/dashboard/types";
 import type { DashboardApiToken } from "../../src/domain/dashboard/apiActions";
 import { DASHBOARD_API_ACTIONS, PROJECT_API_ACTIONS, apiTokenProjects } from "../../src/domain/dashboard/apiActions";
@@ -327,13 +328,14 @@ export function ApiWorkspace(props: {
   if (!props.open) return null;
   return (
     <>
-      {visibleNotice ? (
-        <div class="dashboard-inline-notices" aria-label="API notifications" aria-live="polite">
+      {visibleNotice ? createPortal(
+        <div class="dashboard-notice-stack api-workspace-toast" aria-label="API notifications" aria-live="polite">
           <div class={`dashboard-notice is-${visibleNotice.level}`} role={visibleNotice.level === 'error' ? 'alert' : 'status'}>
             <span>{visibleNotice.message}</span>
             <button type="button" aria-label="Dismiss API notification" onClick={() => setVisibleNotice(undefined)}>×</button>
           </div>
-        </div>
+        </div>,
+        document.body
       ) : null}
       <section class="api-workspace-screen" aria-label="API access">
         {requestCopy && !detailsOpen ? (

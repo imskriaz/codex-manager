@@ -6,6 +6,21 @@ const Module = require("node:module");
 const args = process.argv.slice(2);
 let configPath;
 
+if (args.includes('--version')) {
+  console.log(require('../package.json').version);
+  return;
+}
+if (args.includes('--help')) {
+  console.log('Codex Manager\n\nUsage: codex-manager [--background] [--config <file>]\n       codex-manager --restart [--config <file>]\n       codex-manager --version\n       codex-manager-mcp\n\nRequires Node.js 22.13 or newer. OpenAI Codex CLI or the Codex desktop app supplies chat execution.');
+  return;
+}
+
+if (args.includes('--restart')) {
+  process.argv = [process.execPath, path.join(__dirname, 'update-standalone.cjs'), '--restart-only', ...args.filter(value => value !== '--restart')];
+  require('./update-standalone.cjs');
+  return;
+}
+
 function startupLog(message, error) {
   if (!configPath) return;
   try {
@@ -81,6 +96,7 @@ if (!configPath && !process.env.CODEX_MANAGER_ADMIN_TOKEN) {
 if (args.includes("--background")) {
   const { spawn } = require("node:child_process");
   const child = spawn(process.execPath, [__filename, ...args.filter(value => value !== "--background")], {
+    cwd: configPath ? path.dirname(configPath) : process.env.CODEX_MANAGER_STORAGE_ROOT || require('node:os').homedir(),
     detached: true, windowsHide: true, stdio: ["ignore", "ignore", "ignore", "ipc"], env: process.env
   });
   let ready = false;
@@ -109,7 +125,7 @@ if (args.includes("--background")) {
 
 const shim = path.join(__dirname, "node-vscode-shim");
 if (!args.includes('--host-worker')) {
-  require('./standalone-supervisor.cjs').supervise(args, startupLog);
+  require('./standalone-supervisor.cjs').supervise(args, startupLog, configPath ? path.dirname(configPath) : process.env.CODEX_MANAGER_STORAGE_ROOT || require('node:os').homedir());
   return;
 }
 

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
-export async function checkMessageTypesUi(page, { parentId, agentId, width, output, errorsOnly = false }) {
+export async function checkMessageTypesUi(page, { parentId, agentId, width, output, errorsOnly = false, capacityOnly = false }) {
   const started = Date.now();
-  if (!errorsOnly) {
+  if (!errorsOnly && !capacityOnly) {
   const account = page.locator('.cli-turn-usage-strip button.cli-turn-account');
   await account.click();
   const center = page.getByRole('dialog', {name:'Account center',exact:true});
@@ -78,6 +78,21 @@ export async function checkMessageTypesUi(page, { parentId, agentId, width, outp
   assert.equal(await capacity.locator('pre').innerText(), 'Selected model is at capacity.\n\n{"error":"model_overloaded"}', 'Original text and diagnostics stay available without duplication');
   await capacity.locator('summary').click();
   assert.ok(!(await capacity.innerText()).includes('Selected model is at capacity.'));
+  if (capacityOnly) {
+    assert.equal(await capacity.locator('summary').innerText(), 'Debug details');
+    const label = await capacity.getByRole('status').boundingBox(), details = await capacity.locator('summary').boundingBox();
+    assert.ok(details.y >= label.y + label.height, 'Capacity diagnostics appear below the red label, as in 2.0.7');
+    assert.equal(await page.locator('.dashboard-notice').filter({ hasText: 'Model at capacity' }).count(), 0, 'Capacity remains inside the conversation');
+    await page.evaluate(({ messages, sessionId }) => dispatchEvent(new MessageEvent('message', { data: { type: 'dashboard:codex-session-live', state: { sessionId, streamId: '77777777-7777-4777-8777-777777777777', sequence: 2, status: 'running', updatedAt: Date.now(), messages: [...messages, { id: 'native-retry', kind: 'error', text: 'Reconnecting... 2/5', debug: 'Transport retry details', status: 'inProgress' }] } } })), { messages: fixtures, sessionId: parentId });
+    const retry = page.locator('.cli-conversation').getByRole('status').filter({ hasText: /^Reconnecting 2\/5$/ });
+    await retry.waitFor();
+    assert.equal(await page.locator('.dashboard-connection-banner, .workspace-inline-notice').count(), 0, 'Retry creates no page banner');
+    await retry.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join(output, `capacity-retry-${width}.png`) });
+    await page.evaluate(({ messages, sessionId }) => dispatchEvent(new MessageEvent('message', { data: { type: 'dashboard:codex-session-live', state: { sessionId, streamId: '77777777-7777-4777-8777-777777777777', sequence: 3, status: 'completed', updatedAt: Date.now(), messages } } })), { messages: fixtures, sessionId: parentId });
+    await retry.waitFor({ state: 'hidden' });
+    return;
+  }
   if (errorsOnly) {
     const error = page.locator('.cli-error-notice').filter({ hasText: 'Request failed. Reconnect before retrying.' });
     await error.scrollIntoViewIfNeeded(); assert.ok(await error.isVisible());

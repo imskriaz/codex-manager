@@ -38,8 +38,11 @@ export function configureOfficeStorage(store: SqliteStateStore, settings: () => 
   const pushState = (): {value?: Push; local: Push['subscriptions']; remote: Push['subscriptions']} => {
     const raw = store.get<string | null>('secrets', pushKey);
     const value = raw ? JSON.parse(raw) as Push : undefined;
-    const masters = new Set([hash('local'), ...sessions(store.get('dashboard-auth', 'sessions')).filter(value => !member(value)).map(value => value.fingerprint)]);
-    return {value, local: value?.subscriptions.filter(value => masters.has(value.owner)) ?? [], remote: value?.subscriptions.filter(value => !masters.has(value.owner)) ?? []};
+    const members = new Set(sessions(store.get('dashboard-auth', 'sessions')).filter(member).map(value => value.fingerprint));
+    // An expired master login is no longer in the session list. Lack of a
+    // current master match is not evidence that its subscription belongs to a
+    // User Workspace member; retain unknown owners in their existing store.
+    return {value, local: value?.subscriptions.filter(value => !members.has(value.owner)) ?? [], remote: value?.subscriptions.filter(value => members.has(value.owner)) ?? []};
   };
   const pushRows = (): OfficeStateRow[] => {
     const value = pushState().remote;

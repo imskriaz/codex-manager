@@ -9,7 +9,7 @@ try {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const started = Date.now();
-  await page.goto('http://127.0.0.1:39875/', { waitUntil: 'domcontentloaded' });
+  await page.goto(process.env.CODEX_MANAGER_UI_URL || 'http://127.0.0.1:39875/', { waitUntil: 'domcontentloaded' });
   await page.locator('.brand-version').waitFor({ state: 'visible', timeout: 45000 });
   assert.equal((await page.locator('.brand-version').innerText()).trim(), `v${version}`);
   assert.deepEqual(errors, []);

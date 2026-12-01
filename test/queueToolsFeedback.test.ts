@@ -24,7 +24,7 @@ it('shows incomplete enumeration as an error rather than an empty or successful 
   render(); await flush();
   let view = render();
   expect(view.some(node => node.props.role === 'alert' && text(node.props.children).includes('could not be fully inspected'))).toBe(true);
-  expect(view.some(node => text(node.props.children) === 'No saved message queues.')).toBe(false);
+  expect(view.some(node => text(node.props.children) === 'No saved message queues')).toBe(false);
   view.find(node => node.type === 'button' && text(node.props.children) === 'Fix queues')!.props.onClick(); await flush();
   view = render();
   expect(view.some(node => node.props.class === 'queue-tools-notice is-error' && text(node.props.children).includes('Queue operation failed'))).toBe(true);

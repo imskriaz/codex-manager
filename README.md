@@ -108,6 +108,18 @@ npm run compile
 
 ### Standalone PC (without VS Code)
 
+Install a built Node.js package without VS Code or a VSIX:
+
+```sh
+npm install -g ./codex-manager-<version>.tgz
+npm install -g @openai/codex
+codex-manager --background
+```
+
+Use `codex-manager --version` to check the installed build. The browser dashboard provides account sign-in and runtime setup. A standalone installation can also discover the Codex desktop app CLI. The VS Code extension is optional.
+
+The browser, Node host and VS Code share port `39875` and the same storage. When a Node host is already running, use `codex-manager --restart` after installing a newer package. This confirms an authorized shutdown, preserves the saved port and configuration, and moves existing startup launchers to the installed package. A VS Code owned host must hand off before Node can take over; another host is never started on a fallback port.
+
 Windows and macOS can run a cloned checkout directly with Node.js. In Windows PowerShell use `npm.cmd` in place of `npm` in the commands below; on macOS use Terminal and `npm`.
 
 Node.js 22.13 or newer can run Codex Manager directly on a PC. From the checkout:

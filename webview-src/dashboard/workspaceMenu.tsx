@@ -2,7 +2,7 @@ import { useAnchoredPopover } from './anchoredPopover';
 import type { ComponentChildren } from "preact";
 import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 
-export function WorkspaceMenu(props: { label: string; icon: ComponentChildren; children: ComponentChildren; attached?: boolean }) {
+export function WorkspaceMenu(props: { label: string; icon: ComponentChildren; children: ComponentChildren; attached?: boolean; panelClass?: string }) {
   const anchor = useRef<HTMLButtonElement>(null),
     panel = useRef<HTMLDivElement>(null);
   const id = useId(),
@@ -34,7 +34,7 @@ export function WorkspaceMenu(props: { label: string; icon: ComponentChildren; c
         popover="auto"
         role="menu"
         aria-label={props.label}
-        class="workspace-menu-popover"
+        class={`workspace-menu-popover ${props.panelClass ?? ''}`}
         onToggle={(event) => setOpen((event as ToggleEvent).newState === "open")}
         onClick={(event) => {
           if ((event.target as Element).closest("button")) {

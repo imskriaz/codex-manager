@@ -24,3 +24,5 @@ selected*.png
 selected*.yml
 output
 vs-mobile/
+
+*.tgz
