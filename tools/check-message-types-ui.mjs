@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
-export async function checkMessageTypesUi(page, { parentId, agentId, width, output, errorsOnly = false, capacityOnly = false }) {
+export async function checkMessageTypesUi(page, { parentId, agentId, width, output, errorsOnly = false, capacityOnly = false, agentOnly = false }) {
   const started = Date.now();
-  if (!errorsOnly && !capacityOnly) {
+  if (!errorsOnly && !capacityOnly && !agentOnly) {
   const account = page.locator('.cli-turn-usage-strip button.cli-turn-account');
   await account.click();
   const center = page.getByRole('dialog', {name:'Account center',exact:true});
@@ -114,6 +114,16 @@ export async function checkMessageTypesUi(page, { parentId, agentId, width, outp
   for (const agent of await completedAgents.all()) {
     assert.ok(await agent.isVisible(), 'Completed agent rows are visible before opening tool details');
     assert.equal(await agent.evaluate(element=>element.closest('.cli-activity-group-details, .cli-completed-work')),null);
+  }
+  if (agentOnly) {
+    await page.getByRole('button', { name: 'Session actions', exact: true }).click();
+    assert.equal(await page.getByRole('menuitem', { name: 'Unlock session', exact: true }).count(), 0);
+    await page.getByRole('button', { name: 'Session actions', exact: true }).click();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    await completedAgents.first().scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join(output, `agent-activity-${width}.png`) });
+    console.log(JSON.stringify({ width, durationMs: Date.now() - started, checks: 'Agent rows remain visible outside completed-work disclosures, session menu uses Stop' }));
+    return;
   }
   for (const group of await page.locator('.cli-activity-group-details').all()) if (!await group.evaluate(element => element.open)) await group.locator(':scope > summary').click();
   for (const kind of ['plan', 'command', 'tool-call', 'web-search', 'review', 'compaction', 'collaboration']) {
