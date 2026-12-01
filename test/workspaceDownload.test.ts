@@ -4,7 +4,9 @@ import { downloadWorkspaceFile } from '../webview-src/dashboard/workspaceDownloa
 it('assembles original bytes once, including an empty file', async () => {
   const request = vi.fn().mockResolvedValueOnce({ workspaceFileDownload: { path: 'a.vsix', revision: 'v', offset: 0, size: 3, data: '/wAB' } });
   const save = vi.fn();
-  await downloadWorkspaceFile('a.vsix', request, save);
+  const progress = vi.fn();
+  await downloadWorkspaceFile('a.vsix', request, save, progress);
+  expect(progress).toHaveBeenCalledWith(3, 3);
   expect(Buffer.from(await (save.mock.calls[0]![0] as Blob).arrayBuffer())).toEqual(Buffer.from([255, 0, 1]));
   expect(save.mock.calls[0]![1]).toBe('a.vsix');
   request.mockResolvedValueOnce({ workspaceFileDownload: { revision: 'v', offset: 0, size: 0, data: '' } });

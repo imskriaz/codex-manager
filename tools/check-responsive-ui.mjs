@@ -95,7 +95,7 @@ const messages = [
 ];
 messages.at(-1).text+='\n\nInspect [Source file](src/app.ts:12), [Native source](file:///D:/demo/src/app.ts#L12), or [absolute source](/outside/example.ts).';
 if (process.argv.includes('--session-file-links')) {
-  messages.splice(0, messages.length, { id: 'linked-files', kind: 'message', role: 'assistant', text: '[Desktop preview](C:/Users/fixture/AppData/Local/Temp/UI%20checks/usage-reset.png) · [VSIX](D:/releases/codex-manager-3.0.4.vsix)' });
+  messages.splice(0, messages.length, { id: 'linked-files', kind: 'message', role: 'assistant', text: '[Desktop preview](C:/Users/fixture/AppData/Local/Temp/UI%20checks/usage-reset.png) · [VSIX](D:/releases/codex-manager-3.0.4.vsix) · [Workspace VSIX](export.vsix)' });
 }
 if (process.argv.includes('--composer-resume')) messages.push({id:'short-bubble',kind:'message',role:'user',text:'30px'});
 if (process.argv.includes('--images')) {
@@ -282,7 +282,7 @@ const mockHost = `(() => {
         else if(message.action==='setCodexSessionAutoResume'||message.action==='setCodexSessionQueue') {const session=sessions.find(item=>item.id===message.payload.sessionId);if(window.__failQueue && message.action==='setCodexSessionQueue')error='The session queue is full. Remove an entry before adding another.';else if(session){if(message.action==='setCodexSessionAutoResume'){if(window.__failResume){error='Session preference storage is unavailable. The change was not saved.';}else Object.assign(session,{autoResumeEnabled:message.payload.autoResumeEnabled,queueEnabled:false,queuePriority:undefined});}else Object.assign(session,{...(message.payload.queueEnabled?{autoResumeEnabled:false}:{}),queueEnabled:message.payload.queueEnabled,queuePriority:message.payload.queueEnabled?message.payload.sessionQueuePriority:undefined,queueError:undefined});payload={cliSession:session};}}
         else if(${process.argv.includes('--session-file-links')} && message.action==='readWorkspaceFile' && message.payload.fileDownloadOffset !== undefined) {
           if (window.__failLinkedFile) { window.__failLinkedFile = false; error = 'The linked file could not be found.'; }
-          else payload = { workspaceFileDownload: { path: message.payload.filePath, offset: 0, size: 4, revision: 'fixture-download', data: 'dGVzdA==' } };
+          else payload = { workspaceFileDownload: { path: message.payload.filePath, offset: message.payload.fileDownloadOffset, size: message.payload.filePath === 'export.vsix' ? 8 : 4, revision: 'fixture-download', data: 'dGVzdA==' } };
         }
         else if(message.action==='readWorkspaceFile' && message.payload.filePath.startsWith('@manager-attachment/')) {
           const file=uploadFiles.get(decodeURIComponent(message.payload.filePath.split('/').at(-1)));
@@ -1926,8 +1926,35 @@ try {
         ['C:/Users/fixture/AppData/Local/Temp/UI checks/', 'usage-reset.png'],
         ['D:/releases/', 'codex-manager-3.0.4.vsix'],
       ]);
+      const workspaceVsix = page.getByRole('link', { name: 'Workspace VSIX', exact: true });
+      const status = page.locator('.cli-file-download-status');
+      await page.evaluate(() => { window.__holdNextWorkspaceFileRead = true; });
+      await workspaceVsix.click();
+      await status.filter({ hasText: 'Preparing export.vsix for download' }).waitFor();
+      await page.waitForFunction(() => Boolean(window.__heldWorkspaceFileResult));
+      await workspaceVsix.click();
+      assert.equal((await reads()).length, 4, 'A repeated click does not start another transfer');
+      const releaseChunk = () => page.evaluate(() => {
+        const result = window.__heldWorkspaceFileResult;
+        delete window.__heldWorkspaceFileResult;
+        window.dispatchEvent(new MessageEvent('message', { data: result }));
+      });
+      await page.evaluate(() => { window.__holdNextWorkspaceFileRead = true; });
+      await releaseChunk();
+      await status.filter({ hasText: 'Downloading export.vsix · 50%' }).waitFor();
+      await page.waitForFunction(() => Boolean(window.__heldWorkspaceFileResult));
+      const [workspaceDownload] = await Promise.all([page.waitForEvent('download'), releaseChunk()]);
+      assert.equal(workspaceDownload.suggestedFilename(), 'export.vsix');
+      assert.equal(await workspaceDownload.failure(), null);
+      await status.filter({ hasText: 'Download started · export.vsix' }).waitFor();
+      await page.evaluate(() => { window.__failLinkedFile = true; });
+      await workspaceVsix.click();
+      await status.filter({ hasText: 'Download failed · export.vsix. Retry the link.' }).waitFor();
+      const [retriedDownload] = await Promise.all([page.waitForEvent('download'), workspaceVsix.click()]);
+      assert.equal(await retriedDownload.failure(), null);
+      await status.filter({ hasText: 'Download started · export.vsix' }).waitFor();
       assert.deepEqual(errors, [], 'Session download console and runtime errors');
-      results.push({ width, height, dialogOpenMs, checks: 'Absolute transcript file downloads, confirmation, cancellation, failure and retry' });
+      results.push({ width, height, dialogOpenMs, checks: 'File downloads, confirmation, cancellation, progress, duplicate prevention, failure and retry' });
       await context.close(); continue;
     }
     if (process.argv.includes('--account-warning')) {

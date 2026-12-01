@@ -1378,7 +1378,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     reportLocalFeedback({ level: "info", message: "Download started." });
   };
-  const downloadWorkspacePath = (filePath: string): Promise<boolean> => downloadWorkspaceFile(filePath, payload => workspaceDownloadRequest("readWorkspaceFile", payload), saveSessionFile)
+  const downloadWorkspacePath = (filePath: string, onProgress?: (received: number, total: number) => void): Promise<boolean> => downloadWorkspaceFile(filePath, payload => workspaceDownloadRequest("readWorkspaceFile", payload), saveSessionFile, onProgress)
     .then(() => true).catch(error => { reportLocalFeedback({ level: "error", message: error instanceof Error ? error.message : "File download failed." }); return false; });
   const cancelLinkedFile = (): void => {
     activeLinkedFile.current?.abort();
@@ -2402,7 +2402,7 @@ const SessionQuotaRecoveryContext = createContext<string | undefined>(undefined)
 const SessionFeedbackContext = createContext<((notice: DashboardNotice) => void) | undefined>(undefined);
 const SessionAgentContext = createContext<{ open: (id?: string) => void; names: Record<string, string> } | undefined>(undefined);
 const SessionImagesContext = createContext<SessionImage[]>([]);
-const SessionLinkContext = createContext<{ privateWorkspace?:boolean; connected?:boolean; browserNeeded?: (url: string) => boolean; openInternal: (url: string) => void; download: (url: string) => void; downloadFile: (path: string) => Promise<boolean>; confirmOutsideFile?: (path: string) => boolean; external: (url: string) => void }>({ openInternal: () => undefined, download: () => undefined, downloadFile: () => Promise.resolve(false), external: () => undefined });
+const SessionLinkContext = createContext<{ privateWorkspace?:boolean; connected?:boolean; browserNeeded?: (url: string) => boolean; openInternal: (url: string) => void; download: (url: string) => void; downloadFile: (path: string, onProgress?: (received: number, total: number) => void) => Promise<boolean>; confirmOutsideFile?: (path: string) => boolean; external: (url: string) => void }>({ openInternal: () => undefined, download: () => undefined, downloadFile: () => Promise.resolve(false), external: () => undefined });
 
 function uniqueMessageImages(message: DashboardCliSessionMessage): SessionImage[] {
   const seen = new Set<string>();
@@ -2598,6 +2598,8 @@ function MarkdownMessage({ text, onOpenFile, onFeedback, fileLinks }: { text: st
   const html = useMemo(() => markdownRenderer.render(text), [text]);
   const [preview, setPreview] = useState<{ src: string; alt?: string }>();
   const [copyNotice, setCopyNotice] = useState('');
+  const [downloadStatus, setDownloadStatus] = useState('');
+  const downloadPending = useRef(false);
   const markdownRoot = useRef<HTMLDivElement>(null);
   const links = useContext(SessionLinkContext);
   const generatedFiles = links.privateWorkspace && !fileLinks ? generatedWorkspaceFiles(text) : [];
@@ -2615,7 +2617,21 @@ function MarkdownMessage({ text, onOpenFile, onFeedback, fileLinks }: { text: st
         return;
       }
       if (links.confirmOutsideFile?.(path)) return;
-      if (file.hasAttribute?.('data-workspace-download') || isWorkspaceDownloadPath(path)) void links.downloadFile(path);
+      if (file.hasAttribute?.('data-workspace-download') || isWorkspaceDownloadPath(path)) {
+        if (downloadPending.current) return;
+        downloadPending.current = true;
+        const name = path.split('/').at(-1) || 'file';
+        setDownloadStatus(`Preparing ${name} for download…`);
+        try {
+          const saved = await links.downloadFile(path, (received, total) => {
+            const percent = total ? Math.floor(received / total * 100) : 100;
+            setDownloadStatus(`Downloading ${name} · ${percent}%`);
+          });
+          setDownloadStatus(saved ? `Download started · ${name}` : `Download failed · ${name}. Retry the link.`);
+        } catch (error) {
+          setDownloadStatus(`Download failed · ${error instanceof Error ? error.message : String(error)}`);
+        } finally { downloadPending.current = false; }
+      }
       else if (onOpenFile) onOpenFile(path);
       else feedback?.({ level: 'warning', message: 'Open this conversation in its workspace to view this file.' });
       return;
@@ -2668,7 +2684,7 @@ function MarkdownMessage({ text, onOpenFile, onFeedback, fileLinks }: { text: st
       button.disabled = false;
     }
   };
-  return <><div ref={markdownRoot} class="cli-message-markdown" onClick={(event) => void copyCode(event)} onKeyDown={(event) => { if (event.target instanceof HTMLImageElement && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); setPreview({ src: event.target.getAttribute('src') || event.target.src, alt: event.target.alt }); } }} dangerouslySetInnerHTML={{ __html: html }} />{generatedFiles.length ? <GeneratedFilesCard files={generatedFiles} connected={links.connected !== false} onOpen={onOpenFile} onDownload={links.downloadFile} /> : null}<span class="sr-only" role="status">{copyNotice}</span>{preview ? <ImageLightbox image={preview} images={gallery()} initialIndex={Math.max(0, gallery().findIndex(image => image.src === preview.src))} onClose={() => setPreview(undefined)} /> : null}</>;
+  return <><div ref={markdownRoot} class="cli-message-markdown" onClick={(event) => void copyCode(event)} onKeyDown={(event) => { if (event.target instanceof HTMLImageElement && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); setPreview({ src: event.target.getAttribute('src') || event.target.src, alt: event.target.alt }); } }} dangerouslySetInnerHTML={{ __html: html }} />{downloadStatus ? <p class="cli-file-download-status" role="status" aria-live="polite">{downloadStatus}</p> : null}{generatedFiles.length ? <GeneratedFilesCard files={generatedFiles} connected={links.connected !== false} onOpen={onOpenFile} onDownload={links.downloadFile} /> : null}<span class="sr-only" role="status">{copyNotice}</span>{preview ? <ImageLightbox image={preview} images={gallery()} initialIndex={Math.max(0, gallery().findIndex(image => image.src === preview.src))} onClose={() => setPreview(undefined)} /> : null}</>;
 }
 
 function isWorkspaceDownloadPath(path: string): boolean {

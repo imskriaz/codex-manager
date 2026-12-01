@@ -14986,6 +14986,18 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .cli-session-message .cli-message-markdown ol { margin-block: 4px; }
 .cli-session-message .cli-message-actions .cli-turn-copy { position:static; inset:auto; opacity:1; }
 .cli-session-message .cli-session-message-body:has(.cli-session-images) > .cli-message-actions { top:0; bottom:auto; }
+/* Keep message controls from covering clickable transcript links. */
+.cli-session-message-body:has(.cli-message-markdown a) > .cli-message-actions {
+  position: static;
+  min-height: 32px;
+  margin-top: 4px;
+}
+.cli-file-download-status {
+  margin: 6px 0;
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.85em;
+  overflow-wrap: anywhere;
+}
 .cli-workspace .cli-session-row { position: relative; }
 .cli-workspace .cli-session-row-actions {
   position: absolute;

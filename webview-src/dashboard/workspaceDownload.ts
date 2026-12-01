@@ -1,6 +1,6 @@
 import type { DashboardActionPayload, DashboardActionResultPayload } from '../../src/domain/dashboard/types';
 
-export async function downloadWorkspaceFile(filePath: string, request: (payload: DashboardActionPayload) => Promise<DashboardActionResultPayload>, save: (blob: Blob, name: string) => void): Promise<void> {
+export async function downloadWorkspaceFile(filePath: string, request: (payload: DashboardActionPayload) => Promise<DashboardActionResultPayload>, save: (blob: Blob, name: string) => void, onProgress?: (received: number, total: number) => void): Promise<void> {
   const parts: Uint8Array<ArrayBuffer>[] = [];
   let offset = 0, revision: string | undefined, size: number | undefined;
   do {
@@ -12,6 +12,7 @@ export async function downloadWorkspaceFile(filePath: string, request: (payload:
     offset += bytes.length;
     revision = result.revision;
     size = result.size;
+    onProgress?.(offset, size);
   } while (offset < size);
   save(new Blob(parts, { type: 'application/octet-stream' }), filePath.split(/[\\/]/).pop() || 'download');
 }

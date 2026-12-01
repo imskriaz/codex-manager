@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.0.5-pre.5
+
+- Show progress beside a clicked file link while preparing its download, prevent repeated clicks during transfer, and report completion or failure.
+- Keep message actions below transcript links so they remain clickable on small screens.
+
 ## 3.0.5-pre.4
 
 - Support the merged Windows ChatGPT desktop app for detection, restart handling, and shared Codex MCP setup.
