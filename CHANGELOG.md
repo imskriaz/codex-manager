@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.0.5-pre.2
+
+- Keep the conversation reload icon visible in the mobile header.
+
 ## 3.0.5-pre.1
 
 - Show capacity transport warnings as retry notices and identify the capacity wait in the conversation header. Add a reload control and move floating notifications into inline feedback.
