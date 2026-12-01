@@ -1398,7 +1398,6 @@ async function sendAppServerSessionMessage(options: {
   clearManualStop?: boolean;
 }, cwd: string, onAttempt?: (attempted: boolean) => void, home = resolveCodexHome()): Promise<'steered' | void> {
   const standalone = vscode.env.appHost === 'node';
-  if (standalone) options = { ...options, sandboxMode: 'danger-full-access', preferPrivate: true };
   // Guidance uses the owner's connection; its running turn already holds the mutation lease.
   const owned = activeAppServerTurns.get(options.sessionId);
   const steerTurnId = owned?.home === path.resolve(home) ? owned.turnId : undefined;
@@ -1456,8 +1455,7 @@ async function sendAppServerSessionMessage(options: {
   const params = {
     threadId: options.sessionId, input: appServerChatInput(options.text.trim(), options.attachments), cwd,
     ...(options.model ? { model: options.model } : {}), ...(options.reasoningEffort ? { effort: options.reasoningEffort } : {}),
-    ...(options.sandboxMode ? sessionAccessSettings(options.sandboxMode, cwd) : {}),
-    ...(standalone ? { approvalPolicy: standaloneApproval } : {})
+    ...(!standalone && options.sandboxMode ? sessionAccessSettings(options.sandboxMode, cwd) : {})
   };
   const transcript = await findCliSessionTranscript(resolveCodexHome(), options.sessionId, options.signal);
   await readRecentTranscriptTurnState(transcript);
@@ -1504,12 +1502,17 @@ async function sendAppServerSessionMessage(options: {
       throw error;
     }
   };
-  if (!options.nativeGoalResume && !options.claimGoalContinuation && !activeApiAccount('openai') && (getOwnerBridgeState(home, options.sessionId) || !options.preferPrivate && (getNativeCodexSessionRunning(home, options.sessionId) !== undefined || readOpenCodexSessionIds().includes(options.sessionId.toLowerCase()))) && await startNative()) {
+  // A Manager API account needs its own runtime and cannot inherit desktop credentials.
+  if (!options.nativeGoalResume && !options.claimGoalContinuation && !activeApiAccount('openai') &&
+      (getOwnerBridgeState(home, options.sessionId) || !options.preferPrivate &&
+        (getNativeCodexSessionRunning(home, options.sessionId) !== undefined || readOpenCodexSessionIds().includes(options.sessionId.toLowerCase()))) &&
+      await startNative()) {
     options.onStarted?.();
     await waitForNativeSessionTurn(options.sessionId, transcript, previous, ownedNativeTurn(home, options.sessionId)?.turnId, home);
     return;
   }
   let live = reserveCodexSessionLive();
+  if (standalone) Object.assign(params, sessionAccessSettings('danger-full-access', cwd), { approvalPolicy: standaloneApproval });
   let rpc: CodexAppServerRpc | undefined;
   let detachPrompts: () => void = () => undefined;
   const abort = () => { void rpc?.close(); };

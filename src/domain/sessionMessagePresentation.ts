@@ -34,9 +34,16 @@ export function formatActivityCode(text: string): string {
   return formatted;
 }
 
+const agentTool = /(?:spawn_agent|send_message|send_input|wait_agent|close_agent|resume_agent|followup_task|interrupt_agent|list_agents)/i;
+
+export function isAgentActivity(message: DashboardCliSessionMessage): boolean {
+  return message.kind === 'collaboration' || (message.kind === 'tool-call' &&
+    agentTool.test([message.title, message.subtitle].join(' ')));
+}
+
 /** Only protocol recipient fields become links; arbitrary IDs in prose stay text. */
 export function messageAgentIds(message: DashboardCliSessionMessage): string[] {
-  if (message.kind !== 'collaboration' && !(message.kind === 'tool-call' && /(?:spawn_agent|send_message|send_input|wait_agent|close_agent|resume_agent|followup_task|interrupt_agent|list_agents)/i.test([message.title, message.subtitle, message.debug].join(' ')))) return [];
+  if (!isAgentActivity(message) && !(message.kind === 'tool-call' && agentTool.test(message.debug ?? ''))) return [];
   const ids = new Set<string>();
   const add = (value: unknown) => { if (typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value) && ids.size < 32) ids.add(value); };
   const read = (value: unknown, depth = 0): void => {

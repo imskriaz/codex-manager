@@ -16,14 +16,15 @@ export function bundledCodexCli(extensionRoot: string, platform = process.platfo
   return path.join(extensionRoot, "bin", directory, platform === "win32" ? "codex.exe" : "codex");
 }
 
-export async function discoverBundledCodexCli(roots = [
-  process.env["VSCODE_EXTENSIONS"],
-  process.env["VSCODE_PORTABLE"] ? path.join(process.env["VSCODE_PORTABLE"], "extensions") : undefined,
-  path.resolve(__dirname, "../../.."),
-  ...[".vscode", ".vscode-insiders", ".vscode-server", ".vscode-server-insiders"].map(directory => path.join(os.homedir(), directory, "extensions"))
-].filter((root): root is string => Boolean(root))): Promise<string[]> {
+export async function discoverBundledCodexCli(roots?: string[]): Promise<string[]> {
+  const defaultRoots = [
+    process.env["VSCODE_EXTENSIONS"],
+    process.env["VSCODE_PORTABLE"] ? path.join(process.env["VSCODE_PORTABLE"], "extensions") : undefined,
+    path.resolve(__dirname, "../../.."),
+    ...[".vscode", ".vscode-insiders", ".vscode-server", ".vscode-server-insiders"].map(directory => path.join(os.homedir(), directory, "extensions"))
+  ].filter((root): root is string => Boolean(root));
   const candidates: string[] = [];
-  for (const root of new Set(roots)) {
+  for (const root of new Set(roots ?? defaultRoots)) {
     const entries = await fs.readdir(root, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
       if (["ENOENT", "ENOTDIR", "EACCES", "EPERM"].includes(error.code ?? "")) return [];
       throw error;
@@ -31,6 +32,27 @@ export async function discoverBundledCodexCli(roots = [
     for (const entry of entries.filter(entry => entry.isDirectory() && /^openai\.chatgpt-\d/i.test(entry.name))
       .sort((left, right) => right.name.localeCompare(left.name, undefined, { numeric: true }))) {
       candidates.push(bundledCodexCli(path.join(root, entry.name)));
+    }
+  }
+  if (!roots && process.platform === "win32") {
+    const localAppData = process.env["LOCALAPPDATA"] ?? path.join(os.homedir(), "AppData", "Local");
+    const desktopRoot = path.join(localAppData, "OpenAI", "Codex", "bin");
+    const versions = await fs.readdir(desktopRoot, { withFileTypes: true }).catch(() => []);
+    const available = await Promise.all(versions.filter(entry => entry.isDirectory()).map(async version => {
+      const candidate = path.join(desktopRoot, version.name, "codex.exe");
+      const stat = await fs.stat(candidate).catch(() => undefined);
+      return stat?.isFile() ? { candidate, modified: stat.mtimeMs } : undefined;
+    }));
+    candidates.push(...available.flatMap(value => value ? [value] : [])
+      .sort((left, right) => right.modified - left.modified)
+      .map(value => value.candidate));
+  }
+  if (!roots && process.platform === "darwin") {
+    for (const directory of ["/Applications", path.join(os.homedir(), "Applications")]) {
+      for (const bundle of ["ChatGPT.app", "Codex.app", "OpenAI Codex.app"]) {
+        const candidate = path.join(directory, bundle, "Contents", "Resources", "codex");
+        if (await fs.stat(candidate).then(stat => stat.isFile(), () => false)) candidates.push(candidate);
+      }
     }
   }
   return candidates;

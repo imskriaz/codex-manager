@@ -1329,9 +1329,9 @@ async function finishAutoSwitchReload(
   deferHostReload = false
 ): Promise<void> {
   recordAutoSwitchDashboardNotice(message, level, { accountId: account.id, switchResult: "switched" });
-  if (vscode.env.appHost === 'node') return;
   if (deferHostReload) return;
   void handleCodexAppRestartPreference({ allowManualPrompt: false });
+  if (vscode.env.appHost === 'node') return;
   if (level === "info") void vscode.window.showInformationMessage(message);
   if (!needsWindowReloadForAccount(account.id)) return;
   if (!getCodexManagerConfiguration().get<boolean>(AUTO_SWITCH_RELOAD_WINDOW_ENABLED, false)) {

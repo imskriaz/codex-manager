@@ -29,6 +29,7 @@ export async function checkMessageTypesUi(page, { parentId, agentId, width, outp
   await page.evaluate(() => { dispatchEvent(new MessageEvent('message',{data:{type:'dashboard:connection',connected:true}})); dispatchEvent(new MessageEvent('message',{data:{type:'dashboard:host-status',stage:'live'}})); });
   await page.locator('.dashboard-connection-banner').waitFor({state:'hidden'});
   await page.getByRole('button',{name:'Session actions',exact:true}).click();
+  assert.equal(await page.getByRole('menuitem',{name:'Unlock session',exact:true}).count(),0);
   await page.getByRole('menuitem',{name:'Archive',exact:true}).click();
   await page.getByRole('button',{name:'Restore session',exact:true}).waitFor();
   await page.waitForFunction(() => !!window.__heldArchiveResult);
@@ -55,7 +56,8 @@ export async function checkMessageTypesUi(page, { parentId, agentId, width, outp
     { id: 'agent-types', kind: 'collaboration', title: 'Reviewer finished', text: 'Checked the changes.', debug: JSON.stringify({ receiverThreadIds: [agentId], agentsStates: { [agentId]: 'completed' } }), result: '{"status":"completed"}', status: 'completed' },
     { id: 'agent-message-types', kind: 'tool-call', title: 'Used send_input', text: 'Sent review notes.', arguments: JSON.stringify({ id: agentId, message: 'Check the changes.' }), status: 'completed' },
     { id: 'agent-wait-types', kind: 'collaboration', title: 'Waited for agents', text: 'Waiting finished.', debug: JSON.stringify({ receiverThreadIds: [agentId, parentId] }), status: 'completed' },
-    { id: 'agent-missing-types', kind: 'collaboration', title: 'Missing agent', text: 'An older agent contributed.', debug: JSON.stringify({ receiverThreadIds: ['99999999-9999-4999-8999-999999999999'] }), status: 'completed' }
+    { id: 'agent-missing-types', kind: 'collaboration', title: 'Missing agent', text: 'An older agent contributed.', debug: JSON.stringify({ receiverThreadIds: ['99999999-9999-4999-8999-999999999999'] }), status: 'completed' },
+    { id: 'answer-types', kind: 'message', role: 'assistant', text: 'Review complete.' }
   ];
   await page.evaluate(({ messages, sessionId }) => {
     window.__questionHistory = messages;
@@ -107,13 +109,15 @@ export async function checkMessageTypesUi(page, { parentId, agentId, width, outp
   assert.ok(await retry.evaluate(element => element.getBoundingClientRect().height <= parseFloat(getComputedStyle(element).lineHeight) + 2), 'Native retry stays on one line');
   await page.evaluate(({ messages, sessionId }) => dispatchEvent(new MessageEvent('message', { data: { type: 'dashboard:codex-session-live', state: { sessionId, streamId: '77777777-7777-4777-8777-777777777777', sequence: 3, status: 'completed', updatedAt: Date.now(), messages } } })), { messages: fixtures, sessionId: parentId });
   await retry.waitFor({ state: 'hidden' });
-  const completedAgents=page.locator('.cli-activity-group-body > .cli-activity.is-collaboration');
-  assert.equal(await completedAgents.count(),3,'Completed agent events join the shared completed-activity group');
-  assert.equal(await completedAgents.first().evaluate(element=>element.closest('.cli-activity-group-details').open),false,'Completed agent work starts collapsed with the other tools');
-  assert.equal(await page.locator('.cli-activity-group').filter({has:page.locator('.cli-activity.is-collaboration')}).count(),1,'Adjacent agent and send-input activity share one disclosure');
+  const completedAgents=page.locator('.cli-activity.is-collaboration, .cli-activity.is-tool-call').filter({ has: page.locator(':scope > summary .cli-agent-detail-toggle') });
+  assert.equal(await completedAgents.count(),4);
+  for (const agent of await completedAgents.all()) {
+    assert.ok(await agent.isVisible(), 'Completed agent rows are visible before opening tool details');
+    assert.equal(await agent.evaluate(element=>element.closest('.cli-activity-group-details, .cli-completed-work')),null);
+  }
   for (const group of await page.locator('.cli-activity-group-details').all()) if (!await group.evaluate(element => element.open)) await group.locator(':scope > summary').click();
   for (const kind of ['plan', 'command', 'tool-call', 'web-search', 'review', 'compaction', 'collaboration']) {
-    const row = page.locator(`.cli-session-messages > .cli-activity.is-${kind}, .cli-activity-group-body > .cli-activity.is-${kind}`).first();
+    const row = page.locator(`.cli-session-messages .cli-activity.is-${kind}`).first();
     if (!await row.evaluate(element => element.open)) { if (kind === 'collaboration') await row.locator('.cli-agent-detail-toggle').click(); else await row.locator(':scope > summary').click(); }
   }
   assert.ok(await page.locator('.cli-error-notice').filter({ hasText: 'Request failed. Reconnect before retrying.' }).isVisible(), 'Errors remain visible without any disclosure');

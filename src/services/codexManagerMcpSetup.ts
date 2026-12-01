@@ -31,7 +31,7 @@ export async function setupCodexManagerMcp(context: vscode.ExtensionContext, aut
     for (const candidate of candidates) {
       if (await fs.access(candidate).then(() => true, () => false)) { cli = candidate; break; }
     }
-    if (!cli) throw new Error('Install or update the official Codex extension, then run Codex Manager: Set Up MCP.');
+    if (!cli) throw new Error('Install or update the ChatGPT desktop app or the official Codex extension, then retry Manager MCP setup.');
     const entries: unknown = JSON.parse(await runCli(cli, ['mcp', 'list', '--json'], home));
     if (!Array.isArray(entries)) throw new Error('Codex returned an invalid MCP server list. Existing configuration was preserved.');
     const entry = (entries as McpEntry[]).find(item => item.name === 'codex-manager');
@@ -53,7 +53,7 @@ export async function setupCodexManagerMcp(context: vscode.ExtensionContext, aut
     }
     await context.globalState.update(key, { command, args, transport: 'local' } satisfies Registration);
     // Existing tokens may still serve open sessions; no token is created or required here.
-    return 'Codex Manager MCP is configured for new Codex sessions through the local transport. No API token is required.';
+    return 'Codex Manager MCP is configured for new local Codex sessions in ChatGPT and the IDE. No API token is required.';
   });
 }
 

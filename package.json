@@ -2,7 +2,7 @@
   "name": "codex-manager",
   "displayName": "Codex Manager",
   "description": "Manage Codex across connected PCs from your browser: remote sessions, files, Git, terminals, accounts, quota, task boards, and Auto Resume.",
-  "version": "3.0.5-pre.3",
+  "version": "3.0.5-pre.4",
   "publisher": "imskriaz",
   "preview": false,
   "icon": "media/product-icons/codex-openai.png",
@@ -158,7 +158,7 @@
           "type": "boolean",
           "default": false,
           "scope": "machine",
-          "markdownDescription": "Automatically register Codex Manager MCP for new Codex sessions. First setup enables the local dashboard API and creates a workspace-operation token. Existing user-managed or disabled MCP entries are preserved."
+          "markdownDescription": "Register Codex Manager MCP for local Codex sessions in ChatGPT and the IDE. Existing user-managed and disabled entries are preserved."
         },
         "codexManager.workspaceTextFileLimitMb": {
           "type": "number",

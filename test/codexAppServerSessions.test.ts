@@ -809,13 +809,16 @@ describe("native App Server new sessions", () => {
     try {await expect(sendCodexCliSessionMessage({sessionId:id,text:'Continue'})).rejects.toThrow('capacity');expect(events).toHaveLength(1);expect(events[0]).toMatchObject({sessionId:id,status:'failed',error:expect.stringContaining('capacity')});}
     finally {stop();}
   });
-  it.each([true, false])("continues through the native owner without duplicating its writer (known owner: %s)", async known => {
+  it.each(["ide", "standalone", "writer conflict"])("continues through the native owner without duplicating its writer (%s)", async mode => {
+    const known = mode !== "writer conflict";
+    if (mode === "standalone") Object.defineProperty(vscode.env, "appHost", { configurable: true, value: "node" });
     const directory = path.join(root, "sessions"); await mkdir(directory);
     const transcript = path.join(directory, `rollout-${id}.jsonl`);
     await writeFile(transcript, JSON.stringify({ type: "session_meta", payload: { id, cwd: root } }) + "\n");
     const native = vi.mocked(startNativeCodexSessionTurn);
     native.mockImplementationOnce(async (_home, _id, params) => {
       expect(params).toMatchObject({ cwd: root, input: [{ text: "Continue" }] });
+      if (mode === "standalone") expect(params).not.toHaveProperty("permissions");
       await appendFile(transcript, ["task_started", "task_complete"].map(type => JSON.stringify({ type: "event_msg", payload: { type, turn_id: "native-continued" } })).join("\n") + "\n");
       return true;
     });

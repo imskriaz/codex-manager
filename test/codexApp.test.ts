@@ -22,4 +22,10 @@ describe("Codex desktop app compatibility", () => {
 
     expect(findMacAppProcessIds(processList, "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT")).toEqual([101]);
   });
+
+  it("recognizes the merged Windows ChatGPT app process alongside legacy Codex", () => {
+    expect(getCodexAppCandidates("win32")).toEqual(expect.arrayContaining([
+      expect.stringMatching(/[\\/]Programs[\\/]Codex[\\/]Codex\.exe$/i)
+    ]));
+  });
 });

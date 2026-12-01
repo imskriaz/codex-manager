@@ -91,7 +91,7 @@ export function scheduleExtensionHostReload(
 
 export async function handleCodexAppRestartPreference(options?: { allowManualPrompt?: boolean }): Promise<void> {
   try {
-    await waitWithin(applyCodexAppRestartPreference(options), 500, "Desktop app restart is still pending. Restart the app manually if it keeps using the previous account.");
+    await waitWithin(applyCodexAppRestartPreference(options), 17_000, "Desktop app restart is still pending. Check the app before restarting it manually.");
   } catch (error) {
     const message = `The account changed, but desktop app restart could not be confirmed: ${error instanceof Error ? error.message : String(error)}`;
     publishDashboardRealtime({ type: "dashboard:notice", level: "warning", message });
@@ -101,11 +101,6 @@ export async function handleCodexAppRestartPreference(options?: { allowManualPro
 
 async function applyCodexAppRestartPreference(options?: { allowManualPrompt?: boolean }): Promise<void> {
   if (!getCodexManagerConfiguration().get<boolean>(CODEX_APP_RESTART_ENABLED, false)) {
-    return;
-  }
-
-  const state = await getCodexAppState();
-  if (!state.installed || !state.running) {
     return;
   }
 
@@ -127,6 +122,8 @@ async function applyCodexAppRestartPreference(options?: { allowManualPrompt?: bo
     return;
   }
 
+  const state = await getCodexAppState();
+  if (!state.installed || !state.running) return;
   const copy = getCodexAppRestartCopy();
   void Promise.resolve(vscode.window.showInformationMessage(copy.manualMessage, copy.restartNow, copy.later))
     .then(async (manualChoice) => {

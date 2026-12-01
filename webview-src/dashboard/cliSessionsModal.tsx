@@ -35,7 +35,7 @@ import { sessionQuestionText } from '../../src/domain/sessionQuestions';
 import { formatUsageDuration } from '../../src/utils/accountUsage';
 import { isSessionConnectionFailure, sessionFailureMessage } from '../../src/domain/sessionFailure';
 import { useComposerCommands } from './composerCommands';
-import { agentActivityLabel, formatActivityArguments, formatActivityCode, messageAgentIds } from '../../src/domain/sessionMessagePresentation';
+import { agentActivityLabel, formatActivityArguments, formatActivityCode, isAgentActivity, messageAgentIds } from '../../src/domain/sessionMessagePresentation';
 import { useSessionResume } from './sessionResume';
 import { canonicalWebPath, codexModelLabel, formatTokenCount } from "./helpers";
 export { canonicalWebPath } from './helpers';
@@ -1834,7 +1834,6 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                 sending={props.sending}
                 onBack={returnToSessionList}
                 onRefresh={props.onRefreshMessages}
-                onUnlock={() => props.onStop(props.selectedSession!)}
                 onRename={props.onRename}
                 onFork={props.onFork}
                 onOpenInCodex={props.standalone || props.selectedSession?.provider === 'claude' ? undefined : () => props.onOpenInCodex(props.selectedSession!)}
@@ -2127,7 +2126,6 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
 
 export function ConversationHeader(props: {
   capacityRetry?: boolean;
-  onUnlock?: () => void;
   privateWorkspace?: boolean;
   projectLabel?: string;
   workWindow?: preact.ComponentChildren;
@@ -2167,7 +2165,6 @@ export function ConversationHeader(props: {
       <div class="cli-session-menu-wrap" ref={menuRef}>
         <button type="button" class="cli-icon-button" aria-label="Session actions" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}><MoreIcon /></button>
         {menuOpen ? <div class="cli-session-menu" role="menu">
-          {props.onUnlock && !props.archived ? <button type="button" role="menuitem" title="Request the active owner to stop and release this session" onClick={() => { setMenuOpen(false); props.onUnlock?.(); }}><RestoreIcon /> Unlock session</button> : null}
           {props.onArtifacts ? <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); props.onArtifacts?.(); }}><LinkIcon /> Artifacts</button> : null}
           {!props.archived ? <>
 
@@ -3004,9 +3001,14 @@ function CompletedTurn({ turn, logoUri, onActionFeedback, onDraftMessage, onRetr
   const end = Date.parse(turn.answer.timestamp ?? messages.filter((message) => message.timestamp).at(-1)?.timestamp ?? "");
   const duration = Number.isFinite(start) && Number.isFinite(end) && end >= start ? end - start : undefined;
   const turnCopy = [...messages, turn.answer].filter((message) => message.role === "assistant" && (!message.kind || message.kind === "message")).map((message) => message.text).join("\n\n");
+  const workItems = turn.items.filter(item => 'messages' in item || !messageSessionPlan(item));
+  const work = workItems.map(item => "messages" in item
+    ? <ActivityGroup key={item.id} messages={item.messages} onOpenFile={onOpenFile} onOpenReviews={onOpenReviews} />
+    : <SessionMessage key={item.id} message={item} logoUri={logoUri} onActionFeedback={onActionFeedback} onOpenFile={onOpenFile} onOpenReviews={onOpenReviews} />);
   return <div class="cli-completed-turn">
     {messages.filter(message => messageSessionPlan(message)).map(message => <SessionPlanChecklist key={message.id} compact={compact} plan={messageSessionPlan(message)!} status={message.status === 'completed' ? 'unknown' : message.status} />)}
-    {turn.items.some(item => 'messages' in item || !messageSessionPlan(item)) ? <details class="cli-completed-work"><summary><span>{duration !== undefined ? `Worked for ${formatDuration(duration)}` : "Worked"}</span><ChevronIcon /></summary><div class="cli-completed-work-body">{turn.items.filter(item => 'messages' in item || !messageSessionPlan(item)).map((item) => "messages" in item ? <ActivityGroup key={item.id} messages={item.messages} onOpenFile={onOpenFile} onOpenReviews={onOpenReviews} /> : <SessionMessage key={item.id} message={item} logoUri={logoUri} onActionFeedback={onActionFeedback} onOpenFile={onOpenFile} onOpenReviews={onOpenReviews} />)}</div></details> : null}
+    {workItems.some(item => !('messages' in item) && isAgentActivity(item)) ? work
+      : work.length ? <details class="cli-completed-work"><summary><span>{duration !== undefined ? `Worked for ${formatDuration(duration)}` : "Worked"}</span><ChevronIcon /></summary><div class="cli-completed-work-body">{work}</div></details> : null}
     <SessionMessage message={turn.answer} logoUri={logoUri} turnCopyText={turnCopy} onRetryPrompt={onRetryPrompt} onActionFeedback={onActionFeedback} onDraftMessage={onDraftMessage} onOpenFile={onOpenFile} onOpenReviews={onOpenReviews} />
     {onOpenReviews ? <CompletedTurnChanges messages={messages} onOpenReviews={onOpenReviews} onOpenFile={onOpenFile} /> : null}
   </div>;
@@ -3054,7 +3056,7 @@ function isTurnActivity(message: DashboardCliSessionMessage): boolean {
 function isGroupableTurnActivity(message: DashboardCliSessionMessage): boolean {
   // Image activities stay as their own rich preview card; tool/command/file
   // activity from the same turn is consolidated behind one disclosure.
-  return isTurnActivity(message) && !messageSessionPlan(message) && message.kind !== "reasoning" && message.kind !== "image" && (message.kind !== "collaboration" || message.status === "completed") && message.kind !== "compaction";
+  return isTurnActivity(message) && !messageSessionPlan(message) && !isAgentActivity(message) && message.kind !== "reasoning" && message.kind !== "image" && message.kind !== "compaction";
 }
 
 function ActivityGroup({ messages, onOpenFile, onOpenReviews }: { messages: DashboardCliSessionMessage[]; onOpenFile?: (filePath: string) => void; onOpenReviews?: (filePath?: string) => void }) {
@@ -3096,7 +3098,6 @@ export function consolidatedActivityLabel(messages: DashboardCliSessionMessage[]
       case "file-change": { const files = summarizeChangedFiles(messages).length || count; return files === 1 ? "edited a file" : "edited " + files + " files"; }
       case "command": return count === 1 ? "ran a command" : `ran ${count} commands`;
       case "tool-call": return count === 1 ? "used a tool" : `used ${count} tools`;
-      case "collaboration": return count === 1 ? "worked with an agent" : `worked with ${count} agents`;
       case "web-search": return count === 1 ? "searched the web" : `searched the web ${count} times`;
       case "image": return count === 1 ? "viewed an image" : `viewed ${count} images`;
       case "review": return count === 1 ? "reviewed changes" : `reviewed changes ${count} times`;
