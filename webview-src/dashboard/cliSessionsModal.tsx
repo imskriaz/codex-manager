@@ -233,6 +233,8 @@ export type CliSessionsPageProps = {
   onQuestionOpened?: () => void;
   requestPanel?: preact.ComponentChildren;
   connectionStatus?: preact.ComponentChildren;
+  nativeWorkspace?: boolean;
+  onNativeTool?: (tool: "files" | "git" | "reviews" | "terminal" | "env" | "browser", projectPath?: string, filePath?: string, url?: string) => void;
   messages: DashboardCliSessionMessage[];
   liveState?: DashboardCodexSessionLiveState;
   liveStates?: Record<string, DashboardCodexSessionLiveState>;
@@ -1060,7 +1062,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
   const activeContextTab = contextTabAllowed(contextProjectState.active)
     ? contextProjectState.active
     : contextTabs[0] ?? (officeFeatures?.has("files") ? "files" : officeFeatures?.has("browser") ? "browser" : "accounts");
-  const toolsCollapsed = contextCollapsed || (props.officeUser && !hasUserProjectContext) || (activeContextTab !== 'accounts' && ((!props.selectedSession && !(props.officeUser && userView==='library')) || props.dashboardMode === true));
+  const toolsCollapsed = props.nativeWorkspace || contextCollapsed || (props.officeUser && !hasUserProjectContext) || (activeContextTab !== 'accounts' && ((!props.selectedSession && !(props.officeUser && userView==='library')) || props.dashboardMode === true));
   useLayoutEffect(() => {
     if (props.dashboardMode || props.taskBoardActive) return;
     props.onWorkspaceContextChange?.(contextProjectKey);
@@ -1190,6 +1192,12 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     }
   };
   const openContextTab = (tab: WorkspaceToolTab, filePath?: string, browserUrl?: string, browserDownloadUrl?: string): void => {
+    if (props.nativeWorkspace) {
+      if (tab === "accounts") props.onDashboard?.();
+      else if (tab === "agents") props.onActionFeedback({ level: "info", message: "Open sub-agent activity from the conversation." });
+      else props.onNativeTool?.(tab, toolProjectPath, filePath, browserUrl ?? browserDownloadUrl);
+      return;
+    }
     if (officeFeatures && !contextTabAllowed(tab)) {
       props.onActionFeedback({ level: 'warning', message: 'This workspace tool is not enabled for your account.' });
       return;
@@ -1296,7 +1304,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
       return { ...current, [contextProjectKey]: { ...entry, tabs: [...new Set([...entry.tabs.filter(tab => tab !== 'browser'), active])], active } };
     });
   };
-  useWorkspaceSurface(toolProjectPath && props.selectedSession && !props.dashboardMode && (!props.officeUser||userView==='chats') ? {
+  useWorkspaceSurface(!props.nativeWorkspace && toolProjectPath && props.selectedSession && !props.dashboardMode && (!props.officeUser||userView==='chats') ? {
     projectPath: toolProjectPath, sessionId: props.selectedSession.id,
     targetDeviceId: workspacePeer?.local === false ? workspacePeer.id : props.selectedSession.remote ? props.selectedSession.deviceId : undefined,
     panelOpen: !toolsCollapsed, activeTab: activeContextTab,
@@ -1843,7 +1851,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                 onRefresh={props.onRefreshMessages}
                 onRename={props.onRename}
                 onFork={props.onFork}
-                onOpenInCodex={props.standalone || props.selectedSession?.provider === 'claude' ? undefined : () => props.onOpenInCodex(props.selectedSession!)}
+                onOpenInCodex={props.nativeWorkspace || props.standalone || props.selectedSession?.provider === 'claude' ? undefined : () => props.onOpenInCodex(props.selectedSession!)}
                 onCopyLink={props.onCopyLink}
                 onShare={() => setShareOpen(true)}
                 onArtifacts={props.officeUser ? undefined : () => setArtifactSession(cliSessionTargetKey(props.selectedSession!))}
@@ -1853,7 +1861,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                 onRenameCancelled={() => reportLocalFeedback({ level: "info", message: "Rename cancelled." })}
                 toolsAvailable={!props.officeUser || hasUserProjectContext && contextTabs.length>0}
                 terminalCollapsed={toolsCollapsed}
-                onToggleTerminal={() => { setContextCollapsed(current => !current); setContextAddOpen(false); }}
+                onToggleTerminal={() => { if (props.nativeWorkspace) props.onNativeTool?.("files", toolProjectPath); else setContextCollapsed(current => !current); setContextAddOpen(false); }}
               /> : <header class="cli-conversation-header"><span id="session-sidebar-toggle-slot" class="content-sidebar-slot" /><strong>{visiblePendingMessages[0]?.message.text.slice(0, 80) || 'New session'}</strong></header>}
               {deleteTarget && !deleteTarget.archived ? <DeleteConfirmation title={deleteTarget.title} onCancel={() => { setDeleteTarget(undefined); reportLocalFeedback({ level: "info", message: "Session deletion cancelled." }); }} onDelete={() => { const target = deleteTarget; setDeleteTarget(undefined); props.onDelete(target); }} /> : null}
               <div class="cli-message-region"><section ref={messageViewportRef} class="cli-message-viewport" aria-live="polite" aria-busy={props.messagesLoading} onScroll={updateMessageScrollState}>
@@ -1975,7 +1983,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
             </>
           )}
         </main>
-        <PanelResizeHandle
+        {!props.nativeWorkspace && <><PanelResizeHandle
           label="Resize terminal panel"
           value={layout.terminalWidth}
           minimum={220}
@@ -2104,7 +2112,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
           onResizePointerDown={(event) => beginPanelResize("terminal", event)}
           onResizeKeyDown={(event) => adjustPanelWithKeyboard("terminal", event.key, event.shiftKey)}
           onResizeReset={() => setLayout((current) => ({ ...current, terminalWidth: DEFAULT_WORKSPACE_LAYOUT.terminalWidth }))}
-        /></SessionLinkContext.Provider>
+        /></SessionLinkContext.Provider></>}
       </div>
       {linkedFile ? (
         <ModalShell open title="Download linked file" closeLabel="Close file download" className="dashboard-confirm-modal dashboard-modal-compact" onClose={cancelLinkedFile}>
@@ -2123,7 +2131,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
         </ModalShell>
       ) : null}
       {shareOpen && props.selectedSession ? <SessionShareModal onFeedback={props.onActionFeedback} connected={props.connected !== false} key={cliSessionTargetKey(props.selectedSession)} title={props.selectedSession.title} sessionKey={cliSessionTargetKey(props.selectedSession)} messages={props.messages} onClose={() => setShareOpen(false)} /> : null}
-      {props.browser && window.self === window.top ? <BrowserWorkWindow simple={!!props.officeUser} buttonTarget={workWindowButtonTarget} path={props.selectedSession ? buildCliSessionPath(props.selectedSession) : '/workspace'} onFeedback={reportLocalFeedback} /> : null}
+      {props.browser && !props.nativeWorkspace && window.self === window.top ? <BrowserWorkWindow simple={!!props.officeUser} buttonTarget={workWindowButtonTarget} path={props.selectedSession ? buildCliSessionPath(props.selectedSession) : '/workspace'} onFeedback={reportLocalFeedback} /> : null}
       {downloadsPreparing > 0 ? createPortal(<div class="action-feedback-toast" role="status">Preparing download… Keep this tab open.</div>, document.body) : null}
       {artifactSession && props.selectedSession && artifactSession === cliSessionTargetKey(props.selectedSession)
         ? <SessionArtifactsModal key={artifactSession} request={workspaceDownloadRequest} onClose={() => setArtifactSession(undefined)} />
@@ -2895,13 +2903,18 @@ export function WorkspaceEnvironmentView(props: {
     {props.session?<EnvironmentSection key="Conversation" title="Conversation"><dl>{detail('Title',props.session.title)}{detail('Activity',props.session.queueEnabled?'Queued':props.session.status==='running'?'Working':'Available')}{props.session.model?detail('Model',props.session.modelProfile?presentation.profileLabels[props.session.modelProfile]:presentation.assistantName):null}{props.session.reasoningEffort?detail('Thinking',presentation.thinkingLabels[props.session.reasoningEffort]??presentation.thinkingLabels['auto']):null}{props.session.queuePosition?detail('Queue position',props.session.queuePosition):null}{props.session.updatedAt?detail('Updated',new Date(props.session.updatedAt).toLocaleString()):null}</dl></EnvironmentSection>:null}
     {usage?<EnvironmentSection key="Session usage" title="Session usage"><LiveTurnDetails usage={usage}/></EnvironmentSection>:null}
   </div></section>;
-  return <section class="cli-inspector-view cli-environment-view" aria-label="Environment" aria-busy={props.loading}>
+  return <section class="cli-inspector-view cli-environment-view cli-information-view" aria-label="Information" aria-busy={props.loading}>
     <div class="cli-inspector-body">
       {environment?.warning ? <p role="status">{environment.warning}</p> : null}
-      {props.systemInfoEnabled !== false && props.systemStatus ? <EnvironmentSection key="System information" title="System information"><SystemStatusRows peer={{ id: 'environment-system', name: props.systemName, connected: props.connected, systemStatus: props.systemStatus }} connected={props.connected} /></EnvironmentSection> : null}
-      <EnvironmentSection key="Project" title="Project"><dl>{detail('Folder', props.projectPath || 'No project selected')}{detail('System', props.systemName)}{detail('Connection', props.connected ? 'Connected' : 'Offline · saved view')}{environment?.availability ? detail('Folder status', environment.availability === 'missing' ? 'Missing on this system' : 'Unavailable on this system') : null}{detail('Repository', environment?.availability ? 'Not verified' : environment ? environment.isGitRepository ? 'Git' : 'No Git repository' : props.loading ? 'Loading…' : 'Not verified')}</dl></EnvironmentSection>
-      <EnvironmentSection key="Session" title="Session"><dl>{detail('Status', !props.session ? 'No session selected' : props.session.archived ? 'Archived' : props.session.status === 'unknown' ? 'Not verified' : props.session.status === 'running' ? 'Running' : props.session.interrupted ? 'Interrupted' : 'Ready')}{detail('Model', props.session?.model)}{detail('Reasoning', props.session?.reasoningEffort)}{detail('Surface', surface)}{detail('Updated', props.session?.updatedAt ? formatTime(props.session.updatedAt) : undefined)}{detail('Goal', props.session?.goal?.status ?? 'None')}{detail('Auto Resume', props.autoResumeEnabled ? 'Enabled' : 'Disabled')}{detail('Queue', props.session?.queueEnabled ? `Priority ${props.session.queuePriority ?? 3}` : 'Not queued')}</dl></EnvironmentSection>
-      {environment?.isGitRepository ? <EnvironmentSection key="Repository" title="Repository"><dl>{detail('Branch', environment.branch)}{detail('Tracking', environment.upstream ?? 'No upstream')}{detail('Changes', environment.changes)}{detail('Ahead / behind', `${environment.ahead} / ${environment.behind}`)}</dl></EnvironmentSection> : null}
+      <section class="cli-information-summary" aria-label="System and session information"><h3>Information</h3>
+        <SystemStatusRows peer={{ id: 'environment-system', name: props.systemName, connected: props.connected, systemStatus: props.systemStatus }} connected={props.connected} />
+        <dl>{detail('System', props.systemName)}{detail('Connection', props.connected ? 'Connected' : 'Offline · saved view')}{detail('Folder', props.projectPath || 'No project selected')}{environment?.availability ? detail('Folder status', environment.availability === 'missing' ? 'Missing on this system' : 'Unavailable on this system') : null}
+          {detail('Status', !props.session ? 'No session selected' : props.session.archived ? 'Archived' : props.session.status === 'unknown' ? 'Not verified' : props.session.status === 'running' ? 'Running' : props.session.interrupted ? 'Interrupted' : 'Ready')}
+          {detail('Model', props.session?.model)}{detail('Reasoning', props.session?.reasoningEffort)}{detail('Surface', surface)}{detail('Updated', props.session?.updatedAt ? formatTime(props.session.updatedAt) : undefined)}{detail('Goal', props.session?.goal?.status ?? 'None')}{detail('Auto Resume', props.autoResumeEnabled ? 'Enabled' : 'Disabled')}{detail('Queue', props.session?.queueEnabled ? `Priority ${props.session.queuePriority ?? 3}` : 'Not queued')}
+          {detail('Repository', environment?.availability ? 'Not verified' : environment ? environment.isGitRepository ? 'Git' : 'No Git repository' : props.loading ? 'Loading…' : 'Not verified')}
+          {environment?.isGitRepository ? <>{detail('Branch', environment.branch)}{detail('Tracking', environment.upstream ?? 'No upstream')}{detail('Changes', environment.changes)}{detail('Ahead / behind', `${environment.ahead} / ${environment.behind}`)}</> : null}
+        </dl>
+      </section>
       <EnvironmentSection key="Tools overview" title="Tools overview"><div class="cli-inspector-shortcuts"><button type="button" aria-label="Open Git" disabled={Boolean(environment?.availability)} onClick={() => props.onOpen('git')}><WorkspaceToolIcon kind="branch" /><span>Git</span><small>{environment?.availability ? 'Folder unavailable' : environment ? environment.isGitRepository ? `${environment.changes} changed` : 'No repository' : 'Not verified'}</small></button><button type="button" disabled={Boolean(environment?.availability)} onClick={() => props.onOpen('files')}><FileIcon /><span>Files</span><small>{props.editedFiles} recorded edits{props.dirtyFiles ? ` · ${props.dirtyFiles} unsaved` : ''}</small></button>{!props.hideTerminal ? <button type="button" disabled={Boolean(environment?.availability)} onClick={() => props.onOpen('terminal')}><TerminalIcon /><span>Terminals</span><small>{projectTerminals.length} project · {props.terminals.length} observed</small></button> : null}<button type="button" onClick={() => props.onOpen('agents')}><WorkspaceToolIcon kind="agents" /><span>Agents</span><small>{props.agents.length} recorded · {runningAgents} running{unknownAgents ? ` · ${unknownAgents} unknown` : ''}</small></button><button type="button" onClick={() => props.onOpen('reviews')}><ReviewIcon /><span>Reviews</span><small>{props.editedFiles} recorded files</small></button></div></EnvironmentSection>
       {props.agents.length ? <EnvironmentSection key="Agents" title="Agents"><div class="cli-inspector-shortcuts">{props.agents.slice(0, 3).map(agent => <button type="button" key={cliSessionTargetKey(agent)} title={agent.title} onClick={() => props.onOpen('agents', agent.id)}><WorkspaceToolIcon kind="agents" /><span>{agent.agentName ?? agent.title}</span><small>{agent.status === 'running' ? 'Running' : agent.status === 'unknown' ? 'Not verified' : 'Ready'}</small></button>)}{props.agents.length > 3 ? <button type="button" onClick={() => props.onOpen('agents')}>View all {props.agents.length} agents</button> : null}</div></EnvironmentSection> : null}
       <EnvironmentSection key="Session usage" title="Session usage" label="Session usage details">{props.liveState?.tokenUsage || props.session?.tokenUsage || props.liveState?.rateLimits ? <LiveTurnDetails state={props.liveState} usage={props.liveState?.tokenUsage ?? props.session?.tokenUsage} /> : <p class="settings-note">Usage has not been reported for this session.</p>}</EnvironmentSection>
@@ -3304,10 +3317,10 @@ function WorkspaceContextPanel(props: {
     <div class="cli-context-edge-resizer" role="separator" aria-label="Resize terminal panel" aria-orientation="vertical" aria-valuemin={220} aria-valuenow={Math.round(props.terminalWidth)} tabIndex={0} onPointerDown={props.onResizePointerDown} onKeyDown={props.onResizeKeyDown} onDblClick={props.onResizeReset}><span /></div>
     <header class="cli-context-tabbar"><MobileSectionPicker label="Workspace tool" value={props.activeTab} options={visibleTabs.map(value=>{const kind=workspaceTabKind(value),path=workspaceTabPath(value);return {value,label:kind==='accounts'?'Dashboard':kind==='browser'&&path?props.browserPages.find(page=>page.id===path)?.title||'Browser':kind==='agents'&&path?`Agent: ${props.agentSessions.find(agent=>agent.id===path)?.agentName??path.slice(0,8)}`:path?path.split(/[\\/]/).pop()??path:capitalize(kind)};})} onChange={props.onTab}>{props.activeTab!=='env'?<IconButton label="Close selected workspace tab" onClick={()=>props.onCloseTab(props.activeTab)}><CloseIcon/></IconButton>:null}</MobileSectionPicker><div class="cli-context-tabs-v3" role="tablist" onKeyDown={handleTabKeyDown} aria-label="Workspace tools"><div ref={tabsRef} class="cli-context-tab-scroll" onWheel={event => { const target = event.currentTarget; if (target.scrollWidth <= target.clientWidth || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return; event.preventDefault(); target.scrollLeft += event.deltaY; }}>{visibleTabs.map((tab, index) => {
       const kind = workspaceTabKind(tab), path = workspaceTabPath(tab);
-      const label = kind === 'accounts' ? 'Dashboard' : kind === 'env' ? 'Env' : kind === 'git' ? 'Git' : kind === 'browser' && path ? props.browserPages.find(page => page.id === path)?.title || props.browserPages.find(page => page.id === path)?.url || 'Browser' : kind === 'agents' && path ? `Agent: ${props.agentSessions.find(agent => agent.id === path)?.agentName ?? path.slice(0, 8)}` : path ? path.split(/[\\/]/).pop() ?? path : capitalize(kind);
+      const label = kind === 'accounts' ? 'Dashboard' : kind === 'env' ? 'Information' : kind === 'git' ? 'Git' : kind === 'browser' && path ? props.browserPages.find(page => page.id === path)?.title || props.browserPages.find(page => page.id === path)?.url || 'Browser' : kind === 'agents' && path ? `Agent: ${props.agentSessions.find(agent => agent.id === path)?.agentName ?? path.slice(0, 8)}` : path ? path.split(/[\\/]/).pop() ?? path : capitalize(kind);
       const aiOpened = kind === 'browser' && props.browserPages.find(page => page.id === path)?.openedBy === 'ai';
       const browserPage = kind === 'browser' ? props.browserPages.find(page => page.id === path) : undefined;
-      const tooltip = kind === 'browser' ? [label, browserPage?.url, aiOpened ? 'Opened by AI' : 'Browser tab'].filter(Boolean).join('\n') : kind === 'env' ? 'Environment' : path ?? label;
+      const tooltip = kind === 'browser' ? [label, browserPage?.url, aiOpened ? 'Opened by AI' : 'Browser tab'].filter(Boolean).join('\n') : kind === 'env' ? 'System and session information' : path ?? label;
       return <span data-ai-browser-tab={aiOpened || undefined} class={props.activeTab === tab ? 'is-active' : ''} key={tab}><button type="button" role="tab" id={`${panelId}-tab-${index}`} aria-controls={`${panelId}-body`} tabIndex={props.activeTab === tab ? 0 : -1} aria-selected={props.activeTab === tab} onClick={() => props.onTab(tab)} title={tooltip}>{kind === 'accounts' ? <DashboardIcon /> : kind === 'browser' ? <BrowserIcon /> : kind === 'terminal' ? <TerminalIcon /> : kind === 'files' ? <FileIcon /> : kind === 'git' ? <WorkspaceToolIcon kind="branch" /> : kind === 'agents' ? <WorkspaceToolIcon kind="agents" /> : kind === 'env' ? <PanelIcon /> : <ReviewIcon />}<span class="cli-context-tab-label">{label}</span>{aiOpened ? <span class="cli-browser-ai-label">AI</span> : null}</button>{tab !== 'env' ? <button type="button" aria-label={`Close ${label}`} title={`Close ${label}`} onClick={() => props.onCloseTab(tab)}><CloseIcon /></button> : null}</span>;
     })}</div><span ref={addMenuRef} class="cli-context-add-wrap"><button type="button" class="cli-context-add" aria-label="Add workspace tool" title="Add a workspace tool" aria-haspopup="menu" aria-expanded={props.addOpen} onClick={props.onAddToggle}><PlusIcon /></button>{props.addOpen ? <div ref={addPanelRef} popover="manual" class="cli-context-add-menu" role="menu" aria-label="Workspace tools menu">{addTabs.map(tab => <button type="button" role="menuitem" onClick={() => props.onAdd(tab)}>{tab === 'browser' ? <BrowserIcon /> : tab === 'accounts' ? <DashboardIcon /> : tab === 'git' ? <WorkspaceToolIcon kind="branch" /> : tab === 'agents' ? <WorkspaceToolIcon kind="agents" /> : tab === 'terminal' ? <TerminalIcon /> : tab === 'files' ? <FileIcon /> : <ReviewIcon />}<span>{tab === 'accounts' ? 'Dashboard' : capitalize(tab)}</span></button>)}{!addTabs.length ? <span>All tools are open</span> : null}</div> : null}</span></div><IconButton label="Close workspace tools" onClick={props.onCollapse}><CloseIcon /></IconButton></header>
     <div class="cli-context-body" id={`${panelId}-body`} role="tabpanel" aria-labelledby={`${panelId}-tab-${props.tabs.indexOf(props.activeTab)}`}>

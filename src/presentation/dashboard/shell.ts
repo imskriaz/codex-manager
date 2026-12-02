@@ -4,7 +4,8 @@ import type { ExtensionSettingsStore } from "../../infrastructure/config/extensi
 export function renderDashboardShell(
   context: vscode.ExtensionContext,
   webview: vscode.Webview,
-  settingsStore: Pick<ExtensionSettingsStore, "resolveLanguage">
+  settingsStore: Pick<ExtensionSettingsStore, "resolveLanguage">,
+  workspace = false
 ): string {
   const assetVersion = String(Date.now());
   const sharedStyles = webview.asWebviewUri(
@@ -18,7 +19,7 @@ export function renderDashboardShell(
   );
 
   return `<!DOCTYPE html>
-<html lang="${settingsStore.resolveLanguage()}">
+<html lang="${settingsStore.resolveLanguage()}"${workspace ? ' data-dashboard-host="vscode-workspace"' : ''}>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />

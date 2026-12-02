@@ -60,13 +60,17 @@ export async function discoverBundledCodexCli(roots?: string[]): Promise<string[
 
 export function managedCodexCli(): string | undefined {
   const root = getCodexManagerStorageRoot();
-  return getSqliteStateStore()?.get("runtime", "codex-cli-ready") === true
-    ? path.join(root, "runtime", "codex-cli", "node_modules", "@openai", "codex", "bin", "codex.js") : undefined;
+  const store = getSqliteStateStore();
+  if (store?.get("runtime", "codex-cli-ready") !== true) return undefined;
+  const selected = store.get("runtime", "codex-cli-path");
+  return typeof selected === "string" ? selected : path.join(root, "runtime", "codex-cli", "node_modules", "@openai", "codex", "bin", "codex.js");
 }
 
 export function managedClaudeCli(): string | undefined {
-  return getSqliteStateStore()?.get('runtime', 'claude-cli-ready') === true
-    ? path.join(getCodexManagerStorageRoot(), 'runtime', 'claude-cli', 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe') : undefined;
+  const store = getSqliteStateStore();
+  if (store?.get('runtime', 'claude-cli-ready') !== true) return undefined;
+  const selected = store.get('runtime', 'claude-cli-path');
+  return typeof selected === 'string' ? selected : path.join(getCodexManagerStorageRoot(), 'runtime', 'claude-cli', 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe');
 }
 
 /** The npm wrapper spawns its native child without windowsHide on Windows. */
@@ -102,15 +106,15 @@ async function run(executable: string, args: string[], timeout: number, cwd: str
 
 // Install only from explicit module setup, never from discovery or a chat send.
 const installations = new Map<string, Promise<string>>();
-export function installManagedCodexCli(): Promise<string> {
-  return installManagedCli('codex');
+export function installManagedCodexCli(update = false): Promise<string> {
+  return installManagedCli('codex', update);
 }
-export function installManagedClaudeCli(): Promise<string> {
-  return installManagedCli('claude');
+export function installManagedClaudeCli(update = false): Promise<string> {
+  return installManagedCli('claude', update);
 }
-function installManagedCli(provider: 'codex' | 'claude'): Promise<string> {
+function installManagedCli(provider: 'codex' | 'claude', update = false): Promise<string> {
   const root = getCodexManagerStorageRoot();
-  const key = `${root}:${provider}`, label = provider === 'codex' ? 'Codex' : 'Claude Code';
+  const key = `${root}:${provider}:${update}`, label = provider === 'codex' ? 'Codex' : 'Claude Code';
   const packageName = provider === 'codex' ? '@openai/codex' : '@anthropic-ai/claude-code';
   const pending = installations.get(key);
   if (pending) return pending;
@@ -120,7 +124,7 @@ function installManagedCli(provider: 'codex' | 'claude'): Promise<string> {
     const node = await resolveNodeExecutable();
     const launch = (script: string, cwd: string) => provider === 'codex' ? run(node, [script, '--version'], 10_000, cwd, signal) : run(script, ['--version'], 10_000, cwd, signal);
     const installed = provider === 'codex' ? managedCodexCli() : managedClaudeCli();
-    if (installed) {
+    if (installed && !update) {
       try { await launch(installed, root); return installed; }
       catch { signal.throwIfAborted(); }
     }
@@ -128,22 +132,26 @@ function installManagedCli(provider: 'codex' | 'claude'): Promise<string> {
       path.resolve(path.dirname(node), "../lib/node_modules/npm/bin/npm-cli.js")];
     const npmScript = (await Promise.all(npm.map(async candidate => candidate && await fs.stat(candidate).then(stat => stat.isFile()).catch(() => false) ? candidate : undefined))).find(Boolean);
     if (!npmScript) throw new Error(`Install Node.js with npm on this host, then retry or run npm install -g ${packageName}.`);
-    const prefix = path.join(root, 'runtime', `${provider}-cli`);
+    const runtimeRoot = path.join(root, 'runtime');
+    await fs.mkdir(runtimeRoot, { recursive: true });
+    const prefix = update ? await fs.mkdtemp(path.join(runtimeRoot, `${provider}-cli-update-`)) : path.join(runtimeRoot, `${provider}-cli`);
     const packageRoot = path.join(prefix, 'node_modules', ...packageName.split('/'));
     const script = path.join(packageRoot, 'bin', provider === 'codex' ? 'codex.js' : 'claude.exe');
     await fs.mkdir(prefix, { recursive: true });
-    store.set('runtime', `${provider}-cli-ready`, undefined);
+    if (!update) store.set('runtime', `${provider}-cli-ready`, undefined);
     recordPersistentEvent('info', `${provider}-cli`, `Installing the official ${label} runtime`);
     try {
-      await run(node, [npmScript, "install", "--prefix", prefix, "--no-audit", "--no-fund", "--ignore-scripts", "--include=optional", "--registry=https://registry.npmjs.org", "--fetch-retries=0", "--fetch-timeout=30000", packageName], 60_000, prefix, signal);
+      await run(node, [npmScript, "install", "--prefix", prefix, "--no-audit", "--no-fund", "--ignore-scripts", "--include=optional", "--registry=https://registry.npmjs.org", "--fetch-retries=0", "--fetch-timeout=30000", update ? `${packageName}@latest` : packageName], 60_000, prefix, signal);
       // The official Claude installer links its platform dependency into bin/claude.exe.
       if (provider === 'claude') await run(node, [path.join(packageRoot, 'install.cjs')], 10_000, prefix, signal);
       await launch(script, prefix);
       signal.throwIfAborted();
+      store.set('runtime', `${provider}-cli-path`, script);
       store.set('runtime', `${provider}-cli-ready`, true);
       recordPersistentEvent('info', `${provider}-cli`, `Official ${label} installation completed`);
       return script;
     } catch (error) {
+      if (update && (provider === 'codex' ? managedCodexCli() : managedClaudeCli()) !== script && path.dirname(prefix) === runtimeRoot) await fs.rm(prefix, { recursive: true, force: true }).catch(cleanupError => recordPersistentEvent('warning', `${provider}-cli`, 'Incomplete runtime update could not be removed', undefined, cleanupError));
       recordPersistentEvent('error', `${provider}-cli`, `Official ${label} installation failed`, undefined, error);
       throw new Error(`${label} could not be installed or verified. Check network access and free disk space, then retry; or install it with npm install -g ${packageName}. ${error instanceof Error ? error.message : String(error)}`, { cause: error });
     }

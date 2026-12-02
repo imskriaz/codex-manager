@@ -39,8 +39,10 @@ import { recordPersistentEvent } from "../../utils/persistentLog";
 import { waitWithin } from "../../utils/concurrency";
 import { withCodexSessionRecovery } from "../../services/codexSessionAutoResume";
 import { isCliSessionWatchPath } from "../../utils/cliSessionWatchPath";
+import { openNativeWorkspaceTool } from "./nativeWorkspaceTools";
 
 const DASHBOARD_VIEW_TYPE = "codexQuotaSummary";
+const WORKSPACE_VIEW_TYPE = "codexManager.workspace";
 const REOPEN_AFTER_HOST_RESTART_KEY = "codexManager.reopenDashboardAfterHostRestart";
 
 function readQuotaSummaryTabs() { return (vscode.window.tabGroups?.all ?? []).flatMap(group => group.tabs).filter(tab => {
@@ -49,6 +51,7 @@ function readQuotaSummaryTabs() { return (vscode.window.tabGroups?.all ?? []).fl
   }); }
 
 let dashboardPanelController: DashboardPanelController | undefined;
+let workspaceViewController: DashboardPanelController | undefined;
 let reopenAfterRestart = false;
 let dashboardOpening: Promise<void> | undefined;
 
@@ -109,7 +112,7 @@ export async function publishDashboardSnapshot(params: PublishDashboardSnapshotP
 export class DashboardPanelController {
   private readonly settingsStore = new ExtensionSettingsStore();
   private readonly oauth: DashboardOAuthCoordinator;
-  private panel: vscode.WebviewPanel | undefined;
+  private panel: vscode.WebviewPanel | vscode.WebviewView | undefined;
   private configWatcher: vscode.Disposable | undefined;
   private webviewReady = false;
   private publishTimer: NodeJS.Timeout | undefined;
@@ -178,34 +181,35 @@ export class DashboardPanelController {
       this.configWatcher?.dispose();
       this.oauth.dispose();
       if (dashboardPanelController === this) dashboardPanelController = undefined;
+      if (workspaceViewController === this) workspaceViewController = undefined;
     } });
   }
 
   get isOpen(): boolean { return this.panel !== undefined; }
 
-  open(preserveFocus = false): void {
+  open(preserveFocus = false, view?: vscode.WebviewView): void {
     const panelTitle = this.getPanelTitle();
     const iconUri = this.getPanelIconUri();
     const targetColumn = this.getTargetViewColumn();
 
     if (!this.panel) {
-      this.panel = vscode.window.createWebviewPanel(DASHBOARD_VIEW_TYPE, panelTitle, { viewColumn: targetColumn, preserveFocus }, {
+      this.panel = view ?? vscode.window.createWebviewPanel(DASHBOARD_VIEW_TYPE, panelTitle, { viewColumn: targetColumn, preserveFocus }, {
         enableScripts: true,
         retainContextWhenHidden: true,
         localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, "media")]
       });
-      this.panel.title = panelTitle;
+      this.panel.title = view ? "Workspace" : panelTitle;
       this.panel.webview.options = {
         enableScripts: true,
         localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, "media")]
       };
-      this.panel.iconPath = iconUri;
+      if ("iconPath" in this.panel) this.panel.iconPath = iconUri;
       try {
-        this.panel.webview.html = renderDashboardShell(this.context, this.panel.webview, this.settingsStore);
+        this.panel.webview.html = renderDashboardShell(this.context, this.panel.webview, this.settingsStore, !!view);
       } catch (error) {
         const failedPanel = this.panel;
         this.panel = undefined;
-        failedPanel.dispose();
+        if ("dispose" in failedPanel) failedPanel.dispose();
         throw error;
       }
 
@@ -230,13 +234,20 @@ export class DashboardPanelController {
         this.webviewReady = false;
         this.stopCliSessionRealtime();
       });
-      this.panel.onDidChangeViewState?.(() => {
+      const visibilityChanged = () => {
         if (this.panel?.visible) this.startCliSessionRealtime();
         else this.stopCliSessionRealtime();
-      });
+      };
+      if ("onDidChangeViewState" in this.panel) this.panel.onDidChangeViewState?.(visibilityChanged);
+      else if ("onDidChangeVisibility" in this.panel) this.panel.onDidChangeVisibility(visibilityChanged);
 
       const panelOwner = this.panel;
       this.panel.webview.onDidReceiveMessage((message: DashboardClientMessage) => {
+        if (message.type === "dashboard:native-tool") {
+          void openNativeWorkspaceTool(message).then(detail => this.postNotice("info", detail), error => this.postNotice("error", error instanceof Error ? error.message : String(error)))
+            .catch(error => { void vscode.window.showErrorMessage(`Workspace tool feedback could not be shown: ${error instanceof Error ? error.message : String(error)}`); });
+          return;
+        }
         if (message.type === 'dashboard:workspace-surface') {
           if (!message.state) { removeWorkspaceSurface(panelOwner); return; }
           try { updateWorkspaceSurface(panelOwner, message.state, command => { void panelOwner.webview.postMessage(command); }); }
@@ -297,9 +308,11 @@ export class DashboardPanelController {
         this.schedulePublishState();
       });
     } else {
-      this.panel.title = panelTitle;
-      this.panel.iconPath = iconUri;
-      this.panel.reveal(targetColumn, preserveFocus);
+      if ("reveal" in this.panel) {
+        this.panel.title = panelTitle;
+        this.panel.iconPath = iconUri;
+        this.panel.reveal(targetColumn, preserveFocus);
+      } else this.panel.show(preserveFocus);
     }
 
     if (this.webviewReady) {
@@ -326,7 +339,16 @@ export class DashboardPanelController {
       return;
     }
     this.reconnectReopened = true;
-    try { this.panel.dispose(); this.open(true); }
+    try {
+      if ("dispose" in this.panel) { this.panel.dispose(); this.open(true); }
+      else {
+        this.webviewReady = false;
+        this.lastPublishedStateSignature = undefined;
+        this.panelRevision++;
+        this.stopCliSessionRealtime();
+        this.panel.webview.html = renderDashboardShell(this.context, this.panel.webview, this.settingsStore, true);
+      }
+    }
     catch (error) {
       this.reconnectReopened = false;
       await this.panel?.webview.postMessage({ type: 'dashboard:host-status', stage: 'unreachable', detail: `The dashboard could not reopen. ${error instanceof Error ? error.message : String(error)}`, retrying: false });
@@ -388,7 +410,7 @@ export class DashboardPanelController {
           const signature = await publishDashboardSnapshot({
             peerHost: dashboardPeerHost, localPeer: dashboardLocalPeer?.(),
             context: this.context, repo: this.repo, settingsStore: this.settingsStore, logoUri,
-            setPanelTitle: title => { if (this.panel === panel && this.panelRevision === revision) panel.title = title; },
+            setPanelTitle: title => { if (this.panel === panel && this.panelRevision === revision) panel.title = "reveal" in panel ? title : "Workspace"; },
             postMessage: message => this.panel === panel && this.panelRevision === revision ? panel.webview.postMessage(message) : Promise.resolve(false),
             schedulePublishState: () => this.schedulePublishState(),
             lastPublishedStateSignature: this.lastPublishedStateSignature, force: forced
@@ -492,7 +514,7 @@ export class DashboardPanelController {
 
   async prepareForExtensionHostRestart(signal?: AbortSignal): Promise<boolean> {
     const panel = this.panel;
-    if (!panel) {
+    if (!panel || !("dispose" in panel)) {
       return false;
     }
     signal?.throwIfAborted();
@@ -631,8 +653,14 @@ export async function openQuotaSummaryPanel(context: vscode.ExtensionContext, re
   if (!dashboardOpening) {
     const task = (async () => {
       await closeQuotaSummaryTabsForExtensionHostRestart(context);
-      dashboardPanelController ??= new DashboardPanelController(context, repo);
-      dashboardPanelController.open(preserveFocus);
+      if (!vscode.extensions.getExtension("openai.chatgpt")) {
+        await vscode.commands.executeCommand("setContext", "codexManager.workspaceSidebar", true);
+        await vscode.commands.executeCommand(`${WORKSPACE_VIEW_TYPE}.focus`, { preserveFocus });
+        if (!workspaceViewController?.isOpen) throw new Error("The Workspace sidebar did not open. Reload VS Code and retry.");
+      } else {
+        dashboardPanelController ??= new DashboardPanelController(context, repo);
+        dashboardPanelController.open(preserveFocus);
+      }
       if (reopenAfterRestart || context.workspaceState.get<boolean>(REOPEN_AFTER_HOST_RESTART_KEY, false)) {
         reopenAfterRestart = false;
         void Promise.resolve().then(() => context.workspaceState.update(REOPEN_AFTER_HOST_RESTART_KEY, false)).catch((error: unknown) => {
@@ -653,6 +681,23 @@ export function registerDashboardPanelSerializer(
 ): vscode.Disposable {
   dashboardPeerHost = peerHost;
   dashboardLocalPeer = localPeer;
+  const updateSidebar = () => {
+    void Promise.resolve(vscode.commands.executeCommand("setContext", "codexManager.workspaceSidebar", !vscode.extensions.getExtension("openai.chatgpt")))
+      .catch(error => { void vscode.window.showErrorMessage(`Workspace sidebar availability could not update: ${error instanceof Error ? error.message : String(error)}`); });
+  };
+  updateSidebar();
+  context.subscriptions.push(vscode.extensions.onDidChange(updateSidebar));
+  context.subscriptions.push(vscode.window.registerWebviewViewProvider(WORKSPACE_VIEW_TYPE, {
+    resolveWebviewView(view) {
+      try {
+        workspaceViewController ??= new DashboardPanelController(context, repo);
+        workspaceViewController.open(false, view);
+      } catch (error) {
+        void vscode.window.showErrorMessage(`Workspace could not open: ${error instanceof Error ? error.message : String(error)}`);
+        throw error;
+      }
+    }
+  }, { webviewOptions: { retainContextWhenHidden: true } }));
   return vscode.window.registerWebviewPanelSerializer(DASHBOARD_VIEW_TYPE, {
     async deserializeWebviewPanel(panel: vscode.WebviewPanel): Promise<void> {
       try {
@@ -703,9 +748,5 @@ export async function restoreQuotaSummaryPanelAfterExtensionHostRestart(
 }
 
 export async function refreshQuotaSummaryPanel(): Promise<void> {
-  if (!dashboardPanelController) {
-    return;
-  }
-
-  await dashboardPanelController.refresh();
+  await Promise.all([dashboardPanelController?.refresh(), workspaceViewController?.refresh()]);
 }

@@ -42,7 +42,7 @@ describe("5-hour quota control defaults", () => {
     const manifest = require("../package.json").contributes.configuration.properties;
     const expected = {
       codexAppRestartEnabled: false, codexAppRestartMode: "auto", autoRefreshMinutes: 10, usageHistoryRetentionDays: 30,
-      cliIntegrationEnabled: false, apiAccessEnabled: false, systemInfoEnabled: false, autoSwitchEnabled: true,
+      cliIntegrationEnabled: false, apiAccessEnabled: false, autoSwitchEnabled: true,
       autoSwitchWaitForSessionsEnabled: false, autoSwitchReloadWindowEnabled: true,
       modelCapacityAutoSwitchEnabled: true, modelCapacityFailureCount: 3,
       autoResumeEnabled: true, autoSwitchRefreshAllBeforeSwitchEnabled: true,
@@ -52,6 +52,7 @@ describe("5-hour quota control defaults", () => {
     };
     vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({ get: (_key: string, fallback: unknown) => fallback } as never);
     expect(new ExtensionSettingsStore().getDashboardSettings()).toMatchObject(expected);
+    expect(new ExtensionSettingsStore().getDashboardSettings().systemInfoEnabled).toBe(true);
     for (const [key, value] of Object.entries(expected)) expect(manifest[`codexManager.${key}`].default).toBe(value);
     vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({ get: (key: string, fallback: unknown) =>
       typeof expected[key as keyof typeof expected] === "boolean" ? false : fallback } as never);

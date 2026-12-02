@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import { expect, it } from "vitest";
 const shim = createRequire(import.meta.url)("../tools/node-vscode-shim/vscode.js");
 
-it.each(["systemInfoEnabled", "mcpAutoSetupEnabled", "officeAutoPresentation"])("keeps optional %s disabled until explicitly enabled", async setting => {
+it.each(["mcpAutoSetupEnabled", "officeAutoPresentation"])("keeps optional %s disabled until explicitly enabled", async setting => {
   const config = shim.workspace.getConfiguration("codexManager");
   expect(config.get(setting, true)).toBe(false);
   try {

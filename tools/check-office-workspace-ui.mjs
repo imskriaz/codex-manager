@@ -435,7 +435,7 @@ try{for(const width of [1440,390,360,320].filter(value=>!process.argv.includes('
  if(width===360)await page.setViewportSize({width,height:674});
  await page.evaluate(()=>window.__olderProject());
  await page.getByRole('button',{name:'Show workspace tools',exact:true}).waitFor();await page.getByRole('button',{name:'Show workspace tools',exact:true}).click();
- if(width<=760)await page.getByRole('combobox',{name:'Workspace tool',exact:true}).selectOption({label:'Env'});else await page.getByRole('tab',{name:'Env',exact:true}).click();
+ if(width<=760)await page.getByRole('combobox',{name:'Workspace tool',exact:true}).selectOption({label:'Information'});else await page.getByRole('tab',{name:'Information',exact:true}).click();
  const overview=page.getByRole('region',{name:'Environment',exact:true});await overview.getByRole('navigation',{name:'Workspace tools',exact:true}).waitFor();
  assert.equal(await overview.locator('.cli-environment-section[open]').count(),0);assert.equal(await overview.getByRole('navigation').getByRole('button').count(),2);assert.equal(await overview.getByRole('button',{name:/Git/}).count(),0);assert.doesNotMatch(await overview.innerText(),/System information|Repository|System tools|host|Windows/);
  await page.screenshot({path:path.join(output,`environment-${width}.png`),fullPage:true,animations:'disabled'});

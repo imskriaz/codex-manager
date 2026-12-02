@@ -169,6 +169,7 @@ function getCliSessionIdFromPath(pathname: string): string | undefined {
 }
 
 function navigateDashboardPath(path: string, setPath: (value: string) => void): void {
+  if (document.documentElement.dataset["dashboardHost"] === "vscode-workspace") { setPath(new URL(path, "https://workspace.local").pathname); return; }
   const url = new URL(path, window.location.origin);
   if (window.location.pathname !== url.pathname || window.location.search !== url.search) {
     window.history.pushState({}, "", `${url.pathname}${url.search}`);
@@ -201,6 +202,8 @@ function isAccountSort(value: string | null): value is AccountSort {
 
 function App() {
   const isBrowserDashboard = document.documentElement.dataset["dashboardHost"] === "browser";
+  const isNativeWorkspace = document.documentElement.dataset["dashboardHost"] === "vscode-workspace";
+  const isWorkspaceHost = isBrowserDashboard || isNativeWorkspace;
   const [webviewZoom, setWebviewZoom] = useState(() => readWebviewZoom());
   useEffect(() => {
     if (isBrowserDashboard) return;
@@ -271,7 +274,7 @@ function App() {
   const usageGraphDataSourceRef = useRef<string>();
   const [accountInfoAccountId, setAccountInfoAccountId] = useState<string>();
   const [taskTitleItem, setTaskTitleItem] = useState<string>();
-  const [browserPath, setBrowserPath] = useState(() => (isBrowserDashboard ? window.location.pathname : "/"));
+  const [browserPath, setBrowserPath] = useState(() => isNativeWorkspace ? "/workspace" : isBrowserDashboard ? window.location.pathname : "/");
   const apiView = apiViewFromPath(browserPath);
   const apiTokenOpen = apiView !== undefined;
   useEffect(() => { if (!apiTokenOpen) { setApiToken(undefined); setApiTokenId(undefined); setApiNotice(undefined); } }, [apiTokenOpen, apiToken, apiTokenId, apiNotice]);
@@ -1636,7 +1639,7 @@ function App() {
         if (applyToCurrentChat && message.status === "completed" && ["renameCodexCliSession", "moveCodexCliSession", "setCodexSessionGoalStatus", "setCodexSessionAutoResume", "setCodexSessionQueue"].includes(message.action) && message.payload?.cliSession)
           setSelectedCliSession(reconcileCliSessionStatus(mergeConfirmedCliSession(message.payload.cliSession, selectedCliSession, message.action), cliLiveStatesRef.current));
         if (
-          isBrowserDashboard &&
+          isWorkspaceHost &&
           applyToCurrentChat &&
           message.status === "completed" &&
           message.action === "openCodexCliSession" &&
@@ -1678,7 +1681,7 @@ function App() {
     handleEscape: () => modals.handleEscape(isActionPending("completeOAuthSession"))
   });
   const workspaceRootsKey = cliComposerConfig?.projects?.map((project) => project.path).join("\n") ?? "";
-  const viewingBrowserWorkspace = isBrowserDashboard && isCliSessionsPath(browserPath) && snapshot?.settings.cliIntegrationEnabled === true;
+  const viewingBrowserWorkspace = isWorkspaceHost && isCliSessionsPath(browserPath) && snapshot?.settings.cliIntegrationEnabled === true;
   useEffect(() => {
     if (viewingBrowserWorkspace && !connectionUnavailable && cliComposerConfig?.terminalSupported !== false) requestWorkspaceTerminals();
   }, [viewingBrowserWorkspace, connectionUnavailable, requestWorkspaceTerminals, cliComposerConfig?.terminalSupported]);
@@ -1728,10 +1731,10 @@ function App() {
   }, [isBrowserDashboard, connectionUnavailable, browserPresenceTargetDeviceId]);
 
   useEffect(() => {
-    if (!isBrowserDashboard || connectionUnavailable) return;
-    const route = cliSessionTargetFromLocation(window.location.pathname, window.location.search);
+    if (!isWorkspaceHost || connectionUnavailable) return;
+    const route = cliSessionTargetFromLocation(browserPath, isBrowserDashboard ? window.location.search : "");
     if (route) requestCliSessionMessages(route.id, route.deviceId, true);
-  }, [browserPath, isBrowserDashboard, connectionUnavailable, requestCliSessionMessages]);
+  }, [browserPath, isWorkspaceHost, isBrowserDashboard, connectionUnavailable, requestCliSessionMessages]);
 
   useEffect(() => {
     const session = selectedCliSession;
@@ -1874,8 +1877,8 @@ function App() {
   }, [snapshot?.settings.dashboardTheme]);
 
   useEffect(() => {
-    const workspaceRoute = isBrowserDashboard && isCliSessionsPath(browserPath);
-    const dashboardWorkspaceRoute = isBrowserDashboard && (browserPath === "/" || browserPath === "/tasks" || apiViewFromPath(browserPath) !== undefined);
+    const workspaceRoute = isWorkspaceHost && isCliSessionsPath(browserPath);
+    const dashboardWorkspaceRoute = isWorkspaceHost && (browserPath === "/" || browserPath === "/tasks" || apiViewFromPath(browserPath) !== undefined);
     document.body.classList.toggle("is-api-workspace-route", apiViewFromPath(browserPath) !== undefined);
     document.body.classList.toggle("is-cli-workspace-route", workspaceRoute);
     document.body.classList.toggle("is-dashboard-workspace-route", dashboardWorkspaceRoute);
@@ -1884,7 +1887,7 @@ function App() {
       document.body.classList.remove("is-dashboard-workspace-route");
       document.body.classList.remove("is-api-workspace-route");
     };
-  }, [browserPath, isBrowserDashboard]);
+  }, [browserPath, isWorkspaceHost]);
 
   useEffect(() => {
     try {
@@ -2007,7 +2010,7 @@ function App() {
     ? displayedAccounts.find((account) => account.id === accountInfoAccountId)
     : undefined;
   const openCliSessions = (): void => {
-    if (!isBrowserDashboard) {
+    if (!isWorkspaceHost) {
       sendAction("openWebDashboard", undefined, { path: "/workspace", targetDeviceId: undefined });
       return;
     }
@@ -2894,7 +2897,7 @@ function App() {
             <div class="hero-settings">
               {snapshot.settings.cliIntegrationEnabled === true ? (
                 <CliSessionsMenu
-                  browser={isBrowserDashboard}
+                  browser={isWorkspaceHost}
                   autoResumeEnabled={snapshot.settings.autoResumeEnabled === true}
                   onAutoResume={(session, enabled) => requestSessionAction("setCodexSessionAutoResume", session, { autoResumeEnabled: enabled })}
                   onQueue={(session, enabled, priority) => requestSessionAction("setCodexSessionQueue", session, { queueEnabled: enabled, sessionQueuePriority: priority ?? 3 })}
@@ -2906,7 +2909,7 @@ function App() {
                   loading={cliListLoading}
                   isSessionPending={session => state.pendingActions.some(request => sameCliSessionTarget(sessionActionRequests.current.get(request.requestId), session))}
                   onOpen={(session) => {
-                    if (isBrowserDashboard) {
+                    if (isWorkspaceHost) {
                       setCliSessionsMenuOpen(false);
                       selectCliSession(session);
                     } else requestSessionAction(session.status === "running" ? "openCodexCliSession" : "resumeCodexSessions", session, { openInVsCode: true });
@@ -2992,7 +2995,7 @@ function App() {
             usageGraphPending={isActionPending("getUsageGraph")}
             usageGraphRevision={`${snapshot.usageSummary?.revision ?? 0}:${usageGraphVersion}:${snapshot.settings.tokenHistoryRetentionDays ?? 30}`}
             usageGraphSource={selectedPeerId}
-            usageGraphPaused={isBrowserDashboard && isCliSessionsPath(browserPath) && !dashboardTarget}
+            usageGraphPaused={isWorkspaceHost && isCliSessionsPath(browserPath) && !dashboardTarget}
             onLoadUsageGraph={(query) => {
               setUsageGraphError(undefined);
               usageGraphSourceRef.current = selectedPeerId;
@@ -3090,7 +3093,7 @@ function App() {
         : null}
       <main
         id="dashboard-main"
-        class={`panel dashboard-density-compact dashboard-view-${uiPreferences.view} ${state.privacyMode ? "privacy-hidden" : ""} ${isBrowserDashboard && isCliSessionsPath(browserPath) ? "workspace-route-dashboard-hidden" : ""}`}
+        class={`panel dashboard-density-compact dashboard-view-${uiPreferences.view} ${state.privacyMode ? "privacy-hidden" : ""} ${isWorkspaceHost && isCliSessionsPath(browserPath) ? "workspace-route-dashboard-hidden" : ""}`}
       >
         {!hasBrowserWorkspaceShell(browserPath) ? recovery : null}
         <fieldset class="dashboard-action-scope dashboard-content" aria-label="Dashboard actions">
@@ -3292,7 +3295,7 @@ function App() {
         />
       }
 
-      {isBrowserDashboard && hasBrowserWorkspaceShell(browserPath)
+      {isWorkspaceHost && hasBrowserWorkspaceShell(browserPath)
         ? createPortal(
             <CliSessionsPage
               userNavigation={userWorkspaceNavigation}
@@ -3300,10 +3303,12 @@ function App() {
 
               officeFeatures={snapshot.office?.role === "user" ? snapshot.office.features : undefined}
               hostConnected={!connectionUnavailable && !reloadInProgress}
-              systemInfoEnabled={snapshot?.settings.systemInfoEnabled !== false}
+              systemInfoEnabled={true}
               quotaWarningSettings={snapshot?.settings}
               connectionStatus={null}
-              browser={isBrowserDashboard}
+              browser={isWorkspaceHost}
+              nativeWorkspace={isNativeWorkspace}
+              onNativeTool={(tool, projectPath, filePath, url) => postMessageToHost({ type: "dashboard:native-tool", tool, projectPath, filePath, url })}
               standalone={cliComposerConfig?.standalone}
               dashboardMode={browserPath === "/" || browserPath === "/tasks" || apiTokenOpen}
               taskBoardActive={browserPath === '/tasks'}

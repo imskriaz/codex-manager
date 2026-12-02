@@ -3,6 +3,7 @@ import type { DashboardActionPayload, DashboardHostMessage, DashboardSettings, W
 import { SettingsToggleBlock } from './components';
 import { ModalShell } from './primitives';
 import type { SendAction } from './hookTypes';
+import { DownloadIcon, renderRefreshIcon } from './icons';
 
 export function requestWorkspaceRuntime(send: SendAction, request: NonNullable<DashboardActionPayload['runtimeRequest']>, signal?: AbortSignal): Promise<WorkspaceRuntime> {
   return new Promise((resolve, reject) => {
@@ -16,7 +17,7 @@ export function requestWorkspaceRuntime(send: SendAction, request: NonNullable<D
       if (message.status !== 'completed' || message.payload?.workspaceRuntime?.provider !== request.provider) reject(new Error(message.error || 'Runtime setup was not confirmed. Check the host before retrying.'));
       else resolve(message.payload.workspaceRuntime);
     };
-    const timer = setTimeout(() => { finish(); reject(new Error('Runtime setup timed out. Its outcome is unconfirmed; check the host before retrying.')); }, 120_000);
+    const timer = setTimeout(() => { finish(); reject(new Error('Runtime setup timed out. Its outcome is unconfirmed; check the host before retrying.')); }, request.operation === 'check' || request.operation === 'checkUpdate' ? 15_000 : 120_000);
     if (signal?.aborted) { cancel(); return; }
     signal?.addEventListener('abort', cancel, { once: true });
     window.addEventListener('message', receive);
@@ -29,12 +30,16 @@ function RuntimeModule(props: { provider: 'codex' | 'claude'; enabled: boolean; 
   const [runtime, setRuntime] = useState<WorkspaceRuntime>();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [updating, setUpdating] = useState(false);
+  const [updateAvailable, setUpdateAvailable] = useState(false);
+  const [latestVersion, setLatestVersion] = useState<string>();
   const [notice, setNotice] = useState<{ error: boolean; message: string }>();
   const controller = useRef<AbortController>();
   useEffect(() => () => controller.current?.abort(), []);
   const label = props.provider === 'codex' ? 'Codex' : 'Claude';
   const enable = async () => {
     if (busy) return;
+    setUpdating(false);
     setOpen(true); setRuntime(undefined);
     if (!props.connected) { setNotice({ error: true, message: 'Reconnect to this host before enabling this module.' }); return; }
     const active = new AbortController(); controller.current = active;
@@ -51,13 +56,38 @@ function RuntimeModule(props: { provider: 'codex' | 'claude'; enabled: boolean; 
       if (!active.signal.aborted) setNotice({ error: true, message: error instanceof Error ? error.message : 'Module setup could not be confirmed.' });
     } finally { if (!active.signal.aborted) setBusy(false); }
   };
+  const update = async () => {
+    if (busy || !props.connected) return;
+    setOpen(true); setRuntime(undefined); setBusy(true); setUpdating(true);
+    const active = new AbortController(); controller.current = active;
+    setNotice({ error: false, message: `Downloading the latest official ${label} CLI separately. The existing runtime is kept until verification succeeds...` });
+    try {
+      const result = await requestWorkspaceRuntime(props.sendAction, { provider: props.provider, operation: 'update' }, active.signal);
+      if (!active.signal.aborted) { setRuntime(result); setUpdateAvailable(false); setLatestVersion(result.latestVersion); setNotice({ error: false, message: result.message }); }
+    } catch (error) {
+      if (!active.signal.aborted) setNotice({ error: true, message: error instanceof Error ? error.message : 'Runtime update could not be confirmed.' });
+    } finally { if (!active.signal.aborted) setBusy(false); }
+  };
+  const checkUpdate = async () => {
+    if (busy || !props.connected) return;
+    const active = new AbortController(); controller.current = active;
+    setBusy(true); setNotice({ error: false, message: `Checking ${label} for updates...` });
+    try {
+      const result = await requestWorkspaceRuntime(props.sendAction, { provider: props.provider, operation: 'checkUpdate' }, active.signal);
+      if (!active.signal.aborted) { setRuntime(result); setUpdateAvailable(result.updateAvailable === true); setLatestVersion(result.latestVersion); setNotice({ error: false, message: result.message }); }
+    } catch (error) {
+      if (!active.signal.aborted) { setUpdateAvailable(false); setNotice({ error: true, message: error instanceof Error ? error.message : 'The update check could not be confirmed.' }); }
+    } finally { if (!active.signal.aborted) setBusy(false); }
+  };
+  const updateLabel = busy ? `${label} runtime action in progress` : updateAvailable ? `Update ${label} runtime${latestVersion ? ` to ${latestVersion}` : ''}` : `Check ${label} runtime for updates`;
   const close = () => {
     if (busy) return;
     setOpen(false);
-    if (!runtime?.enabled) setNotice({ error: false, message: `${label} setup closed. The module was not confirmed enabled. Check its switch before retrying.` });
+    if (!runtime?.enabled && !updating) setNotice({ error: false, message: `${label} setup closed. The module was not confirmed enabled. Check its switch before retrying.` });
   };
   return <>
     <SettingsToggleBlock title={label} sub={`Optional ${label} sessions. Enabling checks for an existing runtime and installs it separately if missing. Requires Node.js with npm, internet access and free disk space on the host PC.`} enabled={props.enabled} disabled={busy || !props.connected}
+      action={<button type="button" class={`settings-runtime-update${updateAvailable ? ' is-available' : ''}`} title={updateLabel} aria-label={updateLabel} aria-busy={busy} disabled={busy || !props.connected} onClick={() => void (updateAvailable ? update() : checkUpdate())}>{updateAvailable ? <DownloadIcon /> : renderRefreshIcon()}</button>}
       onToggle={enabled => { if (enabled) void enable(); else props.onDisable(); }} />
     {!open && notice ? <p class="settings-note" role={notice.error ? 'alert' : 'status'}>{notice.message}</p> : null}
     <ModalShell open={props.parentOpen && open} title={`Set up ${label} module`} closeLabel={`Close ${label} setup`} className="dashboard-modal-compact dashboard-confirm-modal" closeDisabled={busy} onClose={close}>
@@ -67,7 +97,7 @@ function RuntimeModule(props: { provider: 'codex' | 'claude'; enabled: boolean; 
       {notice ? <p class={`settings-note ${notice.error ? 'settings-notice-warning' : ''}`} role={notice.error ? 'alert' : 'status'}>{notice.message}</p> : null}
       {runtime?.loginCommand ? <p class="settings-note">Sign in on this host (PowerShell on Windows, a terminal on macOS/Linux): <code style={{ overflowWrap: 'anywhere' }}>{runtime.loginCommand}</code>. Then refresh the model list. Existing API-key accounts can also authenticate new turns.</p> : null}
       <div class="modal-actions"><button type="button" disabled={busy} onClick={close}>{runtime?.enabled ? 'Done' : 'Close'}</button>
-        {notice?.error ? <button type="button" class="primary" disabled={busy || !props.connected} onClick={() => void enable()}>Retry setup</button> : null}</div>
+        {notice?.error ? <button type="button" class="primary" disabled={busy || !props.connected} onClick={() => void (updating ? update() : enable())}>{updating ? 'Retry update' : 'Retry setup'}</button> : null}</div>
     </ModalShell>
   </>;
 }
@@ -78,5 +108,47 @@ export function WorkspaceRuntimeSettings(props: { settings: DashboardSettings; c
     <div class="settings-block-head"><h3 class="settings-block-title">Session modules</h3><p class="settings-block-sub">Enable Codex and Claude separately. Their runtimes are downloaded only when needed, outside the extension package. Workspace files and terminals work independently.</p></div>
     {remote ? <p class="settings-note" role="status">Open this system's own dashboard and sign in as master to set up its modules.</p> : null}
     {(['codex', 'claude'] as const).map(provider => <RuntimeModule key={`${props.targetDeviceId ?? 'local'}-${provider}`} provider={provider} enabled={props.settings[`${provider}ModuleEnabled`] === true} parentOpen={props.parentOpen} connected={props.connected && !remote} sendAction={props.sendAction} onEnabled={() => props.onEnabled(provider)} onDisable={() => props.onDisable(provider)} />)}
+  </section>;
+}
+
+function RuntimeDetails(props: { provider: 'codex' | 'claude'; enabled: boolean; connected: boolean; sendAction: SendAction }) {
+  const [runtime, setRuntime] = useState<WorkspaceRuntime>();
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const controller = useRef<AbortController>();
+  const label = props.provider === 'codex' ? 'Codex' : 'Claude';
+  const inspect = async (operation: 'check' | 'checkUpdate' | 'update') => {
+    if (busy || !props.connected) return;
+    const active = new AbortController(); controller.current = active;
+    setBusy(true); setError(undefined);
+    try {
+      const result = await requestWorkspaceRuntime(props.sendAction, { provider: props.provider, operation }, active.signal);
+      if (!active.signal.aborted) setRuntime(result);
+    } catch (failure) { if (!active.signal.aborted) setError(failure instanceof Error ? failure.message : 'Runtime details could not be confirmed.'); }
+    finally { if (!active.signal.aborted) setBusy(false); }
+  };
+  useEffect(() => { void inspect('check'); return () => controller.current?.abort(); }, [props.provider]);
+  const action = runtime?.updateAvailable ? `Update ${label} runtime to ${runtime.latestVersion}` : `Check ${label} runtime for updates`;
+  return <section class="settings-block" aria-label={`${label} runtime details`} aria-busy={busy}>
+    <div class="settings-toggle-head"><h4 class="settings-block-title">{label}</h4><button type="button" class={`settings-runtime-update${runtime?.updateAvailable ? ' is-available' : ''}`} title={action} aria-label={action} disabled={busy || !props.connected} onClick={() => void inspect(runtime?.updateAvailable ? 'update' : 'checkUpdate')}>{runtime?.updateAvailable ? <DownloadIcon /> : renderRefreshIcon()}</button></div>
+    {error ? <p class="settings-note settings-notice-warning" role="alert">{error}</p> : null}
+    <dl class="settings-runtime-details">
+      <div><dt>Module</dt><dd>{props.enabled ? 'Enabled' : 'Disabled'}</dd></div>
+      <div><dt>Installed version</dt><dd>{runtime?.version ?? (busy ? 'Checking…' : runtime?.available === false ? 'Not installed' : 'Not verified')}</dd></div>
+      <div><dt>Latest version</dt><dd>{runtime?.latestVersion ?? 'Not checked'}</dd></div>
+      <div><dt>Update</dt><dd>{runtime?.updateAvailable === true ? 'Available' : runtime?.updateAvailable === false ? 'Up to date' : 'Not checked'}</dd></div>
+      <div><dt>Manager default CLI</dt><dd>{runtime?.executable ?? 'Not verified'}</dd></div>
+      {props.provider === 'codex' ? <><div><dt>Native executable</dt><dd>{runtime?.executable ?? 'Not verified'}</dd></div><div><dt>App server</dt><dd>{runtime?.executable ? `${runtime.executable} app-server` : 'Uses the selected Codex CLI'}</dd></div></> : null}
+      {runtime?.loginCommand ? <div><dt>Sign in</dt><dd>{runtime.loginCommand}</dd></div> : null}
+    </dl>
+    {runtime?.message ? <p class="settings-note" role="status">{runtime.message}</p> : null}
+  </section>;
+}
+
+export function WorkspaceRuntimeDetails(props: { connected: boolean; targetDeviceId?: string; settings: DashboardSettings; sendAction: SendAction }) {
+  const remote = !!props.targetDeviceId && props.targetDeviceId !== 'local';
+  return <section class="settings-block settings-block-wide" aria-label="Runtime details"><h3 class="settings-block-title">Runtime</h3>
+    <p class="settings-note">Manager's default CLI, native executable, and Codex app-server update together. New turns use the selected version; running turns keep their process. System PATH installations and editor-owned processes are managed separately.</p>
+    {remote ? <p class="settings-note" role="status">Open this system's own dashboard to inspect its runtime details.</p> : (['codex', 'claude'] as const).map(provider => <RuntimeDetails key={provider} provider={provider} enabled={props.settings[`${provider}ModuleEnabled`] === true} connected={props.connected} sendAction={props.sendAction} />)}
   </section>;
 }

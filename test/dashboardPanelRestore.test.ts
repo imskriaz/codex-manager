@@ -38,10 +38,12 @@ describe("dashboard tab persistence", () => {
     vi.resetModules();
     renderShell.mockReset().mockReturnValue("<html>dashboard</html>");
     created = panel();
+    vi.mocked(vscode.extensions.getExtension).mockReturnValue({ extensionPath: '/codex' } as never);
     Object.assign(vscode.Uri, { joinPath: vi.fn(() => ({ fsPath: "/fixture/media" })) });
     Object.assign(vscode.window, {
       tabGroups: { all: [], close: vi.fn(async () => true) },
       createWebviewPanel: vi.fn(() => panel()).mockReturnValueOnce(created),
+      registerWebviewViewProvider: vi.fn(() => ({ dispose: vi.fn() })),
       registerWebviewPanelSerializer: vi.fn((_type: string, serializer: { deserializeWebviewPanel: typeof deserialize }) => {
         deserialize = serializer.deserializeWebviewPanel;
         return { dispose: vi.fn() };
@@ -51,6 +53,57 @@ describe("dashboard tab persistence", () => {
     vi.mocked(vscode.workspace.onDidChangeConfiguration).mockReturnValue({ dispose: vi.fn() });
   });
   afterEach(() => { for(const item of subscriptions.splice(0))item.dispose();vi.unstubAllGlobals(); });
+
+  function workspaceView() {
+    const base = panel();
+    return { title: "", webview: base.webview, onDidDispose: base.onDidDispose, onDidChangeVisibility: vi.fn(), show: vi.fn() };
+  }
+
+  it("opens Workspace beside Chat when Codex is missing, without an editor tab", async () => {
+    vi.mocked(vscode.extensions.getExtension).mockReturnValue(undefined);
+    const module = await import("../src/presentation/dashboard/panel");
+    const state = context(true), view = workspaceView();
+    module.registerDashboardPanelSerializer(state as never, {} as never);
+    const provider = vi.mocked(vscode.window.registerWebviewViewProvider).mock.calls[0]![1];
+    vi.mocked(vscode.commands.executeCommand).mockImplementationOnce(async () => undefined).mockImplementationOnce(async () => { await provider.resolveWebviewView(view as never, {} as never, {} as never); });
+    await module.openQuotaSummaryPanel(state as never, {} as never);
+    expect(vscode.window.createWebviewPanel).not.toHaveBeenCalled();
+    expect(vscode.window.registerWebviewViewProvider).toHaveBeenCalledWith("codexManager.workspace", expect.any(Object), { webviewOptions: { retainContextWhenHidden: true } });
+    expect(renderShell).toHaveBeenCalledWith(state, view.webview, expect.anything(), true);
+    expect(view.title).toBe("Workspace");
+    expect(view.onDidChangeVisibility).toHaveBeenCalledOnce();
+    expect(state.workspaceState.update).toHaveBeenCalledWith(key, false);
+  });
+
+  it("reports an unresolved sidebar without opening a duplicate editor", async () => {
+    vi.mocked(vscode.extensions.getExtension).mockReturnValue(undefined);
+    const module = await import("../src/presentation/dashboard/panel");
+    await expect(module.openQuotaSummaryPanel(context() as never, {} as never)).rejects.toThrow("sidebar did not open");
+    expect(vscode.window.createWebviewPanel).not.toHaveBeenCalled();
+  });
+
+  it("recovers the sidebar in place once and never disposes its native view", async () => {
+    const { DashboardPanelController } = await import("../src/presentation/dashboard/panel");
+    const controller = new DashboardPanelController(context() as never, {} as never), view = workspaceView();
+    controller.open(false, view as never);
+    const recovery = controller as unknown as { reopenAfterDisconnect(): Promise<void> };
+    await recovery.reopenAfterDisconnect();
+    await recovery.reopenAfterDisconnect();
+    expect(renderShell).toHaveBeenCalledTimes(2);
+    expect(view.webview.onDidReceiveMessage).toHaveBeenCalledOnce();
+    expect(vscode.window.createWebviewPanel).not.toHaveBeenCalled();
+    expect(await controller.prepareForExtensionHostRestart()).toBe(false);
+  });
+
+  it("allows retrying a partial sidebar render failure", async () => {
+    const { DashboardPanelController } = await import("../src/presentation/dashboard/panel");
+    const controller = new DashboardPanelController(context() as never, {} as never), view = workspaceView();
+    renderShell.mockImplementationOnce(() => { throw new Error("assets missing"); });
+    expect(() => controller.open(false, view as never)).toThrow("assets missing");
+    expect(controller.isOpen).toBe(false);
+    controller.open(false, view as never);
+    expect(controller.isOpen).toBe(true);
+  });
 
   it("closes a native restored panel and creates a fresh dashboard without trusting its state", async () => {
     const module = await import("../src/presentation/dashboard/panel");

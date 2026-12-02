@@ -2448,7 +2448,7 @@ try {
     assert.equal(await page.locator(".cli-session-row.is-running .cli-session-spinner").count(), 0, "A stale running snapshot cannot revive a completed spinner");
     await page.evaluate(() => window.dispatchEvent(new MessageEvent("message", { data: { type: "dashboard:codex-session-live", state: { ...window.__spinnerLive, sequence: 4, status: 'completed', tokenUsage: { input: 40740, cachedInput: 0, output: 99, reasoningOutput: 72, total: 40839, contextWindow: 475000 }, rateLimits: { primary: { usedPercent: 32, resetsAt: 1793445000 }, secondary: { usedPercent: 60, resetsAt: 1793790000 } } } } })));
     const showUsageTools = page.getByRole('button',{name:'Show workspace tools',exact:true}); if (await showUsageTools.isVisible()) await showUsageTools.click();
-    await page.getByRole('tab',{name:'Env',exact:true}).click();
+    await page.getByRole('tab',{name:'Information',exact:true}).click();
     await page.locator('.cli-environment-section[aria-label="Session usage details"] > summary').click();
     const turnUsage = page.locator('.cli-inspector-view .cli-turn-usage');
     assert.equal(await turnUsage.locator(':scope > summary').count(),0,'Session usage is expanded without a toggle');
@@ -2592,7 +2592,7 @@ try {
     await page.keyboard.press("Escape");
     await page.locator(".cli-conversation-actions .cli-session-menu").waitFor({ state: "detached" });
     if (await page.getByRole('button',{name:'Show workspace tools',exact:true}).count()) await page.getByRole('button',{name:'Show workspace tools',exact:true}).click();
-    await page.getByRole('tab',{name:'Env',exact:true}).click();
+    await page.getByRole('tab',{name:'Information',exact:true}).click();
     assert.equal(await page.locator('.cli-environment-popover').count(),0,'Environment is a fixed tab, not a flyout');
     await page.getByRole('button',{name:'Open Git',exact:true}).click();
     const git = page.getByRole('region', {name:'Git and GitHub',exact:true});
@@ -2606,7 +2606,7 @@ try {
     await page.waitForFunction(() => document.querySelector('.workspace-git')?.getAttribute('aria-busy') === 'false');
     await git.getByRole('tab',{name:'Branches',exact:true}).click();
     await git.getByText('feature/demo',{exact:true}).waitFor();
-    await page.getByRole('tab',{name:'Env',exact:true}).click();
+    await page.getByRole('tab',{name:'Information',exact:true}).click();
     console.log(`Checking ${width}x${height}: Agent tabs`);
     await page.getByRole("button", { name: /^Agents/ }).click();
     await page.getByRole("tab", { name: /^Agents/ }).click();

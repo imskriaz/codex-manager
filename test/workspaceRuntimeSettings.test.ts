@@ -31,3 +31,18 @@ it('cleans up a waiter when its view closes', async () => {
   const controller = new AbortController(); const result = requestWorkspaceRuntime(send, { provider: 'claude', operation: 'check' }, controller.signal);
   const check = expect(result).rejects.toThrow('Stopped waiting'); controller.abort(); await check; expect(vi.getTimerCount()).toBe(0);
 });
+
+it('returns confirmed update availability and keeps failed checks inconclusive', async () => {
+  const checked = requestWorkspaceRuntime(send, { provider: 'codex', operation: 'checkUpdate' });
+  reply('completed', { provider: 'codex', version: '1.0.0', latestVersion: '1.0.1', updateAvailable: true });
+  expect(await checked).toMatchObject({ latestVersion: '1.0.1', updateAvailable: true });
+  const failed = requestWorkspaceRuntime(send, { provider: 'codex', operation: 'checkUpdate' });
+  const assertion = expect(failed).rejects.toThrow('Network unavailable'); reply('failed', undefined, 'Network unavailable'); await assertion;
+});
+
+it('bounds an update check without replaying it', async () => {
+  const result = requestWorkspaceRuntime(send, { provider: 'claude', operation: 'checkUpdate' });
+  const assertion = expect(result).rejects.toThrow('outcome is unconfirmed');
+  await vi.advanceTimersByTimeAsync(15_000); await assertion;
+  expect(send).toHaveBeenCalledOnce(); expect(vi.getTimerCount()).toBe(0);
+});

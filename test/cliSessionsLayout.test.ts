@@ -60,13 +60,16 @@ describe("sessions sidebar layout", () => {
     expect(source).toContain('link.download = ""');
     expect(source).not.toContain('openInternal: (url: string) => openContextTab("browser"');
   });
-  it("shows host system information in Environment when enabled", () => {
+  it("merges system and session information into the compact Information view", () => {
     const source = readFileSync("webview-src/dashboard/cliSessionsModal.tsx", "utf8");
-    expect(source).toContain("System information");
+    expect(source).toContain('aria-label="System and session information"');
     expect(source).toContain("<SystemStatusRows peer={{ id: 'environment-system'");
     expect(source).toContain("systemInfoEnabled={props.systemInfoEnabled}");
     expect(source).toContain("const surface = props.standalone && !props.targetDeviceId ? 'codex-manager' : props.session?.sessionSurface;");
     expect(source).toContain("standalone={props.standalone === true}");
+    expect(source).not.toContain('key="System information"');
+    expect(source).not.toContain('key="Session" title="Session"');
+    expect(source).toContain("kind === 'env' ? 'Information'");
   });
   it("prioritizes running status over unseen and attention dots", () => {
     const source = readFileSync("webview-src/dashboard/cliSessionsModal.tsx", "utf8");
@@ -520,7 +523,7 @@ describe("sessions sidebar layout", () => {
 
     expect(source).toContain('props.onSwitchAccount(peerId, accountId)');
     expect(source).not.toContain('class="cli-pc-group-heading"');
-    expect(source).toContain("onOpenInCodex={props.standalone || props.selectedSession?.provider === 'claude' ? undefined : () => props.onOpenInCodex(props.selectedSession!)}");
+    expect(source).toContain("onOpenInCodex={props.nativeWorkspace || props.standalone || props.selectedSession?.provider === 'claude' ? undefined : () => props.onOpenInCodex(props.selectedSession!)}");
     expect(source).toContain("Open in Codex</button>");
     const sessionRowStart = source.indexOf("const renderSession =");
     const sessionRowEnd = source.indexOf("const returnToSessionList", sessionRowStart);
@@ -569,7 +572,7 @@ describe("sessions sidebar layout", () => {
     expect(css).toContain(".cli-files-workbench.is-detail");
     expect(css).toContain(".cli-review-detail");
     expect(source).toContain('props.terminalCollapsed ? "Show workspace tools" : "Hide workspace tools"');
-    expect(source).toContain("const toolsCollapsed = contextCollapsed || (props.officeUser && !hasUserProjectContext) || (activeContextTab !== 'accounts'");
+    expect(source).toContain("const toolsCollapsed = props.nativeWorkspace || contextCollapsed || (props.officeUser && !hasUserProjectContext) || (activeContextTab !== 'accounts'");
     expect(source).toContain(".filter(tab => !(props.hideTerminal && tab === 'terminal') && featureAllows(tab) && (tab === 'browser' || !visibleTabs.includes(tab)))");
     expect(main).toContain('onClearFile={() => setWorkspaceFilesByPath({})}');
     expect(main).toContain("setWorkspaceFilesByPath((current) => ({ ...current, [workspaceFile.path]: workspaceFile }))");
@@ -906,7 +909,7 @@ describe("sessions sidebar layout", () => {
     expect(source).toContain('onDashboard={() => navigateDashboardPath("/", setBrowserPath)}');
     expect(source).toContain('type: "dashboard:workspace-presence", viewing');
     expect(source).toContain('if (!isBrowserDashboard || connectionUnavailable) return;');
-    expect(source).toContain('const dashboardWorkspaceRoute = isBrowserDashboard && (browserPath === "/" || browserPath === "/tasks" || apiViewFromPath(browserPath) !== undefined);');
+    expect(source).toContain('const dashboardWorkspaceRoute = isWorkspaceHost && (browserPath === "/" || browserPath === "/tasks" || apiViewFromPath(browserPath) !== undefined);');
     expect(source).toContain("if (isBrowserDashboard && !hasBrowserWorkspaceShell(browserPath)) return;");
     expect(source).toContain("(sessionId || hasBrowserWorkspaceShell(path))) requestCliSessions(true);");
     expect(source).toContain('setSelectedPeerId(deviceId);');

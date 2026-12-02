@@ -5,12 +5,11 @@ import { removeRelayStartup } from '../src/utils/relayStartup';
 vi.mock('../src/utils/relayStartup', () => ({ removeRelayStartup: vi.fn(async () => undefined) }));
 
 describe("handleDashboardSettingUpdate", () => {
-  it('persists System Info as a boolean setting and rejects invalid values', async () => {
+  it('rejects the removed System Info switch so telemetry remains visible', async () => {
     const update = vi.fn().mockResolvedValue(undefined);
     vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({ get: vi.fn(), update, inspect: vi.fn() } as never);
-    expect(await handleDashboardSettingUpdate('systemInfoEnabled', false)).toBe(true);
-    expect(update).toHaveBeenLastCalledWith('systemInfoEnabled', false, vscode.ConfigurationTarget.Global);
-    expect(await handleDashboardSettingUpdate('systemInfoEnabled', 'false')).toBe(false);
+    expect(await handleDashboardSettingUpdate('systemInfoEnabled' as never, false)).toBe(false);
+    expect(update).not.toHaveBeenCalled();
   });
   it('persists the standalone retry delay globally and validates its bounds', async () => {
     const update = vi.fn().mockResolvedValue(undefined);

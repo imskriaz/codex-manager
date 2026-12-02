@@ -51,7 +51,7 @@ import { createSharedInspection, runWithConcurrencyLimit, waitWithin } from "../
 import { getSqliteStateStore, hasSqliteStateFile, readSqliteStateFile, sqliteStoreForFile } from "../storage/sqliteState";
 import { normalizeNativePath } from "../utils/nativePaths";
 import { readQueuedCodexSessionPreferences, readCodexSessionPreferences, readCodexSessionTitleOverrides, writeCodexSessionPreference, writeCodexSessionTitleOverride, reconcileCodexSessionTitles, markCodexSessionManualStop, clearCodexSessionManualStop, retireCodexSessionQueue } from "./codexSessionPreferences";
-import { isAutoResumeEnabled } from "../infrastructure/config/extensionSettings";
+import { getCodexManagerConfiguration, isAutoResumeEnabled } from "../infrastructure/config/extensionSettings";
 import { isSessionQueuePriority } from '../domain/sessionQueuePriority';
 import { sendCodexQuestionReply } from './codexQuestionReply';
 import { bundledCodexCli, discoverBundledCodexCli, managedCodexCli, resolveCodexNpmBinary } from './codexCliRuntime';
@@ -998,7 +998,7 @@ async function readCliComposerConfig(codexHome: string, codexEnabled: boolean, r
   let modelDiscoveryWarning: string | undefined;
   if (codexEnabled && path.resolve(codexHome) === path.resolve(resolveCodexHome())) {
     const auth = await readSmallOptionalFile(path.join(codexHome, 'auth.json'), MAX_CONFIG_BYTES);
-    const identity = createHash('sha256').update(JSON.stringify([auth, configRaw, apiAccountIdentity('openai')])).digest('hex');
+    const identity = createHash('sha256').update(JSON.stringify([auth, configRaw, apiAccountIdentity('openai'), getCodexManagerConfiguration().get('codexCliPath', ''), managedCodexCli()])).digest('hex');
     const live = await readLiveCliModels(codexHome, identity, refreshModels).catch(() => []);
     const provider=readTomlString(configRaw,'model_provider');
     const openai = !provider || provider === 'openai';
@@ -1006,7 +1006,7 @@ async function readCliComposerConfig(codexHome: string, codexEnabled: boolean, r
       models = live;
 
     } else modelDiscoveryWarning = models.length ? 'Live model discovery is unavailable. Showing the saved catalog; refresh to retry.' : 'Models could not be discovered. Check provider sign-in and refresh to retry.';
-    if(openai) {
+    if(openai && !live.length) {
         let hidden:string[]=[];
         try{const cached=JSON.parse(modelsRaw??'{}') as {models?:Array<{slug?:string;id?:string;visibility?:string;hidden?:boolean}>};hidden=(cached.models??[]).filter(model=>model.hidden===true||model.visibility==='hide'||model.visibility==='hidden').map(model=>model.slug??model.id??'');}catch{/* An unreadable cache still permits the bundled fallback. */}
         const originalCount = models.length;
@@ -1047,7 +1047,7 @@ export async function loadCodexModels(): Promise<{ ids: string; message: string 
   const provider = readTomlString(config, 'model_provider');
   if (provider && provider !== 'openai') throw new Error('Codex fallback models are for the OpenAI provider. Switch providers before loading this list.');
   const account = apiAccountIdentity('openai');
-  const identity = createHash('sha256').update(JSON.stringify([auth, config, account])).digest('hex');
+  const identity = createHash('sha256').update(JSON.stringify([auth, config, account, getCodexManagerConfiguration().get('codexCliPath', ''), managedCodexCli()])).digest('hex');
   const models = await readLiveCliModels(home, identity, true);
   if (!models.length) throw new Error('Codex returned no visible models. The saved fallback list was kept. Check sign-in and retry.');
   if (home !== resolveCodexHome() || account !== apiAccountIdentity('openai') || auth !== await readSmallOptionalFile(path.join(home, 'auth.json'), MAX_CONFIG_BYTES) || config !== await readSmallOptionalFile(path.join(home, 'config.toml'), MAX_CONFIG_BYTES)) throw new Error('The account or provider changed while loading models. The saved list was kept; retry.');
@@ -3388,6 +3388,7 @@ export async function resolveCodexCliExecutable(): Promise<CodexCliExecutable> {
     appData: process.env["APPDATA"],
     path: process.env["PATH"],
     bundledExtensionPath,
+    managedPath: managedCodexCli(),
     extensionsRoot: process.env["VSCODE_EXTENSIONS"],
     storageRoot: getCodexManagerStorageRoot()
   });

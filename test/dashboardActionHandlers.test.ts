@@ -94,6 +94,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+  vi.mocked(vscode.extensions.getExtension).mockReturnValue({ extensionPath: '/codex' } as never);
   consumeResetCreditMock.mockReset().mockResolvedValue(undefined);
   fetchResetCreditsMock.mockReset();
   refreshQuotaMock.mockReset();
@@ -418,9 +419,10 @@ describe("manual Codex navigation and recovery", () => {
     expect(open).toHaveBeenCalledTimes(2);
     expect(close).not.toHaveBeenCalled();
   });
-  it("recovers standalone Play requests privately without opening VS Code", async () => {
+  it.each(['node', 'desktop'])("recovers Play requests privately without a Codex extension on %s", async host => {
     enableSessions();
-    Object.defineProperty(vscode.env, "appHost", { configurable: true, value: "node" });
+    Object.defineProperty(vscode.env, "appHost", { configurable: true, value: host });
+    vi.mocked(vscode.extensions.getExtension).mockReturnValue(undefined);
     const open = vi.spyOn(sessionEditors, "openCodexSessionInVsCode").mockRejectedValue(new Error("VS Code is unavailable"));
     const resume = vi.spyOn(sessionRecovery, "resumeCodexSessionWork").mockResolvedValue("continued");
     readCodexCliSessionsMock.mockResolvedValue([{ id, title: "Interrupted", status: "idle", interrupted: true, goal: null }]);

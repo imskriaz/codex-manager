@@ -632,7 +632,7 @@ export function registerCodexSessionAutoResumeTracking(context: AutoResumeContex
 export function resumePersistedCodexSessions(
   context: AutoResumeContext,
   openSession: (sessionId: string, signal?: AbortSignal) => Promise<void | Awaited<ReturnType<typeof resumeCodexSessionWork>>> = async (sessionId, signal) => {
-    if (vscode.env.appHost === "node") return resumeCodexSessionWork(sessionId, signal, "automatic", "private");
+    if (vscode.env.appHost === "node" || !vscode.extensions.getExtension('openai.chatgpt')) return resumeCodexSessionWork(sessionId, signal, "automatic", "private");
     const startedAt = Date.now();
     const home = resolveCodexHome();
     const details = { sessionRef: toSessionLogRef(sessionId), recoveryPath: "vscode" };
@@ -867,7 +867,7 @@ export function isAutoResumeAvailable(): boolean {
 
 export function formatAutoResumeResult(result: AutoResumeResult): string | undefined {
   if (!result.attempted) return undefined;
-  const standalone = vscode.env.appHost === "node";
+  const standalone = vscode.env.appHost === "node" || !vscode.extensions.getExtension('openai.chatgpt');
   if (!result.opened && !result.failed.length) return "Auto Resume checked saved conversations; none needed continuation.";
   const titles = autoResumeTitles.get(result) ?? [];
   const titleText = titles.filter((entry) => entry.status === "opened").slice(0, 3).map((entry) => `“${entry.title}”`).join(", ");

@@ -1,5 +1,5 @@
 import {CodexModelsSetting} from './codexModelsSetting';
-import {WorkspaceRuntimeSettings} from './workspaceRuntimeSettings';
+import {WorkspaceRuntimeDetails, WorkspaceRuntimeSettings} from './workspaceRuntimeSettings';
 import {MobileSectionPicker} from './mobileSectionPicker';
 import {UserWorkspaceLibrary,UserWorkspaceScheduled,type UserWorkspaceNavigation} from './userWorkspacePages';
 import {UserWorkspaceAccount} from './userWorkspaceAccount';
@@ -59,7 +59,7 @@ const WARNING_VALUES = Array.from({ length: 91 }, (_, index) => index);
 const WARNING_SCALE_VALUES = [0, 20, 40, 60, 80, 90];
 const WEEKLY_WARNING_VALUES = WARNING_VALUES;
 const WEEKLY_WARNING_SCALE_VALUES = WARNING_SCALE_VALUES;
-type SettingsTabId = "general" | "automation" | "data" | "modules" | "dashboard" | "sessions" | "connections" | "desktop" | "sync" | "usage" | "system-log" | "tools" | TeamSettingsSection;
+type SettingsTabId = "general" | "system" | "automation" | "data" | "modules" | "dashboard" | "sessions" | "connections" | "desktop" | "sync" | "usage" | "system-log" | "tools" | TeamSettingsSection;
 type SettingsSearchItem = { title: string; text: string; tab: SettingsTabId; element?: HTMLElement };
 const SEARCH_TEAM_OPTIONS: Array<[SettingsTabId, string, string]> = [
   ["users", "Add or edit user", "email display name password sign-in enabled suspend role permissions default prompt workspace folder files browser terminal git github environment"],
@@ -146,6 +146,7 @@ export function SettingsOverlay(props: {
   const navigationCopy = resolveSettingsNavigationCopy(props.lang);
   const canManageTeam = canShowTeamSettings(props.settings, props.office, document.documentElement.dataset["dashboardHost"] === "browser", props.targetDeviceId);
   const allTabs = [...navigationCopy.tabs,
+    { id: "system" as const, label: "System", heading: "System", description: "Installed runtime versions, executable paths, and updates." },
     { id: "modules" as const, label: "Modules", heading: "Modules", description: "Turn features on or off. Options appear in the related settings sections when their module is enabled." },
     { id: "dashboard" as const, label: "Dashboard", heading: "Web Dashboard", description: "Browser hosting and startup." },
     { id: "sessions" as const, label: "Sessions", heading: "Workspace & sessions", description: "Editor limits and accounts in VS Code windows." },
@@ -157,7 +158,7 @@ export function SettingsOverlay(props: {
     { id: "tools" as const, label: "Tools", heading: "Tools", description: "Review data, clean up, and troubleshoot this system." },
     ...TEAM_SETTINGS_SECTIONS.map(section => ({ id: section.id, label: section.title, heading: section.title, description: section.description }))];
   const enabledSections = allTabs.filter(tab => isSettingsSectionEnabled(tab.id, props.settings, canManageTeam));
-  const tabs = (['general', 'modules', 'automation', 'data', 'connections', 'sessions', 'users', 'tools'] as SettingsTabId[]).flatMap(id => {
+  const tabs = (['general', 'modules', 'automation', 'data', 'connections', 'sessions', 'system', 'users', 'tools'] as SettingsTabId[]).flatMap(id => {
     if (!enabledSections.some(tab => settingsGroup(tab.id) === id)) return [];
     const tab = allTabs.find(tab => tab.id === id)!;
     return [{ ...tab, label: id === 'data' ? 'Data & logs' : id === 'sessions' ? 'Workspace' : id === 'users' ? 'User Workspace' : id === 'connections' ? 'Connections' : tab.label }];
@@ -334,6 +335,10 @@ export function SettingsOverlay(props: {
 
         </aside>
         <div class="settings-modal-body">
+          <div class="settings-tab-panel" id="settings-panel-system" role="tabpanel" aria-labelledby="settings-tab-system" hidden={panelHidden('system')}>
+            <SettingsPanelIntro tab={allTabs.find(tab => tab.id === 'system')!} />
+            {props.open && !panelHidden('system') ? <div class="settings-layout"><WorkspaceRuntimeDetails settings={props.settings} connected={props.connected !== false && props.targetConnected !== false} targetDeviceId={props.targetDeviceId} sendAction={props.sendAction} /></div> : null}
+          </div>
           {searching ? <section class="settings-search-results" aria-label="Settings search results"><div class="settings-panel-heading">Search settings</div><p class="settings-note" role="status">{searchResults.length} matching options</p>{searchResults.map(item => <button type="button" class="settings-search-result" onClick={() => openSearchResult(item)}><span><strong>{item.title}</strong><small>{allTabs.find(tab => tab.id === item.tab)?.label}</small></span><span class="settings-search-result-action">{enabledSections.some(tab => tab.id === item.tab) ? "Open" : "Enable module"}</span></button>)}</section> : null}
           <div
             class="settings-tab-panel"
@@ -374,7 +379,6 @@ export function SettingsOverlay(props: {
                   props.onSendSetting("dashboardTheme", value);
                 }}
               />
-              <SettingsToggleBlock title="System Info" sub="Show battery, network, CPU, RAM, disk space, and uptime in Account Center and the system picker when available." enabled={props.settings.systemInfoEnabled !== false} onToggle={enabled => patchAndSend("systemInfoEnabled", enabled)} />
               <SettingsLanguageBlock
                 copy={props.copy}
                 settings={props.settings}

@@ -76,7 +76,7 @@ Enable **Auto Switch → Auto resume sessions** to recover eligible work after a
 
 ## Requirements
 
-- VS Code 1.101 or newer for the extension, or Node.js 22.13 or newer for standalone.
+- VS Code 1.106 or newer for the extension, or Node.js 22.13 or newer for standalone.
 - Node.js 22.13 or newer for **Always Active** background hosting and source builds.
 - A writable `CODEX_HOME` and saved signed-in accounts. Workspace sessions use the official Codex app-server/CLI; the AI proxy uses saved accounts directly.
 - Claude sessions are optional and use Claude Code installed on the host PC. Manager does not bundle Claude Code. Without it, Claude models are unavailable; install and sign in separately to enable them. Set `CLAUDE_CLI_PATH` for a custom executable location. Native Claude discovery excludes custom endpoints and cloud providers configured in Claude Code; add those separately through **Add API key**.
@@ -117,6 +117,14 @@ codex-manager --background
 ```
 
 Use `codex-manager --version` to check the installed build. The browser dashboard provides account sign-in and runtime setup. A standalone installation can also discover the Codex desktop app CLI. The VS Code extension is optional.
+
+In **Settings > Workspace > Session modules**, use the compact icon beside each module switch to check for runtime updates. When a newer version is confirmed, the icon becomes a download action. Codex and Claude update independently of their editor extensions and desktop apps. Manager selects the verified runtime for new turns and keeps the previous runtime if downloading or verification fails. Updating does not enable a disabled module; running turns keep their current process. Refresh models after updating. A successful live model list takes priority over the unverified offline fallback catalog.
+
+**Settings > System > Runtime** shows installed and latest versions, update availability, the selected default CLI and native executable, the Codex app-server command, and host sign-in commands. System PATH installations are separate from Manager's selected runtime.
+
+When the Codex extension is unavailable, Manager opens Workspace beside Chat in VS Code's Secondary Side Bar. Workspace uses VS Code's native editor, Explorer, Source Control, terminal, and external browser instead of embedding its own tools pane.
+
+The workspace **Information** tab combines system, project, repository, and session details in one compact view. Available system readings are always collected in the background and shown without an enable switch; missing readings remain unavailable and offline readings are marked as saved.
 
 The browser, Node host and VS Code share port `39875` and the same storage. When a Node host is already running, use `codex-manager --restart` after installing a newer package. This confirms an authorized shutdown, preserves the saved port and configuration, and moves existing startup launchers to the installed package. A VS Code owned host must hand off before Node can take over; another host is never started on a fallback port.
 

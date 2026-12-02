@@ -11,7 +11,7 @@ import { updateConfigurationBatch } from '../storage/sqliteContext';
 import { getSqliteStateStore } from '../storage/sqliteState';
 
 type Provider = 'codex' | 'claude';
-const pending = new Map<Provider, Promise<WorkspaceRuntime>>();
+const pending = new Map<Provider, { operation: 'enable' | 'update'; task: Promise<WorkspaceRuntime> }>();
 const label = (provider: Provider) => provider === 'codex' ? 'Codex' : 'Claude Code';
 const quote = (value: string) => process.platform === 'win32' ? "'" + value.replace(/'/g, "''") + "'" : "'" + value.replace(/'/g, "'\\''") + "'";
 
@@ -28,13 +28,49 @@ export async function migrateWorkspaceRuntimeModules(providers: Provider[]): Pro
   }
 }
 
-export async function manageWorkspaceRuntime(provider: Provider, operation: 'check' | 'enable'): Promise<WorkspaceRuntime> {
+export async function manageWorkspaceRuntime(provider: Provider, operation: 'check' | 'checkUpdate' | 'enable' | 'update'): Promise<WorkspaceRuntime> {
   if (operation === 'check') return inspectRuntime(provider);
+  if (operation === 'checkUpdate') {
+    const runtime = await inspectRuntime(provider);
+    const packageName = provider === 'codex' ? '@openai/codex' : '@anthropic-ai/claude-code';
+    const response = await fetch(`https://registry.npmjs.org/${encodeURIComponent(packageName)}/dist-tags`, { signal: AbortSignal.timeout(5_000), redirect: 'error' });
+    if (!response.ok) throw new Error(`Update check failed (${response.status}). Check your connection and retry.`);
+    const raw = await response.text();
+    if (raw.length > 16_000) throw new Error('The update registry response was too large. Retry the update check.');
+    const tags = JSON.parse(raw) as { latest?: unknown };
+    if (typeof tags.latest !== 'string' || !/^\d+\.\d+\.\d+$/.test(tags.latest)) throw new Error('The registry returned no valid latest runtime version. Retry the update check.');
+    const current = runtime.version?.match(/\b(\d+)\.(\d+)\.(\d+)(-[\w.-]+)?/);
+    const latest = tags.latest.split('.').map(Number);
+    let updateAvailable = !current;
+    if (current) {
+      updateAvailable = !!current[4];
+      for (let index = 0; index < 3; index++) {
+        const installed = Number(current[index + 1]);
+        if (latest[index] !== installed) { updateAvailable = latest[index]! > installed; break; }
+      }
+    }
+    return { ...runtime, latestVersion: tags.latest, updateAvailable, message: updateAvailable ? `${label(provider)} ${tags.latest} is available. Select the download icon to update.` : `${label(provider)} is up to date (${runtime.version}).` };
+  }
   const existing = pending.get(provider);
-  if (existing) return existing;
+  if (existing) {
+    if (existing.operation !== operation) throw new Error('Another runtime setup action is running. Wait for its result before retrying.');
+    return existing.task;
+  }
   const setup = runCrossWindowExclusive(`runtime:${provider}-module-setup`, `${label(provider)} module setup`, async signal => {
     const store = getSqliteStateStore();
     const revision = store?.get('runtime', `${provider}-module-intent`);
+    if (operation === 'update') {
+      const installed = await (provider === 'codex' ? installManagedCodexCli(true) : installManagedClaudeCli(true));
+      const runtime = await verifyRuntime(provider, installed);
+      signal.throwIfAborted();
+      if (revision !== store?.get('runtime', `${provider}-module-intent`)) throw new Error('Module settings changed during the update. The new runtime was verified; review Settings before selecting it.');
+      const config = getCodexManagerConfiguration();
+      if (provider === 'codex') {
+        await config.update('codexCliPath', runtime.executable, vscode.ConfigurationTarget.Global);
+        if (config.get<string>('codexCliPath', '') !== runtime.executable) throw new Error('The runtime was downloaded, but selecting it could not be confirmed. Check the Codex CLI path in Settings.');
+      } else if (await resolveClaudeCliExecutable() !== runtime.executable) throw new Error('Claude was updated, but CLAUDE_CLI_PATH still selects another runtime. Update that override and check again.');
+      return { ...runtime, enabled: config.get<boolean>(`${provider}ModuleEnabled`, false), latestVersion: runtime.version?.match(/\d+\.\d+\.\d+/)?.[0], updateAvailable: false, message: `${label(provider)} runtime updated and selected (${runtime.version}). New turns use this runtime; running turns keep their current process. Refresh the model list.` };
+    }
     let runtime = await inspectRuntime(provider);
     const reused = runtime.available;
     if (!runtime.available) {
@@ -48,7 +84,7 @@ export async function manageWorkspaceRuntime(provider: Provider, operation: 'che
     if (!config.get<boolean>(`${provider}ModuleEnabled`, false)) throw new Error(`${label(provider)} was verified, but enabling the module was not confirmed. Refresh Settings before retrying.`);
     return { ...runtime, enabled: true, message: `${label(provider)} module enabled. ${reused ? 'Existing runtime verified and reused.' : 'Runtime downloaded separately and verified.'} Sign in on this host if needed, then refresh the model list.` };
   }, { waitMs: 2_000 }).finally(() => pending.delete(provider));
-  pending.set(provider, setup);
+  pending.set(provider, { operation, task: setup });
   return setup;
 }
 

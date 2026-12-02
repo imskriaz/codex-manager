@@ -384,7 +384,7 @@ try {
     await page.getByRole('button', { name: 'Session actions', exact: true }).click();
     assert.equal(await page.getByRole('menuitem', { name: 'Open in Codex', exact: true }).count(), 0);
     await page.keyboard.press('Escape');
-    await addTool('Env');
+    await addTool('Information');
     assert.equal(await page.getByRole('tab', { name: 'Terminal', exact: true }).count(), 0);
     assert.equal(await page.locator('.cli-inspector-shortcuts button').filter({ hasText: 'Terminals' }).count(), 0);
     await page.getByRole('button', { name: 'Add workspace tool', exact: true }).click();
@@ -393,7 +393,7 @@ try {
   });
   await record("Git Environment, commit and local-remote push", async () => {
     if(await page.getByRole("button",{name:"Show workspace tools",exact:true}).count()) await page.getByRole("button",{name:"Show workspace tools",exact:true}).click();
-    await addTool("Env");
+    await addTool("Information");
     const inspected = await action("getWorkspaceEnvironment", { projectPath: project });
     assert.ok(inspected.payload.workspaceEnvironment, "The environment panel returned a real repository state");
     const scopedEnvironment = await action("getWorkspaceEnvironment", { projectPath: project });

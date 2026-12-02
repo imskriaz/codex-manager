@@ -1267,10 +1267,10 @@ it('discovers live models over stale cache, reads all pages and refreshes after 
   const request = vi.fn(async (_method: string, params: any) => params.cursor ? { data: [{ id: 'live-two', displayName: 'Live two', defaultReasoningEffort: 'high', supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }], nextCursor: null } : { data: [null, { id: 'live-one' }, { id: 'hidden', hidden: true }], nextCursor: 'next' });
   mocks.open.mockResolvedValue({ request, close: vi.fn() });
   const config = await readCodexCliComposerConfig(root, false);
-  expect(config.models.filter(model => model.provider !== 'claude').map(model => model.id)).toEqual(expect.arrayContaining(['live-one', 'live-two', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-6-luna']));
-  expect(config.modelDiscoveryWarning).toContain('account access is unverified');
+  expect(config.models.filter(model => model.provider !== 'claude').map(model => model.id)).toEqual(['live-one', 'live-two']);
+  expect(config.modelDiscoveryWarning).toBeUndefined();
   expect(config.models.some(model => model.id === 'stale-model')).toBe(false);
-  expect(config.models.find(model => model.id === 'gpt-6.2-sol')?.description).toContain('unverified');
+  expect(config.models.find(model => model.id === 'gpt-6.2-sol')).toBeUndefined();
   expect(fallbackIds).toBe('gpt-6.2-sol');
   expect(config.defaultModel).toBe('live-two'); expect(config.defaultReasoningEffort).toBe('high');
   expect(request).toHaveBeenCalledWith('model/list', expect.objectContaining({ cursor: 'next' }), expect.any(Number));
@@ -1326,7 +1326,7 @@ it('keeps discovered models available when fallback settings are malformed', asy
   mocks.open.mockResolvedValue({ request: vi.fn(async () => ({ data: [{ id: 'live-model' }] })), close: vi.fn() });
   const config = await readCodexCliComposerConfig(root, false);
   expect(config.models.map(model => model.id)).toEqual(['live-model']);
-  expect(config.modelDiscoveryWarning).toContain('fallback list is invalid');
+  expect(config.modelDiscoveryWarning).toBeUndefined();
 });
 it('preserves custom fallbacks while loading fresh models and keeps native failures visible', async () => {
   let ids = 'custom-model';

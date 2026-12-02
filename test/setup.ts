@@ -44,7 +44,8 @@ vi.mock("vscode", () => ({
     openExternal: vi.fn(async () => true)
   },
   extensions: {
-    getExtension: vi.fn(() => undefined)
+    getExtension: vi.fn(() => undefined),
+    onDidChange: vi.fn(() => ({ dispose: vi.fn() }))
   },
   Uri: {
     file: vi.fn((fsPath: string) => ({

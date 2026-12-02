@@ -93,7 +93,7 @@ try {
       await page.getByRole('tab', { name: `Fixture browser page ${number}`, exact: true }).waitFor({ state: 'detached' });
     }
     await page.waitForFunction(() => window.__browserOperations.includes('close'));
-    assert.equal(await page.getByRole('tab', { name: 'Env', exact: true }).getAttribute('aria-selected'), 'true', 'Closing the final page returns to Environment.');
+    assert.equal(await page.getByRole('tab', { name: 'Information', exact: true }).getAttribute('aria-selected'), 'true', 'Closing the final page returns to Environment.');
     assert.deepEqual(errors, [], 'Browser lifecycle has no runtime errors.');
     console.log(`PASS ${width}px: repeated Browser adds, compact controls, Comments icon, no extra row or success toast, background refresh, final close; load ${Math.round(await page.evaluate(() => performance.now()))}ms`);
     await context.close();

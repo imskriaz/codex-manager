@@ -293,7 +293,7 @@ export async function checkSteerUi(page, { origin, parentId, output, width }) {
   });
   const showTools = page.getByRole('button', { name: 'Show workspace tools', exact: true });
   if (await showTools.isVisible()) await showTools.click();
-  await page.getByRole('tab', { name: 'Env', exact: true }).click();
+  await page.getByRole('tab', { name: 'Information', exact: true }).click();
   await page.getByLabel('Session usage details', { exact: true }).locator('summary').click();
   const usage = page.locator('.cli-inspector-view .cli-usage-grid');
   await usage.waitFor();

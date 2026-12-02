@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.0.6
+
+- Add a Codex-free Workspace sidebar, independently update and verify Codex and Claude runtimes, merge system and session details into Information, and prefer live model catalogs over unverified fallbacks.
+
 ## 3.0.5
 
 - Remember Env section expansion across projects, sessions, and reloads, and simplify the Queue button.

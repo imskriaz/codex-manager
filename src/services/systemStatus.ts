@@ -1,4 +1,3 @@
-import { getCodexManagerConfiguration } from '../infrastructure/config/extensionSettings';
 import { waitWithin } from '../utils/concurrency';
 import * as os from 'node:os';
 import * as fs from 'node:fs/promises';
@@ -52,7 +51,6 @@ async function battery(): Promise<SystemStatus['battery']> {
 
 /** Optional telemetry never blocks dashboard snapshots or explicit account actions. */
 export function getSystemStatus(): SystemStatus | undefined {
-  if (!getCodexManagerConfiguration().get<boolean>("systemInfoEnabled", false)) return undefined;
   if (!pending && Date.now() - lastAttempt >= SYSTEM_STATUS_REFRESH_MS) {
     pending = true;
     lastAttempt = Date.now();

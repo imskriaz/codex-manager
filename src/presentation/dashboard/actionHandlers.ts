@@ -1263,7 +1263,7 @@ async function runDashboardAction(
     case 'manageWorkspaceRuntime': {
       if (ctx.hostKind === 'browser' && ctx.localMasterAccess !== true && ctx.authenticatedMasterAccess !== true) throw new Error('Runtime setup requires the local dashboard or a signed-in master account.');
       const request = payload?.runtimeRequest;
-      if (!request || !['codex', 'claude'].includes(request.provider) || !['check', 'enable'].includes(request.operation)) throw new Error('Choose Codex or Claude and check or enable its module.');
+      if (!request || !['codex', 'claude'].includes(request.provider) || !['check', 'checkUpdate', 'enable', 'update'].includes(request.operation)) throw new Error('Choose Codex or Claude and check, enable, or update its runtime.');
       const workspaceRuntime = await manageWorkspaceRuntime(request.provider, request.operation);
       ctx.schedulePublishState();
       return { workspaceRuntime };
@@ -1795,7 +1795,6 @@ async function applyBackupSettings(settings: Record<string, unknown>): Promise<v
     "autoResetEnabled",
     "autoResetWeeklyThreshold",
     "autoSwitchLockMinutes",
-    "systemInfoEnabled",
     "quotaWarningEnabled",
     "quotaWarningThreshold",
     "quotaWarningWeeklyThreshold",
@@ -2352,12 +2351,12 @@ async function handleOpenCodexCliSession(sessionId: string | undefined, openInBr
   ensureCliIntegrationEnabled();
   if (!sessionId) throw new Error("Choose a session first.");
   const session = await ensureCliSessionIsActive(sessionId);
-  if (openInBrowser || vscode.env.appHost === "node") {
+  if (openInBrowser || vscode.env.appHost === "node" || !vscode.extensions.getExtension('openai.chatgpt')) {
     return {
       cliSession: session,
       cliSessionMessages: await readCodexCliSessionMessages(sessionId),
       cliSessionLive: getCodexSessionLiveState(sessionId),
-      notice: { level: "info" as const, message: vscode.env.appHost === "node" ? "Opened the session in the standalone dashboard." : "Opened the session in the browser dashboard." }
+      notice: { level: "info" as const, message: vscode.env.appHost === "node" ? "Opened the session in the standalone dashboard." : openInBrowser ? "Opened the session in the browser dashboard." : "Opened the session in Manager Workspace." }
     };
   }
   await openCodexSessionInVsCode(sessionId, undefined, true);
@@ -2385,7 +2384,7 @@ async function handleResumeCodexSessions(context: vscode.ExtensionContext, sessi
     if (Date.now() >= deadline) { failures.push("Remaining sessions timed out"); break; }
     const controller = new AbortController();
     try {
-      if (vscode.env.appHost === "node" || session.provider === 'claude') {
+      if (vscode.env.appHost === "node" || !vscode.extensions.getExtension('openai.chatgpt') || session.provider === 'claude') {
         // Standalone owns the private app-server; opening a VS Code webview
         // would fail even though the saved session can still be recovered.
         const result = await waitWithin(
@@ -2405,7 +2404,7 @@ async function handleResumeCodexSessions(context: vscode.ExtensionContext, sessi
       failures.push(`${session.title}: ${toFailureMessage(error)}`);
     } finally { controller.abort(); }
   }
-  const standalone = vscode.env.appHost === "node" || sessions.every(session => session.provider === 'claude');
+  const standalone = vscode.env.appHost === "node" || !vscode.extensions.getExtension('openai.chatgpt') || sessions.every(session => session.provider === 'claude');
     const cliSessionLive = sessionId ? getCodexSessionLiveState(sessionId) : undefined;
     const cliSession = sessionId ? await waitWithin(readCodexCliSessionSummary(sessionId), 500, 'Session details are still refreshing.').catch(() => undefined) : undefined;
     return { cliSession, cliSessionLive, notice: { level: failures.length ? "warning" as const : "info" as const,
@@ -2428,7 +2427,8 @@ async function handleSetCodexSessionGoalStatus(payload?: DashboardActionPayload)
   if (session.subAgent || session.parentSessionId || !session.goal || !["active", "paused", "blocked", "usageLimited", "usage_limited"].includes(session.goal.status))
     throw new Error("This goal cannot be paused or resumed here. Refresh its current state in Codex.");
   const changed = session.goal.status !== status;
-  const standaloneResume = vscode.env.appHost === 'node' && status === "active" && session.status !== "running";
+  const privateRuntime = vscode.env.appHost === 'node' || !vscode.extensions.getExtension('openai.chatgpt');
+  const standaloneResume = privateRuntime && status === "active" && session.status !== "running";
   let confirmedStatus = session.goal.status;
   if (changed && !standaloneResume) {
     await setCodexSessionGoalStatus(session.id, status);
@@ -2441,7 +2441,7 @@ async function handleSetCodexSessionGoalStatus(payload?: DashboardActionPayload)
     try {
       if (session.status === "running") continuation = "running";
       else {
-        if (vscode.env.appHost !== 'node') await waitWithin(openCodexSessionInVsCode(session.id, controller.signal, true), 45_000, "Opening this goal timed out.", controller.signal);
+        if (!privateRuntime) await waitWithin(openCodexSessionInVsCode(session.id, controller.signal, true), 45_000, "Opening this goal timed out.", controller.signal);
         continuation = await resumeCodexSessionGoal({ ...session, goal: { ...session.goal, status: confirmedStatus } }, controller.signal, "user", ...(standaloneResume ? [true] as const : []));
       }
       confirmedStatus = status;

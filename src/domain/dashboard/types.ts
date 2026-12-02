@@ -9,7 +9,6 @@ import type {
 
 export type DashboardSettingKey =
   | "dashboardTheme"
-  | "systemInfoEnabled"
   | "privacyMode"
   | "persistentLoggingEnabled"
   | "persistentLogRetentionDays"
@@ -718,7 +717,7 @@ export interface DashboardOAuthSessionDescriptor {
 }
 
 export interface DashboardActionPayload {
-  runtimeRequest?: { provider: 'codex' | 'claude'; operation: 'check' | 'enable' };
+  runtimeRequest?: { provider: 'codex' | 'claude'; operation: 'check' | 'checkUpdate' | 'enable' | 'update' };
   codexModelRequest?: { operation: 'save' | 'load' | 'test'; ids?: string; expected?: string; model?: string };
   apiAccount?: import('../apiAccounts').ApiAccountInput;
   apiAccountId?: string;
@@ -1246,7 +1245,7 @@ export interface DashboardWorkspaceTerminalInfo {
   isActive?: boolean;
 }
 
-export type WorkspaceRuntime = { provider: 'codex' | 'claude'; available: boolean; enabled?: boolean; executable?: string; version?: string; loginCommand?: string; message: string };
+export type WorkspaceRuntime = { provider: 'codex' | 'claude'; available: boolean; enabled?: boolean; executable?: string; version?: string; latestVersion?: string; updateAvailable?: boolean; loginCommand?: string; message: string };
 
 export interface DashboardActionResultPayload {
   systemStartupCheck?: import('../systemStartup').SystemStartupCheck;
@@ -1421,6 +1420,7 @@ export type DashboardHostMessage =
   | { type: "dashboard:notification-dismissed"; notificationId: string };
 
 export type DashboardClientMessage =
+  | { type: "dashboard:native-tool"; tool: "files" | "git" | "reviews" | "terminal" | "env" | "browser"; projectPath?: string; filePath?: string; url?: string }
   | { type: 'dashboard:workspace-surface'; state?: import('../workspaceSurface').WorkspaceSurfaceState }
   | { type: 'dashboard:workspace-command-result'; requestId: string; state?: import('../workspaceSurface').WorkspaceSurfaceState; error?: string; content?: unknown }
   | { type: "dashboard:ready" }

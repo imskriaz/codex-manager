@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const fixture = vi.hoisted(() => ({ resolveCodex: vi.fn(), resolveClaude: vi.fn(), installCodex: vi.fn(), installClaude: vi.fn(), exec: vi.fn(), values: new Map<string, unknown>(), intents: new Map<string, unknown>(), update: vi.fn() }));
 vi.mock('../src/services/codexSessionResume', () => ({ resolveCodexCliExecutable: fixture.resolveCodex }));
@@ -16,7 +16,9 @@ beforeEach(() => {
   fixture.installCodex.mockResolvedValue('/managed/codex.js'); fixture.installClaude.mockResolvedValue('/managed/claude.exe');
   fixture.exec.mockImplementation((_command, _args, _options, callback) => queueMicrotask(() => callback(null, '2.1.330 (Claude Code)')));
   fixture.update.mockImplementation(async (key, value) => { fixture.values.set(key, value); });
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, text: async () => JSON.stringify({ latest: '2.1.331' }) })));
 });
+afterEach(() => vi.unstubAllGlobals());
 
 it.each(['codex', 'claude'] as const)('verifies and reuses installed %s without downloading or querying a model', async provider => {
   const result = await manageWorkspaceRuntime(provider, 'enable');
@@ -65,4 +67,62 @@ it('migrates only verified existing providers and never downloads during migrati
   await migrateWorkspaceRuntimeModules(['codex', 'claude']);
   expect(fixture.values.get('codexModuleEnabled')).toBe(true); expect(fixture.values.has('claudeModuleEnabled')).toBe(false);
   expect(fixture.installCodex).not.toHaveBeenCalled(); expect(fixture.installClaude).not.toHaveBeenCalled();
+});
+
+it('updates Codex independently and selects the verified CLI without enabling a disabled module', async () => {
+  const result = await manageWorkspaceRuntime('codex', 'update');
+  expect(fixture.installCodex).toHaveBeenCalledExactlyOnceWith(true);
+  expect(result).toMatchObject({ provider: 'codex', available: true, enabled: false, executable: '/managed/codex.js' });
+  expect(fixture.values.get('codexCliPath')).toBe('/managed/codex.js');
+  expect(fixture.values.has('codexModuleEnabled')).toBe(false);
+  expect(fixture.values.has('cliIntegrationEnabled')).toBe(false);
+});
+
+it('preserves the selected CLI and module settings when updating fails', async () => {
+  fixture.values.set('codexCliPath', '/working/codex'); fixture.values.set('codexModuleEnabled', true);
+  fixture.installCodex.mockRejectedValueOnce(new Error('download failed'));
+  await expect(manageWorkspaceRuntime('codex', 'update')).rejects.toThrow('download failed');
+  expect(fixture.values.get('codexCliPath')).toBe('/working/codex');
+  expect(fixture.values.get('codexModuleEnabled')).toBe(true);
+});
+
+it('rejects a conflicting setup action while an update is running', async () => {
+  let finish!: (value: string) => void;
+  fixture.installCodex.mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve; }));
+  const update = manageWorkspaceRuntime('codex', 'update');
+  await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+  await expect(manageWorkspaceRuntime('codex', 'enable')).rejects.toThrow('Another runtime setup action');
+  finish('/managed/codex'); await update;
+});
+
+it.each(['codex', 'claude'] as const)('checks %s against its official package without installing anything', async provider => {
+  expect(await manageWorkspaceRuntime(provider, 'checkUpdate')).toMatchObject({ version: '2.1.330 (Claude Code)', latestVersion: '2.1.331', updateAvailable: true });
+  expect(fetch).toHaveBeenCalledWith(`https://registry.npmjs.org/${encodeURIComponent(provider === 'codex' ? '@openai/codex' : '@anthropic-ai/claude-code')}/dist-tags`, expect.objectContaining({ signal: expect.any(AbortSignal), redirect: 'error' }));
+  expect(fixture.installCodex).not.toHaveBeenCalled(); expect(fixture.installClaude).not.toHaveBeenCalled();
+  expect(fixture.update).not.toHaveBeenCalled();
+});
+
+it.each(['2.1.330', '2.0.999', '1.99.999'])('does not offer a downgrade or reinstall for registry version %s', async latest => {
+  vi.mocked(fetch).mockResolvedValue({ ok: true, text: async () => JSON.stringify({ latest }) } as never);
+  expect(await manageWorkspaceRuntime('codex', 'checkUpdate')).toMatchObject({ updateAvailable: false });
+});
+
+it.each(['network', 'invalid', 'partial', 'oversized', 'http'])('preserves update-check failures without changing installation state: %s', async kind => {
+  vi.mocked(fetch).mockImplementationOnce(async () => {
+    if (kind === 'network') throw new Error('Network unavailable');
+    return { ok: kind !== 'http', status: 503, text: async () => kind === 'oversized' ? 'x'.repeat(16001) : kind === 'partial' ? '{' : JSON.stringify({ latest: 'unverified' }) } as never;
+  });
+  await expect(manageWorkspaceRuntime('codex', 'checkUpdate')).rejects.toThrow();
+  expect(fixture.installCodex).not.toHaveBeenCalled(); expect(fixture.update).not.toHaveBeenCalled();
+});
+
+it('updates Claude independently and preserves its module switch', async () => {
+  fixture.resolveClaude.mockResolvedValueOnce('/managed/claude.exe');
+  expect(await manageWorkspaceRuntime('claude', 'update')).toMatchObject({ executable: '/managed/claude.exe', enabled: false, updateAvailable: false });
+  expect(fixture.installClaude).toHaveBeenCalledExactlyOnceWith(true);
+  expect(fixture.update).not.toHaveBeenCalled();
+});
+
+it('reports a pinned Claude executable after downloading instead of claiming it was selected', async () => {
+  await expect(manageWorkspaceRuntime('claude', 'update')).rejects.toThrow('CLAUDE_CLI_PATH');
 });

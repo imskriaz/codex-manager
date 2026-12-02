@@ -82,6 +82,39 @@ it("does not publish a partially installed CLI when its version check fails", as
   expect(managedCodexCli()).toBeUndefined();
 });
 
+it("downloads a fresh latest runtime for an update and selects it only after verification", async () => {
+  const { root } = await installFixture();
+  fixture.exec.mockImplementation((_node, _args, _options, callback) => queueMicrotask(() => callback(null)));
+  const original = await installManagedCodexCli();
+  let finishVersion!: () => void;
+  fixture.exec.mockImplementation((_node, args, _options, callback) => {
+    if (args.includes('--version')) finishVersion = () => callback(null);
+    else queueMicrotask(() => callback(null));
+  });
+  const first = installManagedCodexCli(true), second = installManagedCodexCli(true);
+  await vi.waitFor(() => expect(finishVersion).toBeTypeOf('function'));
+  expect(managedCodexCli()).toBe(original);
+  finishVersion();
+  const next = await first;
+  expect(await second).toBe(next);
+  expect(next).not.toBe(original);
+  expect(next.startsWith(path.join(root, 'runtime', 'codex-cli-update-'))).toBe(true);
+  expect(managedCodexCli()).toBe(next);
+  expect(fixture.exec.mock.calls.some(call => call[1].includes('@openai/codex@latest'))).toBe(true);
+});
+
+it.each(['offline', 'storage full', 'verification failed', 'ownership lost'])("keeps the previous runtime after an update failure: %s", async reason => {
+  await installFixture();
+  fixture.exec.mockImplementation((_node, _args, _options, callback) => queueMicrotask(() => callback(null)));
+  const original = await installManagedCodexCli();
+  fixture.exec.mockImplementation((_node, args, _options, callback) => {
+    if (reason === 'ownership lost') fixture.controller.abort(new Error(reason));
+    queueMicrotask(() => callback(reason === 'verification failed' && !args.includes('--version') ? null : new Error(reason)));
+  });
+  await expect(installManagedCodexCli(true)).rejects.toThrow(reason);
+  expect(managedCodexCli()).toBe(original);
+});
+
 it("keeps the installation unready after losing ownership", async () => {
   await installFixture();
   fixture.exec.mockImplementation((_node, _args, _options, callback) => {

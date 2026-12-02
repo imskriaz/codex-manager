@@ -143,6 +143,7 @@ export function SettingsToggleBlock(props: {
   disabled?: boolean;
   className?: string;
   children?: ComponentChildren;
+  action?: ComponentChildren;
 }) {
   return (
     <div class={`settings-block ${props.className ?? ""}`} data-setting={props.settingKey}>
@@ -151,6 +152,7 @@ export function SettingsToggleBlock(props: {
           <div class="settings-block-title">{props.title}</div>
           <div class="settings-block-sub" title={typeof props.sub === "string" ? props.sub : undefined}>{props.sub}</div>
         </div>
+        {props.action}
         <button
           class={`settings-inline-toggle ${props.enabled ? "active" : ""}`}
           type="button"

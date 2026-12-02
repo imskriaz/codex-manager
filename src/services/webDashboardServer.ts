@@ -1,4 +1,3 @@
-import { codexFallbackModels } from '../domain/codexModelFallback';
 import {officeQuestionPreviews} from './officeVisualReview';
 import { getLocalFolderPermission, setLocalFolderPermission, createOfficeLocalProject, officeLocalFolders, officeLocalProject } from './officeLocalFolders';
 import type { LocalFolderResult } from '../domain/localFolder';
@@ -1771,7 +1770,7 @@ export class WebDashboardServer implements vscode.Disposable {
     const response = await undiciFetch(this.getUrl("/v1/models"), {headers: {Authorization: `Bearer ${token}`}, signal: AbortSignal.timeout(15000)});
     if (!response.ok) { await response.body?.cancel(); throw new Error("Models unavailable."); }
     const result = await response.json() as {data?: Array<{id?: string;supported_reasoning_efforts?:unknown[];default_reasoning_effort?:string}>};
-    return codexFallbackModels((result.data ?? []).filter((item): item is typeof item & {id:string}=>typeof item.id==='string'&&(!user.plan?.models.length||user.role!=='user'||user.plan.models.includes(item.id))).map(item=>({id:item.id,label:item.id,defaultReasoningEffort:officeReasoning(item.default_reasoning_effort),reasoningEfforts:(item.supported_reasoning_efforts??[]).map(officeReasoning).filter((level):level is string=>!!level)}))).filter(model => !user.plan?.models.length || user.role !== 'user' || user.plan.models.includes(model.id));
+    return (result.data ?? []).filter((item): item is typeof item & {id:string}=>typeof item.id==='string'&&(!user.plan?.models.length||user.role!=='user'||user.plan.models.includes(item.id))).map(item=>({id:item.id,label:item.id,defaultReasoningEffort:officeReasoning(item.default_reasoning_effort),reasoningEfforts:(item.supported_reasoning_efforts??[]).map(officeReasoning).filter((level):level is string=>!!level)}));
   }
 
   private teamSchedules(): OfficeScheduleService {

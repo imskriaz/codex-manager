@@ -80,7 +80,6 @@ export async function handleDashboardSettingUpdate(
         updated = true;
       }
       break;
-    case "systemInfoEnabled":
     case "teamWorkspaceEnabled":
     case "privacyMode":
     case "codexAppRestartEnabled":

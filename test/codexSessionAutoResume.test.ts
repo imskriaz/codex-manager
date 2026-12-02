@@ -46,9 +46,12 @@ function createContext(initial?: unknown) {
 const readNativeTabs = sessionEditor.readOpenCodexSessionIds;
 const selectNativeSessions = autoResumeSelection.readAutoResumeCodexSessionIds;
 
-it("restores Node work through the private app-server without opening an editor", async () => {
+beforeEach(() => { vi.mocked(vscode.extensions.getExtension).mockReturnValue({ extensionPath: '/codex' } as never); });
+
+it.each(['node', 'desktop'])("restores work through the private app-server without a Codex extension on %s", async host => {
   const id = "01a04882-d037-7a42-ad24-9afb61901181", state = createContext([id]);
-  Object.defineProperty(vscode.env, "appHost", { configurable: true, value: "node" });
+  Object.defineProperty(vscode.env, "appHost", { configurable: true, value: host });
+  vi.mocked(vscode.extensions.getExtension).mockReturnValue(undefined);
   vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({ get: () => true } as never);
   const open = vi.spyOn(sessionEditor, "openCodexSessionInVsCode").mockResolvedValue(undefined);
   const resume = vi.spyOn(await import("../src/services/codexSessionRecovery"), "resumeCodexSessionWork").mockResolvedValue("continued");

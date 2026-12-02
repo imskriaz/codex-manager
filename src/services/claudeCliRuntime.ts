@@ -35,7 +35,7 @@ export function getClaudeCliPathCandidates(platform = process.platform, env = pr
 }
 
 export async function resolveClaudeCliExecutable(): Promise<string | undefined> {
-  for (const candidate of [...getClaudeCliPathCandidates(), managedClaudeCli()].filter((value): value is string => !!value)) {
+  for (const candidate of [process.env['CLAUDE_CLI_PATH'], managedClaudeCli(), ...getClaudeCliPathCandidates()].filter((value): value is string => !!value)) {
     if (/\.(?:cmd|bat|ps1)$/i.test(candidate)) continue;
     if (await fs.stat(candidate).then(stat => stat.isFile()).catch(() => false)) return candidate;
   }

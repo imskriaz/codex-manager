@@ -86,10 +86,11 @@ it('keeps memory and uptime available when the platform cannot provide CPU or ne
   expect(getSystemStatus()!.networkConnected).toBeUndefined();
 });
 
-it('does not collect or return telemetry when system information is disabled', async () => {
+it('collects telemetry even when an older saved setting disabled system information', async () => {
   readings.enabled = false;
   const { getSystemStatus } = await import('../src/services/systemStatus');
   expect(getSystemStatus()).toBeUndefined();
-  expect(readings.cpus).not.toHaveBeenCalled();
-  expect(readings.statfs).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(200);
+  expect(readings.cpus).toHaveBeenCalled();
+  expect(getSystemStatus()).toMatchObject({ cpuPercent: 50, memoryUsed: 4096 });
 });

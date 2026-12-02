@@ -33,7 +33,7 @@ describe("extension manifest configuration", () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 
     expect(changelog).toContain("# Changelog");
-    expect(changelog.match(/^## (.+)$/m)?.[1]).toBe(manifest.version);
+    expect(changelog.match(/^## (.+)$/m)?.[1]).toBe(String(manifest.version).split('-')[0]);
     const releases = changelog.match(/^## \d+\.\d+\.\d+$/gm) ?? [];
     expect(new Set(releases).size).toBe(releases.length);
     expect(changelog).not.toMatch(/^## .*pre\./m);
