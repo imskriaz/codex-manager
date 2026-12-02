@@ -554,7 +554,9 @@ export class WebDashboardServer implements vscode.Disposable {
   private emailWatching = false;
   private readonly email: EmailNotificationService;
   private questionPushTimer: NodeJS.Timeout | undefined;
+  private questionPushDueAt = 0;
   private readonly questionPushSessions = new Set<string>();
+  private readonly questionPushRetry = new Map<string, { attempts: number; at: number }>();
   private questionPushRunning = false;
   private cliSessionWatcher: fsSync.FSWatcher | undefined;
   private cliSessionChangeTimer: NodeJS.Timeout | undefined;
@@ -856,7 +858,7 @@ export class WebDashboardServer implements vscode.Disposable {
     this.serverStart = undefined;
     this.projectShareEvents.close();
     this.peerStopped = true;
-    this.pushWatching = false; clearTimeout(this.questionPushTimer); this.questionPushTimer = undefined; this.questionPushSessions.clear();
+    this.pushWatching = false; clearTimeout(this.questionPushTimer); this.questionPushTimer = undefined; this.questionPushSessions.clear(); this.questionPushRetry.clear();
     this.peerConnectionRevision += 1;
     this.sessions.clear();
     this.loginAttempts.clear();
@@ -3295,12 +3297,24 @@ export class WebDashboardServer implements vscode.Disposable {
   private scheduleQuestionPush(filename: string): void {
     if ((!this.pushWatching && !this.emailWatching) || this.peerStopped) return;
     const id = filename.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i)?.[1];
-    if (!id || this.questionPushSessions.size >= 128) return;
+    if (!id || (!this.questionPushSessions.has(id) && this.questionPushSessions.size >= 128)) return;
     this.questionPushSessions.add(id);
-    if (this.questionPushTimer || this.questionPushRunning) return;
+    this.scheduleQuestionPushCheck();
+  }
+
+  private scheduleQuestionPushCheck(): void {
+    if ((!this.pushWatching && !this.emailWatching) || this.peerStopped || this.questionPushRunning || !this.questionPushSessions.size) return;
+    // A newly changed healthy session must not wait behind a busy transcript.
+    const nextAt = Math.min(...[...this.questionPushSessions].map(id => this.questionPushRetry.get(id)?.at ?? 0));
+    const delay = Math.max(1500, nextAt - Date.now());
+    const dueAt = Date.now() + delay;
+    if (this.questionPushTimer && dueAt >= this.questionPushDueAt) return;
+    clearTimeout(this.questionPushTimer);
+    this.questionPushDueAt = dueAt;
     this.questionPushTimer = setTimeout(() => {
+      if ((!this.pushWatching && !this.emailWatching) || this.peerStopped) { this.questionPushTimer = undefined; return; }
       this.questionPushTimer = undefined; this.questionPushRunning = true;
-      const pending = [...this.questionPushSessions].slice(0, 8);
+      const pending = [...this.questionPushSessions].filter(id => (this.questionPushRetry.get(id)?.at ?? 0) <= Date.now()).slice(0, 8);
       for (const id of pending) this.questionPushSessions.delete(id);
       const home = resolveCodexHome();
       void Promise.allSettled(pending.map(async id => {
@@ -3317,12 +3331,22 @@ export class WebDashboardServer implements vscode.Disposable {
             if (answer && time > Date.now() - 120000 && time <= Date.now()) this.email.notify({ id: `session-ready:local:${id}:${answer.id}`, sessionKey: `local:${id}`, event: answer.questions?.length ? 'needsAnswer' : 'ready', title: summary.title || 'Session ready', message: answer.questions?.length ? 'Your assistant needs an answer.' : 'Your session result is ready.', result: answer.text, url: `/workspace/${id}` });
           }
         }
-      })).then(results => { for (const result of results) if (result.status === 'rejected') console.warn('[codexManager] question notification check deferred', result.reason); }).finally(() => {
+      })).then(results => {
+        for (const [index, result] of results.entries()) {
+          const id = pending[index]!;
+          if (result.status === 'fulfilled') { this.questionPushRetry.delete(id); continue; }
+          console.warn('[codexManager] question notification check deferred', result.reason);
+          if (this.peerStopped || home !== resolveCodexHome() || (!this.pushWatching && !this.emailWatching)) { this.questionPushRetry.delete(id); continue; }
+          if (!this.questionPushSessions.has(id) && this.questionPushSessions.size >= 128) { this.questionPushRetry.delete(id); continue; }
+          const attempts = Math.min(6, (this.questionPushRetry.get(id)?.attempts ?? 0) + 1);
+          this.questionPushRetry.set(id, { attempts, at: Date.now() + Math.min(60_000, 1500 * 2 ** attempts) });
+          this.questionPushSessions.add(id);
+        }
+      }).finally(() => {
         this.questionPushRunning = false;
-        const next = this.questionPushSessions.values().next().value;
-        if (next) this.scheduleQuestionPush(`${next}.jsonl`);
+        this.scheduleQuestionPushCheck();
       });
-    }, 1500);
+    }, delay);
     this.questionPushTimer.unref?.();
   }
 

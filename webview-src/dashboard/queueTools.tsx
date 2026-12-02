@@ -152,7 +152,6 @@ export function QueueToolsMenuItem(props: { icon?: ComponentChildren } = {}) {
         <button ref={toolsEntry} type="button" class="queue-tools-entry" onClick={() => setView('queues')}>
           <span class="queue-tools-glyph"><QueueGlyph /></span>
           <span class="queue-tools-row-copy"><strong>Queue status</strong><small>Review and manage messages saved in this browser</small></span>
-          <span class="queue-tools-entry-arrow" aria-hidden="true">›</span>
         </button>
       ) : (
         <div class="queue-tools-content">

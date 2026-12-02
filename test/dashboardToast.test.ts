@@ -9,9 +9,10 @@ import {
 } from "../webview-src/dashboard/toast";
 
 describe("dashboard toast", () => {
-  it('gives action errors priority over the connection banner in the notification stack', () => {
+  it('keeps explicit action feedback visible without a connection banner competing for the notification stack', () => {
     const main = readFileSync('webview-src/dashboard/main.tsx', 'utf8');
-    expect(main).toContain("connectionBannerStage && (!notice || notice.level === 'info') ? <WorkspaceConnectionBanner");
+    expect(main).not.toContain('<WorkspaceConnectionBanner');
+    expect(main).toContain('role={notice.level === "error" ? "alert" : "status"}');
   });
   it('keeps generic disconnected-action notices out of toasts without hiding other failures or action prompts', () => {
     const changed = vi.fn(), controller = createDashboardToastController(changed);

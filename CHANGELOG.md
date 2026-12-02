@@ -1,31 +1,12 @@
 # Changelog
 
-## 3.0.5-pre.6
+## 3.0.5
 
-- Restore mobile pull-to-refresh, move conversation reload into the session menu, and show an immediate download toast.
-- Keep capacity retries aligned with settings, protect manual tags, clear automatic tags on recovery or expiry, and avoid tagged accounts during capacity switches.
-- Report remote host outages clearly and improve Windows startup and cleanup.
-
-## 3.0.5-pre.5
-
-- Show progress beside a clicked file link while preparing its download, prevent repeated clicks during transfer, and report completion or failure.
-- Keep message actions below transcript links so they remain clickable on small screens.
-
-## 3.0.5-pre.4
-
-- Support the merged Windows ChatGPT desktop app for detection, restart handling, and shared Codex MCP setup.
-- Prefer the native Codex owner for shared-account turns in VS Code and standalone mode, with the app-server runtime available as a fallback.
-- Apply the desktop restart preference after standalone Auto Switch.
-- Show agent calls individually and remove the duplicate Unlock session menu action.
-
-## 3.0.5-pre.3
-
-- Polish account, queue, capacity, session unlock, mobile reload, and standalone restart interfaces.
-- Preserve live retry diagnostics, queued messages, notification ownership, and background-host reliability.
-
-## 3.0.5-pre.1-pre.2
-
-- Improve capacity recovery, queued steering, model diagnostics, mobile conversation controls, and inline action feedback.
+- Support the Windows ChatGPT desktop app and prefer verified native session owners, with app-server and CLI fallbacks.
+- Align capacity retries with settings, protect manual tags, clear automatic tags on recovery or expiry, and skip capacity-tagged replacement accounts.
+- Restore mobile pull-to-refresh and add immediate download feedback, clickable file links, and clear remote-host errors.
+- Keep agent activity visible, retain Stop, and move conversation reload into the session menu.
+- Improve Windows startup, standalone switching, queue feedback, and background notification recovery.
 
 ## 3.0.4
 

@@ -17249,7 +17249,6 @@ html[data-dashboard-host="browser"] { --dashboard-text-scale: 1.155; }
 }
 .queue-tools-modal button.queue-tools-entry:hover { background: var(--bg-hover); }
 .queue-tools-entry small { color: var(--text-secondary); font-size: inherit; }
-.queue-tools-entry-arrow { color: var(--text-secondary); font-size: 22px; line-height: 1; }
 .queue-tools-glyph {
   display: inline-grid;
   place-items: center;

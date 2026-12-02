@@ -153,13 +153,11 @@ it('keeps account center resize success and cancellation silent while reporting 
   expect(source).toContain("props.onFeedback({ level: 'warning', message: 'Size changed for this tab. Browser storage could not remember it.' })");
 });
 
-it('uses a compact interruption toast and keeps startup recovery available', () => {
+it('keeps startup recovery available without a floating interruption banner', () => {
   const source = readFileSync('webview-src/dashboard/main.tsx', 'utf8');
-  const banner = source.slice(source.indexOf('function WorkspaceConnectionBanner('), source.indexOf('function sortAccounts('));
-  expect(banner).toContain("'Interrupted'");
-  expect(banner).not.toContain('<button');
   expect(source).toContain("onRetry={() => postMessageToHost({ type: 'dashboard:retry-connection' })}");
-  expect(source).toContain("(!notice || notice.level === 'info') ? <WorkspaceConnectionBanner");
+  expect(source).not.toContain('<WorkspaceConnectionBanner');
+  expect(source).toContain('if (!snapshot)');
 });
 
 it('shows Stop only without a follow-up draft or attachments, with pending and connection guards', () => {
