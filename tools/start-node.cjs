@@ -45,7 +45,8 @@ function waitForStorage(ms) {
 }
 
 function readConfigText(databasePath, configPath) {
-  for (let attempt = 0; attempt < 5; attempt += 1) {
+  const deadline = Date.now() + 10_000;
+  for (let attempt = 0; ; attempt += 1) {
     try {
       const fileSystem = require("node:fs");
       if (fileSystem.existsSync(databasePath)) {
@@ -54,7 +55,8 @@ function readConfigText(databasePath, configPath) {
         try {
           database.exec("PRAGMA busy_timeout = 250");
           const record = database.prepare("SELECT value FROM state WHERE namespace = ? AND key = ?").get("files", path.basename(configPath));
-          if (record) return JSON.parse(record.value).text;
+          const text = record && JSON.parse(record.value).text;
+          if (typeof text === 'string') return text;
         } finally { database.close(); }
         if (!fileSystem.existsSync(configPath)) {
           const missing = new Error("Node host configuration is not committed yet.");
@@ -65,11 +67,11 @@ function readConfigText(databasePath, configPath) {
       return fileSystem.readFileSync(configPath, "utf8");
     } catch (error) {
       const code = error?.code;
-      if (!/SQLITE_BUSY|SQLITE_LOCKED|database is locked|EAGAIN|EACCES|EPERM|EIO/i.test(`${code ?? ""} ${error?.message ?? ""}`) || attempt === 4) throw error;
-      waitForStorage(250 * (attempt + 1));
+      const remaining = deadline - Date.now();
+      if (!/SQLITE_BUSY|SQLITE_LOCKED|database is locked|EAGAIN|EACCES|EPERM|EIO/i.test(`${code ?? ""} ${error?.message ?? ""}`) || remaining <= 0) throw error;
+      waitForStorage(Math.min(remaining, 1000, 250 * (attempt + 1)));
     }
   }
-  throw new Error("Node host configuration could not be read.");
 }
 
 for (let index = 0; index < args.length; index += 1) {
@@ -134,6 +136,7 @@ if (configPath) {
   const databasePath = path.join(path.dirname(configPath), "manager.sqlite");
   try {
     const config = JSON.parse(readConfigText(databasePath, configPath));
+    process.env.CODEX_MANAGER_CONFIG_PATH = configPath;
     if (!process.env.CODEX_MANAGER_STORAGE_ROOT) process.env.CODEX_MANAGER_STORAGE_ROOT = path.dirname(configPath);
     // A boot task runs as SYSTEM, so os.homedir() would otherwise resolve to
     // the SYSTEM profile instead of the user's Codex home. Keep the detached

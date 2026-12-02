@@ -2,7 +2,7 @@
   "name": "codex-manager",
   "displayName": "Codex Manager",
   "description": "Manage Codex across connected PCs from your browser: remote sessions, files, Git, terminals, accounts, quota, task boards, and Auto Resume.",
-  "version": "3.0.5-pre.5",
+  "version": "3.0.5-pre.6",
   "publisher": "imskriaz",
   "preview": false,
   "icon": "media/product-icons/codex-openai.png",
@@ -193,7 +193,7 @@
           "maximum": 100,
           "multipleOf": 1,
           "default": 3,
-          "markdownDescription": "Consecutive model-capacity failures before switching accounts. Failures while another session is running do not count."
+          "markdownDescription": "Consecutive model-capacity failures before Manager tags the account and tries an untagged replacement. Failures while another session is running do not count. Automatic tags clear after a successful turn or two hours."
         },
         "codexManager.standaloneCapacityRetryDelaySeconds": {
           "type": "number",

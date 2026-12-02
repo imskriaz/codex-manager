@@ -6,7 +6,8 @@ import type { DashboardCodexSessionLiveState } from '../src/domain/dashboard/typ
 const mocks = vi.hoisted(() => ({ records: new Map<string, unknown>(), config: {} as Record<string, unknown>, account: 'active', home: 'D:/home', failStorage: false, failTagLedger: false, running: vi.fn(), live: vi.fn(), switch: vi.fn(), inspect: vi.fn(), recent: vi.fn(), observe: vi.fn() }));
 vi.mock('../src/storage/sqliteState', () => ({ getSqliteStateStore: () => ({ get: (n: string, k: string) => mocks.records.get(n + k), set: (n: string, k: string, value: unknown) => { if (mocks.failStorage || mocks.failTagLedger && n === 'model-capacity-tags') throw Error('Storage full'); mocks.records.set(n + k, structuredClone(value)); } }) }));
 vi.mock('../src/infrastructure/config/extensionSettings', async original => ({ ...await original<typeof import('../src/infrastructure/config/extensionSettings')>(), getCodexManagerConfiguration: () => ({ get: (key: string, fallback: unknown) => mocks.config[key] ?? fallback }) }));
-vi.mock('../src/services/sessionRecording', () => ({ captureSessionAccount: () => mocks.account }));
+const recordedAccount = vi.hoisted(() => vi.fn<() => string | undefined>());
+vi.mock('../src/services/sessionRecording', () => ({ captureSessionAccount: () => mocks.account, readRecordedSessionAccount: recordedAccount }));
 vi.mock('../src/services/codexSessionResume', () => ({ resolveCodexHome: () => mocks.home, readRunningCodexSessionIds: mocks.running, onDidInspectRunningCodexSessions: mocks.inspect, readRecentRunningCodexSessionIds: mocks.recent, observeRunningCodexSession: mocks.observe }));
 vi.mock('../src/services/codexSessionLive', () => ({ listCodexSessionLiveStates: mocks.live }));
 vi.mock('../src/application/accounts/quota', () => ({ maybeAutoSwitchForActiveQuota: mocks.switch }));
@@ -20,6 +21,7 @@ const emit = (state: DashboardCodexSessionLiveState) => publishDashboardRealtime
 const flush = async () => { for (let i = 0; i < 50; i++) await Promise.resolve(); };
 const ledger = () => [...mocks.records.values()][0] as { count: number } | undefined;
 beforeEach(() => {
+  recordedAccount.mockReset();
   mocks.records.clear(); mocks.config = {}; mocks.account = 'active'; mocks.home = 'D:/home'; mocks.failStorage = false; mocks.failTagLedger = false;
   mocks.running.mockReset().mockResolvedValue([]); mocks.live.mockReset().mockReturnValue([]); mocks.switch.mockReset().mockResolvedValue(true);
   tags = ['Work']; notices = [];
@@ -60,6 +62,26 @@ it('adds the existing Capacity tag for Codex revised capacity wording', async ()
   await flush();
   expect(tags).toContain('Capacity');
   expect(mocks.switch).toHaveBeenCalledOnce();
+});
+it('clears a managed Capacity tag after a successful turn and preserves a manual tag', async () => {
+  mocks.config.modelCapacityFailureCount = 1;
+  emit(snapshot('overloaded')); await flush();
+  expect(tags).toEqual(['Work', 'Capacity']);
+  emit(snapshot('success', { status: 'completed', error: undefined })); await flush();
+  expect(tags).toEqual(['Work']);
+
+  tags.push('Capacity');
+  emit(snapshot('manual-tag')); await flush();
+  emit(snapshot('another-success', { status: 'completed', error: undefined })); await flush();
+  expect(tags).toEqual(['Work', 'Capacity']);
+});
+it('uses the recorded turn account and keeps quota rejections out of capacity recovery', async () => {
+  mocks.config.modelCapacityFailureCount = 1;
+  recordedAccount.mockReturnValueOnce('previous-account');
+  emit(snapshot('old-account')); await flush();
+  emit(snapshot('quota', { error: 'Usage limit reached', messages: [{ id: 'earlier-capacity', kind: 'error', text: 'Selected model is at capacity', status: 'inProgress' }] })); await flush();
+  expect(mocks.switch).not.toHaveBeenCalled();
+  expect(tags).toEqual(['Work']);
 });
 it('resets on success and other failures, and honors a configurable threshold', async () => {
   mocks.config.modelCapacityFailureCount = 2;

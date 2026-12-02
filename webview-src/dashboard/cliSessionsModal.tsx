@@ -45,7 +45,6 @@ import { useCliMessageQueue, queuedMessageView, withAcceptedQueuedMessages } fro
 import { SessionQuestionPrompt } from './sessionQuestions';
 import { useAnchoredPopover } from './anchoredPopover';
 import { useSessionEmailWatch } from './emailSettings';
-import { BrowserWorkWindow } from './browserWorkWindow';
 import { ScrollMore } from './scrollMore';
 import { AccountQuota, getAccountQuotaMetrics, isSessionQuotaWarning } from './accountQuota';
 import { deferredPanel } from './deferredPanel';
@@ -81,6 +80,7 @@ import type {
 import type { DashboardAccountViewModel } from "../../src/domain/dashboard/types";
 import { chatAttachmentPreviews, validateChatAttachments, prepareChatInput, type ChatAttachment } from "../../src/domain/chatAttachments";
 import { readSubAgentMetadata } from "../../src/domain/sessionSource";
+import { BrowserWorkWindow } from './browserWorkWindow';
 import { buildCliSessionPath, cliSessionTargetKey, sameCliSessionTarget } from "./cliSessionRoute";
 import { isCliTurnActive, isCliLiveStateCurrent, isCliTranscriptRunning, reconcileCliSessionStatuses } from "./cliSessionLiveState";
 import { handleTabKeyDown, ModalShell, useModalAccessibility } from "./primitives";
@@ -678,6 +678,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
   }, [pendingMessages, startsStorageReady]);
   useEffect(() => { if (props.connected !== false) setComposerFeedback(value => value && /reconnect|offline|connection lost/i.test(value.message) ? undefined : value); }, [props.connected]);
   const reportLocalFeedback = (notice: DashboardLocalNotice, sourceKey = draftKey): void => { if(props.officeUser)notice={...notice,message:userWorkspaceNotice(notice.message)};if (currentDraftKey.current === sourceKey) setComposerFeedback(notice.level === 'error' ? undefined : notice); props.onActionFeedback(notice); };
+  const [workWindowButtonTarget, setWorkWindowButtonTarget] = useState<HTMLElement | null>(null);
   useEffect(() => setComposerFeedback(undefined), [props.selectedSession?.id, props.selectedSession?.deviceId]);
   useEffect(() => {
     if (composerFeedback?.level !== 'info') return;
@@ -688,7 +689,6 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
   useEffect(() => { if (sessionReadError) props.onActionFeedback({ level: 'warning', message: sessionReadError }); }, [sessionReadError]);
   const [shareOpen, setShareOpen] = useState(false);
   const [artifactSession, setArtifactSession] = useState<string>();
-  const [workWindowButtonTarget, setWorkWindowButtonTarget] = useState<HTMLElement | null>(null);
   const messageViewportRef = useRef<HTMLElement>(null);
   const messagesContentRef = useRef<HTMLDivElement>(null);
   const followLatestRef = useRef(true);
@@ -1378,6 +1378,11 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     reportLocalFeedback({ level: "info", message: "Download started." });
   };
+  const [downloadsPreparing, setDownloadsPreparing] = useState(0);
+  const beginDownload = () => {
+    setDownloadsPreparing(count => count + 1);
+    return () => setDownloadsPreparing(count => Math.max(0, count - 1));
+  };
   const downloadWorkspacePath = (filePath: string, onProgress?: (received: number, total: number) => void): Promise<boolean> => downloadWorkspaceFile(filePath, payload => workspaceDownloadRequest("readWorkspaceFile", payload), saveSessionFile, onProgress)
     .then(() => true).catch(error => { reportLocalFeedback({ level: "error", message: error instanceof Error ? error.message : "File download failed." }); return false; });
   const cancelLinkedFile = (): void => {
@@ -1391,6 +1396,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     activeLinkedFile.current?.abort();
     activeLinkedFile.current = download;
     setOutsideDownload({ ...linkedFile, busy: true, error: undefined });
+    const finishDownload = beginDownload();
     try {
       await downloadWorkspaceFile(linkedFile.name, payload => {
         download.signal.throwIfAborted();
@@ -1399,7 +1405,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
       setOutsideDownload(undefined);
     } catch (error) {
       if (!download.signal.aborted) setOutsideDownload({ ...linkedFile, error: error instanceof Error ? error.message : 'File download failed.' });
-    }
+    } finally { finishDownload(); }
   };
   const sessionLinkActions = {
     privateWorkspace:!!props.officeUser,
@@ -1407,6 +1413,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     openInternal: openSessionUrl,
     download: downloadSessionUrl,
     downloadFile: downloadWorkspacePath,
+    onDownloadStart: beginDownload,
     confirmOutsideFile: (filePath: string): boolean => {
       if (props.officeUser || !props.selectedSession) return false;
       const file = outsideWorkspaceFile(filePath, props.selectedSession.projectPath);
@@ -2099,7 +2106,6 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
           onResizeReset={() => setLayout((current) => ({ ...current, terminalWidth: DEFAULT_WORKSPACE_LAYOUT.terminalWidth }))}
         /></SessionLinkContext.Provider>
       </div>
-      {props.browser && window.self === window.top ? <BrowserWorkWindow simple={!!props.officeUser} buttonTarget={workWindowButtonTarget} path={props.selectedSession ? buildCliSessionPath(props.selectedSession) : '/workspace'} onFeedback={reportLocalFeedback} /> : null}
       {linkedFile ? (
         <ModalShell open title="Download linked file" closeLabel="Close file download" className="dashboard-confirm-modal dashboard-modal-compact" onClose={cancelLinkedFile}>
           <div class="modal-stack">
@@ -2117,6 +2123,8 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
         </ModalShell>
       ) : null}
       {shareOpen && props.selectedSession ? <SessionShareModal onFeedback={props.onActionFeedback} connected={props.connected !== false} key={cliSessionTargetKey(props.selectedSession)} title={props.selectedSession.title} sessionKey={cliSessionTargetKey(props.selectedSession)} messages={props.messages} onClose={() => setShareOpen(false)} /> : null}
+      {props.browser && window.self === window.top ? <BrowserWorkWindow simple={!!props.officeUser} buttonTarget={workWindowButtonTarget} path={props.selectedSession ? buildCliSessionPath(props.selectedSession) : '/workspace'} onFeedback={reportLocalFeedback} /> : null}
+      {downloadsPreparing > 0 ? createPortal(<div class="action-feedback-toast" role="status">Preparing download… Keep this tab open.</div>, document.body) : null}
       {artifactSession && props.selectedSession && artifactSession === cliSessionTargetKey(props.selectedSession)
         ? <SessionArtifactsModal key={artifactSession} request={workspaceDownloadRequest} onClose={() => setArtifactSession(undefined)} />
         : null}
@@ -2158,13 +2166,14 @@ export function ConversationHeader(props: {
     {!props.readOnly ? <span id="session-sidebar-toggle-slot" class="content-sidebar-slot" /> : null}<div class="cli-conversation-title"><div class="cli-conversation-title-line"><h1>{props.session.title}</h1>{(!props.privateWorkspace || props.archived || props.session.status !== "idle") && (!props.readOnly || props.session.status !== 'unknown') ? <span title={statusLabel} aria-label={statusLabel} class={`cli-state-pill ${props.archived ? "is-archived" : props.capacityRetry ? "is-capacity" : props.session.status === "running" ? "is-running" : ""}`}>{statusLabel}</span> : null}</div>{props.session.projectPath ? <div class="cli-conversation-project" title={props.privateWorkspace ? props.projectLabel : props.session.projectPath}><EmptyFolderIcon /><strong>{props.privateWorkspace ? props.projectLabel || "My Workspace" : projectDisplayName(props.session.projectPath)}</strong>{!props.privateWorkspace ? <span>{props.session.projectPath}</span> : null}</div> : null}</div>
     <div class="cli-conversation-actions">
       {props.workWindow}
-      <button type="button" class="cli-icon-button cli-reload-conversation" aria-label="Reload conversation" title="Reload conversation" onClick={props.onRefresh}><RetryIcon /></button>
+      {props.readOnly ? <button type="button" class="cli-icon-button" aria-label="Reload conversation" onClick={props.onRefresh}><RestoreIcon /></button> : null}
       {emailWatch.feedback}
       {!props.readOnly && props.archived ? <button type="button" class="cli-secondary-button" disabled={props.busy} onClick={props.onRestore}><RestoreIcon /> Restore</button> : null}
       {!props.readOnly ? <>{props.toolsAvailable!==false?<button type="button" class="cli-icon-button cli-inspector-toggle" aria-label={props.terminalCollapsed ? "Show workspace tools" : "Hide workspace tools"} title={props.privateWorkspace ? "Workspace context" : "Workspace tools"} aria-expanded={!props.terminalCollapsed} onClick={() => props.onToggleTerminal?.()}><PanelIcon /></button>:null}
       <div class="cli-session-menu-wrap" ref={menuRef}>
         <button type="button" class="cli-icon-button" aria-label="Session actions" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}><MoreIcon /></button>
         {menuOpen ? <div class="cli-session-menu" role="menu">
+          <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); props.onRefresh(); }}><RestoreIcon /> Reload conversation</button>
           {props.onArtifacts ? <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); props.onArtifacts?.(); }}><LinkIcon /> Artifacts</button> : null}
           {!props.archived ? <>
 
@@ -2402,7 +2411,7 @@ const SessionQuotaRecoveryContext = createContext<string | undefined>(undefined)
 const SessionFeedbackContext = createContext<((notice: DashboardNotice) => void) | undefined>(undefined);
 const SessionAgentContext = createContext<{ open: (id?: string) => void; names: Record<string, string> } | undefined>(undefined);
 const SessionImagesContext = createContext<SessionImage[]>([]);
-const SessionLinkContext = createContext<{ privateWorkspace?:boolean; connected?:boolean; browserNeeded?: (url: string) => boolean; openInternal: (url: string) => void; download: (url: string) => void; downloadFile: (path: string, onProgress?: (received: number, total: number) => void) => Promise<boolean>; confirmOutsideFile?: (path: string) => boolean; external: (url: string) => void }>({ openInternal: () => undefined, download: () => undefined, downloadFile: () => Promise.resolve(false), external: () => undefined });
+const SessionLinkContext = createContext<{ privateWorkspace?:boolean; connected?:boolean; browserNeeded?: (url: string) => boolean; openInternal: (url: string) => void; download: (url: string) => void; downloadFile: (path: string, onProgress?: (received: number, total: number) => void) => Promise<boolean>; onDownloadStart?: () => () => void; confirmOutsideFile?: (path: string) => boolean; external: (url: string) => void }>({ openInternal: () => undefined, download: () => undefined, downloadFile: () => Promise.resolve(false), external: () => undefined });
 
 function uniqueMessageImages(message: DashboardCliSessionMessage): SessionImage[] {
   const seen = new Set<string>();
@@ -2622,6 +2631,7 @@ function MarkdownMessage({ text, onOpenFile, onFeedback, fileLinks }: { text: st
         downloadPending.current = true;
         const name = path.split('/').at(-1) || 'file';
         setDownloadStatus(`Preparing ${name} for download…`);
+        const finishDownload = links.onDownloadStart?.();
         try {
           const saved = await links.downloadFile(path, (received, total) => {
             const percent = total ? Math.floor(received / total * 100) : 100;
@@ -2629,8 +2639,10 @@ function MarkdownMessage({ text, onOpenFile, onFeedback, fileLinks }: { text: st
           });
           setDownloadStatus(saved ? `Download started · ${name}` : `Download failed · ${name}. Retry the link.`);
         } catch (error) {
-          setDownloadStatus(`Download failed · ${error instanceof Error ? error.message : String(error)}`);
-        } finally { downloadPending.current = false; }
+          const status = `Download failed · ${error instanceof Error ? error.message : String(error)}`;
+          setDownloadStatus(status);
+          feedback?.({ level: 'error', message: status });
+        } finally { downloadPending.current = false; finishDownload?.(); }
       }
       else if (onOpenFile) onOpenFile(path);
       else feedback?.({ level: 'warning', message: 'Open this conversation in its workspace to view this file.' });
@@ -2764,9 +2776,8 @@ function ActivityMessage({ message, onOpenFile, onOpenReviews }: { message: Dash
     let retryLabel = retrying ? 'Retrying…' : 'Retry attempt';
     if (attempt) retryLabel = `Reconnecting ${attempt[1]}/${attempt[2]}`;
     else if (retrying && seconds && seconds > 0 && seconds <= 86400) retryLabel = `Retrying · ${seconds}s delay`;
-    const diagnostics = capacity ? [...new Set([message.text, message.result, message.debug].filter(Boolean))].join('\n\n') : message.debug;
-    const label = <span class={capacity ? 'is-error' : undefined} role="status" title={message.text || (capacity ? "Selected model is at capacity. Please try a different model." : undefined)}>{capacity ? `Model at capacity${retrying ? ` · ${retryLabel}` : ''}` : retryLabel}</span>;
-    return sessionNotice(label, privateWorkspace ? undefined : diagnostics);
+    const label = <span class={capacity ? 'is-error' : undefined} role="status" title={capacity ? "Selected model is at capacity. Please try a different model." : message.text || undefined}>{capacity ? `Model at capacity${retrying ? ` · ${retryLabel}` : ''}` : retryLabel}</span>;
+    return sessionNotice(label, capacity || privateWorkspace ? undefined : message.debug);
   }
   if (message.id === quotaRecoveryMessageId) return null;
   if (message.kind === 'error') return sessionNotice(<span class="is-error" title={message.text}>{sessionFailureMessage(message.text, page) || 'The activity could not be completed.'}</span>, privateWorkspace ? undefined : sessionErrorDiagnostics(message), 'cli-error-notice is-error');
@@ -3983,7 +3994,7 @@ export function QueuedMessages({ queue, onRefresh }: { queue: ReturnType<typeof 
         {item.draft.attachments[0]?.kind === 'image' && item.state !== 'sending' ? <img class="cli-queued-message-thumb" src={item.draft.attachments[0].data} alt="" /> : null}
         {item.error ? <span role="alert" class="cli-queue-error-icon" title={item.error} aria-label={item.error}><WarningIcon /></span> : null}
       <span class="cli-queued-message-actions" onClick={event => { event.preventDefault(); event.stopPropagation(); }}>
-        {item.state === 'queued' && !item.steerRequested ? <button type="button" class="cli-queued-steer" disabled={!queue.ready || item.durable === false} onClick={() => queue.steerNow(item.id)}>↪ <span>Steer</span></button> : null}
+        {item.state === 'queued' && !item.steerRequested ? <button type="button" class="cli-queued-steer" disabled={!queue.ready || item.durable === false} onClick={() => queue.steerNow(item.id)}><span>Steer</span></button> : null}
         {item.state === 'queued' && item.steerRequested ? <button type="button" class="cli-queued-steer" disabled={!queue.ready} title="Keep this message queued until the active turn finishes" onClick={() => { void queue.queueForLater(item.id); }}><QueueIcon /><span>Queue</span></button> : null}
         {item.state === 'uncertain' ? <button type="button" class="cli-icon-button cli-goal-control" aria-label="Check session" title="Check session" onClick={onRefresh}><RetryIcon /></button> : null}
         {queue.connected && (item.state === 'failed' || item.state === 'uncertain') ? <button type="button" class="cli-icon-button cli-goal-control" aria-label="Resend queued message" title="Resend" onClick={() => queue.resend(item.id)}><SendIcon /></button> : null}

@@ -154,6 +154,9 @@ export async function installRelayStartup(configPath: string, scriptPath: string
   else {
     const loginFile = loginLauncher();
     if (!loginFile || !(await fs.stat(loginFile).catch(() => undefined))?.isFile()) throw new Error("The per-user Windows startup launcher could not be verified.");
+    // A legacy SYSTEM task can be inaccessible to this user and still point at
+    // our batch file. The verified login launcher starts Node directly.
+    await fs.unlink(launcher).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; });
   }
   await removeLegacyRegistryEntry();
   if (!usingLegacyLauncher) await removeLegacyLauncher();
@@ -162,10 +165,12 @@ export async function installRelayStartup(configPath: string, scriptPath: string
 export async function removeRelayStartup(configPath = path.join(getCodexManagerStorageRoot(), "always-online-relay.json")): Promise<void> {
   if (process.platform === 'darwin') return removeMacRelayStartup();
   if (process.platform !== "win32") return;
-  await removeBootTask();
-  await removeLegacyRegistryEntry();
-  await removeLegacyLauncher();
-  await fs.unlink(launcherPath(configPath)).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; });
+  const results = await Promise.allSettled([
+    removeBootTask(), removeLegacyRegistryEntry(), removeLegacyLauncher(),
+    fs.unlink(launcherPath(configPath)).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; })
+  ]);
+  const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason as Error] : []);
+  if (errors.length) throw new AggregateError(errors, errors.map(error => error.message).join(' '));
 }
 
 export async function migrateRelayStartup(storageRoot: string, extensionRoot: string): Promise<void> {

@@ -43,6 +43,7 @@ describe("relay startup without generated files", () => {
     expect(fixture.writeFile.mock.calls[1]![0]).toMatch(/\.vbs$/);
     expect(fixture.writeFile.mock.calls[1]![1]).toContain(', 0, False');
     expect(fixture.unlink).toHaveBeenCalledWith(expect.stringContaining('CodexManagerAlwaysOnline.cmd'));
+    expect(fixture.unlink).toHaveBeenCalledWith(expect.stringContaining('always-online-relay-start.cmd'));
     expect(fixture.writeFile.mock.calls[0]![0]).not.toContain('Startup');
   });
   it("handles missing entries and reports inconclusive removal", async () => {
@@ -52,7 +53,9 @@ describe("relay startup without generated files", () => {
     expect(fixture.unlink).toHaveBeenCalledWith(expect.stringContaining('always-online-relay-start.cmd'));
     expect(fixture.unlink).toHaveBeenCalledWith(expect.stringContaining('CodexManagerAlwaysOnline.vbs'));
     fixture.exec.mockImplementationOnce((_command, _args, _options, callback) => callback(new Error("timeout")));
+    fixture.unlink.mockClear();
     await expect(removeRelayStartup()).rejects.toThrow("timeout");
+    expect(fixture.unlink).toHaveBeenCalledWith(expect.stringContaining('always-online-relay-start.cmd'));
   });
   it("removes login startup when system startup is disabled", async () => {
     fixture.exec.mockImplementationOnce((_command, _args, _options, callback) => callback(Object.assign(new Error("missing"), { code: 1 })));

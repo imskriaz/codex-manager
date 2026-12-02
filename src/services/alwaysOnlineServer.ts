@@ -111,6 +111,27 @@ export class AlwaysOnlineServer implements vscode.Disposable {
     if (process.platform !== 'win32' && process.platform !== 'darwin') throw new Error('Start with system currently requires Windows or macOS.');
     if (!getCodexManagerConfiguration().get<boolean>('webDashboardEnabled', false)) throw new Error('Enable Web Dashboard before setting up system startup.');
     await runCrossWindowExclusive(STARTUP_OPERATION, 'System startup setup', async () => {
+      if (vscode.env.appHost === 'node') {
+        // Register the configuration that actually launched this host. Preparing
+        // a VS Code handoff here can rotate its token and stop the live dashboard.
+        const configPath = process.env['CODEX_MANAGER_CONFIG_PATH'] ?? path.join(getCodexManagerStorageRoot(), CONFIG_FILE);
+        const saved = await readPreviousRelayConfig(configPath);
+        const port = Number(process.env['CODEX_MANAGER_PORT'] ?? ALWAYS_ONLINE_RELAY_PORT);
+        if (saved?.mode !== 'node' || !saved.adminToken || saved.adminToken !== process.env['CODEX_MANAGER_ADMIN_TOKEN'] || saved.port !== port) {
+          throw new Error('Restart standalone Manager with its saved configuration before enabling system startup.');
+        }
+        const script = path.join(this.context.extensionPath, 'tools', 'start-node.cjs');
+        try {
+          await fs.access(script);
+          await installRelayStartup(configPath, script, await resolveNodeExecutable());
+          await getCodexManagerConfiguration().update('alwaysActiveStartWithSystem', true, vscode.ConfigurationTarget.Global);
+          recordPersistentEvent('info', 'node-host', 'System startup registration saved', { startWithSystem: true });
+        } catch (error) {
+          recordPersistentEvent('error', 'node-host', 'System startup registration failed', { startWithSystem: true }, error);
+          throw error;
+        }
+        return;
+      }
       await this.prepareRelay(await this.getLocalHostKey(true), true);
     });
   }
@@ -325,15 +346,15 @@ export class AlwaysOnlineServer implements vscode.Disposable {
         configPath, scriptTarget, executable, startWithSystem
       });
     } catch (error) {
-      if (enableStartup) throw error;
-      if (error instanceof CrossWindowOperationBusyError) return prepared;
-      if (startWithSystem) {
+      if (!enableStartup && error instanceof CrossWindowOperationBusyError) return prepared;
+      if (startWithSystem && !enableStartup) {
         try { await getCodexManagerConfiguration().update('alwaysActiveStartWithSystem', false, vscode.ConfigurationTarget.Global); }
         catch (updateError) { recordPersistentEvent('error', 'node-host', 'Failed to reset unverified system startup setting', undefined, updateError); }
       }
       recordPersistentEvent("error", "node-host", "System startup registration failed", {
         configPath, scriptTarget, executable, startWithSystem
       }, error);
+      if (enableStartup) throw error;
       const message = `Start with system could not ${startWithSystem ? "register startup. On Windows, run the Manager host (VS Code or standalone Node.js) as administrator; on macOS, use your signed-in user account without sudo, then retry" : "remove startup; it may still start at boot or sign-in"}. Always Active can still keep the host running after VS Code closes. ${error instanceof Error ? error.message : String(error)}`;
       if (message !== this.startupWarning) {
         this.startupWarning = message;

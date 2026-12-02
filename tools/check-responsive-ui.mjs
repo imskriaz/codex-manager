@@ -947,7 +947,7 @@ try {
       await page.getByRole('textbox', { name: 'Message Codex', exact: true }).waitFor();
       await checkMessageTypesUi(page, { parentId, agentId, width, output, errorsOnly: process.argv.includes('--session-errors'), capacityOnly: process.argv.includes('--capacity'), agentOnly: process.argv.includes('--agent-activity') });
       assert.deepEqual(errors, [], 'Message presentation has no browser runtime errors');
-      results.push({ width, height, checks: process.argv.includes('--agent-activity') ? 'Individual agent rows and session menu' : process.argv.includes('--capacity') ? 'Red inline capacity label, expandable diagnostics below, native retry and completion without a banner' : 'Every transcript kind, wrapped tool output, capacity notice, agent links, slash skills and failure recovery' });
+      results.push({ width, height, checks: process.argv.includes('--agent-activity') ? 'Individual agent rows and session menu' : process.argv.includes('--capacity') ? 'Inline capacity label without diagnostics, native retry and completion without a banner' : 'Every transcript kind, wrapped tool output, capacity notice, agent links, slash skills and failure recovery' });
       await context.close(); continue;
     }
     if (process.argv.includes('--questions')) {
@@ -1931,6 +1931,7 @@ try {
       await page.evaluate(() => { window.__holdNextWorkspaceFileRead = true; });
       await workspaceVsix.click();
       await status.filter({ hasText: 'Preparing export.vsix for download' }).waitFor();
+      await page.getByText('Preparing download… Keep this tab open.', { exact: true }).waitFor();
       await page.waitForFunction(() => Boolean(window.__heldWorkspaceFileResult));
       await workspaceVsix.click();
       assert.equal((await reads()).length, 4, 'A repeated click does not start another transfer');

@@ -1,7 +1,15 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { requestLocalTeamSettings } from "../src/services/teamSettingsRequest";
+import { request as requestBrowserSettings } from "../webview-src/dashboard/teamSettingsRequest";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it.each([[530, 'remote dashboard is unavailable'], [401, 'session expired']])('reports an HTTP %s proxy page as an outage or expired session', async (status, reason) => {
+  vi.stubGlobal('document', { documentElement: { dataset: { dashboardHost: 'browser' } } });
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('<html>Unavailable</html>', { status })));
+  await expect(requestBrowserSettings('/api/email/preferences')).rejects.toThrow(reason);
+});
 
 it('allows read-only user session lists and details through the administrator bridge', async () => {
   const fetch = vi.fn(async () => new Response(JSON.stringify({ sessions: [] }))); vi.stubGlobal('fetch', fetch);

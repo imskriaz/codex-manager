@@ -549,7 +549,7 @@ async function runDashboardAction(
     case 'enableSystemStartup':
       await new AlwaysOnlineServer(ctx.context).enableSystemStartup();
       ctx.schedulePublishState();
-      return { notice: { level: 'info', message: 'Windows boot startup verified and enabled.' } };
+      return { notice: { level: 'info', message: 'System startup registration verified and enabled.' } };
     case 'workspaceBrowser':
       return { workspaceBrowser: await workspaceBrowser(await resolveWorkspaceProjectPathAsync(payload?.projectPath), payload?.browserRequest) };
     case "setCrossPcSyncEnabled": {

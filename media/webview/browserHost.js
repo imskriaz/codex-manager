@@ -413,7 +413,14 @@
         void response.body?.cancel().catch(() => undefined);
         throw Object.assign(new Error("Dashboard session expired. This action was not performed. Sign in again before retrying."), { authenticationRequired: true });
       }
-      if (!response.ok) throw new Error(`Dashboard action failed (${response.status})`);
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => undefined);
+        if (response.status === 530) {
+          if (!isRealtimeOpen()) publishStatus("unreachable");
+          throw new Error("The remote dashboard is unavailable (HTTP 530). Check whether your action completed before retrying.");
+        }
+        throw new Error(`Dashboard action failed (${response.status})`);
+      }
       const payload = await parseJsonResponse(response, "Dashboard action");
       if (generation !== sourceGeneration) throw new Error("The dashboard host changed before confirmation. Verify this action on the original system before retrying; it was not replayed.");
       if (!Array.isArray(payload.messages)) throw new Error("This action returned no result. Its outcome is unknown; refresh and verify before retrying.");

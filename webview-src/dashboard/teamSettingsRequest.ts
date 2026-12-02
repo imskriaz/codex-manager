@@ -35,14 +35,16 @@ export async function request<T>(url: string, method = "GET", body?: unknown, ti
       headers: body === undefined ? undefined : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body)
     });
-    const result = (await response.json().catch(() => { throw new Error("The host did not return valid Team settings. Refresh and retry."); })) as T & { error?: string };
+    if (response.status === 530) throw new Error("The remote dashboard is unavailable (HTTP 530). Try again when it reconnects.");
+    const result = (await response.json().catch(() => undefined)) as (T & { error?: string }) | undefined;
     if (!response.ok)
       throw new Error(
-        result.error ??
+        result?.error ??
           (response.status === 401
             ? "Your session expired. Sign in again."
-            : "Team settings could not be loaded. Enable Team workspace in Modules settings and retry.")
+            : `The request failed (HTTP ${response.status}). Refresh and try again.`)
       );
+    if (!result || typeof result !== 'object') throw new Error("The dashboard returned an invalid response. Refresh and try again.");
     return result;
   } catch (error) {
     if (controller.signal.aborted)

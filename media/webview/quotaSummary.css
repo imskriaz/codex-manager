@@ -20165,7 +20165,14 @@ html[data-theme] body .dashboard-content .saved-card.active:not(.quota-exhausted
 .workspace-inline-notice span { flex: 1; }
 .workspace-inline-notice button { flex: none; }
 .cli-state-pill.is-capacity { color: var(--warning); }
-.cli-workspace .cli-conversation-actions > .cli-reload-conversation { display: inline-flex; align-items: center; justify-content: center; }
+@media (max-width: 760px) {
+  /* Let a drag at the transcript boundary reach Chrome's page refresh. */
+  html[data-dashboard-host="browser"]:has(> body.is-cli-workspace-route) { overflow-y: auto; overscroll-behavior-y: auto; }
+  html[data-dashboard-host="browser"] body.is-cli-workspace-route,
+  html[data-dashboard-host="browser"] .cli-conversation:has(.cli-message-region) { overflow: clip; }
+  html[data-dashboard-host="browser"] .cli-message-region { overflow: clip; }
+  html[data-dashboard-host="browser"] .cli-message-viewport { overscroll-behavior-y: auto; }
+}
 
 .user-proxy-model-choice { display: grid; gap: 6px; min-width: 0; }
 .user-proxy-model-choice input { box-sizing: border-box; width: 100%; min-width: 0; }

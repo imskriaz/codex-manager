@@ -27,10 +27,19 @@ export async function checkSystemStartupUi(page, { origin, width, output }) {
   const modal = page.getByRole('dialog', { name: 'Set up system startup', exact: true });
   await modal.waitFor();
   assert.equal(await boot.getAttribute('aria-pressed'), 'false', 'Opening instructions does not enable startup');
-  const replyCheck = async (check, error, id) => page.evaluate(({check,error,id}) => {
-    const request = window.__startupCheckRequest;
-    window.dispatchEvent(new MessageEvent('message', {data:{type:'dashboard:action-result',action:'checkSystemStartup',requestId:id || request.requestId,status:error ? 'failed' : 'completed',error,payload:check ? {systemStartupCheck:check} : undefined}}));
-  }, {check,error,id});
+  let lastCheckId;
+  const replyCheck = async (check, error, id) => {
+    if (!id) await page.waitForFunction(previous => {
+      const requestId = window.__startupCheckRequest?.requestId;
+      return requestId && requestId !== previous;
+    }, lastCheckId);
+    const used = await page.evaluate(({check,error,id}) => {
+      const request = window.__startupCheckRequest;
+      window.dispatchEvent(new MessageEvent('message', {data:{type:'dashboard:action-result',action:'checkSystemStartup',requestId:id || request.requestId,status:error ? 'failed' : 'completed',error,payload:check ? {systemStartupCheck:check} : undefined}}));
+      return id ? undefined : request.requestId;
+    }, {check,error,id});
+    if (used) lastCheckId = used;
+  };
   const check = {ready:true,platform:'win32',host:'vscode',checks:[
     {label:'Operating system',status:'passed',detail:'Windows'},
     {label:'Manager host',status:'passed',detail:'VS Code extension'},
@@ -62,6 +71,7 @@ export async function checkSystemStartupUi(page, { origin, width, output }) {
   await page.getByText('System startup setup cancelled.', {exact:true}).waitFor();
   await boot.click();
   await page.clock.install();
+  await page.waitForFunction(previous => window.__startupCheckRequest?.requestId && window.__startupCheckRequest.requestId !== previous, lastCheckId);
   await page.clock.fastForward(12_001);
   await modal.getByRole('alert').getByText(/System check timed out/).waitFor();
   await replyCheck(check);
@@ -72,8 +82,12 @@ export async function checkSystemStartupUi(page, { origin, width, output }) {
   await verify.click();
   await modal.getByText('Registering and verifying system startup...', {exact:true}).waitFor();
   assert.equal(await boot.getAttribute('aria-pressed'), 'false');
-  await page.waitForFunction(() => !!window.__startupRequest);
-  const result = async (status, error, id) => page.evaluate(({status,error,id}) => {
+  const activeRequest = previous => page.waitForFunction(id => {
+    const requestId = window.__startupRequest?.requestId;
+    return requestId !== id && requestId;
+  }, previous).then(handle => handle.jsonValue());
+  let enableId = await activeRequest();
+  const result = async (status, error, id = enableId) => page.evaluate(({status,error,id}) => {
     const request = window.__startupRequest;
     window.dispatchEvent(new MessageEvent('message', {data:{type:'dashboard:action-result',action:request.action,requestId:id || request.requestId,status,error}}));
   }, {status,error,id});
@@ -87,6 +101,7 @@ export async function checkSystemStartupUi(page, { origin, width, output }) {
   await modal.getByRole('button', {name:'Check again',exact:true}).click();
   await replyCheck(check);
   await verify.click();
+  enableId = await activeRequest(enableId);
   await page.clock.fastForward(30_001);
   await modal.getByRole('alert').getByText(/outcome is unconfirmed/).waitFor();
   await result('completed');
@@ -94,7 +109,7 @@ export async function checkSystemStartupUi(page, { origin, width, output }) {
   await modal.getByRole('button', {name:'Check again',exact:true}).click();
   await replyCheck(check);
   await verify.click();
-  await page.clock.runFor(60);
+  enableId = await activeRequest(enableId);
   await result('completed');
   await modal.getByRole('status').getByText('Startup registration passed verification. Start with system is now enabled.', { exact: true }).waitFor();
   await page.screenshot({ path: path.join(output, `startup-passed-${width}.png`) });

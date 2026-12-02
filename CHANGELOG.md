@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.5-pre.6
+
+- Restore mobile pull-to-refresh, move conversation reload into the session menu, and show an immediate download toast.
+- Keep capacity retries aligned with settings, protect manual tags, clear automatic tags on recovery or expiry, and avoid tagged accounts during capacity switches.
+- Report remote host outages clearly and improve Windows startup and cleanup.
+
 ## 3.0.5-pre.5
 
 - Show progress beside a clicked file link while preparing its download, prevent repeated clicks during transfer, and report completion or failure.

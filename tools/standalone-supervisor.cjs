@@ -1,6 +1,6 @@
 const { spawn } = require('node:child_process');
 const path = require('node:path');
-const transientStartup = error => /database (?:is )?locked|SQLITE_(?:BUSY|LOCKED)|storage migration.*(?:running|progress)|startup timed out/i.test(error ?? '');
+const transientStartup = error => /database (?:is )?locked|SQLITE_(?:BUSY|LOCKED)|configuration is not committed yet|storage migration.*(?:running|progress)|startup timed out/i.test(error ?? '');
 
 // Keep crash recovery alive after VS Code and the launching terminal close.
 exports.supervise = function supervise(args, log, cwd) {

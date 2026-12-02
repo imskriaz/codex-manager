@@ -4,6 +4,8 @@ const m = vi.hoisted(() => ({
   data: new Map<string, unknown>(),
   config: true,
   delay: 5,
+  threshold: 3,
+  switchEnabled: true,
   holdCapacity: false,
   locks: [] as string[],
   autoResume: true,
@@ -26,8 +28,10 @@ vi.mock("../src/storage/sqliteState", () => ({
     keys: (n: string) => [...m.data.keys()].filter((k) => k.startsWith(n)).map((k) => k.slice(n.length))
   })
 }));
-vi.mock("../src/infrastructure/config/extensionSettings", () => ({
-  getCodexManagerConfiguration: () => ({ get: (key: string) => key === 'standaloneCapacityRetryDelaySeconds' ? m.delay : m.config }),
+vi.mock("../src/infrastructure/config/extensionSettings", async original => ({
+  ...await original<typeof import("../src/infrastructure/config/extensionSettings")>(),
+  getCodexManagerConfiguration: () => ({ get: (key: string) => key === 'standaloneCapacityRetryDelaySeconds' ? m.delay :
+    key === 'modelCapacityFailureCount' ? m.threshold : key === 'modelCapacityAutoSwitchEnabled' ? m.switchEnabled : m.config }),
   isAutoResumeEnabled: () => m.autoResume,
   isRuntimeModuleEnabled: () => m.config
 }));
@@ -78,6 +82,7 @@ beforeEach(() => {
   m.live = undefined;
   m.config = true;
   m.delay = 5;
+  m.threshold = 3; m.switchEnabled = true;
   m.holdCapacity = false; m.locks = [];
   m.autoResume = true;
   allowed = true;
@@ -91,14 +96,14 @@ afterEach(() => {
   vi.useRealTimers();
   Object.defineProperty(vscode.env, 'appHost', { configurable: true, writable: true, value: undefined });
 });
-it("retries capacity after a bounded wait, deduplicates terminal replay, and uses private recovery", async () => {
+it("retries capacity after a bounded wait, deduplicates terminal replay, and prefers native recovery", async () => {
   start();
   emit("first");
   emit("first");
   await vi.advanceTimersByTimeAsync(4999);
   expect(m.resume).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1001);
-  expect(m.resume).toHaveBeenCalledExactlyOnceWith("session", expect.any(AbortSignal), "automatic", "private");
+  expect(m.resume).toHaveBeenCalledExactlyOnceWith("session", expect.any(AbortSignal), "automatic", "native");
 });
 it('uses the configured standalone capacity delay', async () => {
   m.delay = 12; start(); emit('configured');
@@ -136,6 +141,20 @@ it("persists a four-attempt budget across failures and service restart", async (
     await vi.advanceTimersByTimeAsync(45000);
   }
   expect(m.resume).toHaveBeenCalledTimes(4);
+});
+it('keeps a retry available after reaching a higher configured switch threshold', async () => {
+  m.threshold = 6; m.delay = 1; start();
+  for (let index = 0; index < 7; index++) {
+    emit('attempt-' + index);
+    await vi.advanceTimersByTimeAsync(10_000);
+  }
+  expect(m.resume).toHaveBeenCalledTimes(6);
+});
+it('honors a disabled capacity setting after a restart loses the live event', async () => {
+  start(); emit('saved-capacity'); subscriptions.pop()!.dispose();
+  m.live = undefined; m.switchEnabled = false; start();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(m.resume).not.toHaveBeenCalled();
 });
 it.each(["stop", "disabled", "foreign", "running", "archived", "complete", "paused"])(
   "does not replay %s sessions",

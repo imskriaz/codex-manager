@@ -658,8 +658,13 @@ function needsReauthorization(account: CodexManagerAccountRecord): boolean {
   return getQuotaIssueKind(account.quotaError) === 'auth' || isCredentialRejection(getTokenAutomationSnapshot().accounts[account.id]?.lastError);
 }
 
+function capacityReplacementAllowed(account: CodexManagerAccountRecord, options: AutoSwitchOptions): boolean {
+  return options.modelCapacityAccountId === undefined || !account.tags?.some(tag => tag.toLowerCase() === 'capacity');
+}
+
 function isAutoSwitchCandidate(account: CodexManagerAccountRecord, options: AutoSwitchOptions): boolean {
   return !account.isActive &&
+    capacityReplacementAllowed(account, options) &&
     (options.canUseAccount?.(account.id) ?? true) &&
     (options.ignoreEnabled || account.enabled !== false) &&
     !!account.quotaSummary && !account.quotaError && !needsReauthorization(account) &&
@@ -772,6 +777,7 @@ async function evaluateAutoSwitchForActiveQuota(
     const unverifiedCandidates = accounts.filter(
       (account) =>
         !account.isActive &&
+        capacityReplacementAllowed(account, options) &&
         (options.canUseAccount?.(account.id) ?? true) &&
         (options.ignoreEnabled || account.enabled !== false) &&
         (!account.quotaSummary || account.quotaError || !hasFreshQuotaSnapshot(account))
@@ -979,6 +985,7 @@ async function evaluateAutoSwitchForActiveQuota(
     isAutoSwitchLocked(active.id) ||
     !(quotaRejected ? rejectionAllowed() && latestActive.id === options.quotaRejectedAccountId && latestActive.enabled !== false : modelCapacity ? capacityAllowed() && latestActive.enabled !== false : reauthorization ? needsReauthorization(latestActive) && (options.ignoreEnabled || latestActive.enabled !== false) && (options.ignoreEnabled || getCodexManagerConfiguration().get<boolean>(AUTO_SWITCH_ENABLED, true)) : isAutoSelectionStillNeeded(latestActive, options.ignoreEnabled === true)) ||
     !latestNext ||
+    !capacityReplacementAllowed(latestNext, options) ||
     latestNext.isActive ||
     !(options.canUseAccount?.(latestNext.id) ?? true) ||
     (!options.ignoreEnabled && latestNext.enabled === false) ||

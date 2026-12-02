@@ -691,7 +691,7 @@ export function SettingsOverlay(props: {
                     onPreview={(value) => props.onPatchSettings({ autoSwitchWeeklyThreshold: value })}
                     onCommit={(value) => patchAndSend("autoSwitchWeeklyThreshold", value)}
                   />
-                  <SettingsToggleBlock title="Switch after model-capacity failures" sub="Switch after repeated capacity errors when no other session is running and another account is available." enabled={props.settings.modelCapacityAutoSwitchEnabled !== false} onToggle={enabled => patchAndSend('modelCapacityAutoSwitchEnabled', enabled)} >
+                  <SettingsToggleBlock title="Switch after model-capacity failures" sub="At the failure limit, Manager tags the account and can switch to an untagged account when other sessions are idle. Automatic tags clear after a successful turn or two hours." enabled={props.settings.modelCapacityAutoSwitchEnabled !== false} onToggle={enabled => patchAndSend('modelCapacityAutoSwitchEnabled', enabled)} >
                   <div class="settings-capacity-controls" hidden={props.settings.modelCapacityAutoSwitchEnabled === false}>
                     <SettingsDiscreteSlider
                       value={props.settings.modelCapacityFailureCount ?? 3}
@@ -709,7 +709,7 @@ export function SettingsOverlay(props: {
                       accent="sky"
                       scaleValues={[1, 15, 30, 45, 60]}
                       valueLabel={value => `${value}s`}
-                      description={() => "Capacity retry delay"}
+                      description={() => "Initial retry delay when Auto Resume is enabled"}
                       onPreview={value => props.onPatchSettings({ standaloneCapacityRetryDelaySeconds: value })}
                       onCommit={value => patchAndSend('standaloneCapacityRetryDelaySeconds', value)}
                     />

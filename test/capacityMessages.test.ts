@@ -28,7 +28,7 @@ it('shows a readable model rejection while retaining the original provider error
   expect(node.props.children[1].props.children[1].props.text).toBe(text);
 });
 
-it.each(['error', 'tool-call', 'compaction', 'review'] as const)('shows %s capacity messages immediately with optional diagnostics', kind => {
+it.each(['error', 'tool-call', 'compaction', 'review'] as const)('shows %s capacity messages immediately without debug details', kind => {
   for (const debug of [undefined, '{"error":"server_overloaded","request_id":"keep-me"}']) {
     const node = activity({ id: 'capacity', kind, text: 'Selected model is at capacity. Please try a different model.', status: 'failed', debug });
     expect(node.type).toBe('div');
@@ -38,10 +38,7 @@ it.each(['error', 'tool-call', 'compaction', 'review'] as const)('shows %s capac
     expect(label.props.children).toBe('Model at capacity');
     expect(label.props.title).toBe('Selected model is at capacity. Please try a different model.');
     expect(label.props.class).toBe('is-error');
-    const details = node.props.children[1];
-    expect(details.type).toBe('details');
-    expect(details.props.open).not.toBe(true);
-    expect(details.props.children[1].props.text).toBe(["Selected model is at capacity. Please try a different model.", debug].filter(Boolean).join('\n\n'));
+    expect(node.props.children[1]).toBeNull();
   }
 });
 
@@ -65,11 +62,11 @@ it.each(['completed', 'inProgress', undefined] as const)('keeps %s tool output m
   expect(node.props.class).toContain('cli-activity is-tool-call');
 });
 
-it('retains every capacity diagnostic without repeating identical fields', () => {
+it('keeps capacity notices concise even when the provider returns diagnostics', () => {
   const result = '{"error":"model_overloaded"}';
   const node = activity({ id: 'result', kind: 'tool-call', text: 'Service unavailable', result, debug: result, status: 'failed' });
-  expect(node.props.children[1].props.children[1].props.text).toBe(`Service unavailable\n\n${result}`);
-  expect(node.props.children[0].props.title).toBe('Service unavailable');
+  expect(node.props.children[1]).toBeNull();
+  expect(node.props.children[0].props.title).toBe('Selected model is at capacity. Please try a different model.');
 });
 
 it.each([
