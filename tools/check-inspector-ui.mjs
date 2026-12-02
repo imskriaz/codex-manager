@@ -42,12 +42,17 @@ export async function checkReviewsUi(page, { origin, parentId, width, output }) 
 // Called only by the intercepted responsive harness; every mutation stays in its fixture.
 export async function checkInspectorUi(page, { origin, parentId, width, output }) {
   const exact = name => ({ name, exact: true });
+  const selectTool = async name => {
+    const picker = page.getByRole('combobox', exact('Workspace tool'));
+    if (await picker.isVisible()) await picker.selectOption({ label: name });
+    else await page.getByRole('tab', exact(name)).click();
+  };
   const show = async () => { const toggle = page.getByRole('button', exact('Show workspace tools')); if (await toggle.isVisible()) await toggle.click(); };
   const hide = async () => { const toggle = page.getByRole('button', exact('Hide workspace tools')); if (await toggle.isVisible()) await toggle.click(); };
   const tool = async name => {
     await show();
     const tab = page.getByRole('tab', exact(name));
-    if (await tab.count()) await tab.click();
+    if (await tab.count()) await selectTool(name);
     else { await page.getByRole('button', exact('Add workspace tool')).click(); await page.getByRole('menuitem', exact(name)).click(); }
   };
   const selectSession = async (title, project) => {
@@ -93,11 +98,11 @@ export async function checkInspectorUi(page, { origin, parentId, width, output }
   });
   if (process.argv.includes('--agent-inspector')) { await checkAgentInspector(page, { width, output, tool, hide, show }); return; }
   await show();
-  await page.getByRole('tab', exact('Env')).click();
+  await selectTool('Env');
   const environment = page.getByRole('region', exact('Environment'));
   const sections = environment.locator('.cli-environment-section');
   assert.deepEqual(await sections.locator(':scope > summary h3').allTextContents(), ['System information', 'Project', 'Session', 'Repository', 'Tools overview', 'Agents', 'Session usage'], 'All existing sections remain available');
-  assert.deepEqual(await sections.evaluateAll(elements => elements.filter(element => element.open).map(element => element.querySelector('h3').textContent)), ['Project', 'Session'], 'Only Project and Session start expanded');
+  assert.deepEqual(await sections.evaluateAll(elements => elements.filter(element => element.open).map(element => element.querySelector('h3').textContent)), [], 'Sections start collapsed without a saved preference');
   const contentHeight = () => sections.evaluateAll(elements => elements.reduce((height, element) => height + element.getBoundingClientRect().height, 0));
   const compactHeight = await contentHeight();
   await page.screenshot({ path: path.join(output, `workspace-env-compact-${width}.png`), animations: 'disabled' });
@@ -124,7 +129,26 @@ export async function checkInspectorUi(page, { origin, parentId, width, output }
   assert.deepEqual(await overview.locator('button > span').allTextContents(), ['Git', 'Files', 'Terminals', 'Agents', 'Reviews'], 'Env includes every inspector tool in one list');
   assert.match(await overview.getByRole('button', { name: /^Agents/ }).textContent(), /1 recorded · 1 running/, 'Env summarizes recorded agents and running state');
   await page.locator('.cli-inspector-shortcuts button').filter({ hasText: 'Reviewer' }).waitFor();
-  if (process.argv.includes('--environment')) return;
+  if (process.argv.includes('--environment')) {
+    await project.locator(':scope > summary').click();
+    await tool('Agents');
+    await selectTool('Env');
+    assert.equal(await project.evaluate(element => element.open), false, 'Returning to Env preserves a collapsed section');
+    await selectSession('Running workspace task', 'demo');
+    await selectTool('Env');
+    assert.equal(await project.evaluate(element => element.open), false, 'Another environment uses the saved collapsed preference');
+    assert.equal(await sections.filter({ has: page.getByRole('heading', exact('Session')) }).evaluate(element => element.open), true, 'Another session uses the saved expanded preference');
+    await selectSession('Evaluate stack beyond expectations', 'demo');
+    await page.reload();
+    await page.getByRole('textbox', exact('Message Codex')).waitFor();
+    await show();
+    await selectTool('Env');
+    const restored = environment.locator('.cli-environment-section');
+    assert.equal(await restored.filter({ has: page.getByRole('heading', exact('Project')) }).evaluate(element => element.open), false, 'Reload preserves a collapsed section');
+    assert.equal(await restored.filter({ has: page.getByRole('heading', exact('Session')) }).evaluate(element => element.open), true, 'Reload preserves an expanded section');
+    assert.equal(await restored.filter({ has: page.getByRole('heading', exact('Tools overview')) }).evaluate(element => element.open), true, 'Reload preserves expanded tools');
+    return;
+  }
   assert.equal(await page.locator('.cli-context-tab-scroll [role=tab]').first().textContent(), 'Env');
   assert.equal(await page.getByRole('button', exact('Close Env')).count(), 0);
   assert.equal(await page.locator('.cli-terminal-panel button[aria-label="Hide workspace tools"]').count(), 0, 'Header owns panel visibility');
@@ -214,7 +238,7 @@ export async function checkInspectorUi(page, { origin, parentId, width, output }
   await selectSession('Inspector alternate project', 'other');
   await tool('Git'); assert.equal(await commit.inputValue(), '', 'Commit draft is scoped to project');
   await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: window.__heldCommitResult })));
-  await page.getByRole('tab', exact('Env')).click();
+  await selectTool('Env');
   await page.locator('.cli-inspector-body dt').filter({ hasText: /^Folder$/ }).locator('..').getByText('D:/other', { exact: true }).waitFor();
   await selectSession('Evaluate stack beyond expectations', 'demo');
   await tool('Git'); assert.equal(await commit.inputValue(), 'Newer commit draft', 'Late commit acknowledgement retains newer edits in original context');
@@ -259,13 +283,13 @@ export async function checkInspectorUi(page, { origin, parentId, width, output }
   assert.equal(await page.locator('.workspace-github .workspace-list-heading').getByRole('button', exact('New')).isDisabled(), true, 'Cached GitHub permissions cannot authorize a write before the live read');
   await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: structuredClone(window.__heldGitHubRead) })));
 
-  await page.getByRole('tab', exact('Env')).click();
+  await selectTool('Env');
   await page.waitForFunction(() => document.querySelector('.cli-inspector-view[aria-label="Environment"]')?.getAttribute('aria-busy') === 'false');
   await page.evaluate(() => { window.__holdNextEnvironment = true; });
-  await page.getByRole('tab', exact('Env')).click();
+  await selectTool('Env');
   await page.waitForFunction(() => !!window.__heldEnvironmentResult);
   await selectSession('Inspector alternate project', 'other');
-  await page.getByRole('tab', exact('Env')).click();
+  await selectTool('Env');
   await page.locator('.cli-inspector-view[aria-label="Environment"]').waitFor();
   await page.waitForFunction(() => document.querySelector('.cli-inspector-view[aria-label="Environment"]')?.getAttribute('aria-busy') === 'false');
   await page.evaluate(() => { window.__heldEnvironmentResult.payload.workspaceEnvironment.branch = 'Stale other-system response'; window.dispatchEvent(new MessageEvent('message', { data: window.__heldEnvironmentResult })); });
@@ -360,7 +384,7 @@ export async function checkInspectorUi(page, { origin, parentId, width, output }
   assert.equal(await commit.inputValue(), 'Newer commit draft');
   await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'dashboard:connection', connected: true } })));
   if (width === 1440 || width === 390) await page.screenshot({ path: path.join(output, `inspector-git-${width}.png`), animations: 'disabled' });
-  await page.getByRole('tab', exact('Env')).click();
+  await selectTool('Env');
   await page.screenshot({ path: path.join(output, `inspector-${width}.png`), animations: 'disabled' });
   await page.addInitScript(() => { window.__holdNextWorkspaceFileRead = true; });
   await page.goto(`${origin}/workspace/${parentId}`);

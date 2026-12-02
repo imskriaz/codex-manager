@@ -2,6 +2,8 @@
 
 ## 3.0.5
 
+- Remember Env section expansion across projects, sessions, and reloads, and simplify the Queue button.
+
 - Support the Windows ChatGPT desktop app and prefer verified native session owners, with app-server and CLI fallbacks.
 - Align capacity retries with settings, protect manual tags, clear automatic tags on recovery or expiry, and skip capacity-tagged replacement accounts.
 - Restore mobile pull-to-refresh and add immediate download feedback, clickable file links, and clear remote-host errors.
