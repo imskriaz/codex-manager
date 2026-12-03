@@ -71,7 +71,7 @@ it('migrates only verified existing providers and never downloads during migrati
 
 it('updates Codex independently and selects the verified CLI without enabling a disabled module', async () => {
   const result = await manageWorkspaceRuntime('codex', 'update');
-  expect(fixture.installCodex).toHaveBeenCalledExactlyOnceWith(true);
+  expect(fixture.installCodex).toHaveBeenCalledExactlyOnceWith(true, expect.any(Function));
   expect(result).toMatchObject({ provider: 'codex', available: true, enabled: false, executable: '/managed/codex.js' });
   expect(fixture.values.get('codexCliPath')).toBe('/managed/codex.js');
   expect(fixture.values.has('codexModuleEnabled')).toBe(false);
@@ -118,11 +118,29 @@ it.each(['network', 'invalid', 'partial', 'oversized', 'http'])('preserves updat
 
 it('updates Claude independently and preserves its module switch', async () => {
   fixture.resolveClaude.mockResolvedValueOnce('/managed/claude.exe');
-  expect(await manageWorkspaceRuntime('claude', 'update')).toMatchObject({ executable: '/managed/claude.exe', enabled: false, updateAvailable: false });
-  expect(fixture.installClaude).toHaveBeenCalledExactlyOnceWith(true);
+  expect(await manageWorkspaceRuntime('claude', 'update')).toMatchObject({ executable: '/managed/claude.exe', enabled: false });
+  expect(fixture.installClaude).toHaveBeenCalledExactlyOnceWith(true, expect.any(Function));
   expect(fixture.update).not.toHaveBeenCalled();
 });
 
 it('reports a pinned Claude executable after downloading instead of claiming it was selected', async () => {
   await expect(manageWorkspaceRuntime('claude', 'update')).rejects.toThrow('CLAUDE_CLI_PATH');
+});
+
+it.each(['path', 'disable'])('preserves a user change made while updating: %s', async change => {
+  fixture.values.set('codexCliPath', '/working/codex');
+  fixture.installCodex.mockImplementationOnce(async (_update, beforeSelect) => {
+    if (change === 'path') fixture.values.set('codexCliPath', '/chosen/codex');
+    else fixture.intents.set('codex-module-intent', 'disabled');
+    beforeSelect();
+    return '/managed/codex';
+  });
+  await expect(manageWorkspaceRuntime('codex', 'update')).rejects.toThrow('changed during the update');
+  expect(fixture.update).not.toHaveBeenCalled();
+  expect(fixture.values.get('codexCliPath')).toBe(change === 'path' ? '/chosen/codex' : '/working/codex');
+});
+
+it('does not claim the registry was checked by an installation', async () => {
+  expect((await manageWorkspaceRuntime('codex', 'update')).updateAvailable).toBeUndefined();
+  expect(fetch).not.toHaveBeenCalled();
 });

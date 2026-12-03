@@ -143,6 +143,17 @@ it('renders every waiting message and its controls without opening a dialog', ()
   expect(remove.mock.calls).toEqual(['queued', 'failed', 'uncertain'].flatMap(id => [[id], [id, true]]));
 });
 
+it('keeps Queue text-only and preserves its action', () => {
+  const queueForLater = vi.fn();
+  const queue = { ready: true, connected: true, queueForLater, items: [{ id: 'queue', state: 'queued', steerRequested: true, durable: true, draft: { text: 'Continue', attachments: [] } }] } as unknown as Parameters<typeof QueuedMessages>[0]['queue'];
+  const node = QueuedMessages({ queue, onRefresh: vi.fn() }) as VNode<any>;
+  const children = (item: VNode<any>): VNode<any>[] => [item, ...[item?.props?.children].flat(Infinity).filter(child => child && typeof child === 'object').flatMap(children)];
+  const action = children(node).find(child => child.props.class === 'cli-queued-steer')!;
+  expect(action.props.children.type).toBe('span');
+  expect(action.props.children.props.children).toBe('Queue');
+  action.props.onClick(); expect(queueForLater).toHaveBeenCalledExactlyOnceWith('queue');
+});
+
 it('lets the resized Account Center use columns without reserving a blank footer strip', () => {
   const css = readFileSync('media/webview/quotaSummary.css', 'utf8');
   expect(css).toContain('.cli-account-center .cli-account-dashboard .accounts-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));');

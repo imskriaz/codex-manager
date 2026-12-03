@@ -100,7 +100,7 @@ export async function checkInspectorUi(page, { origin, parentId, width, output }
   await show();
   await selectTool('Information');
   const environment = page.getByRole('region', exact('Information'));
-  const sections = environment.locator('.cli-environment-section');
+  const sections = environment.locator('.cli-inspector-body > .cli-environment-section');
   assert.deepEqual(await sections.locator(':scope > summary h3').allTextContents(), ['Tools overview', 'Agents', 'Session usage'], 'Secondary details remain collapsible beside the merged Information summary');
   assert.equal(await environment.getByRole('heading', exact('Information')).count(), 1, 'System, project and session share one heading');
   assert.ok(await environment.locator('.cli-information-summary').isVisible(), 'Merged information stays visible');

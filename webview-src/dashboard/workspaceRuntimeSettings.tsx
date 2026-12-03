@@ -17,11 +17,14 @@ export function requestWorkspaceRuntime(send: SendAction, request: NonNullable<D
       if (message.status !== 'completed' || message.payload?.workspaceRuntime?.provider !== request.provider) reject(new Error(message.error || 'Runtime setup was not confirmed. Check the host before retrying.'));
       else resolve(message.payload.workspaceRuntime);
     };
-    const timer = setTimeout(() => { finish(); reject(new Error('Runtime setup timed out. Its outcome is unconfirmed; check the host before retrying.')); }, request.operation === 'check' || request.operation === 'checkUpdate' ? 15_000 : 120_000);
+    const timer = setTimeout(() => { finish(); reject(new Error('Runtime setup timed out. Its outcome is unconfirmed; check the host before retrying.')); }, request.operation === 'check' || request.operation === 'checkUpdate' ? 20_000 : 120_000);
     if (signal?.aborted) { cancel(); return; }
     signal?.addEventListener('abort', cancel, { once: true });
     window.addEventListener('message', receive);
-    try { id = send('manageWorkspaceRuntime', undefined, { runtimeRequest: request }); }
+    try {
+      id = send('manageWorkspaceRuntime', undefined, { runtimeRequest: request });
+      if (!id) { finish(); reject(new Error('Runtime action was not sent. Reconnect and check the host before retrying.')); }
+    }
     catch (error) { finish(); reject(error instanceof Error ? error : new Error(String(error))); }
   });
 }
@@ -36,6 +39,13 @@ function RuntimeModule(props: { provider: 'codex' | 'claude'; enabled: boolean; 
   const [notice, setNotice] = useState<{ error: boolean; message: string }>();
   const controller = useRef<AbortController>();
   useEffect(() => () => controller.current?.abort(), []);
+  useEffect(() => {
+    if (props.connected) return;
+    controller.current?.abort();
+    setUpdateAvailable(false);
+    setBusy(false);
+    if (busy) setNotice({ error: true, message: 'Connection lost. The runtime action outcome is unconfirmed; reconnect and check its status before retrying.' });
+  }, [props.connected]);
   const label = props.provider === 'codex' ? 'Codex' : 'Claude';
   const enable = async () => {
     if (busy) return;
@@ -65,7 +75,7 @@ function RuntimeModule(props: { provider: 'codex' | 'claude'; enabled: boolean; 
       const result = await requestWorkspaceRuntime(props.sendAction, { provider: props.provider, operation: 'update' }, active.signal);
       if (!active.signal.aborted) { setRuntime(result); setUpdateAvailable(false); setLatestVersion(result.latestVersion); setNotice({ error: false, message: result.message }); }
     } catch (error) {
-      if (!active.signal.aborted) setNotice({ error: true, message: error instanceof Error ? error.message : 'Runtime update could not be confirmed.' });
+      if (!active.signal.aborted) { setUpdateAvailable(false); setNotice({ error: true, message: error instanceof Error ? error.message : 'Runtime update could not be confirmed.' }); }
     } finally { if (!active.signal.aborted) setBusy(false); }
   };
   const checkUpdate = async () => {
@@ -97,7 +107,7 @@ function RuntimeModule(props: { provider: 'codex' | 'claude'; enabled: boolean; 
       {notice ? <p class={`settings-note ${notice.error ? 'settings-notice-warning' : ''}`} role={notice.error ? 'alert' : 'status'}>{notice.message}</p> : null}
       {runtime?.loginCommand ? <p class="settings-note">Sign in on this host (PowerShell on Windows, a terminal on macOS/Linux): <code style={{ overflowWrap: 'anywhere' }}>{runtime.loginCommand}</code>. Then refresh the model list. Existing API-key accounts can also authenticate new turns.</p> : null}
       <div class="modal-actions"><button type="button" disabled={busy} onClick={close}>{runtime?.enabled ? 'Done' : 'Close'}</button>
-        {notice?.error ? <button type="button" class="primary" disabled={busy || !props.connected} onClick={() => void (updating ? update() : enable())}>{updating ? 'Retry update' : 'Retry setup'}</button> : null}</div>
+        {notice?.error ? <button type="button" class="primary" disabled={busy || !props.connected} onClick={() => void (updating ? checkUpdate() : enable())}>{updating ? 'Check update status' : 'Retry setup'}</button> : null}</div>
     </ModalShell>
   </>;
 }
@@ -117,21 +127,30 @@ function RuntimeDetails(props: { provider: 'codex' | 'claude'; enabled: boolean;
   const [busy, setBusy] = useState(false);
   const controller = useRef<AbortController>();
   const label = props.provider === 'codex' ? 'Codex' : 'Claude';
-  const inspect = async (operation: 'check' | 'checkUpdate' | 'update') => {
-    if (busy || !props.connected) return;
+  const inspect = async (operation: 'check' | 'checkUpdate' | 'update', reconnect = false) => {
+    if ((busy && !reconnect) || !props.connected) return;
     const active = new AbortController(); controller.current = active;
     setBusy(true); setError(undefined);
     try {
       const result = await requestWorkspaceRuntime(props.sendAction, { provider: props.provider, operation }, active.signal);
       if (!active.signal.aborted) setRuntime(result);
-    } catch (failure) { if (!active.signal.aborted) setError(failure instanceof Error ? failure.message : 'Runtime details could not be confirmed.'); }
+    } catch (failure) { if (!active.signal.aborted) { setRuntime(current => current ? { ...current, updateAvailable: undefined } : current); setError(failure instanceof Error ? failure.message : 'Runtime details could not be confirmed.'); } }
     finally { if (!active.signal.aborted) setBusy(false); }
   };
-  useEffect(() => { void inspect('check'); return () => controller.current?.abort(); }, [props.provider]);
+  useEffect(() => {
+    controller.current?.abort();
+    if (props.connected) void inspect('check', true);
+    else {
+      setBusy(false); setRuntime(undefined);
+      setError('Reconnect to inspect runtime status. Any interrupted action has an unconfirmed outcome.');
+    }
+    return () => controller.current?.abort();
+  }, [props.provider, props.connected]);
   const action = runtime?.updateAvailable ? `Update ${label} runtime to ${runtime.latestVersion}` : `Check ${label} runtime for updates`;
   return <section class="settings-block" aria-label={`${label} runtime details`} aria-busy={busy}>
     <div class="settings-toggle-head"><h4 class="settings-block-title">{label}</h4><button type="button" class={`settings-runtime-update${runtime?.updateAvailable ? ' is-available' : ''}`} title={action} aria-label={action} disabled={busy || !props.connected} onClick={() => void inspect(runtime?.updateAvailable ? 'update' : 'checkUpdate')}>{runtime?.updateAvailable ? <DownloadIcon /> : renderRefreshIcon()}</button></div>
     {error ? <p class="settings-note settings-notice-warning" role="alert">{error}</p> : null}
+    {busy ? <p class="settings-note" role="status">Checking or updating {label} runtime…</p> : null}
     <dl class="settings-runtime-details">
       <div><dt>Module</dt><dd>{props.enabled ? 'Enabled' : 'Disabled'}</dd></div>
       <div><dt>Installed version</dt><dd>{runtime?.version ?? (busy ? 'Checking…' : runtime?.available === false ? 'Not installed' : 'Not verified')}</dd></div>
@@ -148,7 +167,7 @@ function RuntimeDetails(props: { provider: 'codex' | 'claude'; enabled: boolean;
 export function WorkspaceRuntimeDetails(props: { connected: boolean; targetDeviceId?: string; settings: DashboardSettings; sendAction: SendAction }) {
   const remote = !!props.targetDeviceId && props.targetDeviceId !== 'local';
   return <section class="settings-block settings-block-wide" aria-label="Runtime details"><h3 class="settings-block-title">Runtime</h3>
-    <p class="settings-note">Manager's default CLI, native executable, and Codex app-server update together. New turns use the selected version; running turns keep their process. System PATH installations and editor-owned processes are managed separately.</p>
+    <p class="settings-note">Manager's default CLI, native executable, and Codex app-server update together. New Manager processes use the selected version; existing processes keep their current version. System PATH installations and editor-owned processes are managed separately.</p>
     {remote ? <p class="settings-note" role="status">Open this system's own dashboard to inspect its runtime details.</p> : (['codex', 'claude'] as const).map(provider => <RuntimeDetails key={provider} provider={provider} enabled={props.settings[`${provider}ModuleEnabled`] === true} connected={props.connected} sendAction={props.sendAction} />)}
   </section>;
 }

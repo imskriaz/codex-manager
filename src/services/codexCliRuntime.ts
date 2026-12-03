@@ -93,7 +93,7 @@ export async function resolveCodexNpmBinary(script: string): Promise<string> {
   throw new Error('The installed Codex npm package has no native Windows executable. Reinstall @openai/codex before retrying.');
 }
 
-async function run(executable: string, args: string[], timeout: number, cwd: string, signal?: AbortSignal): Promise<void> {
+async function run(executable: string, args: string[], timeout: number, cwd: string, signal?: AbortSignal): Promise<string> {
   if (args[0]?.endsWith('codex.js')) {
     const native = await resolveCodexNpmBinary(args[0]);
     if (native !== args[0]) { executable = native; args = args.slice(1); }
@@ -101,18 +101,18 @@ async function run(executable: string, args: string[], timeout: number, cwd: str
   return new Promise((resolve, reject) => execFile(executable, args, {
     cwd, windowsHide: true, timeout, signal, maxBuffer: 128 * 1024,
     env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }
-  }, error => error ? reject(error instanceof Error ? error : new Error("Codex CLI process failed.", { cause: error })) : resolve()));
+  }, (error, stdout) => error ? reject(error instanceof Error ? error : new Error("Codex CLI process failed.", { cause: error })) : resolve(stdout ?? '')));
 }
 
 // Install only from explicit module setup, never from discovery or a chat send.
 const installations = new Map<string, Promise<string>>();
-export function installManagedCodexCli(update = false): Promise<string> {
-  return installManagedCli('codex', update);
+export function installManagedCodexCli(update = false, beforeSelect?: () => void): Promise<string> {
+  return installManagedCli('codex', update, beforeSelect);
 }
-export function installManagedClaudeCli(update = false): Promise<string> {
-  return installManagedCli('claude', update);
+export function installManagedClaudeCli(update = false, beforeSelect?: () => void): Promise<string> {
+  return installManagedCli('claude', update, beforeSelect);
 }
-function installManagedCli(provider: 'codex' | 'claude', update = false): Promise<string> {
+function installManagedCli(provider: 'codex' | 'claude', update = false, beforeSelect?: () => void): Promise<string> {
   const root = getCodexManagerStorageRoot();
   const key = `${root}:${provider}:${update}`, label = provider === 'codex' ? 'Codex' : 'Claude Code';
   const packageName = provider === 'codex' ? '@openai/codex' : '@anthropic-ai/claude-code';
@@ -122,7 +122,10 @@ function installManagedCli(provider: 'codex' | 'claude', update = false): Promis
     const store = getSqliteStateStore();
     if (!store) throw new Error(`${label} installation requires the shared SQLite store.`);
     const node = await resolveNodeExecutable();
-    const launch = (script: string, cwd: string) => provider === 'codex' ? run(node, [script, '--version'], 10_000, cwd, signal) : run(script, ['--version'], 10_000, cwd, signal);
+    const launch = async (script: string, cwd: string) => {
+      const version = await (provider === 'codex' ? run(node, [script, '--version'], 10_000, cwd, signal) : run(script, ['--version'], 10_000, cwd, signal));
+      if (!/\b\d+\.\d+\.\d+\b/.test(version)) throw new Error(`${label} returned no recognizable version.`);
+    };
     const installed = provider === 'codex' ? managedCodexCli() : managedClaudeCli();
     if (installed && !update) {
       try { await launch(installed, root); return installed; }
@@ -146,8 +149,11 @@ function installManagedCli(provider: 'codex' | 'claude', update = false): Promis
       if (provider === 'claude') await run(node, [path.join(packageRoot, 'install.cjs')], 10_000, prefix, signal);
       await launch(script, prefix);
       signal.throwIfAborted();
-      store.set('runtime', `${provider}-cli-path`, script);
-      store.set('runtime', `${provider}-cli-ready`, true);
+      beforeSelect?.();
+      store.transaction(() => {
+        store.set('runtime', `${provider}-cli-path`, script);
+        store.set('runtime', `${provider}-cli-ready`, true);
+      });
       recordPersistentEvent('info', `${provider}-cli`, `Official ${label} installation completed`);
       return script;
     } catch (error) {

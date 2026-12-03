@@ -27,11 +27,11 @@ try {
     const modal=page.locator('.settings-master-modal');await modal.waitFor();
     const picker=modal.locator('.settings-mobile-picker select');
     const sections=()=>picker.locator('option').evaluateAll(options=>options.map(option=>option.value));
-    assert.deepEqual(await sections(),['general','modules','automation','data','tools']);
+    assert.deepEqual(await sections(),['general','modules','automation','data','sessions','system','tools']);
     assert.equal(await modal.locator('#settings-panel-modules [role=switch][aria-checked=true]').count(),0);
     await page.evaluate(()=>window.__modules(true));
     await modal.locator('#settings-tab-connections').waitFor({state:'attached'});
-    assert.deepEqual(await sections(),['general','modules','automation','data','connections','sessions','users','tools']);
+    assert.deepEqual(await sections(),['general','modules','automation','data','connections','sessions','system','users','tools']);
     const select=async id=>{if(await picker.isVisible())await picker.selectOption(id);else await modal.locator('#settings-tab-'+id).click();};
     for(const group of ['connections','sessions','data','users']) {
       await select(group);await modal.locator('.settings-tab-panel:not([hidden])').first().waitFor();
@@ -43,8 +43,7 @@ try {
     assert.equal(await groupPicker.locator('option').count(),6);
     await select('sessions');
     await page.evaluate(()=>window.acquireVsCodeApi().postMessage({type:'dashboard:setting',key:'cliIntegrationEnabled',value:false}));
-    await modal.locator('#settings-panel-sessions').waitFor({state:'hidden'});
-    assert.ok(await modal.locator('#settings-panel-sessions').isHidden(),'Disabled session options stay hidden while Desktop is enabled');
+    assert.ok(await modal.locator('#settings-panel-sessions').isVisible(),'Workspace runtime setup remains available while session integration is disabled');
     assert.ok(await modal.locator('#settings-panel-desktop').isVisible());
     if(width>760){
       const nav=modal.locator('.settings-tab-list');
@@ -55,7 +54,7 @@ try {
     await page.screenshot({path:path.join(output,`grouped-${width}-${height}-${mode}.png`)});
     await select('connections');await page.evaluate(()=>window.__modules(false));
     await modal.locator('#settings-panel-general').waitFor();
-    assert.deepEqual(await sections(),['general','modules','automation','data','tools']);
+    assert.deepEqual(await sections(),['general','modules','automation','data','sessions','system','tools']);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
     assert.deepEqual(errors,[]);console.log(JSON.stringify({width,height,mode,loadMs:Date.now()-start,groups:true,moduleOptionsConditional:true,disabledFallback:true,scrollbar:true,errors:0}));
     await context.close();

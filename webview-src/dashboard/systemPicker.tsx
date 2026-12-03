@@ -8,7 +8,7 @@ type Peer = Pick<DashboardPeerView, 'id' | 'name' | 'connected' | 'local'> & Par
 const bytes = (value: number) => value >= 1024 ** 4 ? `${(value / 1024 ** 4).toFixed(1)} TB` : `${(value / 1024 ** 3).toFixed(1)} GB`;
 const uptime = (seconds: number) => seconds >= 86400 ? `${Math.floor(seconds / 86400)}d ${Math.floor(seconds % 86400 / 3600)}h` : seconds >= 3600 ? `${Math.floor(seconds / 3600)}h ${Math.floor(seconds % 3600 / 60)}m` : `${Math.floor(seconds / 60)}m`;
 
-function StatusIcon({ kind }: { kind: 'battery' | 'network' | 'cpu' | 'memory' | 'disk' | 'uptime' }) {
+export function StatusIcon({ kind }: { kind: 'battery' | 'network' | 'cpu' | 'memory' | 'disk' | 'uptime' }) {
   return <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">{kind === 'battery' ? <><rect x="3" y="7" width="16" height="10" rx="2"/><path d="M21 10v4M6 10v4m3-4v4m3-4v4"/></> : kind === 'network' ? <><path d="M3 8a15 15 0 0 1 18 0M6 12a10 10 0 0 1 12 0m-9 4a5 5 0 0 1 6 0"/><circle cx="12" cy="20" r="1"/></> : kind === 'cpu' ? <><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4"/></> : kind === 'memory' ? <><rect x="3" y="6" width="18" height="11" rx="2"/><path d="M7 10v3m5-3v3m5-3v3M6 17v4m4-4v4m4-4v4m4-4v4"/></> : kind === 'disk' ? <><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 14h18m-5 3h2"/></> : <><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></>}</svg>;
 }
 

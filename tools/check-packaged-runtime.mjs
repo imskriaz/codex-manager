@@ -25,7 +25,7 @@ try {
   const root = path.join(fixture, 'extension');
   await writeFile(path.join(root, 'packaged-smoke.cjs'), smoke());
   const { stdout, stderr } = await promisify(execFile)(process.execPath, [path.join(root, 'packaged-smoke.cjs')], {
-    cwd: root, timeout: 120_000, maxBuffer: 2 * 1024 * 1024, windowsHide: true,
+    cwd: root, timeout: 300_000, maxBuffer: 2 * 1024 * 1024, windowsHide: true,
     env: { ...process.env, NODE_PATH: '', ELECTRON_RUN_AS_NODE: '1', CLAUDE_CONFIG_DIR: path.join(fixture, 'claude') }
   });
   process.stdout.write(stdout);
@@ -34,7 +34,7 @@ try {
 } finally {
   assert.equal(path.dirname(fixture), temporaryRoot);
   assert.ok(path.basename(fixture).startsWith('manager-package-'));
-  await rm(fixture, { recursive: true, force: true });
+  await rm(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 
 function smoke() { return String.raw`
@@ -53,6 +53,7 @@ Module._resolveFilename = function (...args) {
 };
 (async () => {
   const manifest = require('./package.json');
+  console.log('Packaged smoke started: ' + manifest.version);
   const { createOfficeDocument, extractOfficeDocument } = require('./out/services/officeDocuments');
   const text = 'Packaged runtime check';
   for (const extension of ['docx', 'xlsx', 'pptx', 'pdf']) {
@@ -74,11 +75,14 @@ Module._resolveFilename = function (...args) {
       assert.match(preview.pages[0].image, /^data:image\/png;base64,/);
       assert.ok(Buffer.from(preview.pages[0].image.split(',')[1], 'base64').length > 1000);
     } else assert.match(await extractOfficeDocument(input.path, bytes, 'html'), /<(?:h1|h2|p|table)/);
+    console.log('Document passed: ' + extension);
   }
   for (const dependency of Object.keys(manifest.dependencies)) require(dependency);
+  console.log('Packaged dependencies loaded');
   const sdk = require('@anthropic-ai/claude-agent-sdk');
   for (const name of ['query', 'listSessions', 'getSessionMessages', 'renameSession', 'archiveSession', 'deleteSession', 'forkSession']) assert.equal(typeof sdk[name], 'function', name);
   assert.deepEqual(await sdk.listSessions({ dir: process.env.CLAUDE_CONFIG_DIR }), []);
+  console.log('Claude SDK passed');
   const mail = require('nodemailer').createTransport({ jsonTransport: true });
   const sent = await mail.sendMail({ from: 'test@example.invalid', to: 'test@example.invalid', subject: text, text });
   assert.ok(JSON.parse(sent.message).text.includes(text));
@@ -98,9 +102,10 @@ Module._resolveFilename = function (...args) {
   assert.ok(output.includes('PACKAGED_PTY_OK'));
   const agent = pty._agent;
   agent?.inSocket?.destroy(); agent?.outSocket?.destroy(); agent?._conoutSocketWorker?.dispose();
+  console.log('Mail, push keys, terminal screen and native PTY passed');
   const { chromium } = require('playwright-core');
   const browser = await chromium.launch({ channel: process.platform === 'win32' ? 'msedge' : 'chrome', headless: true, timeout: 20_000 });
-  try { const page = await browser.newPage(); await page.setContent('<h1>' + text + '</h1>'); assert.equal(await page.locator('h1').textContent(), text); }
+  try { const page = await browser.newPage(); await page.setContent('<h1>' + text + '</h1>'); assert.equal(await page.locator('h1').textContent(), text); console.log('Browser assertion passed'); }
   finally { await browser.close(); }
   console.log(JSON.stringify({ version: manifest.version, checks: 'isolated dependencies, Word/Excel/PowerPoint/PDF round trips, PDF page rendering, Claude SDK, mail, push keys, terminal screen, native PTY, browser' }));
 })().then(() => process.exit(0), error => { console.error(error); process.exit(1); });

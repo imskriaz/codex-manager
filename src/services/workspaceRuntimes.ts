@@ -60,16 +60,22 @@ export async function manageWorkspaceRuntime(provider: Provider, operation: 'che
     const store = getSqliteStateStore();
     const revision = store?.get('runtime', `${provider}-module-intent`);
     if (operation === 'update') {
-      const installed = await (provider === 'codex' ? installManagedCodexCli(true) : installManagedClaudeCli(true));
-      const runtime = await verifyRuntime(provider, installed);
-      signal.throwIfAborted();
-      if (revision !== store?.get('runtime', `${provider}-module-intent`)) throw new Error('Module settings changed during the update. The new runtime was verified; review Settings before selecting it.');
       const config = getCodexManagerConfiguration();
+      const previousPath = config.get<string>('codexCliPath', '');
+      const previousClaudeOverride = process.env['CLAUDE_CLI_PATH'];
+      const checkSelection = () => {
+        signal.throwIfAborted();
+        if (revision !== store?.get('runtime', `${provider}-module-intent`)) throw new Error('Module settings changed during the update. The module was not enabled; check the selected runtime in Settings before retrying.');
+        if ((provider === 'codex' && config.get<string>('codexCliPath', '') !== previousPath) || (provider === 'claude' && process.env['CLAUDE_CLI_PATH'] !== previousClaudeOverride)) throw new Error('The CLI path changed during the update. Your selection was kept; check the runtime before retrying.');
+      };
+      const installed = await (provider === 'codex' ? installManagedCodexCli(true, checkSelection) : installManagedClaudeCli(true, checkSelection));
+      const runtime = await verifyRuntime(provider, installed);
+      checkSelection();
       if (provider === 'codex') {
         await config.update('codexCliPath', runtime.executable, vscode.ConfigurationTarget.Global);
         if (config.get<string>('codexCliPath', '') !== runtime.executable) throw new Error('The runtime was downloaded, but selecting it could not be confirmed. Check the Codex CLI path in Settings.');
       } else if (await resolveClaudeCliExecutable() !== runtime.executable) throw new Error('Claude was updated, but CLAUDE_CLI_PATH still selects another runtime. Update that override and check again.');
-      return { ...runtime, enabled: config.get<boolean>(`${provider}ModuleEnabled`, false), latestVersion: runtime.version?.match(/\d+\.\d+\.\d+/)?.[0], updateAvailable: false, message: `${label(provider)} runtime updated and selected (${runtime.version}). New turns use this runtime; running turns keep their current process. Refresh the model list.` };
+      return { ...runtime, enabled: config.get<boolean>(`${provider}ModuleEnabled`, false), message: `${label(provider)} runtime updated and selected (${runtime.version}). Existing processes keep their current version; new Manager processes use this runtime. Check for updates to confirm the latest registry version, then refresh the model list.` };
     }
     let runtime = await inspectRuntime(provider);
     const reused = runtime.available;

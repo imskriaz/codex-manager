@@ -70,6 +70,7 @@ describe("sessions sidebar layout", () => {
     expect(source).not.toContain('key="System information"');
     expect(source).not.toContain('key="Session" title="Session"');
     expect(source).toContain("kind === 'env' ? 'Information'");
+    expect(source).toContain("kind==='env'?'Information'");
   });
   it("prioritizes running status over unseen and attention dots", () => {
     const source = readFileSync("webview-src/dashboard/cliSessionsModal.tsx", "utf8");

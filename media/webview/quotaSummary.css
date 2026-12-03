@@ -7,12 +7,22 @@
 .settings-runtime-details > div { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(0, 3fr); gap: 12px; }
 .settings-runtime-details dt { color: var(--text-muted); }
 .settings-runtime-details dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-.cli-information-summary { padding: 10px 12px; border-bottom: 1px solid var(--border-default); }
+.cli-information-summary { padding: 6px 4px; border-bottom: 1px solid var(--border-default); container: information / inline-size; }
 .cli-information-summary h3 { margin: 0 0 8px; font-size: calc(12px * var(--dashboard-text-scale, 1)); }
-.cli-information-summary dl { display: grid; gap: 5px; margin: 8px 0 0; font-size: calc(12px * var(--dashboard-text-scale, 1)); }
-.cli-information-summary dl > div { display: grid; grid-template-columns: 85px minmax(0, 1fr); gap: 8px; }
-.cli-information-summary dt { color: var(--text-muted); }
-.cli-information-summary dd { margin: 0; overflow-wrap: anywhere; }
+.cli-information-summary .cli-information-group { margin: 0; padding: 0; }
+.cli-information-summary .cli-information-group > summary { min-height: 28px; }
+.cli-information-summary .cli-information-group > summary h3 { margin: 0; font-size: calc(11px * var(--dashboard-text-scale, 1)); }
+.cli-information-summary .cli-information-group dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 12px; margin: 0; font-size: calc(11px * var(--dashboard-text-scale, 1)); }
+.cli-information-summary .cli-information-group dl > div { display: block; min-width: 0; }
+.cli-information-summary .cli-information-group > dl { padding-bottom: 4px; }
+.cli-information-summary dd { display: flex; align-items: flex-start; gap: 6px; min-width: 0; margin: 0; color: var(--text-secondary); line-height: 1.5; }
+.cli-information-summary dd > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.cli-information-icon { display: inline-flex; flex: 0 0 14px; padding-top: 1px; color: var(--text-muted); }
+.cli-information-icon svg { width: 14px; height: 14px; }
+.cli-information-group .system-status-rows { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 12px; padding: 0 0 4px; border: 0; }
+.cli-information-group .system-status-rows > div { display: contents; }
+@container information (max-width: 560px) { .cli-information-summary .cli-information-group dl, .cli-information-group .system-status-rows { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container information (max-width: 240px) { .cli-information-summary .cli-information-group dl, .cli-information-group .system-status-rows { grid-template-columns: minmax(0, 1fr); } }
 .create-project-form { display: grid; gap: 20px; padding-top: 4px; }
 .create-project-local-folder { display: grid; gap: 6px; min-width: 0; }
 .create-project-local-folder > span { font-weight: 600; }

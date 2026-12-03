@@ -34,7 +34,7 @@ it('filters search to approved HTTPS sources and treats snippets as leads',async
 });
 it('renders real PDF thumbnails locally and reuses unchanged previews',async()=>{
  const pdf=await createOfficeDocument({path:'brief.pdf',text:'Buyer approval'});await fs.writeFile(path.join(project,'brief.pdf'),pdf);const first=await renderOfficeThumbnails(user,project,{path:'brief.pdf'},new AbortController().signal),next=await renderOfficeThumbnails(user,project,{path:'brief.pdf'},new AbortController().signal);expect(first.previews).toHaveLength(1);expect(next.previews).toEqual(first.previews);expect((await fs.readFile(path.join(project,first.previews[0].path))).subarray(1,4).toString()).toBe('PNG');expect(fetch).not.toHaveBeenCalled();
-},30000);
+});
 it('uses the configured converter for Office pages and rejects non-PDF output',async()=>{
  const docx=await createOfficeDocument({path:'brief.docx',text:'Approved'});await expect(officeDocumentPdf('brief.docx',docx,new AbortController().signal)).rejects.toThrow('not configured');configuration.set('officeServices',{...DEFAULT_OFFICE_INTEGRATIONS,rendererUrl:'http://127.0.0.1:39900',rendererToken:'key'});vi.mocked(fetch).mockResolvedValue(new Response('not a pdf') as never);await expect(officeDocumentPdf('brief.docx',docx,new AbortController().signal)).rejects.toThrow('invalid');
 });

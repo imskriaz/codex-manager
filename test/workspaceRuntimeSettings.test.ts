@@ -43,6 +43,18 @@ it('returns confirmed update availability and keeps failed checks inconclusive',
 it('bounds an update check without replaying it', async () => {
   const result = requestWorkspaceRuntime(send, { provider: 'claude', operation: 'checkUpdate' });
   const assertion = expect(result).rejects.toThrow('outcome is unconfirmed');
-  await vi.advanceTimersByTimeAsync(15_000); await assertion;
+  await vi.advanceTimersByTimeAsync(20_000); await assertion;
   expect(send).toHaveBeenCalledOnce(); expect(vi.getTimerCount()).toBe(0);
+});
+
+it('fails immediately when disconnected instead of waiting for an unsent request', async () => {
+  const disconnected = vi.fn(() => '');
+  await expect(requestWorkspaceRuntime(disconnected, { provider: 'codex', operation: 'update' })).rejects.toThrow('not sent');
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('does not send an already cancelled request', async () => {
+  const controller = new AbortController(); controller.abort();
+  await expect(requestWorkspaceRuntime(send, { provider: 'codex', operation: 'update' }, controller.signal)).rejects.toThrow('Stopped waiting');
+  expect(send).not.toHaveBeenCalled(); expect(vi.getTimerCount()).toBe(0);
 });

@@ -7,7 +7,7 @@ const fixture = vi.hoisted(() => ({ values: new Map<string, unknown>(), exec: vi
 vi.mock("child_process", () => ({ execFile: fixture.exec }));
 vi.mock("../src/utils/relayStartup", () => ({ resolveNodeExecutable: async () => process.execPath }));
 vi.mock("../src/utils/crossWindowOperations", () => ({ runCrossWindowExclusive: (_key: string, _label: string, task: (signal: AbortSignal) => unknown) => task(fixture.controller.signal) }));
-vi.mock("../src/storage/sqliteState", () => ({ getSqliteStateStore: () => ({ get: (_namespace: string, key: string) => fixture.values.get(key), set: (_namespace: string, key: string, value: unknown) => fixture.values.set(key, value) }) }));
+vi.mock("../src/storage/sqliteState", () => ({ getSqliteStateStore: () => ({ get: (_namespace: string, key: string) => fixture.values.get(key), set: (_namespace: string, key: string, value: unknown) => fixture.values.set(key, value), transaction: (work: () => unknown) => work() }) }));
 vi.mock("../src/utils/persistentLog", () => ({ recordPersistentEvent: vi.fn() }));
 import { bundledCodexCli, discoverBundledCodexCli, installManagedCodexCli, managedCodexCli, resolveCodexNpmBinary, installManagedClaudeCli, managedClaudeCli } from "../src/services/codexCliRuntime";
 
@@ -55,7 +55,7 @@ async function installFixture() {
 
 it("shares an explicit install, verifies it before publishing readiness, and reuses it", async () => {
   const { root, npm } = await installFixture();
-  fixture.exec.mockImplementation((_node, _args, _options, callback) => { queueMicrotask(() => callback(null)); });
+  fixture.exec.mockImplementation((_node, _args, _options, callback) => { queueMicrotask(() => callback(null, '1.2.3')); });
   const [one, two] = await Promise.all([installManagedCodexCli(), installManagedCodexCli()]);
   expect(one).toBe(two); expect(managedCodexCli()).toBe(one);
   expect(fixture.exec).toHaveBeenCalledTimes(2);
@@ -71,7 +71,7 @@ it.each(["ENOSPC", "ETIMEDOUT", "offline"])("keeps a failed %s install unready a
   fixture.exec.mockImplementationOnce((_node, _args, _options, callback) => { queueMicrotask(() => callback(new Error(reason))); });
   await expect(installManagedCodexCli()).rejects.toThrow("network access and free disk space");
   expect(managedCodexCli()).toBeUndefined();
-  fixture.exec.mockImplementation((_node, _args, _options, callback) => { queueMicrotask(() => callback(null)); });
+  fixture.exec.mockImplementation((_node, _args, _options, callback) => { queueMicrotask(() => callback(null, '1.2.3')); });
   await expect(installManagedCodexCli()).resolves.toEqual(expect.any(String));
 });
 
@@ -84,12 +84,12 @@ it("does not publish a partially installed CLI when its version check fails", as
 
 it("downloads a fresh latest runtime for an update and selects it only after verification", async () => {
   const { root } = await installFixture();
-  fixture.exec.mockImplementation((_node, _args, _options, callback) => queueMicrotask(() => callback(null)));
+  fixture.exec.mockImplementation((_node, _args, _options, callback) => queueMicrotask(() => callback(null, '1.2.3')));
   const original = await installManagedCodexCli();
   let finishVersion!: () => void;
   fixture.exec.mockImplementation((_node, args, _options, callback) => {
-    if (args.includes('--version')) finishVersion = () => callback(null);
-    else queueMicrotask(() => callback(null));
+    if (args.includes('--version')) finishVersion = () => callback(null, '1.2.3');
+    else queueMicrotask(() => callback(null, '1.2.3'));
   });
   const first = installManagedCodexCli(true), second = installManagedCodexCli(true);
   await vi.waitFor(() => expect(finishVersion).toBeTypeOf('function'));
@@ -105,7 +105,7 @@ it("downloads a fresh latest runtime for an update and selects it only after ver
 
 it.each(['offline', 'storage full', 'verification failed', 'ownership lost'])("keeps the previous runtime after an update failure: %s", async reason => {
   await installFixture();
-  fixture.exec.mockImplementation((_node, _args, _options, callback) => queueMicrotask(() => callback(null)));
+  fixture.exec.mockImplementation((_node, _args, _options, callback) => queueMicrotask(() => callback(null, '1.2.3')));
   const original = await installManagedCodexCli();
   fixture.exec.mockImplementation((_node, args, _options, callback) => {
     if (reason === 'ownership lost') fixture.controller.abort(new Error(reason));
@@ -118,7 +118,7 @@ it.each(['offline', 'storage full', 'verification failed', 'ownership lost'])("k
 it("keeps the installation unready after losing ownership", async () => {
   await installFixture();
   fixture.exec.mockImplementation((_node, _args, _options, callback) => {
-    fixture.controller.abort(new Error("ownership lost")); queueMicrotask(() => callback(null));
+    fixture.controller.abort(new Error("ownership lost")); queueMicrotask(() => callback(null, '1.2.3'));
   });
   await expect(installManagedCodexCli()).rejects.toThrow("could not be installed or verified");
   expect(managedCodexCli()).toBeUndefined();
@@ -126,7 +126,7 @@ it("keeps the installation unready after losing ownership", async () => {
 
 it('downloads Claude separately, links its native executable and verifies before reuse', async () => {
   const { root, npm } = await installFixture();
-  fixture.exec.mockImplementation((_node, _args, _options, callback) => queueMicrotask(() => callback(null)));
+  fixture.exec.mockImplementation((_node, _args, _options, callback) => queueMicrotask(() => callback(null, '1.2.3')));
   const [one, two] = await Promise.all([installManagedClaudeCli(), installManagedClaudeCli()]);
   expect(one).toBe(two); expect(managedClaudeCli()).toBe(one); expect(managedCodexCli()).toBeUndefined();
   expect(fixture.exec).toHaveBeenCalledTimes(3);
@@ -135,6 +135,15 @@ it('downloads Claude separately, links its native executable and verifies before
   expect(fixture.exec.mock.calls[1][1][0]).toBe(path.join(path.dirname(path.dirname(one)), 'install.cjs'));
   expect(fixture.exec.mock.calls[2].slice(0, 2)).toEqual([one, ['--version']]);
   await installManagedClaudeCli(); expect(fixture.exec).toHaveBeenCalledTimes(4);
+});
+
+it.each(['invalid version', 'selection changed'])('does not select an update after %s', async reason => {
+  await installFixture();
+  fixture.exec.mockImplementation((_node, _args, _options, callback) => queueMicrotask(() => callback(null, '1.2.3')));
+  const previous = await installManagedCodexCli();
+  if (reason === 'invalid version') fixture.exec.mockImplementation((_node, _args, _options, callback) => queueMicrotask(() => callback(null, 'not a runtime')));
+  await expect(installManagedCodexCli(true, () => { if (reason === 'selection changed') throw new Error(reason); })).rejects.toThrow(reason === 'invalid version' ? 'no recognizable version' : reason);
+  expect(managedCodexCli()).toBe(previous);
 });
 
 it.each(['install.cjs', '--version'])('keeps Claude unavailable when %s fails and preserves the failure', async failed => {

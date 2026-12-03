@@ -19,7 +19,7 @@ import { quotaAvailability, quotaOfflineMessage } from '../../src/domain/quotaAv
 import { messageSessionPlan, sessionPlanMessage } from '../../src/domain/sessionPlan';
 import { SessionPlanChecklist } from './sessionPlan';
 import { ProjectPicker, isNamedProject } from './projectPicker';
-import { SystemPicker, SystemStatusRows } from './systemPicker';
+import { SystemPicker, SystemStatusRows, StatusIcon } from './systemPicker';
 import { userProjectLabel, userWorkspaceNotice, userSessionActivity, userCommandSummary, currentUserWorkspacePlan, currentUserWorkspaceQuestion, userToolSummary } from './userWorkspacePresentation';
 import { downloadWorkspaceFile } from "./workspaceDownload";
 import { useWorkspaceRequest } from "./workspaceRequest";
@@ -2849,16 +2849,16 @@ function FileChangeDetails({ changes, onOpenFile, onOpenReviews }: { changes: No
   </details>; })}</div>;
 }
 
-function EnvironmentSection(props: { title: string; label?: string; children: ComponentChildren }) {
+function EnvironmentSection(props: { title: string; label?: string; className?: string; defaultExpanded?: boolean; children: ComponentChildren }) {
   const owner = document.documentElement.dataset['dashboardUser'];
   const storageKey = `codexManager.environmentSection.v1:${owner ?? ''}:${props.title}`;
   const [expanded, setExpanded] = useState(() => {
-    try { return localStorage.getItem(storageKey) === 'true'; }
-    catch { return false; }
+    try { const saved = localStorage.getItem(storageKey); return saved === 'true' ? true : saved === 'false' ? false : props.defaultExpanded === true; }
+    catch { return props.defaultExpanded === true; }
   });
   const [saveFailed, setSaveFailed] = useState(false);
   return <>
-    <details class="cli-environment-section" aria-label={props.label} open={expanded} onToggle={event => {
+    <details class={`cli-environment-section${props.className ? ` ${props.className}` : ''}`} aria-label={props.label} open={expanded} onToggle={event => {
       const next = event.currentTarget.open;
       setExpanded(next);
       try { localStorage.setItem(storageKey, String(next)); setSaveFailed(false); }
@@ -2892,6 +2892,7 @@ export function WorkspaceEnvironmentView(props: {
   const unknownAgents = props.agents.filter(agent => agent.status === 'unknown').length;
   const projectTerminals = props.terminals.filter(terminal => terminal.cwd && props.projectPath && canonicalWebPath(terminal.cwd) === canonicalWebPath(props.projectPath));
   const detail = (label: string, value?: string | number) => <div><dt>{label}</dt><dd title={String(value ?? '')}>{value ?? 'Unavailable'}</dd></div>;
+  const iconDetail = (label: string, value: string | number | undefined, icon: ComponentChildren) => <div title={`${label}: ${value ?? 'Unavailable'}`}><dt class="sr-only">{label}</dt><dd><span class="cli-information-icon" aria-hidden="true">{icon}</span><span>{value ?? 'Unavailable'}</span></dd></div>;
   const surface = props.standalone && !props.targetDeviceId ? 'codex-manager' : props.session?.sessionSurface;
   const usage=props.liveState?.tokenUsage??props.session?.tokenUsage,context=cliContextUsage(usage);
   const contextSummary=context?<section class="environment-context" aria-label="Context usage"><header><span>Context</span><strong>{context.percent}% used</strong></header><progress aria-label="Context used" max={context.limit} value={context.used}/><small>{formatTokenCount(context.used)} / {formatTokenCount(context.limit)} tokens</small></section>:null;
@@ -2907,13 +2908,17 @@ export function WorkspaceEnvironmentView(props: {
     <div class="cli-inspector-body">
       {environment?.warning ? <p role="status">{environment.warning}</p> : null}
       <section class="cli-information-summary" aria-label="System and session information"><h3>Information</h3>
+        <EnvironmentSection title="System" label="System information" className="cli-information-group" defaultExpanded>
         <SystemStatusRows peer={{ id: 'environment-system', name: props.systemName, connected: props.connected, systemStatus: props.systemStatus }} connected={props.connected} />
-        <dl>{detail('System', props.systemName)}{detail('Connection', props.connected ? 'Connected' : 'Offline · saved view')}{detail('Folder', props.projectPath || 'No project selected')}{environment?.availability ? detail('Folder status', environment.availability === 'missing' ? 'Missing on this system' : 'Unavailable on this system') : null}
-          {detail('Status', !props.session ? 'No session selected' : props.session.archived ? 'Archived' : props.session.status === 'unknown' ? 'Not verified' : props.session.status === 'running' ? 'Running' : props.session.interrupted ? 'Interrupted' : 'Ready')}
-          {detail('Model', props.session?.model)}{detail('Reasoning', props.session?.reasoningEffort)}{detail('Surface', surface)}{detail('Updated', props.session?.updatedAt ? formatTime(props.session.updatedAt) : undefined)}{detail('Goal', props.session?.goal?.status ?? 'None')}{detail('Auto Resume', props.autoResumeEnabled ? 'Enabled' : 'Disabled')}{detail('Queue', props.session?.queueEnabled ? `Priority ${props.session.queuePriority ?? 3}` : 'Not queued')}
-          {detail('Repository', environment?.availability ? 'Not verified' : environment ? environment.isGitRepository ? 'Git' : 'No Git repository' : props.loading ? 'Loading…' : 'Not verified')}
-          {environment?.isGitRepository ? <>{detail('Branch', environment.branch)}{detail('Tracking', environment.upstream ?? 'No upstream')}{detail('Changes', environment.changes)}{detail('Ahead / behind', `${environment.ahead} / ${environment.behind}`)}</> : null}
-        </dl>
+        <dl>{iconDetail('System', props.systemName, <PanelIcon />)}{iconDetail('Connection', props.connected ? 'Connected' : 'Offline · saved view', <StatusIcon kind="network" />)}{iconDetail('Folder', props.projectPath || 'No project selected', <EmptyFolderIcon />)}{environment?.availability ? iconDetail('Folder status', environment.availability === 'missing' ? 'Missing on this system' : 'Unavailable on this system', <WarningIcon />) : null}</dl></EnvironmentSection>
+        <EnvironmentSection title="Session" label="Session information" className="cli-information-group" defaultExpanded><dl>
+          {iconDetail('Status', !props.session ? 'No session selected' : props.session.archived ? 'Archived' : props.session.status === 'unknown' ? 'Not verified' : props.session.status === 'running' ? 'Running' : props.session.interrupted ? 'Interrupted' : 'Ready', <WorkspaceToolIcon kind="play" />)}
+          {iconDetail('Model', props.session?.model, <SparkIcon />)}{iconDetail('Reasoning', props.session?.reasoningEffort, <ReasoningIcon />)}{iconDetail('Surface', surface, <CodexSessionIcon />)}{iconDetail('Updated', props.session?.updatedAt ? formatTime(props.session.updatedAt) : undefined, <StatusIcon kind="uptime" />)}{iconDetail('Goal', props.session?.goal?.status ?? 'None', <GoalIcon />)}{iconDetail('Auto Resume', props.autoResumeEnabled ? 'Enabled' : 'Disabled', <AutoResumeIcon enabled={props.autoResumeEnabled} goal={!!props.session?.goal} />)}{iconDetail('Queue', props.session?.queueEnabled ? `Priority ${props.session.queuePriority ?? 3}` : 'Not queued', <QueueIcon />)}
+        </dl></EnvironmentSection>
+        <EnvironmentSection title="Repository" label="Repository information" className="cli-information-group" defaultExpanded><dl>
+          {iconDetail('Repository', environment?.availability ? 'Not verified' : environment ? environment.isGitRepository ? 'Git' : 'No Git repository' : props.loading ? 'Loading…' : 'Not verified', <WorkspaceToolIcon kind="branch" />)}
+          {environment?.isGitRepository && !environment.availability ? <>{iconDetail('Branch', environment.branch, <WorkspaceToolIcon kind="branch" />)}{iconDetail('Tracking', environment.upstream ?? 'No upstream', <LinkIcon />)}{iconDetail('Changes', environment.changes, <PencilIcon />)}{iconDetail('Ahead / behind', `${environment.ahead} / ${environment.behind}`, <ForkIcon />)}</> : null}
+        </dl></EnvironmentSection>
       </section>
       <EnvironmentSection key="Tools overview" title="Tools overview"><div class="cli-inspector-shortcuts"><button type="button" aria-label="Open Git" disabled={Boolean(environment?.availability)} onClick={() => props.onOpen('git')}><WorkspaceToolIcon kind="branch" /><span>Git</span><small>{environment?.availability ? 'Folder unavailable' : environment ? environment.isGitRepository ? `${environment.changes} changed` : 'No repository' : 'Not verified'}</small></button><button type="button" disabled={Boolean(environment?.availability)} onClick={() => props.onOpen('files')}><FileIcon /><span>Files</span><small>{props.editedFiles} recorded edits{props.dirtyFiles ? ` · ${props.dirtyFiles} unsaved` : ''}</small></button>{!props.hideTerminal ? <button type="button" disabled={Boolean(environment?.availability)} onClick={() => props.onOpen('terminal')}><TerminalIcon /><span>Terminals</span><small>{projectTerminals.length} project · {props.terminals.length} observed</small></button> : null}<button type="button" onClick={() => props.onOpen('agents')}><WorkspaceToolIcon kind="agents" /><span>Agents</span><small>{props.agents.length} recorded · {runningAgents} running{unknownAgents ? ` · ${unknownAgents} unknown` : ''}</small></button><button type="button" onClick={() => props.onOpen('reviews')}><ReviewIcon /><span>Reviews</span><small>{props.editedFiles} recorded files</small></button></div></EnvironmentSection>
       {props.agents.length ? <EnvironmentSection key="Agents" title="Agents"><div class="cli-inspector-shortcuts">{props.agents.slice(0, 3).map(agent => <button type="button" key={cliSessionTargetKey(agent)} title={agent.title} onClick={() => props.onOpen('agents', agent.id)}><WorkspaceToolIcon kind="agents" /><span>{agent.agentName ?? agent.title}</span><small>{agent.status === 'running' ? 'Running' : agent.status === 'unknown' ? 'Not verified' : 'Ready'}</small></button>)}{props.agents.length > 3 ? <button type="button" onClick={() => props.onOpen('agents')}>View all {props.agents.length} agents</button> : null}</div></EnvironmentSection> : null}
@@ -3315,7 +3320,7 @@ function WorkspaceContextPanel(props: {
   const activePath = workspaceTabPath(props.activeTab);
   return <aside hidden={props.collapsed} class={`cli-terminal-panel cli-context-panel-v3 ${props.collapsed ? 'is-collapsed' : ''}`} aria-hidden={props.collapsed} aria-label="Workspace tools">
     <div class="cli-context-edge-resizer" role="separator" aria-label="Resize terminal panel" aria-orientation="vertical" aria-valuemin={220} aria-valuenow={Math.round(props.terminalWidth)} tabIndex={0} onPointerDown={props.onResizePointerDown} onKeyDown={props.onResizeKeyDown} onDblClick={props.onResizeReset}><span /></div>
-    <header class="cli-context-tabbar"><MobileSectionPicker label="Workspace tool" value={props.activeTab} options={visibleTabs.map(value=>{const kind=workspaceTabKind(value),path=workspaceTabPath(value);return {value,label:kind==='accounts'?'Dashboard':kind==='browser'&&path?props.browserPages.find(page=>page.id===path)?.title||'Browser':kind==='agents'&&path?`Agent: ${props.agentSessions.find(agent=>agent.id===path)?.agentName??path.slice(0,8)}`:path?path.split(/[\\/]/).pop()??path:capitalize(kind)};})} onChange={props.onTab}>{props.activeTab!=='env'?<IconButton label="Close selected workspace tab" onClick={()=>props.onCloseTab(props.activeTab)}><CloseIcon/></IconButton>:null}</MobileSectionPicker><div class="cli-context-tabs-v3" role="tablist" onKeyDown={handleTabKeyDown} aria-label="Workspace tools"><div ref={tabsRef} class="cli-context-tab-scroll" onWheel={event => { const target = event.currentTarget; if (target.scrollWidth <= target.clientWidth || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return; event.preventDefault(); target.scrollLeft += event.deltaY; }}>{visibleTabs.map((tab, index) => {
+    <header class="cli-context-tabbar"><MobileSectionPicker label="Workspace tool" value={props.activeTab} options={visibleTabs.map(value=>{const kind=workspaceTabKind(value),path=workspaceTabPath(value);return {value,label:kind==='accounts'?'Dashboard':kind==='env'?'Information':kind==='browser'&&path?props.browserPages.find(page=>page.id===path)?.title||'Browser':kind==='agents'&&path?`Agent: ${props.agentSessions.find(agent=>agent.id===path)?.agentName??path.slice(0,8)}`:path?path.split(/[\\/]/).pop()??path:capitalize(kind)};})} onChange={props.onTab}>{props.activeTab!=='env'?<IconButton label="Close selected workspace tab" onClick={()=>props.onCloseTab(props.activeTab)}><CloseIcon/></IconButton>:null}</MobileSectionPicker><div class="cli-context-tabs-v3" role="tablist" onKeyDown={handleTabKeyDown} aria-label="Workspace tools"><div ref={tabsRef} class="cli-context-tab-scroll" onWheel={event => { const target = event.currentTarget; if (target.scrollWidth <= target.clientWidth || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return; event.preventDefault(); target.scrollLeft += event.deltaY; }}>{visibleTabs.map((tab, index) => {
       const kind = workspaceTabKind(tab), path = workspaceTabPath(tab);
       const label = kind === 'accounts' ? 'Dashboard' : kind === 'env' ? 'Information' : kind === 'git' ? 'Git' : kind === 'browser' && path ? props.browserPages.find(page => page.id === path)?.title || props.browserPages.find(page => page.id === path)?.url || 'Browser' : kind === 'agents' && path ? `Agent: ${props.agentSessions.find(agent => agent.id === path)?.agentName ?? path.slice(0, 8)}` : path ? path.split(/[\\/]/).pop() ?? path : capitalize(kind);
       const aiOpened = kind === 'browser' && props.browserPages.find(page => page.id === path)?.openedBy === 'ai';
