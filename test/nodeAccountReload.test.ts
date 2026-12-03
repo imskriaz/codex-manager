@@ -1,10 +1,18 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import * as vscode from "vscode";
 import { needsWindowReloadForAccount, setCurrentWindowRuntimeAccountId } from "../src/presentation/workbench/windowRuntimeAccount";
 it("needs no editor reload in Node when the selected account changes", () => {
   setCurrentWindowRuntimeAccountId("old-account");
+  vi.mocked(vscode.extensions.getExtension).mockReturnValue({} as never);
   expect(needsWindowReloadForAccount("new-account")).toBe(true);
   Object.defineProperty(vscode.env, "appHost", { configurable: true, value: "node" });
   try { expect(needsWindowReloadForAccount("new-account")).toBe(false); }
   finally { Reflect.deleteProperty(vscode.env, "appHost"); setCurrentWindowRuntimeAccountId(undefined); }
+});
+
+it('needs no VS Code reload for a standalone Manager sidebar', () => {
+  setCurrentWindowRuntimeAccountId('old-account');
+  vi.mocked(vscode.extensions.getExtension).mockReturnValue(undefined);
+  try { expect(needsWindowReloadForAccount('new-account')).toBe(false); }
+  finally { setCurrentWindowRuntimeAccountId(undefined); }
 });

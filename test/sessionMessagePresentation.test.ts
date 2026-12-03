@@ -1,8 +1,14 @@
+import { userSessionActivity } from '../src/domain/teamWorkspacePresentation';
 import { describe, expect, it } from 'vitest';
 import { agentActivityLabel, formatActivityArguments, formatActivityCode, messageAgentIds } from '../src/domain/sessionMessagePresentation';
 import { commandChoices } from '../webview-src/dashboard/composerCommands';
 
 describe('readable activity payloads', () => {
+  it('shows the supplied agent name even when an older activity has no recipient ID', () => {
+    expect(agentActivityLabel({ id: 'spawn', kind: 'collaboration', title: 'Agent started working', text: '', debug: JSON.stringify({ arguments: { task_name: 'Reviewer' } }) }, {})).toBe('Reviewer · Started working');
+    expect(agentActivityLabel({ id: 'spawn', kind: 'collaboration', text: '', debug: '{' }, {})).toBeUndefined();
+    expect(userSessionActivity({ id: 'spawn', kind: 'collaboration', title: 'Agent started working', text: '', debug: JSON.stringify({agentName:'Reviewer'}) }, []).title).toBe('Reviewer · Started working');
+  });
   it('previews multiline tool strings without changing paths, literal escapes or large integers', () => {
     const source = '*** Begin Patch\n*** Update File: D:\\projects\\new\\test.ts\n@@\n+const value = "text";\n*** End Patch';
     const raw = `const patch = ${JSON.stringify(source)};`;

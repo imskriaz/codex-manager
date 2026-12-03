@@ -3,6 +3,14 @@ using System.IO;
 using System.Diagnostics;
 
 public static class CodexOwnerLauncher {
+    static async System.Threading.Tasks.Task Pump(Stream source, Stream target) {
+        byte[] buffer = new byte[8192];
+        int count;
+        while ((count = await source.ReadAsync(buffer, 0, buffer.Length)) > 0) {
+            await target.WriteAsync(buffer, 0, count);
+            await target.FlushAsync();
+        }
+    }
     static string Quote(string value) {
         var result = new System.Text.StringBuilder("\"");
         int slashes = 0;
@@ -27,10 +35,10 @@ public static class CodexOwnerLauncher {
             foreach (string arg in args) info.Arguments += " " + Quote(arg);
             info.EnvironmentVariables["ELECTRON_RUN_AS_NODE"] = "1";
             using (var child = Process.Start(info)) {
-                var input = Console.OpenStandardInput().CopyToAsync(child.StandardInput.BaseStream);
+                var input = Pump(Console.OpenStandardInput(), child.StandardInput.BaseStream);
                 input.ContinueWith(task => child.StandardInput.Close());
-                var output = child.StandardOutput.BaseStream.CopyToAsync(Console.OpenStandardOutput());
-                var error = child.StandardError.BaseStream.CopyToAsync(Console.OpenStandardError());
+                var output = Pump(child.StandardOutput.BaseStream, Console.OpenStandardOutput());
+                var error = Pump(child.StandardError.BaseStream, Console.OpenStandardError());
                 child.WaitForExit(); System.Threading.Tasks.Task.WaitAll(output, error); return child.ExitCode;
             }
         } catch (Exception error) { Console.Error.WriteLine(error.Message); return 1; }

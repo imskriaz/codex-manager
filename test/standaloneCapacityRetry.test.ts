@@ -6,6 +6,7 @@ const m = vi.hoisted(() => ({
   delay: 5,
   threshold: 3,
   switchEnabled: true,
+  autoSwitch: true,
   holdCapacity: false,
   locks: [] as string[],
   autoResume: true,
@@ -31,7 +32,7 @@ vi.mock("../src/storage/sqliteState", () => ({
 vi.mock("../src/infrastructure/config/extensionSettings", async original => ({
   ...await original<typeof import("../src/infrastructure/config/extensionSettings")>(),
   getCodexManagerConfiguration: () => ({ get: (key: string) => key === 'standaloneCapacityRetryDelaySeconds' ? m.delay :
-    key === 'modelCapacityFailureCount' ? m.threshold : key === 'modelCapacityAutoSwitchEnabled' ? m.switchEnabled : m.config }),
+    key === 'modelCapacityFailureCount' ? m.threshold : key === 'modelCapacityAutoSwitchEnabled' ? m.switchEnabled : key === 'autoSwitchEnabled' ? m.autoSwitch : m.config }),
   isAutoResumeEnabled: () => m.autoResume,
   isRuntimeModuleEnabled: () => m.config
 }));
@@ -72,6 +73,7 @@ it('retries a structured capacity error even when the top-level message is gener
   expect(m.resume).toHaveBeenCalledOnce();
 });
 beforeEach(() => {
+  vi.mocked(vscode.extensions.getExtension).mockReturnValue({} as never);
   Object.defineProperty(vscode.env, 'appHost', { configurable: true, writable: true, value: 'node' });
   m.deleted = false;
   m.paused = false; m.lease = undefined;
@@ -82,7 +84,7 @@ beforeEach(() => {
   m.live = undefined;
   m.config = true;
   m.delay = 5;
-  m.threshold = 3; m.switchEnabled = true;
+  m.threshold = 3; m.switchEnabled = true; m.autoSwitch = true;
   m.holdCapacity = false; m.locks = [];
   m.autoResume = true;
   allowed = true;
@@ -96,14 +98,32 @@ afterEach(() => {
   vi.useRealTimers();
   Object.defineProperty(vscode.env, 'appHost', { configurable: true, writable: true, value: undefined });
 });
-it("retries capacity after a bounded wait, deduplicates terminal replay, and prefers native recovery", async () => {
+it("retries capacity after a bounded wait, deduplicates terminal replay, and uses standalone recovery", async () => {
   start();
   emit("first");
   emit("first");
   await vi.advanceTimersByTimeAsync(4999);
   expect(m.resume).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1001);
-  expect(m.resume).toHaveBeenCalledExactlyOnceWith("session", expect.any(AbortSignal), "automatic", "native");
+  expect(m.resume).toHaveBeenCalledExactlyOnceWith("session", expect.any(AbortSignal), "automatic", "private");
+});
+it.each([['node', true, 'private'], ['desktop', false, 'private'], ['desktop', true, 'native']])('chooses the owning recovery mode on %s with official extension %s', async (host, official, connection) => {
+  Object.defineProperty(vscode.env, 'appHost', { configurable: true, writable: true, value: host });
+  vi.mocked(vscode.extensions.getExtension).mockReturnValue(official ? {} as never : undefined);
+  start(); emit('mode-check'); await vi.advanceTimersByTimeAsync(6000);
+  expect(m.resume).toHaveBeenCalledExactlyOnceWith('session', expect.any(AbortSignal), 'automatic', connection);
+});
+it.each(['node', 'sidebar', 'official'])('honors every capacity, Auto Switch and Auto Resume flag combination in %s mode', async mode => {
+  Object.defineProperty(vscode.env, 'appHost', { configurable: true, writable: true, value: mode === 'node' ? 'node' : 'desktop' });
+  vi.mocked(vscode.extensions.getExtension).mockReturnValue(mode === 'official' ? {} as never : undefined);
+  for (const autoResume of [false, true]) for (const autoSwitch of [false, true]) for (const capacity of [false, true]) {
+    m.resume.mockClear(); m.data.clear(); m.live = undefined;
+    m.autoResume = autoResume; m.autoSwitch = autoSwitch; m.switchEnabled = capacity;
+    start(); emit(`${mode}-${autoResume}-${autoSwitch}-${capacity}`);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(m.resume).toHaveBeenCalledTimes(autoResume && autoSwitch && capacity ? 1 : 0);
+    subscriptions.pop()!.dispose();
+  }
 });
 it('uses the configured standalone capacity delay', async () => {
   m.delay = 12; start(); emit('configured');

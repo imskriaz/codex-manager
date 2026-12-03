@@ -216,7 +216,7 @@ export function registerStandaloneCapacityRetry(
             active.add(retry.sessionId);
             try {
               const outcome = await waitWithin(
-                resumeCodexSessionWork(retry.sessionId, runSignal, "automatic", current.kind !== 'capacity' && vscode.env.appHost === 'node' ? 'private' : 'native'),
+                resumeCodexSessionWork(retry.sessionId, runSignal, "automatic", vscode.env.appHost === 'node' || !vscode.extensions.getExtension('openai.chatgpt') ? 'private' : 'native'),
                 30000,
                 "Capacity retry was not confirmed. Review the session before retrying.",
                 runSignal

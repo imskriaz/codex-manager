@@ -17,6 +17,7 @@ vi.mock("../src/services/quota", async (importOriginal) => ({
 
 describe("manual account switch command", () => {
   beforeEach(() => {
+    vi.mocked(vscode.extensions.getExtension).mockReturnValue({} as never);
     vi.mocked(vscode.commands.executeCommand).mockReset();
     vi.mocked(vscode.workspace.getConfiguration).mockReset().mockReturnValue({
       get: (key: string, defaultValue?: unknown) => key === "autoSwitchReloadWindowEnabled" ? false : defaultValue,
@@ -82,7 +83,7 @@ describe("manual account switch command", () => {
       expect.objectContaining({ autoResume: true })
     );
     expect(vscode.commands.executeCommand).toHaveBeenNthCalledWith(2, "notifications.clearAll");
-    expect(vscode.commands.executeCommand).toHaveBeenNthCalledWith(4, "workbench.action.restartExtensionHost");
+    expect(vscode.commands.executeCommand).toHaveBeenNthCalledWith(4, "workbench.action.reloadWindow");
   });
 
   it("reports partial completion when the account switches but Codex cannot reload", async () => {
@@ -120,7 +121,7 @@ describe("manual account switch command", () => {
       const work = service.switchAccount(account);
       await vi.advanceTimersByTimeAsync(500);
       await expect(work).resolves.toMatchObject({ status: "switched", reloaded: true });
-      expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.restartExtensionHost");
+      expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.reloadWindow");
       expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(expect.stringContaining("could not be fully preserved"));
     } finally { vi.useRealTimers(); }
   });
@@ -133,7 +134,7 @@ describe("manual account switch command", () => {
     vi.mocked(vscode.commands.executeCommand).mockResolvedValue(undefined);
     await expect(service.switchAccount(account)).resolves.toMatchObject({ reloaded: true });
     expect(repo.switchAccount).not.toHaveBeenCalled();
-    expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.restartExtensionHost");
+    expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.reloadWindow");
   });
 
   it("revalidates a stale selected account before switching", async () => {

@@ -17,6 +17,8 @@ export function setCurrentWindowRuntimeAccountId(accountId?: string): void {
 
 export function needsWindowReloadForAccount(accountId?: string): boolean {
   if (vscode.env.appHost === "node") return false;
+  // Manager's private runtime reads credentials when it starts each turn.
+  if (typeof vscode.extensions?.getExtension === 'function' && !vscode.extensions.getExtension('openai.chatgpt')) return false;
   return Boolean(accountId) && currentWindowRuntimeAccountId !== accountId;
 }
 

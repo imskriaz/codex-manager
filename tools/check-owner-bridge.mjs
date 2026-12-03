@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
 import { createServer } from 'node:http';
@@ -19,6 +19,8 @@ const { readNativeCodexSessionRunning, getNativeCodexSessionTurnId, startNativeC
 const { SqliteStateStore, configureSqliteStateStore } = require('../out/storage/sqliteState.js');
 const { coordinateCodexSessions } = require('../out/services/sessionCoordination.js');
 const vscode = require('vscode');
+await vscode.workspace.getConfiguration('codexManager').update('codexModuleEnabled', true);
+await vscode.workspace.getConfiguration('codexManager').update('cliIntegrationEnabled', true);
 vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(root), name: 'Owner fixture', index: 0 }];
 const store = await SqliteStateStore.open(path.join(root, 'manager.sqlite')); configureSqliteStateStore(store);
 const directory = ownerBridgeDirectory(); await fs.mkdir(directory, { recursive: true });
@@ -32,7 +34,17 @@ const inference = createServer((request, response) => {
 await new Promise(resolve => inference.listen(0, '127.0.0.1', resolve));
 const port = inference.address().port;
 await fs.writeFile(path.join(root, 'config.toml'), `model="gpt-5.1-codex"\nmodel_provider="fixture"\n[model_providers.fixture]\nname="Local fixture"\nbase_url="http://127.0.0.1:${port}/v1"\nwire_api="responses"\nrequires_openai_auth=false\n`);
-const child = spawn(process.execPath, ['-e', `require(${JSON.stringify(path.resolve('tools/codex-owner-bridge.cjs'))}).run(${JSON.stringify(path.resolve(cli))},['app-server'],${JSON.stringify(directory)})`], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: process.env });
+let executable = process.execPath;
+let args = ['-e', `require(${JSON.stringify(path.resolve('tools/codex-owner-bridge.cjs'))}).run(${JSON.stringify(path.resolve(cli))},['app-server'],${JSON.stringify(directory)})`];
+if (process.platform === 'win32') {
+  executable = path.join(directory, 'codex-owner.exe');
+  const quote = value => `'${value.replaceAll("'", "''")}'`;
+  execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Add-Type -Path ${quote(path.resolve('tools/codex-owner-launcher.cs'))} -OutputAssembly ${quote(executable)} -OutputType ConsoleApplication`], { windowsHide: true, timeout: 15_000 });
+  await fs.writeFile(path.join(directory, 'launcher.txt'), [process.execPath, path.resolve('tools/codex-owner-bridge.cjs')].join('\n'));
+  await fs.writeFile(path.join(directory, 'owner.json'), JSON.stringify({ cli: path.resolve(cli) }));
+  args = ['app-server'];
+}
+const child = spawn(executable, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: process.env });
 let sequence = 0, stderr = '';
 const pending = new Map();
 const rpc = (method, params) => new Promise((resolve, reject) => {
@@ -69,7 +81,7 @@ try {
   assert.equal(await readNativeCodexSessionRunning(root, destination.id, undefined, true), true);
   const destinationTurn = getNativeCodexSessionTurnId(root, destination.id);
   assert.equal(await cancelNativeCodexSessionTurn(root, destination.id, destinationTurn), true);
-  console.log(JSON.stringify({ officialAppServer: true, sameOwnerSend: true, steer: true, confirmedStop: true, coordinatedHandover: true, duplicateStartPrevented: true, inferenceRequests, externalModelCalls: 0 }));
+  console.log(JSON.stringify({ officialAppServer: true, nativeLauncher: process.platform === 'win32', sameOwnerSend: true, steer: true, confirmedStop: true, coordinatedHandover: true, duplicateStartPrevented: true, inferenceRequests, externalModelCalls: 0 }));
 } finally {
   disposeNativeCodexSessionStatus();
   for (const request of pending.values()) clearTimeout(request.timer);

@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { execFile } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import { bundledCodexCli } from './codexCliRuntime';
 import { ownerBridgeDirectory } from './codexOwnerBridge';
 import { resolveNodeExecutable } from '../utils/relayStartup';
@@ -16,11 +17,16 @@ export async function setupCodexOwnerBridge(context: vscode.ExtensionContext): P
 async function install(context: vscode.ExtensionContext): Promise<boolean> {
   const extension = vscode.extensions.getExtension('openai.chatgpt');
   if (!extension || vscode.env.remoteName === 'wsl' || vscode.workspace.getConfiguration('chatgpt').get('runCodexInWindowsSubsystemForLinux', false)) return false;
-  const root = ownerBridgeDirectory(), launcher = path.join(root, process.platform === 'win32' ? 'codex-owner.exe' : 'codex-owner');
+  const root = ownerBridgeDirectory();
+  const source = path.join(context.extensionPath, 'tools', 'codex-owner-launcher.cs');
+  const revision = process.platform === 'win32' ? createHash('sha256').update(await fs.readFile(source)).digest('hex').slice(0, 16) : undefined;
+  // A running Windows executable cannot be replaced. Select a new source revision instead.
+  const launcher = path.join(root, revision ? `codex-owner-${revision}.exe` : 'codex-owner');
   const config = vscode.workspace.getConfiguration('chatgpt');
   const current = config.get<string>('cliExecutable');
   const previous = await fs.readFile(path.join(root, 'owner.json'), 'utf8').then(value => JSON.parse(value) as { customCli?: string }).catch(() => undefined);
-  const customCli = current && current !== launcher ? current : previous?.customCli;
+  const managed = current && path.resolve(path.dirname(current)).toLowerCase() === path.resolve(root).toLowerCase() && /^codex-owner(?:-[a-f0-9]{16})?(?:\.exe)?$/i.test(path.basename(current));
+  const customCli = current && !managed ? current : previous?.customCli;
   const cli = customCli || bundledCodexCli(extension.extensionPath);
   await fs.access(cli);
   const node = await resolveNodeExecutable();
@@ -31,9 +37,12 @@ async function install(context: vscode.ExtensionContext): Promise<boolean> {
   if (process.platform === 'win32') {
     await fs.writeFile(path.join(root, 'launcher.txt'), [node, script].join('\n'), { mode: 0o600 });
     if (!await fs.stat(launcher).then(() => true, () => false)) {
-      const source = path.join(context.extensionPath, 'tools', 'codex-owner-launcher.cs');
+      const temporary = path.join(root, `launcher-${randomUUID()}.exe`);
       const quote = (value: string) => `'${value.replaceAll("'", "''")}'`;
-      await new Promise<void>((resolve, reject) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Add-Type -Path ${quote(source)} -OutputAssembly ${quote(launcher)} -OutputType ConsoleApplication`], { windowsHide: true, timeout: 15_000 }, error => error ? reject(new Error('Codex owner launcher could not be built.', { cause: error })) : resolve()));
+      try {
+        await new Promise<void>((resolve, reject) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Add-Type -Path ${quote(source)} -OutputAssembly ${quote(temporary)} -OutputType ConsoleApplication`], { windowsHide: true, timeout: 15_000 }, error => error ? reject(new Error('Codex owner launcher could not be built.', { cause: error })) : resolve()));
+        await fs.rename(temporary, launcher);
+      } finally { await fs.rm(temporary, { force: true }); }
     }
   } else {
     const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;

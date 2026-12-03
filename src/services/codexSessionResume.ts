@@ -1564,7 +1564,25 @@ async function sendAppServerSessionMessage(options: {
         () => { live.finish("completed"); });
       if (lastCompleted)
         getSqliteStateStore()?.set(GOAL_CONTINUATION_TURN_NAMESPACE, goalResumeKey(home, options.sessionId), lastCompleted);
-      if (!started) onAttempt?.(false);
+      if (!started) {
+        // Some app-server versions restore an active goal without scheduling a turn.
+        options.signal?.throwIfAborted();
+        const thread = await rpc.request<{ thread?: { status?: { type?: string } } }>('thread/read', { threadId: options.sessionId, includeTurns: false });
+        const goals = await readCodexSessionGoals(home, [options.sessionId]);
+        if (resolveCodexHome() !== home || readCodexSessionPreferences(home, [options.sessionId]).get(options.sessionId)?.manualStop)
+          throw new Error('The session was stopped or its Codex home changed. No fallback prompt was sent.');
+        if (thread.thread?.status?.type !== 'idle' || goals?.get(options.sessionId)?.status !== 'active')
+          throw new Error('The goal is not confirmed idle and active. No fallback prompt was sent.');
+        options.signal?.throwIfAborted();
+        live.attach(options.sessionId, rpc, parseCodexAppServerThreadItems, () => isAppServerTurnCancelled(options.sessionId));
+        await rpc.startAndWaitForTurn(options.sessionId, { ...params, input: appServerChatInput(CODEX_GOAL_CONTINUE_PROMPT) }, CLI_TURN_TIMEOUT_MS, turnId => {
+          owner.turnId = turnId;
+          live.started(turnId);
+          options.signal?.removeEventListener('abort', abort);
+          options.onStarted?.();
+        });
+        live.finish('completed');
+      }
       return;
     }
     try {

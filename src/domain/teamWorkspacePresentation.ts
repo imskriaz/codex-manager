@@ -1,3 +1,4 @@
+import { agentActivityLabel } from './sessionMessagePresentation';
 import type { DashboardCliSessionMessage } from './dashboard/types';
 import { messageSessionPlan } from './sessionPlan';
 
@@ -75,7 +76,7 @@ export function userWorkspaceActivityText(text: string, folders: string[]): stri
 export function userSessionActivity(message: DashboardCliSessionMessage, folders: string[]): DashboardCliSessionMessage {
   if(message.role==='user')return message;
   const mask=(text:string|undefined)=>text === undefined ? text : userWorkspaceActivityText(text, folders);
-  let title=mask(message.title);
+  let title=mask(agentActivityLabel(message, {}) ?? message.title);
   const website = /^(?:(?:read|browse|open)[_\s]+(?:website|web[_\s]+page)|read file\s*·\s*website)(?:\s|$)/i.test(message.title??'');
   if (message.kind === 'tool-call' && website) {
     let address: unknown = message.subtitle;

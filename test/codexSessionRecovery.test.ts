@@ -1,7 +1,10 @@
 import { CodexNativeOwnerUnavailableError } from '../src/services/codexSessionResume';
+import { readNativeCodexSessionRunning } from '../src/services/codexNativeSessionStatus';
+import { resumeDesktopConversation } from '../src/services/codexDesktopRecovery';
 import * as vscode from "vscode";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ summary: vi.fn(), stopped: vi.fn(), send: vi.fn(), goal: vi.fn(), observe: vi.fn(), files: vi.fn(), log: vi.fn() }));
+vi.mock('../src/services/codexDesktopRecovery', () => ({ clearDesktopRecoveryDispatch: vi.fn(), resumeDesktopConversation: vi.fn(async () => { throw new Error('Another Codex writer is unavailable.'); }) }));
 vi.mock("../src/services/codexSessionResume", () => ({ CodexNativeOwnerUnavailableError: class extends Error {}, observeRunningCodexSession: mocks.observe, readManuallyStoppedCodexSessionIds: mocks.stopped, readCodexCliSessionSummary: mocks.summary, sendCodexCliSessionMessage: mocks.send, resumeCodexSessionGoal: mocks.goal, resolveCodexHome: () => "recovery-test", toSessionLogRef: () => "session-ref" }));
 vi.mock("node:fs/promises", () => ({ readdir: mocks.files }));
 vi.mock("../src/utils/persistentLog", () => ({ recordPersistentEvent: mocks.log }));
@@ -19,6 +22,27 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("post-load session recovery", () => {
+  it.each(['automatic', 'user', 'queue'] as const)('routes %s recovery through the desktop daemon after read-only owner discovery fails', async origin => {
+    mocks.summary.mockResolvedValue({ id: 'session', title: 'Desktop chat', status: 'idle', locked: true, interrupted: true, goal: null });
+    vi.mocked(readNativeCodexSessionRunning).mockRejectedValue(new Error('Owner timed out'));
+    vi.mocked(resumeDesktopConversation).mockResolvedValueOnce(undefined);
+    expect(await resumeCodexSessionWork('session', undefined, origin, 'private')).toBe('continued');
+    expect(resumeDesktopConversation).toHaveBeenCalledExactlyOnceWith('recovery-test', 'session', 'Continue if not completed', expect.any(AbortSignal));
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+  it.each([false, true, undefined])('uses a verified desktop owner for a locked private chat (running %s)', async running => {
+    mocks.summary.mockResolvedValue({ id: 'session', title: 'Desktop chat', status: 'idle', locked: true, interrupted: true, goal: null });
+    vi.mocked(readNativeCodexSessionRunning).mockResolvedValue(running);
+    const work = resumeCodexSessionWork('session', undefined, 'automatic', 'private');
+    if (running === undefined) {
+      await expect(work).rejects.toThrow('Another Codex writer');
+      expect(mocks.send).not.toHaveBeenCalled();
+    } else {
+      expect(await work).toBe(running ? 'running' : 'continued');
+      if (!running) expect(mocks.send).toHaveBeenCalledWith(expect.not.objectContaining({ preferPrivate: true }));
+      else expect(mocks.send).not.toHaveBeenCalled();
+    }
+  });
   it.each(['automatic', 'user'] as const)('uses the same private goal, interrupted-chat, and reconnect rules for %s recovery', async origin => {
     Object.defineProperty(vscode.env, 'appHost', { configurable: true, value: 'node' });
     try {

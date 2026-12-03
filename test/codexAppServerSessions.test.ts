@@ -417,14 +417,14 @@ describe("native App Server new sessions", () => {
     await mkdir(path.join(root, "sessions"));
     await writeFile(path.join(root, "sessions", `rollout-${id}.jsonl`), JSON.stringify({ type: "session_meta", payload: { id, cwd: root } }) + "\n");
     seedGoal(status === "idle" ? "active" : status);
-    const request = vi.fn(async (method: string) => method === "thread/resume" ?
+    const request = vi.fn(async (method: string) => method === 'thread/read' ? { thread: { status: { type: 'idle' } } } : method === "thread/resume" ?
       { sandbox: { type: "dangerFullAccess" }, activePermissionProfile: { id: ":danger-full-access" }, approvalPolicy: "never" } : { goal: { status: "active" } });
     const rpc = {
       request,
       onServerRequest: () => () => undefined,
       onNotification: () => () => undefined,
       close: vi.fn(),
-      startAndWaitForTurn: vi.fn(),
+      startAndWaitForTurn: vi.fn(async (_id, _params, _timeout, started) => { started('fallback-turn'); }),
       followGoalTurns: vi.fn(async (_id: string, resume: () => Promise<void>, activate: ((stillWaitingForStart: () => boolean) => Promise<void>) | undefined, _timeout: number, started: (id: string) => void, completed: (id: string) => void) => {
         await resume();
         if (status === "idle") return undefined;
@@ -438,13 +438,40 @@ describe("native App Server new sessions", () => {
     };
     mocks.open.mockResolvedValue(rpc);
     await expect(resumeCodexSessionGoal({ id, title: "Goal", status: "idle", projectPath: root }, undefined, "user", true))
-      .resolves.toBe(status === "idle" ? "idle" : "started");
-    expect(rpc.startAndWaitForTurn).not.toHaveBeenCalled();
+      .resolves.toBe('started');
+    if (status === 'idle') expect(rpc.startAndWaitForTurn).toHaveBeenCalledExactlyOnceWith(id, expect.objectContaining({ input: expect.arrayContaining([expect.objectContaining({ text: CODEX_GOAL_CONTINUE_PROMPT })]) }), expect.any(Number), expect.any(Function));
+    else expect(rpc.startAndWaitForTurn).not.toHaveBeenCalled();
     expect(startNativeCodexSessionTurn).not.toHaveBeenCalled();
-    expect(rpc.request.mock.calls.map(([method]) => method)).toEqual(status === "active" || status === "idle" ?
+    expect(rpc.request.mock.calls.map(([method]) => method)).toEqual(status === 'idle' ? ['thread/resume', 'thread/read'] : status === "active" ?
       ["thread/resume"] : ["thread/resume", "thread/goal/set"]);
     await vi.waitFor(() => expect(rpc.close).toHaveBeenCalledOnce());
     if (status !== "idle") expect(getCodexSessionLiveState(id)).toMatchObject({ turnId: "next-native-goal-turn", status: "completed" });
+  });
+
+  it.each(['running', 'unknown', 'paused', 'offline'])('keeps an idle-goal fallback from sending when state becomes %s', async scenario => {
+    Object.defineProperty(vscode.env, 'appHost', { configurable: true, value: 'node' });
+    vi.stubEnv('CODEX_CLI_PATH', process.execPath);
+    await mkdir(path.join(root, 'sessions'));
+    await writeFile(path.join(root, 'sessions', `rollout-${id}.jsonl`), JSON.stringify({ type: 'session_meta', payload: { id, cwd: root } }) + '\n');
+    seedGoal('active');
+    const rpc = {
+      request: vi.fn(async (method: string) => {
+        if (method !== 'thread/read') return {};
+        if (scenario === 'offline') throw new Error('Disconnected');
+        if (scenario === 'paused') {
+          const db = new DatabaseSync(path.join(root, 'goals_1.sqlite'));
+          try { db.exec("UPDATE thread_goals SET status='paused'"); } finally { db.close(); }
+        }
+        return { thread: { status: { type: scenario === 'paused' ? 'idle' : scenario === 'running' ? 'active' : 'unknown' } } };
+      }),
+      onServerRequest: () => () => undefined,
+      onNotification: () => () => undefined,
+      close: vi.fn(), startAndWaitForTurn: vi.fn(),
+      followGoalTurns: vi.fn(async (_id, resume) => { await resume(); })
+    };
+    mocks.open.mockResolvedValue(rpc);
+    await expect(resumeCodexSessionGoal({ id, title: 'Goal', status: 'idle', projectPath: root }, undefined, 'automatic', true)).rejects.toThrow();
+    expect(rpc.startAndWaitForTurn).not.toHaveBeenCalled();
   });
 
   it('preserves the previous mode when storage fails or the queue is full', () => {

@@ -20223,3 +20223,10 @@ html[data-theme] body .dashboard-content .saved-card.active:not(.quota-exhausted
 .workspace-model-picker > p { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere; }
 
 .settings-master-modal .settings-runtime-module > .settings-toggle-head { grid-template-columns: minmax(0, 1fr) auto auto; }
+
+/* Keep activity rows compact and aligned while retaining the agent label. */
+.cli-workspace .cli-activity,
+.cli-workspace .cli-activity-group { margin-block: 0; contain-intrinsic-block-size: auto 32px; }
+.cli-workspace .cli-activity > summary,
+.cli-workspace .cli-activity-group-details > summary { min-height: 32px; padding-block: 0; gap: 6px; }
+.cli-workspace .cli-agent-detail-toggle { flex-basis: 32px; width: 32px; min-height: 32px; }

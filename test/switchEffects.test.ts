@@ -30,7 +30,7 @@ describe("account switch reload effects", () => {
     expect(
       vi
         .mocked(vscode.commands.executeCommand)
-        .mock.calls.filter(([command]) => command === "workbench.action.restartExtensionHost")
+        .mock.calls.filter(([command]) => command === "workbench.action.reloadWindow")
     ).toHaveLength(1);
   });
 
@@ -38,7 +38,7 @@ describe("account switch reload effects", () => {
     vi.mocked(vscode.commands.executeCommand).mockRejectedValueOnce(new Error("storage full"));
     await expect(reloadWindowNow()).resolves.toBe(true);
     expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(expect.stringContaining("storage full"));
-    expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.restartExtensionHost");
+    expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.reloadWindow");
   });
 
   it("upgrades preservation when a later scheduled request needs it", async () => {
@@ -57,6 +57,7 @@ describe("account switch reload effects", () => {
     }
   });
   beforeEach(() => {
+    vi.mocked(vscode.extensions.getExtension).mockReturnValue({} as never);
     vi.mocked(vscode.commands.executeCommand).mockReset();
     vi.mocked(vscode.window.showInformationMessage).mockReset();
     vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
@@ -81,13 +82,13 @@ describe("account switch reload effects", () => {
         "codexManager.prepareDashboardForExtensionHostRestart",
         expect.objectContaining({ autoResume: true })
       );
-      expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.restartExtensionHost");
+      expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.reloadWindow");
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("restarts the extension host without reloading the full window when possible", async () => {
+  it("reloads the window when the official Codex extension owns the runtime", async () => {
     vi.mocked(vscode.commands.executeCommand).mockResolvedValue(undefined);
 
     await expect(autoReloadWindowForAccount("next-account")).resolves.toBe(true);
@@ -98,8 +99,8 @@ describe("account switch reload effects", () => {
       expect.objectContaining({ autoResume: true })
     );
     expect(vscode.commands.executeCommand).toHaveBeenNthCalledWith(2, "notifications.clearAll");
-    expect(vscode.commands.executeCommand).toHaveBeenNthCalledWith(4, "workbench.action.restartExtensionHost");
-    expect(vscode.commands.executeCommand).not.toHaveBeenCalledWith("workbench.action.reloadWindow");
+    expect(vscode.commands.executeCommand).toHaveBeenNthCalledWith(4, "workbench.action.reloadWindow");
+    expect(vscode.commands.executeCommand).not.toHaveBeenCalledWith("workbench.action.restartExtensionHost");
   });
 
   it("queues shared-auth changes and offers an explicit reload when automatic reload is off", async () => {
@@ -129,7 +130,7 @@ describe("account switch reload effects", () => {
     } as vscode.WorkspaceConfiguration);
     vi.mocked(vscode.window.showInformationMessage).mockResolvedValue("Reload Now" as never);
     await expect(promptWindowReloadForAccount({ id: "shared-next", email: "next@example.com" })).resolves.toBe(true);
-    expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.restartExtensionHost");
+    expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.reloadWindow");
     expect(getQueuedAccountSwitch()).toBeUndefined();
   });
 
@@ -149,7 +150,7 @@ describe("account switch reload effects", () => {
     } as vscode.WorkspaceConfiguration);
     finishCapture?.();
     await expect(automatic).resolves.toBe(false);
-    expect(vscode.commands.executeCommand).not.toHaveBeenCalledWith("workbench.action.restartExtensionHost");
+    expect(vscode.commands.executeCommand).not.toHaveBeenCalledWith("workbench.action.reloadWindow");
     expect(getQueuedAccountSwitch()?.toAccountId).toBe("next-account");
     expect(vscode.window.showInformationMessage).not.toHaveBeenCalledWith(
       expect.stringContaining("Automatic reload is disabled")
@@ -176,7 +177,7 @@ describe("account switch reload effects", () => {
     expect(
       vi
         .mocked(vscode.commands.executeCommand)
-        .mock.calls.filter(([command]) => command === "workbench.action.restartExtensionHost")
+        .mock.calls.filter(([command]) => command === "workbench.action.reloadWindow")
     ).toHaveLength(1);
   });
 
@@ -206,7 +207,7 @@ describe("account switch reload effects", () => {
         get: (key: string, fallback?: unknown) => ["autoSwitchReloadWindowEnabled", "autoResumeEnabled", "autoSwitchEnabled"].includes(key) ? false : fallback
       } as vscode.WorkspaceConfiguration);
       await vi.advanceTimersByTimeAsync(10);
-      expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.restartExtensionHost");
+      expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.reloadWindow");
     } finally {
       vi.useRealTimers();
     }
@@ -216,6 +217,7 @@ describe("account switch reload effects", () => {
     vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
       get: (key: string, fallback?: unknown) => ["autoSwitchReloadWindowEnabled", "autoResumeEnabled", "autoSwitchEnabled"].includes(key) ? false : fallback
     } as vscode.WorkspaceConfiguration);
+    vi.mocked(vscode.extensions.getExtension).mockReturnValueOnce({} as never).mockReturnValue(undefined);
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     vi.mocked(vscode.window.showInformationMessage).mockResolvedValue("Reload Now" as never);
     vi.mocked(vscode.commands.executeCommand).mockImplementation(async (command: string) => {
@@ -256,7 +258,7 @@ describe("account switch reload effects", () => {
     await expect(autoReloadWindowForAccount("next-account")).resolves.toBe(true);
 
     expect(vscode.commands.executeCommand).toHaveBeenCalledWith("notifications.clearAll");
-    expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.restartExtensionHost");
+    expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.reloadWindow");
   });
 
   it("reports a delayed unload reload failure to both its host callback and VS Code", async () => {
@@ -266,7 +268,7 @@ describe("account switch reload effects", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     vi.mocked(vscode.commands.executeCommand).mockImplementation(async (command: string) => {
-      if (command === "workbench.action.restartExtensionHost" || command === "workbench.action.reloadWindow") {
+      if (command === "workbench.action.reloadWindow" || command === "workbench.action.reloadWindow") {
         throw new Error("Reload unavailable");
       }
       return undefined;
@@ -296,11 +298,11 @@ describe("account switch reload effects", () => {
     expect(second).toBe(first);
     await vi.advanceTimersByTimeAsync(10);
 
-    expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.restartExtensionHost");
+    expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.reloadWindow");
     expect(
       vi
         .mocked(vscode.commands.executeCommand)
-        .mock.calls.filter(([command]) => command === "workbench.action.restartExtensionHost")
+        .mock.calls.filter(([command]) => command === "workbench.action.reloadWindow")
     ).toHaveLength(1);
     vi.useRealTimers();
   });

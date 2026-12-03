@@ -66,14 +66,15 @@ export function messageAgentIds(message: DashboardCliSessionMessage): string[] {
 }
 
 export function agentActivityLabel(message: DashboardCliSessionMessage, names: Record<string, string>): string | undefined {
+  if (!isAgentActivity(message)) return;
   const ids = messageAgentIds(message);
-  if (ids.length !== 1) return;
-  let name = names[ids[0]!];
+  if (ids.length > 1) return;
+  let name = ids.length === 1 ? names[ids[0]!] : undefined;
   if (!name) {
     const readName = (value: unknown, depth = 0): string | undefined => {
       if (depth > 5 || !value || typeof value !== 'object') return undefined;
       for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-        if (/^(?:agentName|agentNickname|agent_nickname|agent_role|agentRole|name)$/i.test(key) && typeof item === 'string' && item.trim()) return item.trim();
+        if (/^(?:agentName|agentNickname|agent_nickname|agent_role|agentRole|name|task_name)$/i.test(key) && typeof item === 'string' && item.trim()) return item.trim();
         const nested = readName(item, depth + 1);
         if (nested) return nested;
       }
@@ -85,6 +86,7 @@ export function agentActivityLabel(message: DashboardCliSessionMessage, names: R
       if (name) break;
     }
   }
+  if (!name && ids.length === 0) return;
   name ||= 'agent';
   if (/send[_-]?(?:input|message)/i.test([message.subtitle, message.title].join(' '))) {
     if (message.status === 'failed') return `Message to ${name} failed`;
@@ -100,6 +102,6 @@ export function agentActivityLabel(message: DashboardCliSessionMessage, names: R
       if (state === 'completed' || state && typeof state === 'object' && ('completed' in state || 'status' in state && state.status === 'completed')) return `Completed ${name}`;
     } catch { /* A completed wait is not proof that the agent finished. */ }
   }
-  if (message.kind === 'collaboration' && name !== 'agent') return `${name} · ${message.status === 'inProgress' ? 'Working' : message.status === 'failed' ? 'Failed' : 'Agent activity'}`;
+  if (message.kind === 'collaboration' && name !== 'agent') return `${name} · ${message.status === 'inProgress' ? 'Working' : message.status === 'failed' ? 'Failed' : /started working/i.test(message.title ?? '') ? 'Started working' : 'Agent activity'}`;
   return undefined;
 }

@@ -218,6 +218,7 @@ describe("refreshSingleQuota token automation state", () => {
     clearTokenAutomationErrorMock.mockReset();
     getTokenAutomationSnapshotMock.mockReset().mockReturnValue({ accounts: {} });
     handleCodexAppRestartPreferenceMock.mockReset();
+    vi.mocked(vscode.extensions.getExtension).mockReturnValue({} as never);
     autoReloadWindowForAccountMock.mockReset();
     promptWindowReloadForAccountMock.mockReset().mockResolvedValue(false);
     reloadWindowNowMock.mockReset();
