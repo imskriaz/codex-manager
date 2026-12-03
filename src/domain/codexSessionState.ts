@@ -153,3 +153,7 @@ export function stabilizeCliSessionOrder(sessions: DashboardCliSessionSummary[],
   };
   return [...sessions].sort((a, b) => (running ? statusRank(a) - statusRank(b) : 0) || order.get(key(a))! - order.get(key(b))!);
 }
+
+export function isModelCapacityTag(tag: string): boolean {
+  return tag.toLowerCase() === "capacity" || /^c[1-9][0-9]*$/i.test(tag);
+}

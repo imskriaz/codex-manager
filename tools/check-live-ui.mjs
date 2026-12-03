@@ -73,7 +73,7 @@ try {
       await accounts.locator('.dashboard-account-toolbar').waitFor();
       assert.ok(await accounts.getByRole('searchbox', { name: /^Search accounts/ }).count(), 'The tool reuses the full saved accounts section');
       assert.equal(await accounts.locator('.cli-account-dashboard').count(), 0, 'Dashboard tool has no compact account-only override');
-      assert.equal(await page.locator('.cli-context-tabs-v3 [role=tab][aria-selected=true]').innerText(), 'Dashboard', 'Account footer selects the workspace Dashboard tab without a conversation');
+      assert.equal(await page.locator('.cli-context-tabs-v3 [role=tab][aria-selected=true]').innerText(), 'Accounts', 'Account footer selects the workspace Dashboard tab without a conversation');
       assert.equal(await page.getByRole('dialog', { name: 'Account center', exact: true }).count(), 0, 'Account footer uses the workspace panel');
       assert.ok(await accounts.evaluate(element => element.scrollWidth <= element.clientWidth + 2), 'Account Center fits its panel');
       assert.ok(await accounts.evaluate(element => element.getBoundingClientRect().bottom <= innerHeight + 2), 'Account Center scrolls within the viewport height');

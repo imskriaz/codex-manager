@@ -18,37 +18,8 @@ export async function checkWorkMonitorUi(page, { origin, parentId, runningId, wi
   await page.evaluate(() => { window.open = window.__monitorOriginalOpen; });
   const install = page.locator('.cli-work-window-slot').getByRole('button', { name: 'Install app', exact: true });
   assert.equal(await install.count(), 0, 'No install icon without a browser install prompt');
-  for (const outcome of ['dismissed', 'accepted', 'failure', 'timeout']) {
-    console.log(`${width}px: checking install ${outcome}`);
-    await page.evaluate(outcome => {
-      const event = new Event('beforeinstallprompt', { cancelable: true });
-      Object.assign(event, {
-        prompt: () => {
-          window.__installRequests = (window.__installRequests ?? 0) + 1;
-          window.__installGesture = navigator.userActivation.isActive;
-          return outcome === 'failure' ? Promise.reject(new Error('Install blocked')) : Promise.resolve();
-        },
-        userChoice: new Promise(resolve => { window.__resolveInstall = () => resolve({ outcome }); })
-      });
-      window.dispatchEvent(event);
-    }, outcome);
-    if (outcome === 'accepted') {
-      await install.waitFor({ state: 'visible' });
-      assert.ok(await install.evaluate(button => { const rect = button.getBoundingClientRect(); return rect.left >= 0 && rect.right <= innerWidth; }), 'Install fits in the compact conversation toolbar');
-      await page.screenshot({ path: path.join(output, `work-monitor-install-${width}x${height}.png`), animations: 'disabled' });
-    }
-    await install.click();
-    assert.equal(await page.evaluate(() => window.__installGesture), true, 'Install starts directly inside the click gesture');
-    if (outcome !== 'failure') {
-      assert.equal(await install.isDisabled(), true, 'Pending install stays visible and cannot be repeated');
-      if (outcome !== 'timeout') await page.evaluate(() => window.__resolveInstall());
-    }
-    await page.locator('.browser-app-install-feedback').filter({ hasText: outcome === 'accepted' ? 'Installation requested' : outcome === 'dismissed' ? 'Installation cancelled' : outcome === 'timeout' ? 'Installation was not confirmed in time' : 'Installation failed' }).waitFor();
-    await page.getByRole('button', { name: 'Dismiss install message', exact: true }).click();
-    await page.locator('.browser-app-install-feedback').waitFor({ state: 'hidden' });
-    await install.waitFor({ state: 'hidden' });
-  }
-  assert.equal(await page.evaluate(() => window.__installRequests), 4, 'Each click opens exactly one native install request');
+  await page.evaluate(() => window.dispatchEvent(new Event('beforeinstallprompt', { cancelable: true })));
+  assert.equal(await install.count(), 0, 'Session header omits the install shortcut even when installation is offered');
   const popup = page.waitForEvent('popup'); await toggle.click();
   const monitor = await popup;
   monitor.setDefaultTimeout(30_000);

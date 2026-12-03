@@ -48,7 +48,7 @@ const USAGE_HISTORY_RETENTION_VALUES = Array.from({length:90},(_,index)=>index+1
 const TOKEN_HISTORY_GAP_VALUES = Array.from({ length: 1440 }, (_, index) => index + 1);
 const AUTO_SWITCH_VALUES = Array.from({ length: 21 }, (_, index) => index);
 const AUTO_RESET_VALUES = Array.from({ length: 101 }, (_, index) => index);
-const CAPACITY_FAILURE_VALUES = Array.from({ length: 100 }, (_, index) => index + 1);
+const CAPACITY_FAILURE_VALUES = Array.from({ length: 10 }, (_, index) => index + 1);
 const CAPACITY_RETRY_VALUES = Array.from({ length: 60 }, (_, index) => index + 1);
 const WEBVIEW_ZOOM_VALUES = Array.from({ length: 7 }, (_, index) => 80 + index * 10);
 // Warning thresholds are intentionally available at every percentage point.
@@ -695,13 +695,13 @@ export function SettingsOverlay(props: {
                     onPreview={(value) => props.onPatchSettings({ autoSwitchWeeklyThreshold: value })}
                     onCommit={(value) => patchAndSend("autoSwitchWeeklyThreshold", value)}
                   />
-                  <SettingsToggleBlock title="Switch after model-capacity failures" sub="At the failure limit, Manager tags the account and can switch to an untagged account when other sessions are idle. Automatic tags clear after a successful turn or two hours." enabled={props.settings.modelCapacityAutoSwitchEnabled !== false} onToggle={enabled => patchAndSend('modelCapacityAutoSwitchEnabled', enabled)} >
+                  <SettingsToggleBlock title="Switch after model-capacity failures" sub="C1, C2 and higher tags count consecutive failures in the last hour. At or above the limit, Manager can switch to an untagged account when other sessions are idle. Counts and automatic tags expire after one hour or clear after a successful turn." enabled={props.settings.modelCapacityAutoSwitchEnabled !== false} onToggle={enabled => patchAndSend('modelCapacityAutoSwitchEnabled', enabled)} >
                   <div class="settings-capacity-controls" hidden={props.settings.modelCapacityAutoSwitchEnabled === false}>
                     <SettingsDiscreteSlider
                       value={props.settings.modelCapacityFailureCount ?? 3}
                       values={CAPACITY_FAILURE_VALUES}
                       accent="violet"
-                      scaleValues={[1, 25, 50, 75, 100]}
+                      scaleValues={[1, 3, 5, 7, 10]}
                       valueLabel={value => `${value}`}
                       description={() => "Consecutive failures"}
                       onPreview={value => props.onPatchSettings({ modelCapacityFailureCount: value })}

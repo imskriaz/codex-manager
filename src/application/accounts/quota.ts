@@ -1,3 +1,4 @@
+import { isModelCapacityTag } from '../../domain/codexSessionState';
 import { isCredentialRejection } from '../../utils/quotaIssue';
 import { getTokenAutomationSnapshot } from '../../presentation/workbench/tokenAutomationState';
 import { onDidChangeConfiguration } from "../../storage/configurationEvents";
@@ -659,7 +660,7 @@ function needsReauthorization(account: CodexManagerAccountRecord): boolean {
 }
 
 function capacityReplacementAllowed(account: CodexManagerAccountRecord, options: AutoSwitchOptions): boolean {
-  return options.modelCapacityAccountId === undefined || !account.tags?.some(tag => tag.toLowerCase() === 'capacity');
+  return options.modelCapacityAccountId === undefined || !account.tags?.some(isModelCapacityTag);
 }
 
 function isAutoSwitchCandidate(account: CodexManagerAccountRecord, options: AutoSwitchOptions): boolean {

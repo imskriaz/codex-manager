@@ -96,7 +96,7 @@ function RuntimeModule(props: { provider: 'codex' | 'claude'; enabled: boolean; 
     if (!runtime?.enabled && !updating) setNotice({ error: false, message: `${label} setup closed. The module was not confirmed enabled. Check its switch before retrying.` });
   };
   return <>
-    <SettingsToggleBlock title={label} sub={`Optional ${label} sessions. Enabling checks for an existing runtime and installs it separately if missing. Requires Node.js with npm, internet access and free disk space on the host PC.`} enabled={props.enabled} disabled={busy || !props.connected}
+    <SettingsToggleBlock className="settings-runtime-module" title={label} sub={`Optional ${label} sessions. Enabling checks for an existing runtime and installs it separately if missing. Requires Node.js with npm, internet access and free disk space on the host PC.`} enabled={props.enabled} disabled={busy || !props.connected}
       action={<button type="button" class={`settings-runtime-update${updateAvailable ? ' is-available' : ''}`} title={updateLabel} aria-label={updateLabel} aria-busy={busy} disabled={busy || !props.connected} onClick={() => void (updateAvailable ? update() : checkUpdate())}>{updateAvailable ? <DownloadIcon /> : renderRefreshIcon()}</button>}
       onToggle={enabled => { if (enabled) void enable(); else props.onDisable(); }} />
     {!open && notice ? <p class="settings-note" role={notice.error ? 'alert' : 'status'}>{notice.message}</p> : null}

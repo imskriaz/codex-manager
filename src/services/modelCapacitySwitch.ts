@@ -4,7 +4,7 @@ import * as vscode from 'vscode';
 import type { AccountsRepository } from '../storage';
 import type { RefreshView } from '../application/accounts/quota';
 import { maybeAutoSwitchForActiveQuota } from '../application/accounts/quota';
-import { isCodexCapacityInterruption, isCodexQuotaInterruption } from '../domain/codexSessionState';
+import { isModelCapacityTag, isCodexCapacityInterruption, isCodexQuotaInterruption } from '../domain/codexSessionState';
 import { getCodexManagerConfiguration, normalizeModelCapacityFailures } from '../infrastructure/config/extensionSettings';
 import { getSqliteStateStore } from '../storage/sqliteState';
 import { onDidChangeConfiguration } from '../storage/configurationEvents';
@@ -13,33 +13,37 @@ import { captureSessionAccount, readRecordedSessionAccount } from './sessionReco
 import { onDidInspectRunningCodexSessions, readRecentRunningCodexSessionIds, observeRunningCodexSession, readRunningCodexSessionIds, resolveCodexHome } from './codexSessionResume';
 import { publishDashboardRealtime, subscribeDashboardRealtime } from './dashboardRealtime';
 
-type CapacityFailures = { accountId: string; count: number; seen: string[] };
-export const CAPACITY_TAG_TTL_MS = 2 * 60 * 60_000;
+type CapacityFailures = { accountId: string; count: number; seen: string[]; failures?: number[] };
+export const CAPACITY_TAG_TTL_MS = 60 * 60_000;
 // The retry service can hold this lease for up to 30 seconds while awaiting
 // dispatch confirmation. Give its terminal outcome time to reach the counter.
 const CAPACITY_LEASE_WAIT_MS = 40_000;
-type CapacityTagLedger = Record<string, number>;
+type CapacityTagEntry = { taggedAt: number; tags: string[] };
+type CapacityTagLedger = Record<string, number | CapacityTagEntry>;
+function capacityTagEntry(entry: number | CapacityTagEntry): CapacityTagEntry {
+  return typeof entry === 'number' ? { taggedAt: entry, tags: ['Capacity'] } : entry;
+}
 export function isCapacityTagExpired(taggedAt: number, now = Date.now()): boolean {
   return Number.isFinite(taggedAt) && now - taggedAt >= CAPACITY_TAG_TTL_MS;
 }
 
-async function setCapacityTag(repo: AccountsRepository, view: RefreshView, accountId: string, add: boolean, canUseAccount: (id: string) => boolean, beforeAdd?: (alreadyTagged: boolean) => void): Promise<boolean> {
+async function setCapacityTag(repo: AccountsRepository, view: RefreshView, accountId: string, count: number, canUseAccount: (id: string) => boolean, ownedTags: string[] = [], beforeAdd?: (alreadyTagged: boolean, collision: boolean) => boolean): Promise<{ saved: boolean; owned: boolean }> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const account = (await waitWithin(repo.listAccounts(), 5000, 'Accounts could not be read for the Capacity tag.')).find(item => item.id === accountId);
-    if (!account) return true;
-    if (!canUseAccount(accountId)) return false;
-    const tags = (account.tags ?? []).filter(tag => tag.toLowerCase() !== 'capacity');
-    if (add) {
-      const alreadyTagged = tags.length !== (account.tags ?? []).length;
-      beforeAdd?.(alreadyTagged);
-      if (alreadyTagged) return true;
+    if (!account) return { saved: true, owned: false };
+    if (!canUseAccount(accountId)) return { saved: false, owned: false };
+    const tags = (account.tags ?? []).filter(tag => !ownedTags.includes(tag));
+    const collision = tags.some(tag => tag.toLowerCase() === `c${count}`);
+    if (count > 0) {
+      const alreadyTagged = (account.tags ?? []).some(isModelCapacityTag);
+      if (beforeAdd?.(alreadyTagged, collision) === false) return { saved: true, owned: false };
     }
-    const next = add ? [...tags, 'Capacity'] : tags;
-    if (next.length === (account.tags ?? []).length && next.every((tag, index) => tag === account.tags?.[index])) return true;
-    try { await waitWithin(repo.setAccountTags(accountId, next, account.tags ?? []), 5000, 'The Capacity tag save was not confirmed.'); view.refresh(); return true; }
+    const next = count > 0 && !collision ? [...tags, `C${count}`] : tags;
+    if (next.length === (account.tags ?? []).length && next.every((tag, index) => tag === account.tags?.[index])) return { saved: true, owned: count > 0 && !collision };
+    try { await waitWithin(repo.setAccountTags(accountId, next, account.tags ?? []), 5000, 'The Capacity tag save was not confirmed.'); view.refresh(); return { saved: true, owned: count > 0 && !collision }; }
     catch (error) { if (attempt || !/tags changed/i.test(String(error))) throw error; }
   }
-  return false;
+  return { saved: false, owned: false };
 }
 
 async function expireCapacityTags(repo: AccountsRepository, view: RefreshView, home: string, canUseAccount: (id: string) => boolean): Promise<void> {
@@ -47,23 +51,43 @@ async function expireCapacityTags(repo: AccountsRepository, view: RefreshView, h
   const store = getSqliteStateStore();
   if (!store) return;
   const key = JSON.stringify([home]);
-  const ledger = store.get<CapacityTagLedger>('model-capacity-tags', key);
-  if (!ledger) return;
-  const accounts = await waitWithin(repo.listAccounts(), 5000, 'Accounts could not be read while expiring Capacity tags.');
-  let changed = false;
-  for (const [accountId, taggedAt] of Object.entries(ledger)) {
-    if (!isCapacityTagExpired(taggedAt) || !canUseAccount(accountId)) continue;
-    const account = accounts.find(item => item.id === accountId);
-    if (account?.tags?.some(tag => tag.toLowerCase() === 'capacity') && !await setCapacityTag(repo, view, accountId, false, canUseAccount)) continue;
-    delete ledger[accountId];
-    changed = true;
+  const ledger = store.get<CapacityTagLedger>('model-capacity-tags', key) ?? {};
+  // Counters must expire even when automatic tag storage failed or a manual tag won.
+  for (const counterKey of store.keys('model-capacity')) {
+    let identity: unknown;
+    try { identity = JSON.parse(counterKey); } catch { continue; }
+    if (!Array.isArray(identity) || identity[0] !== home) continue;
+    const counter = store.get<CapacityFailures>('model-capacity', counterKey);
+    if (!counter || !canUseAccount(counter.accountId)) continue;
+    const failures = (Array.isArray(counter.failures) ? counter.failures : []).filter(time => Number.isFinite(time) && !isCapacityTagExpired(time));
+    if (counter.count !== failures.length) store.set('model-capacity', counterKey, { ...counter, failures, count: failures.length });
   }
-  if (changed) store.set('model-capacity-tags', key, ledger);
+  for (const [accountId, entry] of Object.entries(ledger)) {
+    if (!canUseAccount(accountId)) continue;
+    const owned = capacityTagEntry(entry);
+    const counter = store.get<CapacityFailures>('model-capacity', JSON.stringify([home, accountId]));
+    if (!counter?.failures && !isCapacityTagExpired(owned.taggedAt)) continue;
+    const count = counter?.count ?? 0;
+    const nextTag = `C${count}`;
+    const result = await setCapacityTag(repo, view, accountId, count, canUseAccount, owned.tags, (_tagged, collision) => {
+      ledger[accountId] = { taggedAt: owned.taggedAt, tags: collision ? owned.tags : [...new Set([...owned.tags, nextTag])] };
+      store.set('model-capacity-tags', key, ledger);
+      return true;
+    });
+    if (!result.saved) continue;
+    if (count && result.owned) ledger[accountId] = { taggedAt: owned.taggedAt, tags: [nextTag] };
+    else delete ledger[accountId];
+    store.set('model-capacity-tags', key, ledger);
+  }
   }, { background: true });
 }
 export function countModelCapacityOutcome(previous: CapacityFailures | undefined, accountId: string, eventId: string, capacity: boolean | undefined): CapacityFailures {
   const state = previous?.accountId === accountId && Number.isSafeInteger(previous.count) && previous.count >= 0 && Array.isArray(previous.seen) && previous.seen.every(id => typeof id === 'string') ? previous : { accountId, count: 0, seen: [] };
-  return state.seen.includes(eventId) ? state : { accountId, count: capacity === undefined ? state.count : capacity ? Math.min(1000, state.count + 1) : 0, seen: [...state.seen, eventId].slice(-512) };
+  if (state.seen.includes(eventId)) return state;
+  const now = Date.now();
+  const recent = (Array.isArray(state.failures) ? state.failures : []).filter(time => Number.isFinite(time) && !isCapacityTagExpired(time, now));
+  const failures = capacity === undefined ? recent : capacity ? [...recent, now].slice(-1000) : [];
+  return { accountId, count: failures.length, failures, seen: [...state.seen, eventId].slice(-512) };
 }
 
 /** Count terminal attempts once across sessions and reloads, using the normal switch guards. */
@@ -77,7 +101,7 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
   const observed = new Set<string>();
   let disposed = false, revision = 0, queued = 0;
   let pending = Promise.resolve();
-  const expiryTimer = setInterval(() => { void expireCapacityTags(repo, view, resolveCodexHome(), canUseAccount).catch(error => console.warn('[codexManager] Capacity tag expiry failed', error)); }, 5 * 60_000);
+  const expiryTimer = setInterval(() => { void expireCapacityTags(repo, view, resolveCodexHome(), canUseAccount).catch(error => console.warn('[codexManager] Capacity tag expiry failed', error)); }, 60_000);
   expiryTimer.unref?.();
   void expireCapacityTags(repo, view, resolveCodexHome(), canUseAccount).catch(error => console.warn('[codexManager] Capacity tag expiry failed', error));
   const enabled = () => {
@@ -114,7 +138,8 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
       const store = getSqliteStateStore();
       if (!store) throw new Error('Model capacity recovery could not save its failure count. No account was switched.');
       const key = JSON.stringify([home]);
-      const previous = store.get<CapacityFailures>('model-capacity', key);
+      const counterKey = JSON.stringify([home, accountId]);
+      const previous = store.get<CapacityFailures>('model-capacity', counterKey) ?? store.get<CapacityFailures>('model-capacity', key);
       const tagLedger = () => store.get<CapacityTagLedger>('model-capacity-tags', key) ?? {};
       let outcome: boolean | undefined = policyEnabled && enabled() && capacity;
       if (capacity && policyEnabled && enabled()) {
@@ -124,36 +149,46 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
       if (disposed || home !== resolveCodexHome() || captureSessionAccount() !== accountId) return;
       const next = countModelCapacityOutcome(previous, accountId, eventId, outcome);
       if (next === previous) return;
-      if (state.status === 'completed' && canUseAccount(accountId)) {
+      if (next.count === 0 && outcome !== undefined && canUseAccount(accountId)) {
         const tags = tagLedger();
-        const taggedAt = tags[accountId];
-        if (taggedAt !== undefined && state.updatedAt >= taggedAt && await setCapacityTag(repo, view, accountId, false, canUseAccount)) {
+        const owned = tags[accountId] === undefined ? undefined : capacityTagEntry(tags[accountId]);
+        if (owned && state.updatedAt >= owned.taggedAt && (await setCapacityTag(repo, view, accountId, 0, canUseAccount, owned.tags)).saved) {
           delete tags[accountId];
           store.set('model-capacity-tags', key, tags);
         }
       }
-      store.set('model-capacity', key, next);
+      store.set('model-capacity', counterKey, next);
       const threshold = normalizeModelCapacityFailures(getCodexManagerConfiguration().get<number>('modelCapacityFailureCount', 3));
-      if (outcome !== true || disposed || !enabled() || next.count < threshold || !canUseAccount(accountId)) return;
+      if (outcome !== true || disposed || !enabled() || !canUseAccount(accountId)) return;
       try {
         const tags = tagLedger();
-        const wasManaged = Object.hasOwn(tags, accountId);
-        await setCapacityTag(repo, view, accountId, true, id => home === resolveCodexHome() && captureSessionAccount() === accountId && canUseAccount(id), alreadyTagged => {
+        const owned = tags[accountId] === undefined ? undefined : capacityTagEntry(tags[accountId]);
+        const wasManaged = !!owned;
+        const tagged = await setCapacityTag(repo, view, accountId, next.count, id => home === resolveCodexHome() && captureSessionAccount() === accountId && canUseAccount(id), owned?.tags, (alreadyTagged, collision) => {
           if (alreadyTagged && !wasManaged) {
             // A simultaneous manual tag wins the compare-and-set.
             if (Object.hasOwn(tags, accountId)) {
               delete tags[accountId];
               store.set('model-capacity-tags', key, tags);
             }
-            return;
+            return false;
           }
-          tags[accountId] = Date.now();
+          tags[accountId] = { taggedAt: Date.now(), tags: collision ? owned?.tags ?? [] : [...new Set([...(owned?.tags ?? []), `C${next.count}`])] };
           store.set('model-capacity-tags', key, tags);
+          return true;
         });
+        if (tagged.saved && tagged.owned && tags[accountId] && capacityTagEntry(tags[accountId]).tags.includes(`C${next.count}`)) {
+          tags[accountId] = { taggedAt: capacityTagEntry(tags[accountId]).taggedAt, tags: [`C${next.count}`] };
+          store.set('model-capacity-tags', key, tags);
+        } else if (tagged.saved && !tagged.owned && tags[accountId]) {
+          delete tags[accountId];
+          store.set('model-capacity-tags', key, tags);
+        }
       } catch (error) {
         warn(`The Capacity tag could not be saved. Existing tags were kept. ${error instanceof Error ? error.message : ''}`);
       }
-      const switched = await maybeAutoSwitchForActiveQuota(repo, view, { canUseAccount, modelCapacityAccountId: accountId, capacityStillNeeded: () => !disposed && epoch === revision && enabled() && next.count >= normalizeModelCapacityFailures(getCodexManagerConfiguration().get<number>('modelCapacityFailureCount', 3)) && home === resolveCodexHome() && captureSessionAccount() === accountId });
+      if (next.count < threshold) return;
+      const switched = await maybeAutoSwitchForActiveQuota(repo, view, { canUseAccount, modelCapacityAccountId: accountId, capacityStillNeeded: () => !disposed && epoch === revision && enabled() && (next.failures ?? []).filter(time => !isCapacityTagExpired(time)).length >= normalizeModelCapacityFailures(getCodexManagerConfiguration().get<number>('modelCapacityFailureCount', 3)) && home === resolveCodexHome() && captureSessionAccount() === accountId });
       if (!switched) warn('Model capacity threshold reached. Automatic switching was deferred by account availability, ownership, lock or running-session rules. The capacity failure was saved for recovery.');
     }, { background: true, waitMs: CAPACITY_LEASE_WAIT_MS })).catch(error => {
       observed.delete(eventId);
@@ -162,11 +197,28 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
     }).finally(() => { queued--; });
   });
   const changed = onDidChangeConfiguration(event => {
+    if (event.affectsConfiguration('codexManager.modelCapacityFailureCount')) {
+      if (queued >= 128) { warn('Model-capacity recovery is busy. The new threshold was saved; switching will be checked on the next failure.'); return; }
+      const accountId = captureSessionAccount(), home = resolveCodexHome(), epoch = ++revision;
+      if (!accountId) return;
+      queued++;
+      pending = pending.then(() => runCrossWindowExclusive(`model-capacity:${home}`, 'Model capacity threshold change', async () => {
+        const needed = () => {
+          const counter = getSqliteStateStore()?.get<CapacityFailures>('model-capacity', JSON.stringify([home, accountId]));
+          const count = (Array.isArray(counter?.failures) ? counter.failures : []).filter(time => Number.isFinite(time) && !isCapacityTagExpired(time)).length;
+          return !disposed && epoch === revision && enabled() && home === resolveCodexHome() && captureSessionAccount() === accountId && canUseAccount(accountId) && count >= normalizeModelCapacityFailures(getCodexManagerConfiguration().get<number>('modelCapacityFailureCount', 3));
+        };
+        if (!needed()) return;
+        const switched = await maybeAutoSwitchForActiveQuota(repo, view, { canUseAccount, modelCapacityAccountId: accountId, capacityStillNeeded: needed });
+        if (!switched) warn('The saved capacity count meets the new threshold. Switching was deferred by account availability, ownership, lock or running-session rules.');
+      }, { background: true, waitMs: CAPACITY_LEASE_WAIT_MS })).catch(error => warn(error instanceof Error ? error.message : 'The new capacity threshold could not be checked.')).finally(() => { queued--; });
+      return;
+    }
     if (!event.affectsConfiguration('codexManager.autoSwitchEnabled') && !event.affectsConfiguration('codexManager.modelCapacityAutoSwitchEnabled')) return;
     revision++;
     const store = getSqliteStateStore(), accountId = captureSessionAccount();
     if (!store || !accountId) return;
-    try { store.set('model-capacity', JSON.stringify([resolveCodexHome()]), { accountId, count: 0, seen: [] }); }
+    try { store.set('model-capacity', JSON.stringify([resolveCodexHome(), accountId]), { accountId, count: 0, seen: [], failures: [] }); }
     catch (error) { console.warn('[codexManager] model capacity counter reset failed', error); }
   });
   const inspections = onDidInspectRunningCodexSessions(home => {

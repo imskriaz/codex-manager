@@ -150,14 +150,14 @@ try {
     await page.getByRole('menuitem', { name: 'Open account center', exact: true }).click();
     const dashboard = page.locator('.workspace-dashboard');
     await dashboard.locator('.overview-shell').waitFor();
-    const tab = page.getByRole('tab', { name: 'Dashboard', exact: true });
+    const tab = page.getByRole('tab', { name: 'Accounts', exact: true });
     assert.equal(await tab.getAttribute('aria-selected'), 'true');
     assert.equal(await tab.locator('svg').innerHTML(), await page.locator('.cli-dashboard-nav[aria-label="Dashboard"] svg').innerHTML(), 'Dashboard icons match');
     for (const panel of width >= 1024 ? [280, 420, 720] : [undefined]) {
       if (panel) await page.locator('.cli-workspace').evaluate((element, size) => element.style.setProperty('--cli-terminal-width', size + 'px'), panel);
       await inspect(dashboard, `tool-${width}-${panel ?? 'mobile'}`);
     }
-    await page.getByRole('button', { name: 'Close Dashboard', exact: true }).click();
+    await page.getByRole('button', { name: 'Close Accounts', exact: true }).click();
     await dashboard.waitFor({ state: 'detached' });
     if (await sidebar.isVisible()) await sidebar.click();
     await page.getByRole('button', { name: 'Account menu', exact: true }).click();

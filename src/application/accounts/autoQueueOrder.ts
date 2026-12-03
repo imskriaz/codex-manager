@@ -1,3 +1,4 @@
+import { isModelCapacityTag } from '../../domain/codexSessionState';
 import type { CodexManagerAccountRecord } from "../../core/types";
 import { calculateAutoQueueEfficiency, parseCreditsOrderValue } from "../../domain/autoQueueOrder";
 import {
@@ -82,7 +83,7 @@ export function toAutoQueueOrderValue(account: CodexManagerAccountRecord): AutoQ
     id: account.id,
     autoResetAllowed: account.autoResetAllowed,
     queuePriority: account.queuePriority,
-    capacityTag: account.tags?.some(tag => tag.toLowerCase() === "capacity"),
+    capacityTag: account.tags?.some(isModelCapacityTag),
     disabled: account.enabled === false,
     quotaError: Boolean(account.quotaError),
     resetCreditAttempt: Boolean(account.resetCreditAttempt),

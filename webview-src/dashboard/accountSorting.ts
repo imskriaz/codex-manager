@@ -1,3 +1,4 @@
+import { isModelCapacityTag } from '../../src/domain/codexSessionState';
 import type { AccountFilter } from "./preferences";
 import { isAccountAttention, isAccountClaimedByAnotherDevice } from "./helpers";
 import type { DashboardAccountViewModel } from "../../src/domain/dashboard/types";
@@ -125,7 +126,7 @@ export function toDashboardAutoQueueOrderValue(account: DashboardAccountViewMode
     credits: account.creditsUnlimited ? Number.POSITIVE_INFINITY : account.creditsBalance,
     subscriptionExpiresAt: account.subscriptionExpiresAt,
     addedAt: account.addedAt,
-    capacityTag: account.tags?.some(tag => tag.toLowerCase() === 'capacity'),
+    capacityTag: account.tags?.some(isModelCapacityTag),
     lastQuotaAt: account.lastQuotaAt,
     sessionStartedAt: account.sessionStartedAt,
     lastSelectedAt: account.lastSelectedAt,

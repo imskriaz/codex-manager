@@ -36,6 +36,7 @@ describe("dashboard tab persistence", () => {
   let created: ReturnType<typeof panel>;
   beforeEach(() => {
     vi.resetModules();
+    vi.mocked(vscode.commands.executeCommand).mockReset();
     renderShell.mockReset().mockReturnValue("<html>dashboard</html>");
     created = panel();
     vi.mocked(vscode.extensions.getExtension).mockReturnValue({ extensionPath: '/codex' } as never);
@@ -73,6 +74,22 @@ describe("dashboard tab persistence", () => {
     expect(view.title).toBe("Workspace");
     expect(view.onDidChangeVisibility).toHaveBeenCalledOnce();
     expect(state.workspaceState.update).toHaveBeenCalledWith(key, false);
+  });
+
+  it("waits for a delayed sidebar provider without reloading VS Code", async () => {
+    vi.mocked(vscode.extensions.getExtension).mockReturnValue(undefined);
+    const module = await import("../src/presentation/dashboard/panel");
+    const state = context(), view = workspaceView();
+    module.registerDashboardPanelSerializer(state as never, {} as never);
+    const provider = vi.mocked(vscode.window.registerWebviewViewProvider).mock.calls[0]![1];
+    vi.mocked(vscode.commands.executeCommand).mockImplementation(async command => {
+      if (command === "codexManager.workspace.focus") {
+        setTimeout(() => { void provider.resolveWebviewView(view as never, {} as never, {} as never); }, 100);
+      }
+    });
+    await module.openQuotaSummaryPanel(state as never, {} as never);
+    expect(view.title).toBe("Workspace");
+    expect(vscode.commands.executeCommand).not.toHaveBeenCalledWith("workbench.action.reloadWindow");
   });
 
   it("reports an unresolved sidebar without opening a duplicate editor", async () => {

@@ -4,7 +4,7 @@ import * as operations from '../src/utils/crossWindowOperations';
 import type { AccountsRepository } from '../src/storage';
 import type { DashboardCodexSessionLiveState } from '../src/domain/dashboard/types';
 const mocks = vi.hoisted(() => ({ records: new Map<string, unknown>(), config: {} as Record<string, unknown>, account: 'active', home: 'D:/home', failStorage: false, failTagLedger: false, running: vi.fn(), live: vi.fn(), switch: vi.fn(), inspect: vi.fn(), recent: vi.fn(), observe: vi.fn() }));
-vi.mock('../src/storage/sqliteState', () => ({ getSqliteStateStore: () => ({ get: (n: string, k: string) => mocks.records.get(n + k), set: (n: string, k: string, value: unknown) => { if (mocks.failStorage || mocks.failTagLedger && n === 'model-capacity-tags') throw Error('Storage full'); mocks.records.set(n + k, structuredClone(value)); } }) }));
+vi.mock('../src/storage/sqliteState', () => ({ getSqliteStateStore: () => ({ get: (n: string, k: string) => mocks.records.get(n + k), keys: (n: string) => [...mocks.records.keys()].filter(key => key.startsWith(n + '[')).map(key => key.slice(n.length)), set: (n: string, k: string, value: unknown) => { if (mocks.failStorage || mocks.failTagLedger && n === 'model-capacity-tags') throw Error('Storage full'); mocks.records.set(n + k, structuredClone(value)); } }) }));
 vi.mock('../src/infrastructure/config/extensionSettings', async original => ({ ...await original<typeof import('../src/infrastructure/config/extensionSettings')>(), getCodexManagerConfiguration: () => ({ get: (key: string, fallback: unknown) => mocks.config[key] ?? fallback }) }));
 const recordedAccount = vi.hoisted(() => vi.fn<() => string | undefined>());
 vi.mock('../src/services/sessionRecording', () => ({ captureSessionAccount: () => mocks.account, readRecordedSessionAccount: recordedAccount }));
@@ -12,6 +12,7 @@ vi.mock('../src/services/codexSessionResume', () => ({ resolveCodexHome: () => m
 vi.mock('../src/services/codexSessionLive', () => ({ listCodexSessionLiveStates: mocks.live }));
 vi.mock('../src/application/accounts/quota', () => ({ maybeAutoSwitchForActiveQuota: mocks.switch }));
 import { CAPACITY_TAG_TTL_MS, countModelCapacityOutcome, isCapacityTagExpired, registerModelCapacitySwitch } from '../src/services/modelCapacitySwitch';
+import { fireSqliteConfigurationChanges } from '../src/storage/configurationEvents';
 import { publishDashboardRealtime, subscribeDashboardRealtime } from '../src/services/dashboardRealtime';
 
 let repo: { listAccounts: ReturnType<typeof vi.fn>; setAccountTags: ReturnType<typeof vi.fn> }, registration: ReturnType<typeof registerModelCapacitySwitch>;
@@ -19,7 +20,7 @@ let tags: string[], notices: string[], stopNotices: () => void;
 const snapshot = (id: string, patch: Partial<DashboardCodexSessionLiveState> = {}): DashboardCodexSessionLiveState => ({ sessionId: id, streamId: id, turnId: id, updatedAt: Date.now(), sequence: 1, status: 'failed', error: 'Selected model is at capacity', messages: [], ...patch });
 const emit = (state: DashboardCodexSessionLiveState) => publishDashboardRealtime({ type: 'dashboard:codex-session-live', state });
 const flush = async () => { for (let i = 0; i < 50; i++) await Promise.resolve(); };
-const ledger = () => [...mocks.records.values()][0] as { count: number } | undefined;
+const ledger = () => mocks.records.get('model-capacity' + JSON.stringify([mocks.home, mocks.account])) as { count: number } | undefined;
 beforeEach(() => {
   recordedAccount.mockReset();
   mocks.records.clear(); mocks.config = {}; mocks.account = 'active'; mocks.home = 'D:/home'; mocks.failStorage = false; mocks.failTagLedger = false;
@@ -39,7 +40,7 @@ it('counts consecutive failures across sessions once, preserves tags, and switch
   emit(snapshot('three')); await flush();
   expect(ledger()?.count).toBe(3); expect(mocks.switch).toHaveBeenCalledOnce();
   expect(mocks.switch.mock.calls[0]?.[2]).toMatchObject({ modelCapacityAccountId: 'active' });
-  expect(tags).toEqual(['Work', 'Capacity']); expect(repo.setAccountTags).toHaveBeenCalledOnce();
+  expect(tags).toEqual(['Work', 'C3']); expect(repo.setAccountTags).toHaveBeenCalledTimes(3);
 });
 it('observes discovered native turns independently of Auto Resume and ignores another home', () => {
   mocks.config.autoResumeEnabled = false;
@@ -54,19 +55,19 @@ it('uses structured capacity details when the top-level failure is generic', asy
   await flush();
   expect(ledger()?.count).toBe(1);
   expect(mocks.switch).toHaveBeenCalledOnce();
-  expect(tags).toContain('Capacity');
+  expect(tags).toContain('C1');
 });
 it('adds the existing Capacity tag for Codex revised capacity wording', async () => {
   mocks.config.modelCapacityFailureCount = 1;
   emit(snapshot('revised', { error: 'Selected model is at capacity. Please try a different model.' }));
   await flush();
-  expect(tags).toContain('Capacity');
+  expect(tags).toContain('C1');
   expect(mocks.switch).toHaveBeenCalledOnce();
 });
 it('clears a managed Capacity tag after a successful turn and preserves a manual tag', async () => {
   mocks.config.modelCapacityFailureCount = 1;
   emit(snapshot('overloaded')); await flush();
-  expect(tags).toEqual(['Work', 'Capacity']);
+  expect(tags).toEqual(['Work', 'C1']);
   emit(snapshot('success', { status: 'completed', error: undefined })); await flush();
   expect(tags).toEqual(['Work']);
 
@@ -133,15 +134,15 @@ it('does not lose user tags on a conflict and reports a full tag list separately
 it('retries a Capacity tag conflict without dropping a concurrent user tag', async () => {
   mocks.config.modelCapacityFailureCount = 1;
   repo.setAccountTags.mockImplementationOnce(async () => { tags.push('New'); throw Error('Tags changed in another window'); });
-  emit(snapshot('race')); await flush(); expect(tags).toEqual(['Work', 'New', 'Capacity']);
+  emit(snapshot('race')); await flush(); expect(tags).toEqual(['Work', 'New', 'C1']);
 });
 it('keeps the Capacity flag when normal switch guards defer switching', async () => {
   mocks.config.modelCapacityFailureCount = 1; mocks.switch.mockResolvedValue(false);
   emit(snapshot('blocked')); await flush();
-  expect(tags).toEqual(['Work','Capacity']); expect(mocks.switch).toHaveBeenCalledOnce();
+  expect(tags).toEqual(['Work','C1']); expect(mocks.switch).toHaveBeenCalledOnce();
   expect(notices.some(message=>message.includes('Automatic switching was deferred'))).toBe(true);
 });
-it('expires only auto-managed Capacity tags after two hours', () => {
+it('expires only auto-managed Capacity tags after one hour', () => {
   const now = 10_000_000;
   expect(isCapacityTagExpired(now - CAPACITY_TAG_TTL_MS, now)).toBe(true);
   expect(isCapacityTagExpired(now - CAPACITY_TAG_TTL_MS + 1, now)).toBe(false);
@@ -164,7 +165,7 @@ it('keeps standalone capacity feedback quiet while tagging and switching normall
   try {
     mocks.config.modelCapacityFailureCount = 1; mocks.switch.mockResolvedValue(false);
     emit(snapshot('node-capacity')); await flush();
-    expect(tags).toEqual(['Work', 'Capacity']); expect(mocks.switch).toHaveBeenCalledOnce();
+    expect(tags).toEqual(['Work', 'C1']); expect(mocks.switch).toHaveBeenCalledOnce();
     expect(notices).toEqual([]);
   } finally { Reflect.deleteProperty(vscode.env, 'appHost'); }
 });
@@ -201,4 +202,67 @@ it('leaves expiry untouched while the capacity operation lease is busy', async (
   expect(lease).toHaveBeenCalledWith(`model-capacity:${mocks.home}`, 'Expire Capacity tags', expect.any(Function), { background: true });
   expect(tags).toEqual(['Work', 'Capacity']); expect(mocks.records.get(key)).toEqual(saved);
   expect(repo.setAccountTags).not.toHaveBeenCalled();
+});
+
+it('expires individual failures from the one-hour window while preserving duplicate protection', () => {
+  vi.useFakeTimers(); vi.setSystemTime(10_000_000);
+  const first = countModelCapacityOutcome(undefined, 'a', 'one', true);
+  vi.advanceTimersByTime(30 * 60_000);
+  const second = countModelCapacityOutcome(first, 'a', 'two', true);
+  expect(second.count).toBe(2);
+  vi.advanceTimersByTime(30 * 60_000);
+  const third = countModelCapacityOutcome(second, 'a', 'three', true);
+  expect(third.count).toBe(2);
+  expect(countModelCapacityOutcome(third, 'a', 'one', true)).toBe(third);
+  vi.advanceTimersByTime(CAPACITY_TAG_TTL_MS);
+  expect(countModelCapacityOutcome(third, 'a', 'ignored', undefined).count).toBe(0);
+});
+it('clears the persisted counter and numbered tag after an hour across restart', async () => {
+  emit(snapshot('one')); await flush();
+  expect(tags).toEqual(['Work', 'C1']);
+  registration.dispose();
+  const now = Date.now(); vi.useFakeTimers(); vi.setSystemTime(now + CAPACITY_TAG_TTL_MS);
+  registration = registerModelCapacitySwitch(repo as unknown as AccountsRepository, { refresh: vi.fn() }, () => true);
+  await flush();
+  expect(tags).toEqual(['Work']); expect(ledger()?.count).toBe(0);
+});
+it('switches when the saved count exceeds a lowered threshold', async () => {
+  mocks.config.modelCapacityFailureCount = 10;
+  emit(snapshot('one')); await flush(); emit(snapshot('two')); await flush();
+  expect(tags).toEqual(['Work', 'C2']); expect(mocks.switch).not.toHaveBeenCalled();
+  mocks.config.modelCapacityFailureCount = 1;
+  fireSqliteConfigurationChanges(['modelCapacityFailureCount']); await flush();
+  expect(tags).toEqual(['Work', 'C2']); expect(mocks.switch).toHaveBeenCalledOnce();
+});
+
+it('preserves manual Capacity alongside managed numbered tags during updates and expiry', async () => {
+  emit(snapshot('one')); await flush(); tags.push('Capacity');
+  emit(snapshot('two')); await flush();
+  expect(tags).toEqual(['Work', 'Capacity', 'C2']);
+  registration.dispose(); vi.useFakeTimers(); vi.setSystemTime(Date.now() + CAPACITY_TAG_TTL_MS);
+  registration = registerModelCapacitySwitch(repo as unknown as AccountsRepository, { refresh: vi.fn() }, () => true);
+  await flush(); expect(tags).toEqual(['Work', 'Capacity']); expect(ledger()?.count).toBe(0);
+});
+it('expires a saved count even when automatic tag storage failed', async () => {
+  mocks.failTagLedger = true; emit(snapshot('one')); await flush();
+  expect(ledger()?.count).toBe(1); expect(tags).toEqual(['Work']);
+  registration.dispose(); mocks.failTagLedger = false; vi.useFakeTimers(); vi.setSystemTime(Date.now() + CAPACITY_TAG_TTL_MS);
+  registration = registerModelCapacitySwitch(repo as unknown as AccountsRepository, { refresh: vi.fn() }, () => true);
+  await flush(); expect(ledger()?.count).toBe(0); expect(tags).toEqual(['Work']);
+});
+
+it.each(['C2', 'c2'])('does not claim an existing manual numbered target tag %s', async manual => {
+  emit(snapshot('one')); await flush(); tags.push(manual);
+  emit(snapshot('two')); await flush(); expect(tags).toEqual(['Work', manual]);
+  registration.dispose(); vi.useFakeTimers(); vi.setSystemTime(Date.now() + CAPACITY_TAG_TTL_MS);
+  registration = registerModelCapacitySwitch(repo as unknown as AccountsRepository, { refresh: vi.fn() }, () => true);
+  await flush(); expect(tags).toEqual(['Work', manual]); expect(ledger()?.count).toBe(0);
+});
+it('preserves a manual numbered target when pruning a rolling count', async () => {
+  vi.useFakeTimers(); const now = Date.now(); vi.setSystemTime(now);
+  emit(snapshot('one')); await flush(); vi.setSystemTime(now + 30 * 60_000);
+  emit(snapshot('two')); await flush(); tags.push('C1');
+  registration.dispose(); vi.setSystemTime(now + CAPACITY_TAG_TTL_MS);
+  registration = registerModelCapacitySwitch(repo as unknown as AccountsRepository, { refresh: vi.fn() }, () => true);
+  await flush(); expect(tags).toEqual(['Work', 'C1']); expect(ledger()?.count).toBe(1);
 });

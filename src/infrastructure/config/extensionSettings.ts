@@ -267,7 +267,7 @@ export function normalizeTokenHistoryRetentionDays(value: number): number {
 }
 
 export function normalizeModelCapacityFailures(value: number): number {
-  return Number.isFinite(value) ? Math.max(1, Math.min(100, Math.round(value))) : 3;
+  return Number.isFinite(value) ? Math.max(1, Math.min(10, Math.round(value))) : 3;
 }
 
 export function isRuntimeModuleEnabled(provider: 'codex' | 'claude'): boolean {

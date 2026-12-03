@@ -20221,3 +20221,5 @@ html[data-theme] body .dashboard-content .saved-card.active:not(.quota-exhausted
 .workspace-model-picker > input { grid-column: 1; min-width: 0; }
 .workspace-model-picker > button { grid-column: 2; grid-row: 1; }
 .workspace-model-picker > p { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere; }
+
+.settings-master-modal .settings-runtime-module > .settings-toggle-head { grid-template-columns: minmax(0, 1fr) auto auto; }

@@ -69,8 +69,8 @@ describe("sessions sidebar layout", () => {
     expect(source).toContain("standalone={props.standalone === true}");
     expect(source).not.toContain('key="System information"');
     expect(source).not.toContain('key="Session" title="Session"');
-    expect(source).toContain("kind === 'env' ? 'Information'");
-    expect(source).toContain("kind==='env'?'Information'");
+    expect(source).toContain("kind === 'env' ? 'Info'");
+    expect(source).toContain("kind==='env'?'Info'");
   });
   it("prioritizes running status over unseen and attention dots", () => {
     const source = readFileSync("webview-src/dashboard/cliSessionsModal.tsx", "utf8");

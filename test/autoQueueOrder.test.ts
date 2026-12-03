@@ -60,9 +60,9 @@ describe("auto queue order", () => {
     expect(sortedIds(unstarred, starred)).toEqual(["starred", "unstarred"]);
   });
 
-  it("puts accounts marked Capacity behind otherwise equivalent accounts", () => {
+  it.each(["Capacity", "C1", "C3", "C10"])("puts accounts marked %s behind otherwise equivalent accounts", tag => {
     const fresh = account("fresh", { hourly: 70, weekly: 70 });
-    const capacity = account("capacity", { hourly: 70, weekly: 70, tags: ["Capacity"] });
+    const capacity = account("capacity", { hourly: 70, weekly: 70, tags: [tag] });
     expect(sortedIds(capacity, fresh)).toEqual(["fresh", "capacity"]);
   });
 

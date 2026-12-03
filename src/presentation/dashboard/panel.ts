@@ -656,7 +656,11 @@ export async function openQuotaSummaryPanel(context: vscode.ExtensionContext, re
       if (!vscode.extensions.getExtension("openai.chatgpt")) {
         await vscode.commands.executeCommand("setContext", "codexManager.workspaceSidebar", true);
         await vscode.commands.executeCommand(`${WORKSPACE_VIEW_TYPE}.focus`, { preserveFocus });
-        if (!workspaceViewController?.isOpen) throw new Error("The Workspace sidebar did not open. Reload VS Code and retry.");
+        const deadline = Date.now() + 2_000;
+        while (!workspaceViewController?.isOpen && Date.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        if (!workspaceViewController?.isOpen) throw new Error("The Workspace sidebar did not open in time. Retry Show Quota Summary.");
       } else {
         dashboardPanelController ??= new DashboardPanelController(context, repo);
         dashboardPanelController.open(preserveFocus);
@@ -685,8 +689,6 @@ export function registerDashboardPanelSerializer(
     void Promise.resolve(vscode.commands.executeCommand("setContext", "codexManager.workspaceSidebar", !vscode.extensions.getExtension("openai.chatgpt")))
       .catch(error => { void vscode.window.showErrorMessage(`Workspace sidebar availability could not update: ${error instanceof Error ? error.message : String(error)}`); });
   };
-  updateSidebar();
-  context.subscriptions.push(vscode.extensions.onDidChange(updateSidebar));
   context.subscriptions.push(vscode.window.registerWebviewViewProvider(WORKSPACE_VIEW_TYPE, {
     resolveWebviewView(view) {
       try {
@@ -698,6 +700,8 @@ export function registerDashboardPanelSerializer(
       }
     }
   }, { webviewOptions: { retainContextWhenHidden: true } }));
+  updateSidebar();
+  context.subscriptions.push(vscode.extensions.onDidChange(updateSidebar));
   return vscode.window.registerWebviewPanelSerializer(DASHBOARD_VIEW_TYPE, {
     async deserializeWebviewPanel(panel: vscode.WebviewPanel): Promise<void> {
       try {

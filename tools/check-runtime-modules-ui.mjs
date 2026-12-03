@@ -50,6 +50,15 @@ try {
     await page.getByRole('heading',{name:'Session modules',exact:true}).waitFor();
     assert.equal(await page.getByRole('button',{name:'Codex',exact:true}).count(),1);
     assert.equal(await page.getByRole('button',{name:'Claude',exact:true}).count(),1);
+    for (const row of await page.locator('.settings-runtime-module .settings-toggle-head').all()) {
+      assert.ok(await row.evaluate(head => {
+        const content = head.querySelector('.settings-block-head').getBoundingClientRect();
+        return [...head.querySelectorAll(':scope > button')].every(button => {
+          const rect = button.getBoundingClientRect();
+          return rect.top < content.bottom && rect.bottom > content.top && rect.right <= head.getBoundingClientRect().right + 1;
+        });
+      }), 'Runtime description, update action and toggle share one row');
+    }
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));assert.deepEqual(errors,[]);
     await page.screenshot({path:path.join(output,`live-settings-${width}.png`)});
     console.log(JSON.stringify({width,loadMs:Math.round(performance.now()-started),checks:'read-only local Workspace settings, no console errors, responsive module switches'}));await context.close();

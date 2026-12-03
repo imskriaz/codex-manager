@@ -167,8 +167,8 @@ try {
     await search.fill('file limit');
     await settings.getByRole('button', { name: /Text file limit/ }).click();
     await settings.locator('#settings-panel-sessions').waitFor();
-    await search.fill('retry capacity');
-    await settings.getByRole('button', { name: /Capacity retry delay/ }).click();
+    await search.fill('retry');
+    await settings.getByRole('button', { name: /Initial retry delay when Auto Resume is enabled/ }).click();
     await settings.locator('#settings-panel-automation').waitFor();
     const toggleSizes = await settings.locator('.settings-inline-toggle:visible').evaluateAll(elements => elements.map(element => ({ width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height })));
     assert.ok(toggleSizes.every(size => size.width === 38 && size.height === 22), 'Toggles stay compact in both hosts and touch layouts: ' + JSON.stringify(toggleSizes));
@@ -191,12 +191,12 @@ try {
     await page.evaluate(() => window.__setSettings({ autoSwitchEnabled: true, quotaWarningEnabled: true }));
     await select('automation');
     const failures = settings.getByRole('slider', { name: 'Consecutive failures', exact: true });
-    const retry = settings.getByRole('slider', { name: 'Capacity retry delay', exact: true });
+    const retry = settings.getByRole('slider', { name: 'Initial retry delay when Auto Resume is enabled', exact: true });
     assert.equal(await failures.getAttribute('min'), '1');
-    assert.equal(await failures.getAttribute('max'), '100');
+    assert.equal(await failures.getAttribute('max'), '10');
     assert.equal(await retry.getAttribute('max'), '60');
     await failures.focus(); await failures.press('End');
-    await page.waitForFunction(() => window.__settingsActions.some(item => item.type === 'dashboard:setting' && item.key === 'modelCapacityFailureCount' && item.value === 100));
+    await page.waitForFunction(() => window.__settingsActions.some(item => item.type === 'dashboard:setting' && item.key === 'modelCapacityFailureCount' && item.value === 10));
     await retry.focus(); await retry.press('Home');
     await page.waitForFunction(() => window.__settingsActions.some(item => item.type === 'dashboard:setting' && item.key === 'standaloneCapacityRetryDelaySeconds' && item.value === 1));
     await failures.scrollIntoViewIfNeeded();

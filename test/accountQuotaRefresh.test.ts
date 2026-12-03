@@ -691,8 +691,8 @@ describe("refreshSingleQuota token automation state", () => {
     vi.spyOn(vscode.workspace, 'getConfiguration').mockReturnValue({ get: (key: string, fallback: unknown) => key === 'autoSwitchWaitForSessionsEnabled' ? false : key === 'modelCapacityAutoSwitchEnabled' ? scenario !== 'disabled' : fallback } as never);
     const active = createAccount('capacity-active', true, 90, 90), next = createAccount('capacity-next', false, 90, 90);
     const repo = { listAccounts: vi.fn(async () => scenario === 'no-candidate' ? [active] : [active, next]), switchAccount: vi.fn(async () => undefined) };
-    if (scenario === 'tagged-candidate') next.tags = ['Capacity'];
-    if (scenario === 'newly-tagged-candidate') repo.listAccounts.mockResolvedValueOnce([active, { ...next, tags: [] }]).mockResolvedValue([active, { ...next, tags: ['Capacity'] }]);
+    if (scenario === 'tagged-candidate') next.tags = ['C1'];
+    if (scenario === 'newly-tagged-candidate') repo.listAccounts.mockResolvedValueOnce([active, { ...next, tags: [] }]).mockResolvedValue([active, { ...next, tags: ['C3'] }]);
     vi.spyOn(runningSessions, 'readRunningCodexSessionIds').mockResolvedValue(scenario === 'running' ? ['another-session'] : []);
     const switched = await maybeAutoSwitchForActiveQuota(repo as never, { refresh: vi.fn() }, { modelCapacityAccountId: active.id, capacityStillNeeded: () => scenario !== 'stale-trigger' });
     expect(switched).toBe(scenario === 'switch'); expect(repo.switchAccount).toHaveBeenCalledTimes(scenario === 'switch' ? 1 : 0);
