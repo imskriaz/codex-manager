@@ -4,7 +4,7 @@ import { resumeDesktopConversation } from '../src/services/codexDesktopRecovery'
 import * as vscode from "vscode";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ summary: vi.fn(), stopped: vi.fn(), send: vi.fn(), goal: vi.fn(), observe: vi.fn(), files: vi.fn(), log: vi.fn() }));
-vi.mock('../src/services/codexDesktopRecovery', () => ({ clearDesktopRecoveryDispatch: vi.fn(), resumeDesktopConversation: vi.fn(async () => { throw new Error('Another Codex writer is unavailable.'); }) }));
+vi.mock('../src/services/codexDesktopRecovery', () => ({ hasDesktopRecoveryDispatch: vi.fn(() => false), resumeDesktopConversation: vi.fn(async () => { throw new Error('Another Codex writer is unavailable.'); }) }));
 vi.mock("../src/services/codexSessionResume", () => ({ CodexNativeOwnerUnavailableError: class extends Error {}, observeRunningCodexSession: mocks.observe, readManuallyStoppedCodexSessionIds: mocks.stopped, readCodexCliSessionSummary: mocks.summary, sendCodexCliSessionMessage: mocks.send, resumeCodexSessionGoal: mocks.goal, resolveCodexHome: () => "recovery-test", toSessionLogRef: () => "session-ref" }));
 vi.mock("node:fs/promises", () => ({ readdir: mocks.files }));
 vi.mock("../src/utils/persistentLog", () => ({ recordPersistentEvent: mocks.log }));
@@ -27,6 +27,14 @@ describe("post-load session recovery", () => {
     vi.mocked(readNativeCodexSessionRunning).mockRejectedValue(new Error('Owner timed out'));
     vi.mocked(resumeDesktopConversation).mockResolvedValueOnce(undefined);
     expect(await resumeCodexSessionWork('session', undefined, origin, 'private')).toBe('continued');
+    expect(resumeDesktopConversation).toHaveBeenCalledExactlyOnceWith('recovery-test', 'session', 'Continue if not completed', expect.any(AbortSignal));
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+  it('routes a locked native-app session to the desktop queue after restart', async () => {
+    mocks.summary.mockResolvedValue({ id: 'session', title: 'Desktop chat', status: 'idle', locked: true, interrupted: true, goal: null });
+    vi.mocked(readNativeCodexSessionRunning).mockResolvedValue(undefined);
+    vi.mocked(resumeDesktopConversation).mockResolvedValueOnce(undefined);
+    expect(await resumeCodexSessionWork('session', undefined, 'automatic', 'native')).toBe('continued');
     expect(resumeDesktopConversation).toHaveBeenCalledExactlyOnceWith('recovery-test', 'session', 'Continue if not completed', expect.any(AbortSignal));
     expect(mocks.send).not.toHaveBeenCalled();
   });

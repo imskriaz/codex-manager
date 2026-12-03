@@ -1,4 +1,5 @@
 import type { DashboardCliSessionMessage } from './dashboard/types';
+import { presentAgentName } from './sessionSource';
 
 /** Decode multiline string previews only; preserve paths, literals and original clipboard data. */
 export function formatActivityArguments(text: string): string {
@@ -87,7 +88,7 @@ export function agentActivityLabel(message: DashboardCliSessionMessage, names: R
     }
   }
   if (!name && ids.length === 0) return;
-  name ||= 'agent';
+  name = name ? presentAgentName(name) : 'agent';
   if (/send[_-]?(?:input|message)/i.test([message.subtitle, message.title].join(' '))) {
     if (message.status === 'failed') return `Message to ${name} failed`;
     if (message.status === 'inProgress') return `Sending message to ${name}`;

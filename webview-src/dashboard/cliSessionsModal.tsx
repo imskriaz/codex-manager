@@ -79,7 +79,7 @@ import type {
 } from "../../src/domain/dashboard/types";
 import type { DashboardAccountViewModel } from "../../src/domain/dashboard/types";
 import { chatAttachmentPreviews, validateChatAttachments, prepareChatInput, type ChatAttachment } from "../../src/domain/chatAttachments";
-import { readSubAgentMetadata } from "../../src/domain/sessionSource";
+import { presentAgentName, readSubAgentMetadata } from "../../src/domain/sessionSource";
 import { BrowserWorkWindow } from './browserWorkWindow';
 import { buildCliSessionPath, cliSessionTargetKey, sameCliSessionTarget } from "./cliSessionRoute";
 import { isCliTurnActive, isCliLiveStateCurrent, isCliTranscriptRunning, reconcileCliSessionStatuses } from "./cliSessionLiveState";
@@ -1958,7 +1958,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                   canSteer={canSteer}
                   submitDisabled={folderChecking || !messageQueue.ready || !draftReadyKeys.has(draftKey)}
                   stopDisabled={props.connected === false}
-                  unavailableReason={props.connected === false ? "Reconnecting…" : props.selectedSession.status === "unknown" ? "Running state will be checked when sending" : composerBlockedByOwner ? "Running state will be checked when sending" : undefined}
+                  unavailableReason={props.connected === false ? "Reconnecting…" : props.selectedSession.writerLocked || composerBlockedByOwner && props.selectedSession.locked && props.selectedSession.runningBy ? `Locked by ${props.selectedSession.sessionSurface === 'desktop' ? 'ChatGPT desktop' : props.selectedSession.runningBy ?? 'another Codex process'}` : props.selectedSession.status === "unknown" || composerBlockedByOwner ? "Running state will be checked when sending" : undefined}
                   stopping={props.stopping}
                   onDraft={value => { setComposerFeedback(undefined); setDraft(value); }}
                   onModel={setModel}
@@ -2921,7 +2921,7 @@ export function WorkspaceEnvironmentView(props: {
         </dl></EnvironmentSection>
       </section>
       <EnvironmentSection key="Tools overview" title="Tools overview"><div class="cli-inspector-shortcuts"><button type="button" aria-label="Open Git" disabled={Boolean(environment?.availability)} onClick={() => props.onOpen('git')}><WorkspaceToolIcon kind="branch" /><span>Git</span><small>{environment?.availability ? 'Folder unavailable' : environment ? environment.isGitRepository ? `${environment.changes} changed` : 'No repository' : 'Not verified'}</small></button><button type="button" disabled={Boolean(environment?.availability)} onClick={() => props.onOpen('files')}><FileIcon /><span>Files</span><small>{props.editedFiles} recorded edits{props.dirtyFiles ? ` · ${props.dirtyFiles} unsaved` : ''}</small></button>{!props.hideTerminal ? <button type="button" disabled={Boolean(environment?.availability)} onClick={() => props.onOpen('terminal')}><TerminalIcon /><span>Terminals</span><small>{projectTerminals.length} project · {props.terminals.length} observed</small></button> : null}<button type="button" onClick={() => props.onOpen('agents')}><WorkspaceToolIcon kind="agents" /><span>Agents</span><small>{props.agents.length} recorded · {runningAgents} running{unknownAgents ? ` · ${unknownAgents} unknown` : ''}</small></button><button type="button" onClick={() => props.onOpen('reviews')}><ReviewIcon /><span>Reviews</span><small>{props.editedFiles} recorded files</small></button></div></EnvironmentSection>
-      {props.agents.length ? <EnvironmentSection key="Agents" title="Agents"><div class="cli-inspector-shortcuts">{props.agents.slice(0, 3).map(agent => <button type="button" key={cliSessionTargetKey(agent)} title={agent.title} onClick={() => props.onOpen('agents', agent.id)}><WorkspaceToolIcon kind="agents" /><span>{agent.agentName ?? agent.title}</span><small>{agent.status === 'running' ? 'Running' : agent.status === 'unknown' ? 'Not verified' : 'Ready'}</small></button>)}{props.agents.length > 3 ? <button type="button" onClick={() => props.onOpen('agents')}>View all {props.agents.length} agents</button> : null}</div></EnvironmentSection> : null}
+      {props.agents.length ? <EnvironmentSection key="Agents" title="Agents"><div class="cli-inspector-shortcuts">{props.agents.slice(0, 3).map(agent => <button type="button" key={cliSessionTargetKey(agent)} title={agent.title} onClick={() => props.onOpen('agents', agent.id)}><WorkspaceToolIcon kind="agents" /><span>{agent.agentName ? presentAgentName(agent.agentName) : agent.title}</span><small>{agent.status === 'running' ? 'Running' : agent.status === 'unknown' ? 'Not verified' : 'Ready'}</small></button>)}{props.agents.length > 3 ? <button type="button" onClick={() => props.onOpen('agents')}>View all {props.agents.length} agents</button> : null}</div></EnvironmentSection> : null}
       <EnvironmentSection key="Session usage" title="Session usage" label="Session usage details">{props.liveState?.tokenUsage || props.session?.tokenUsage || props.liveState?.rateLimits ? <LiveTurnDetails state={props.liveState} usage={props.liveState?.tokenUsage ?? props.session?.tokenUsage} /> : <p class="settings-note">Usage has not been reported for this session.</p>}</EnvironmentSection>
     </div>
   </section>;
@@ -3373,7 +3373,12 @@ export function AgentWorkspace(props: { persistenceKey?: string; connected?: boo
   const tabs = opened.map(item => props.sessions.find(current => current.id === item.id) ?? { ...item, status: 'unknown' as const });
   const agent = props.sessions.find(item => item.id === activeId) ?? tabs.find(item => item.id === activeId);
   const state = agent ? props.data[cliSessionTargetKey(agent)] : undefined;
-  const name = (item: DashboardCliSessionSummary) => item.agentName || codexModelLabel(item.model) || 'Agent';
+  const name = (item: DashboardCliSessionSummary) => item.agentName ? presentAgentName(item.agentName) : item.subAgent || item.parentSessionId ? item.title : codexModelLabel(item.model) || 'Agent';
+  const agentGroups = [
+    { label: 'Active', agents: props.sessions.filter(item => item.status === 'running') },
+    { label: 'Done', agents: props.sessions.filter(item => item.status === 'idle' && !item.interrupted && !item.locked) },
+    { label: 'Needs attention', agents: props.sessions.filter(item => item.status === 'unknown' || item.status === 'idle' && (item.interrupted || item.locked)) }
+  ].filter(group => group.agents.length);
   const tabLabel = (item: DashboardCliSessionSummary) => { const details = [codexModelLabel(item.model) !== name(item) ? codexModelLabel(item.model) : undefined, item.reasoningEffort].filter(Boolean).join(' · '); return details ? `${name(item)} (${details})` : name(item); };
   useEffect(() => {
     if (props.active !== false && agent && props.connected !== false && document.visibilityState === 'visible' && navigator.onLine) props.onRefresh?.(agent, true);
@@ -3392,9 +3397,12 @@ export function AgentWorkspace(props: { persistenceKey?: string; connected?: boo
     {activeId ? agent ? <>
       {state?.error ? <div role="alert" class="cli-agent-error">{state.error}</div> : null}
       {props.active === false ? null : props.renderConversation ? props.renderConversation(agent, state?.messages ?? []) : <div class="cli-agent-transcript cli-session-messages"><SessionTranscript messages={state?.messages ?? []} running={agent.status === "running"} onActionFeedback={props.onFeedback} />{!state?.loading && !state?.error && !state?.messages?.length ? <p class="settings-note">{props.connected === false ? 'Reconnect to load this agent’s messages.' : 'No messages recorded yet.'}</p> : null}</div>}
-    </> : <p class="settings-note">This agent is no longer in the session list. Reopen the session to reconnect.</p> : <div class="cli-agent-roster">{props.sessions.length ? props.sessions.map(item => <button type="button" class={`cli-agent-row ${!item.subAgent && !item.parentSessionId ? 'is-main' : ''}`} key={cliSessionTargetKey(item)} title={item.title} onClick={() => open(item.id)}>
+    </> : <p class="settings-note">This agent is no longer in the session list. Reopen the session to reconnect.</p> : <div class="cli-agent-roster">{agentGroups.length ? agentGroups.map(group => <section class="cli-agent-group" key={group.label} aria-label={group.label}>
+      <h4>{group.label} · {group.agents.length}</h4>
+      {group.agents.map(item => <button type="button" class={`cli-agent-row ${!item.subAgent && !item.parentSessionId ? 'is-main' : ''}`} key={cliSessionTargetKey(item)} title={item.title} onClick={() => open(item.id)}>
       <WorkspaceToolIcon kind="agents" /><span><strong>{name(item)}</strong><small>{[!item.subAgent && !item.parentSessionId ? 'Main' : undefined, item.model !== name(item) ? item.model : undefined, item.reasoningEffort].filter(Boolean).join(' · ') || item.title}</small></span><span class="cli-agent-state">{item.status === 'running' ? <span class="cli-session-spinner" aria-label="Running" /> : null}{item.status === 'running' ? 'Running' : item.interrupted ? 'Interrupted' : item.status === 'unknown' ? 'Unverified' : 'Idle'}</span>
-    </button>) : <p class="settings-note">No agents recorded for this session.</p>}</div>}
+      </button>)}
+    </section>) : <p class="settings-note">No agents recorded for this session.</p>}</div>}
   </div></SessionAgentContext.Provider>;
 }
 

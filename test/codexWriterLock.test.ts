@@ -43,6 +43,16 @@ async function fixture() {
 }
 
 describe("writer lock evidence", () => {
+  it.skipIf(process.platform !== 'win32')('keeps a desktop writer visible after its turn goes idle', async () => {
+    const root = await fixture();
+    await mkdir(path.join(root, 'sessions'));
+    const event = (type: string) => JSON.stringify({ type: 'event_msg', payload: { type, turn_id: 'turn' } });
+    await writeFile(path.join(root, 'sessions', `rollout-${id}.jsonl`), [event('task_started'), event('task_complete'), ''].join('\n'));
+    probe.nativeMode = 'held';
+    probe.held = [path.join(root, 'thread-writer-locks', `${id}.lock`)];
+    expect(await readCodexCliSessionSummary(id, root)).toMatchObject({ status: 'idle', locked: false, writerLocked: true });
+    expect(await readRunningCodexSessionIds(root)).toEqual([]);
+  });
   it.skipIf(process.platform !== 'win32')('refreshes cached lock ownership before archive or deletion', async () => {
     const root = await fixture();
     probe.nativeMode = 'held'; probe.held = [path.join(root, 'thread-writer-locks', `${id}.lock`)];

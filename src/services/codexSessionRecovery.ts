@@ -7,8 +7,9 @@ import { isExplicitSessionGoalPause } from "./codexSessionGoals";
 import { clearCodexSessionManualStop, readCodexSessionPreferences } from "./codexSessionPreferences";
 import { assertRuntimeModuleEnabled } from '../infrastructure/config/extensionSettings';
 import { readNativeCodexSessionRunning } from './codexNativeSessionStatus';
-import { clearDesktopRecoveryDispatch, resumeDesktopConversation } from './codexDesktopRecovery';
+import { hasDesktopRecoveryDispatch, resumeDesktopConversation } from './codexDesktopRecovery';
 import { CODEX_GOAL_CONTINUE_PROMPT } from '../domain/codexSessionState';
+import { pendingCodexAppRestart } from '../utils/codexApp';
 
 const recovering = new Map<string, Promise<"running" | "continued" | "goal" | "idle">>();
 const manualRecovery = new WeakMap<Promise<"running" | "continued" | "goal" | "idle">, () => boolean>();
@@ -38,25 +39,35 @@ export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, 
   let phase = "state-verification";
   let goalStatus: string | undefined;
   const work = (async () => {
+    const restart = origin === 'user' ? undefined : pendingCodexAppRestart();
+    if (restart) await waitWithin(restart, 15_000, 'ChatGPT desktop is still restarting. Saved recovery was retained.', controller.signal);
     let privateFallback = connection === "private";
     let session = await waitWithin(readCodexCliSessionSummary(sessionId, home, !privateFallback), 6_000, "Session state could not be verified after opening.", controller.signal);
     controller.signal.throwIfAborted();
     if (session?.status === 'unknown' && !privateFallback) {
       const verified = await waitWithin(readCodexCliSessionSummary(sessionId, home, false), 6000, 'Private recovery state could not be verified.', controller.signal);
-      if (verified?.status === 'idle') { session = verified; privateFallback = true; }
+      if (verified && ((verified.status === 'idle' && verified.sessionSurface !== 'vscode') ||
+          verified.writerLocked || verified.sessionSurface === 'desktop')) {
+        session = verified;
+        privateFallback = true;
+      }
     }
-    if (privateFallback && session?.locked && session.status !== 'running') {
+    let desktopQueue = false;
+    if (session && session.status !== 'running' && (session.writerLocked || session.sessionSurface === 'desktop' ||
+        session.locked && session.status === 'idle')) {
       const running = await waitWithin(readNativeCodexSessionRunning(home, sessionId, controller.signal), 6_000, 'The desktop conversation owner did not respond.', controller.signal).catch(error => {
         controller.signal.throwIfAborted();
         recordPersistentEvent('warning', 'session-resume', 'Desktop owner discovery failed; checking the desktop queue fallback', identity, error);
         return undefined;
       });
-      if (running !== undefined) {
-        privateFallback = false;
-        session = { ...session, status: running ? 'running' : 'idle' };
+      if (running === true) session = { ...session, status: 'running' };
+      else if (running === false && session.sessionSurface !== 'desktop') { privateFallback = false; session = { ...session, status: 'idle' }; }
+      else if (running === false || session.status === 'idle') {
+        desktopQueue = true;
+        session = { ...session, status: 'idle' };
       }
     }
-    if (privateFallback) recordPersistentEvent('warning', 'session-resume', 'Using private Auto Resume fallback', { ...identity, origin, transport: 'private-app-server' });
+    if (privateFallback && !desktopQueue) recordPersistentEvent('warning', 'session-resume', 'Using private Auto Resume fallback', { ...identity, origin, transport: 'private-app-server' });
     if (resolveCodexHome() !== home) throw new Error('The active account home changed. Recovery was kept; refresh before resuming.');
     if (!session || session.archived || session.subAgent || session.parentSessionId) throw new Error("This session is missing, archived, or belongs to a parent. Refresh before resuming.");
     title = session.title;
@@ -65,7 +76,6 @@ export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, 
       ...identity, title: session.title, projectPath: session.projectPath, status: session.status, locked: session.locked, interrupted: session.interrupted, activitySource: "official-native", goalStatus: session.goal?.status ?? (session.goal === null ? "none" : "unavailable")
     });
     if (session.status === "running") {
-      clearDesktopRecoveryDispatch(home, sessionId);
       observeRunningCodexSession(session);
       recordPersistentEvent("info", "session-resume", "Native session already running; no prompt sent", { ...identity, title: session.title, activitySource: "official-native", nativeRunning: true });
       return "running" as const;
@@ -81,8 +91,9 @@ export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, 
     const explicitPause = session.goal?.status === "paused" && origin !== "user" ? isExplicitSessionGoalPause(home, session.id) : undefined;
     const recoverablePausedGoal = session.goal?.status === "paused" && (origin === "user" || (session.interrupted === true && !explicitPause));
     const eligibleGoal = Boolean(session.goal && (["active", "usage_limited"].includes(session.goal.status) || recoverablePausedGoal));
+    const useDesktopQueue = desktopQueue || hasDesktopRecoveryDispatch(home, sessionId);
     if (eligibleGoal) {
-      if (privateFallback && session.locked) {
+      if (useDesktopQueue) {
         await resumeDesktopConversation(home, sessionId, CODEX_GOAL_CONTINUE_PROMPT, controller.signal);
         return 'continued' as const;
       }
@@ -117,7 +128,7 @@ export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, 
       return "idle" as const;
     }
     phase = "non-goal-continuation";
-    if (privateFallback && session.locked) {
+    if (useDesktopQueue) {
       await resumeDesktopConversation(home, sessionId, 'Continue if not completed', controller.signal);
       return 'continued' as const;
     }
@@ -127,7 +138,13 @@ export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, 
     const started = new Promise<void>(resolve => { accepted = () => { didStart = true; resolve(); }; });
     const turn = sendCodexCliSessionMessage({ sessionId, text: "Continue if not completed", projectPath: session.projectPath, signal: controller.signal, onStarted: accepted, clearManualStop: origin === "user", interruptedOnly: true, ...(privateFallback ? { preferPrivate: true } : {}) });
     void turn.catch(error => recordPersistentEvent("warning", "session-resume", "Continuation turn failed", { ...identity, title: session.title }, error));
-    await waitWithin(Promise.race([started, turn]), 15_000, "Continue was not confirmed. Check this session before retrying.", controller.signal);
+    try {
+      await waitWithin(Promise.race([started, turn]), 15_000, "Continue was not confirmed. Check this session before retrying.", controller.signal);
+    } catch (error) {
+      if (didStart || controller.signal.aborted || !(error instanceof CodexNativeOwnerUnavailableError)) throw error;
+      await resumeDesktopConversation(home, sessionId, 'Continue if not completed', controller.signal);
+      return 'continued' as const;
+    }
     if (!didStart) {
       recordPersistentEvent("info", "session-resume", "Session completed before continuation; no prompt sent", { ...identity, title });
       return "idle" as const;

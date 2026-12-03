@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.0.9
+
+- Preserve desktop chat ownership during Auto Resume and show the writer lock even when the chat is idle. Show when a continuation was queued and report progress from the owner's journal when available.
+- Use readable agent names in activity and group the Agents panel by current status.
+
 ## 3.0.8
 
 - Rebuild Add account and Reconnect account with compact stages for ChatGPT sign-in, API key verification, JSON import, and importing the current sign-in.

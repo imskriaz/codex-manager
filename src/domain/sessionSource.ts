@@ -1,5 +1,12 @@
 export type SubAgentMetadata = { subAgent?: boolean; parentSessionId?: string; agentName?: string };
 
+export function presentAgentName(value: string): string {
+  if (!/[\\/_-]/.test(value)) return value.trim() || 'Agent';
+  const leaf = value.replaceAll('\\', '/').split('/').filter(Boolean).at(-1) ?? value;
+  return leaf.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean)
+    .map(word => word.toLowerCase() === 'ui' ? 'UI' : word.charAt(0).toUpperCase() + word.slice(1)).join(' ') || 'Agent';
+}
+
 /** Native/serialized sources and peer summaries may use either naming convention. */
 export function readSubAgentMetadata(source: unknown): SubAgentMetadata {
   if (typeof source === "string") {
@@ -20,5 +27,5 @@ export function readSubAgentMetadata(source: unknown): SubAgentMetadata {
   const name = spawn["agentName"] ?? spawn["agent_nickname"] ?? spawn["agentNickname"] ?? spawn["agent_role"] ?? spawn["agentRole"] ?? spawn["agent_path"] ?? nested.agentName;
   return { subAgent: true,
     ...(typeof parent === "string" && parent.trim() ? { parentSessionId: parent } : {}),
-    ...(typeof name === "string" ? { agentName: name.split("/").filter(Boolean).at(-1) ?? name } : {}) };
+    ...(typeof name === "string" ? { agentName: presentAgentName(name) } : {}) };
 }

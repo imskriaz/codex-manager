@@ -2,7 +2,7 @@
   "name": "codex-manager",
   "displayName": "Codex Manager",
   "description": "Manage Codex across connected PCs from your browser: remote sessions, files, Git, terminals, accounts, quota, task boards, and Auto Resume.",
-  "version": "3.0.8",
+  "version": "3.0.9-pre.1",
   "publisher": "imskriaz",
   "preview": false,
   "icon": "media/product-icons/codex-openai.png",
@@ -582,12 +582,21 @@
     ],
     "viewsContainers": {
       "secondarySidebar": [
-        { "id": "codex-manager-workspace", "title": "Workspace", "icon": "media/product-icons/codex-openai.svg" }
+        {
+          "id": "codex-manager-workspace",
+          "title": "Workspace",
+          "icon": "media/product-icons/codex-openai.svg"
+        }
       ]
     },
     "views": {
       "codex-manager-workspace": [
-        { "type": "webview", "id": "codexManager.workspace", "name": "Workspace", "when": "codexManager.workspaceSidebar" }
+        {
+          "type": "webview",
+          "id": "codexManager.workspace",
+          "name": "Workspace",
+          "when": "codexManager.workspaceSidebar"
+        }
       ]
     },
     "menus": {}

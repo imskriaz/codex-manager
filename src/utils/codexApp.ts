@@ -41,7 +41,18 @@ let launchPathCache:
     }
   | undefined;
 
-export async function restartCodexAppIfInstalled(): Promise<boolean> {
+let desktopRestart: Promise<boolean> | undefined;
+
+export function pendingCodexAppRestart(): Promise<boolean> | undefined {
+  return desktopRestart;
+}
+
+export function restartCodexAppIfInstalled(): Promise<boolean> {
+  desktopRestart ??= restartRunningCodexApp().finally(() => { desktopRestart = undefined; });
+  return desktopRestart;
+}
+
+async function restartRunningCodexApp(): Promise<boolean> {
   const state = await getCodexAppState();
   if (!state.installed || !state.running || !state.launcherPath) {
     return false;

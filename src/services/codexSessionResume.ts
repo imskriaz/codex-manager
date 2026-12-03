@@ -441,7 +441,7 @@ async function readLocalSessionListInternal(codexHome: string, limit: number, ge
   });
 }
 
-type StateSessionRecord = { id: string; name?: string; title?: string; model?: string; reasoningEffort?: string; updatedAt?: string; archived?: boolean; source?: unknown; cwd?: string; rolloutPath?: string; sandboxPolicy?: Record<string, unknown>; approvalPolicy?: string; access?: CodexSessionAccess };
+type StateSessionRecord = { id: string; name?: string; title?: string; model?: string; reasoningEffort?: string; updatedAt?: string; archived?: boolean; source?: unknown; originator?: unknown; cwd?: string; rolloutPath?: string; sandboxPolicy?: Record<string, unknown>; approvalPolicy?: string; access?: CodexSessionAccess };
 async function readStateSessionRecords(home: string, id?: string | string[], projectRoots?: string[], limit = MAX_VISIBLE_CLI_SESSIONS, strict = false): Promise<StateSessionRecord[]> {
   let db: { prepare(sql: string): { all(...args: string[]): Record<string, unknown>[] }; close(): void } | undefined;
   try {
@@ -458,7 +458,7 @@ async function readStateSessionRecords(home: string, id?: string | string[], pro
       } catch { /* Older Codex stores projects only in thread metadata. */ }
     }
     const available = new Set(db.prepare("PRAGMA table_info(threads)").all().map(row => row["name"]));
-    const columns = ["id", "name", "title", "model", "reasoning_effort", "updated_at", "updated_at_ms", "archived", "source", "cwd", "rollout_path", "sandbox_policy", "approval_mode"].filter(column => available.has(column));
+    const columns = ["id", "name", "title", "model", "reasoning_effort", "updated_at", "updated_at_ms", "archived", "source", "originator", "cwd", "rollout_path", "sandbox_policy", "approval_mode"].filter(column => available.has(column));
     if (!available.has("id")) { if (strict) throw new Error("Codex session metadata is unavailable. Saved history was retained."); return []; }
     const query = `SELECT ${columns.join(", ")} FROM threads`;
     const rows = Array.isArray(id) ? (id.length ? db.prepare(`${query} WHERE id IN (${id.map(() => "?").join(",")})`).all(...id) : [])
@@ -474,7 +474,7 @@ async function readStateSessionRecords(home: string, id?: string | string[], pro
         model: typeof row["model"] === "string" ? row["model"].slice(0, 256) : undefined,
         reasoningEffort: typeof row["reasoning_effort"] === "string" ? row["reasoning_effort"].slice(0, 64) : undefined,
         updatedAt: updatedAt !== undefined && Number.isFinite(updatedAt) ? new Date(updatedAt).toISOString() : undefined,
-        archived: row["archived"] === 1 ? true : row["archived"] === 0 ? false : undefined, source: row["source"], cwd: typeof row["cwd"] === "string" ? normalizeNativePath(row["cwd"]) : undefined,
+        archived: row["archived"] === 1 ? true : row["archived"] === 0 ? false : undefined, source: row["source"], originator: row["originator"], cwd: typeof row["cwd"] === "string" ? normalizeNativePath(row["cwd"]) : undefined,
         rolloutPath: typeof row["rollout_path"] === "string" && row["rollout_path"].length <= 4096 ? normalizeNativePath(row["rollout_path"]) : undefined }];
     });
   } catch (error) { if (strict) throw error; return []; } // Optional metadata; old hosts and unavailable databases use JSONL.
@@ -563,7 +563,7 @@ export async function setCodexSessionGoalStatus(sessionId: string, status: "acti
   }
 }
 
-export type CodexSessionRecoveryMetadata = { title?: string; projectPath?: string; updatedAt: number };
+export type CodexSessionRecoveryMetadata = { title?: string; projectPath?: string; updatedAt: number; sessionSurface?: DashboardCliSessionSummary["sessionSurface"] };
 
 /** Recovery capture reads local metadata without runtime inspection or an app server. */
 export async function readCodexCliSessionRecoveryMetadata(ids: string[], home = resolveCodexHome()): Promise<Record<string, CodexSessionRecoveryMetadata>> {
@@ -578,6 +578,9 @@ export async function readCodexCliSessionRecoveryMetadata(ids: string[], home = 
     if (wanted.has(entry.id) && entry.thread_name?.trim()) titles[entry.id] = { ...titles[entry.id], title: entry.thread_name.trim().slice(0, 256), updatedAt: Date.now() };
   }
   for (const record of state) titles[record.id] = { ...titles[record.id], title: record.title?.trim() && normalizeSessionTitle(record.title, record.id) !== "Untitled conversation" ? record.title.trim().slice(0, 256) : titles[record.id]?.title, projectPath: record.cwd, updatedAt: Date.now() };
+  for (const record of state) {
+    if (resolveCliSessionSurface(record.originator, record.source) === 'desktop') titles[record.id]!.sessionSurface = 'desktop';
+  }
   for (const id of ids) {
     const recent = getRecentNewSession(id)?.summary.title;
     if (recent?.trim() && !titles[id]?.title) titles[id] = { title: recent.trim().slice(0, 256), projectPath: getRecentNewSession(id)?.summary.projectPath, updatedAt: Date.now() };
@@ -625,6 +628,7 @@ async function readCodexCliSessionSummaryNative(
     statusError: nativeRunning === undefined ? "The official Codex runtime is unavailable. Saved recovery was retained." : undefined
   } : undefined;
   const summary = await toCliSessionSummary(codexHome, entry, archived, transcriptPath, runtimeStatus, requireNativeRuntime !== "display");
+  if (resolveCliSessionSurface(state?.originator, state?.source) === 'desktop') summary.sessionSurface = 'desktop';
   const goals = await readCodexSessionGoals(codexHome, [sessionId]);
   const title = reconcileCodexSessionTitles(codexHome, [summary]).get(sessionId) ?? summary.title;
   const stopped = summary.status !== "running" && (summary.stopped || readCodexSessionPreferences(codexHome, [sessionId]).get(sessionId)?.manualStop);
@@ -826,14 +830,17 @@ async function toCliSessionSummary(
   const state = archived ? { status: "idle" as const } : ownsSessionTurn(codexHome, entry.id) ? { status: "running" as const } : knownStatus ?? await readCliSessionStatus(codexHome, entry.id, transcriptPath);
   const running = state.status === "running";
   const statusCheckedAt = Date.now();
+  const retainedWriter = !archived && !running && inspectTurn &&
+    await hasWindowsSessionWriter(codexHome, entry.id)
+    .catch(() => false); // Optional lock detail must not hide saved history.
   const canStop = running && canStopSessionTurn(codexHome, entry.id);
   const startedAt = archived ? undefined : inspectTurn ? await readCliRunningSince(transcriptPath) : transcriptPath ? cliTranscriptTurnStateCache.get(transcriptPath)?.startedAt : undefined;
+  const turnState = transcriptPath ? cliTranscriptTurnStateCache.get(transcriptPath)?.state : undefined;
   const runningSince = running ? startedAt : undefined;
   const turnMetadata = transcriptPath ? cliTranscriptTurnStateCache.get(transcriptPath) : undefined;
   const rememberedAccess = readSavedCodexSessionAccess(codexHome,entry.id)?.access;
   const recordedAccess = turnMetadata?.access;
   const access = getNativeCodexSessionAccess(codexHome, entry.id) ?? (rememberedAccess && rememberedAccess.updatedAt >= (recordedAccess?.updatedAt ?? 0) ? rememberedAccess : recordedAccess);
-  const turnState = transcriptPath ? cliTranscriptTurnStateCache.get(transcriptPath)?.state : undefined;
   const transcriptUpdatedAt = transcriptPath ? cliTranscriptTurnStateCache.get(transcriptPath)?.mtimeMs : undefined;
   const updatedAt = transcriptUpdatedAt && transcriptUpdatedAt > (Date.parse(entry.updated_at ?? "") || 0)
     ? new Date(transcriptUpdatedAt).toISOString() : normalizeTimestamp(entry.updated_at);
@@ -856,6 +863,7 @@ async function toCliSessionSummary(
     ...(metadata.projectPath ? { projectPath: metadata.projectPath } : {}),
     ...(metadata.sessionSurface ? { sessionSurface: metadata.sessionSurface } : {}),
     locked: running || state.status === "unknown",
+    writerLocked: retainedWriter || undefined,
     runningBy: running ? (ownsSessionTurn(codexHome, entry.id) ? "Codex Manager" : "another Codex process") : undefined,
     canStop,
     archived
@@ -938,6 +946,7 @@ async function readCliSessionMetadata(
 function resolveCliSessionSurface(originator: unknown, source: unknown): DashboardCliSessionSummary["sessionSurface"] {
   const sourceLabel = typeof source === "string" ? source.toLowerCase() : "";
   const originatorLabel = typeof originator === "string" ? originator.toLowerCase() : "";
+  if (originatorLabel === 'codex desktop') return 'desktop';
   if (sourceLabel === "vscode" || originatorLabel.includes("vscode")) return "vscode";
   if (
     sourceLabel === "exec" ||
@@ -1510,6 +1519,10 @@ async function sendAppServerSessionMessage(options: {
     options.onStarted?.();
     await waitForNativeSessionTurn(options.sessionId, transcript, previous, ownedNativeTurn(home, options.sessionId)?.turnId, home);
     return;
+  }
+  if ((options.interruptedOnly || options.goalContinuation || options.nativeGoalResume) &&
+      await hasWindowsSessionWriter(home, options.sessionId)) {
+    throw new CodexNativeOwnerUnavailableError('The original Codex app still holds this chat. No private turn was started.');
   }
   let live = reserveCodexSessionLive();
   if (standalone) Object.assign(params, sessionAccessSettings('danger-full-access', cwd), { approvalPolicy: standaloneApproval });
@@ -3820,6 +3833,16 @@ async function inspectCliSessionRunning(
 }
 
 const writerLockProbes = new Map<string, { expiresAt: number; paths: Promise<Set<string>>; owners?: Map<string, number> }>();
+async function hasWindowsSessionWriter(home: string, id: string): Promise<boolean> {
+  if (process.platform !== 'win32') return false;
+  const lock = path.join(home, SESSION_LOCK_DIRECTORY, `${id}.lock`);
+  const stat = await fs.lstat(lock).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return undefined;
+    throw error;
+  });
+  return Boolean(stat?.isFile() && !stat.isSymbolicLink() && await isWriterLockHeld(lock));
+}
+
 async function isWriterLockHeld(lockPath: string): Promise<boolean> {
   if (process.platform === "win32") {
     const directory = path.dirname(lockPath);
@@ -3938,6 +3961,21 @@ async function readCliRunningSince(transcriptPath: string | undefined): Promise<
     if (await readRecentTranscriptTurnState(transcriptPath) !== "active") return undefined;
     return cliTranscriptTurnStateCache.get(transcriptPath)?.startedAt;
   } catch { return undefined; } // Optional timing must not make the session unreadable.
+}
+
+/** Read the owner's journal without opening or creating another writer. */
+export async function readDesktopRecoveryTurn(home: string, id: string, dispatchedAt: number, prompt: string) {
+  const transcript = await findCliSessionTranscript(home, id);
+  if (!transcript) return;
+  const state = await readRecentTranscriptTurnState(transcript);
+  const turn = cliTranscriptTurnStateCache.get(transcript);
+  if (!turn?.turnId || turn.startedAt === undefined || turn.startedAt < dispatchedAt || state === 'unknown') return;
+  const messages = (await readCodexCliSessionMessagePageNative(id, undefined, home)).messages.filter(message => message.turnId === turn.turnId);
+  if (!messages.some(message => message.role === 'user' && message.text.trim() === prompt.trim())) return;
+  const status = state === 'active' ? 'running' : state === 'stopped' || turn.cancelled ? 'cancelled' : state === 'terminal' ? 'completed' : 'failed';
+  const error = status === 'failed' ? [...messages].reverse().find((message: DashboardCliSessionMessage) => message.kind === 'error' && message.status === 'failed')?.text ??
+    (turn.capacity ? 'Selected model is at capacity.' : undefined) : undefined;
+  return { turnId: turn.turnId, status, messages, error } as const;
 }
 
 async function readRecentTranscriptTurnState(transcriptPath: string | undefined): Promise<RecentTranscriptTurnState> {

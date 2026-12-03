@@ -881,7 +881,9 @@ export interface DashboardCliSessionSummary {
   /** Project working directory associated with this session, when known. */
   projectPath?: string;
   /** Surface that originally created the session, when recorded by Codex. */
-  sessionSurface?: "cli" | "vscode" | "other";
+  sessionSurface?: "cli" | "vscode" | "desktop" | "other";
+  /** An idle conversation still has a verified writer in another process. */
+  writerLocked?: boolean;
   /** Human-readable owner shown while another surface holds the session lock. */
   runningBy?: string;
   /** A Codex writer lock exists, even when no active turn can be confirmed. */

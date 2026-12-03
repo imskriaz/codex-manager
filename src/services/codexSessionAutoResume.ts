@@ -16,6 +16,7 @@ import type { CodexSessionRecoveryMetadata } from "./codexSessionResume";
 import { resumeCodexSessionWork } from "./codexSessionRecovery";
 import { getNativeCodexSessionRunning, readNativeCodexSessionRunning } from "./codexNativeSessionStatus";
 import { createAutoResumeKeepAwake } from './autoResumeKeepAwake';
+import { waitWithin } from '../utils/concurrency';
 
 export const AUTO_RESUME_SESSION_IDS_KEY = "codexManager.autoResumeSessionIds";
 export const AUTO_RESUME_OPEN_SESSION_IDS_KEY = "codexManager.autoResumeOpenSessionIds";
@@ -654,6 +655,13 @@ export function resumePersistedCodexSessions(
         observeRunningCodexSession({ id: sessionId, title: sessionId, status: 'running' });
         recordPersistentEvent("info", "auto-resume", "Native session already running; no editor opened or turn replayed", details);
         return "running";
+      }
+      if (process.platform === 'win32') {
+        const metadata = await waitWithin(readCodexCliSessionRecoveryMetadata([sessionId], home), 2_000,
+          'Session origin lookup is still pending.', signal).catch(() => undefined);
+        signal?.throwIfAborted();
+        if (metadata?.[sessionId]?.sessionSurface === 'desktop')
+          return resumeCodexSessionWork(sessionId, signal, 'automatic', 'private');
       }
       phase = "readiness";
       recordPersistentEvent("info", "auto-resume", "Opening official Codex before recovery", details);
