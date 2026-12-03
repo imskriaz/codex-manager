@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.0.8
+
+- Rebuild Add account and Reconnect account with compact stages for ChatGPT sign-in, API key verification, JSON import, and importing the current sign-in.
+- Fix Windows native owner launcher stream forwarding and rebuild managed launchers when their source changes (#1).
+- Recover interrupted desktop conversations through the desktop queue when native ownership cannot be reached, with duplicate-dispatch protection and visible fallback warnings.
+- Continue idle private goals when goal restoration alone does not start work, and route capacity retries through the correct runtime.
+- Retry quota account selection when a rejected turn has not yet released its writer, while preserving switch guards and bounded recovery.
+- Avoid VS Code reloads in standalone and Manager-only sidebar modes.
+- Use consistent compact activity spacing and show agent names in activity rows.
+
 ## 3.0.7
 
 - Keep runtime module controls on one row. Show numbered capacity tags with a one-hour failure window, preserve capacity ordering and switch guards, and limit the switch threshold slider to 1–10.

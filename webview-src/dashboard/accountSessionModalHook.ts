@@ -1,5 +1,5 @@
 import { useRef, useState } from "preact/hooks";
-import type { DashboardHostMessage } from "../../src/domain/dashboard/types";
+import type { DashboardHostMessage, DashboardNotice } from "../../src/domain/dashboard/types";
 import type { SendAction } from "./hookTypes";
 import { useOAuthSessionModal } from "./oauthSessionHook";
 import { useSharedImportModal } from "./sharedImportHook";
@@ -15,6 +15,9 @@ export function useAccountSessionModal(params: {
   const [reauthorizeEmail, setReauthorizeEmail] = useState<string>();
   const [confirmCancelOauthOpen, setConfirmCancelOauthOpen] = useState(false);
   const [importRecoveryMode, setImportRecoveryMode] = useState(false);
+  const [currentImportFeedback, setCurrentImportFeedback] = useState<DashboardNotice>();
+  const [currentImportFinished, setCurrentImportFinished] = useState(false);
+  const currentImportRequest = useRef<string>();
   const oauthPrepareAccountId = useRef<string | undefined>(undefined);
   const oauth = useOAuthSessionModal({
     sendAction: params.sendAction,
@@ -34,12 +37,18 @@ export function useAccountSessionModal(params: {
     setReauthorizeEmail(undefined);
     setImportRecoveryMode(false);
     setAddAccountTab("oauth");
-    oauth.reset();
-    sharedImport.clearImportFeedback();
+    resetImports();
+  };
+
+  const resetImports = (): void => {
+    currentImportRequest.current = undefined;
+    setCurrentImportFeedback(undefined);
+    setCurrentImportFinished(false);
+    sharedImport.handleImportTextChange('');
   };
 
   const closeAddAccountModal = (completeOAuthPending: boolean): void => {
-    if (oauth.oauthFlowStarted || completeOAuthPending) {
+    if (oauth.oauthSession || oauth.oauthFlowStarted || completeOAuthPending) {
       setConfirmCancelOauthOpen(true);
       return;
     }
@@ -52,8 +61,8 @@ export function useAccountSessionModal(params: {
     setReauthorizeEmail(undefined);
     setAddAccountTab("oauth");
     setImportRecoveryMode(false);
-    oauth.reset();
-    sharedImport.clearImportFeedback();
+    oauth.cancelSession();
+    resetImports();
   };
 
   const openReauthorizeModal = (accountId: string, email: string): void => {
@@ -61,8 +70,8 @@ export function useAccountSessionModal(params: {
     setReauthorizeEmail(email);
     setAddAccountTab("oauth");
     setImportRecoveryMode(false);
-    oauth.reset();
-    sharedImport.clearImportFeedback();
+    oauth.cancelSession();
+    resetImports();
     oauthPrepareAccountId.current = accountId;
   };
 
@@ -72,7 +81,8 @@ export function useAccountSessionModal(params: {
     setReauthorizeEmail(undefined);
     setAddAccountTab("import");
     setImportRecoveryMode(true);
-    sharedImport.clearImportFeedback();
+    oauth.cancelSession();
+    resetImports();
   };
 
   const openImportModal = (): void => {
@@ -81,19 +91,19 @@ export function useAccountSessionModal(params: {
     setReauthorizeEmail(undefined);
     setAddAccountTab("import");
     setImportRecoveryMode(false);
-    sharedImport.clearImportFeedback();
-  };
-
-  const handleAddAccountTabChange = (tab: "oauth" | "import"): void => {
-    setAddAccountTab(tab);
-    if (tab === "oauth") {
-      setImportRecoveryMode(false);
-      sharedImport.clearImportFeedback();
-      return;
-    }
+    oauth.cancelSession();
+    resetImports();
   };
 
   const applyActionResult = (message: Extract<DashboardHostMessage, { type: "dashboard:action-result" }>): boolean => {
+    if (message.action === 'importCurrent' && message.requestId === currentImportRequest.current) {
+      currentImportRequest.current = undefined;
+      setCurrentImportFinished(message.status === 'completed');
+      setCurrentImportFeedback(message.status === 'completed'
+        ? message.payload?.notice ?? { level: 'info', message: 'Current sign-in imported.' }
+        : { level: message.status === 'cancelled' ? 'warning' : 'error', message: message.error ?? 'Import was not confirmed. Refresh the account list before retrying.' });
+      return true;
+    }
     const oauthResult = oauth.applyActionResult(message);
     if (oauthResult.handled) {
       if (oauthResult.shouldCloseModal) {
@@ -142,13 +152,20 @@ export function useAccountSessionModal(params: {
     openReauthorizeModal,
     openRecoveryImportModal,
     openImportModal,
-    handleAddAccountTabChange,
+    currentImportFeedback,
+    currentImportFinished,
+    handleImportCurrent: () => {
+      if (currentImportRequest.current) return;
+      setCurrentImportFeedback(undefined);
+      currentImportRequest.current = params.sendAction('importCurrent');
+    },
+    resetAccountOAuth: oauth.cancelSession,
     handlePrepareOauthLink: oauth.handlePrepareOauthLink,
     handleCopyOauthLink: oauth.handleCopyOauthLink,
     handleStartOAuthAutoFlow: oauth.handleStartOAuthAutoFlow,
     handleCompleteOAuth: oauth.handleCompleteOAuth,
     handleImportFileSelected: sharedImport.handleImportFileSelected,
-    handleImportTextChange: sharedImport.handleImportTextChange,
+    importFileReady: sharedImport.importFileReady,
     handleSubmitImport: () => sharedImport.handleSubmitImport(importRecoveryMode),
     applyActionResult,
     applyOAuthAuthorized,

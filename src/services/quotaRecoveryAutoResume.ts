@@ -21,6 +21,7 @@ import type { CodexManagerAccountRecord } from "../core/types";
 import { getSqliteStateStore } from "../storage/sqliteState";
 import { onDidChangeConfiguration } from "../storage/configurationEvents";
 import { readRecordedSessionAccount } from './sessionRecording';
+import { getCodexManagerConfiguration } from '../infrastructure/config/extensionSettings';
 
 const MAX_RECOVERY_ATTEMPTS = 3;
 
@@ -41,20 +42,24 @@ export function registerQuotaRecoveryAutoResume(
   const observedFailures = new Set<string>();
   let quotaRefresh: { accountId?: string } | undefined, lastFailureAt = 0;
   let lastFailureAccountId: string | undefined;
+  let selectionAccepted = false;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let attempts = 0;
+  let verificationAttempts = 0;
   let retryHome: string | undefined;
+  const switchEnabled = () => Boolean(selectAfterRejection) && getCodexManagerConfiguration().get<boolean>('autoSwitchEnabled', true);
   const resetRetry = () => {
     attempts = 0;
+    verificationAttempts = 0;
     retryAt = 0;
     if (retryTimer) clearTimeout(retryTimer);
     retryTimer = undefined;
   };
-  const scheduleRetry = () => {
+  const scheduleRetry = (count = attempts) => {
     if (retryTimer) clearTimeout(retryTimer);
     retryTimer = undefined;
-    if (disposed || attempts >= MAX_RECOVERY_ATTEMPTS) return;
-    const delay = (vscode.env.appHost === 'node' ? 5_000 : 60_000) * 2 ** Math.max(0, attempts - 1);
+    if (disposed || count >= MAX_RECOVERY_ATTEMPTS) return;
+    const delay = (vscode.env.appHost === 'node' ? 5_000 : 60_000) * 2 ** Math.max(0, count - 1);
     retryAt = Date.now() + delay;
     retryTimer = setTimeout(() => { retryTimer = undefined; void check(); }, delay);
     retryTimer.unref?.();
@@ -67,10 +72,16 @@ export function registerQuotaRecoveryAutoResume(
     try {
       const home = resolveCodexHome(),
         key = `codexManager.quotaRecovery:${home}`;
-      if (retryHome !== home) { retryHome = home; observedAccountId = undefined; resetRetry(); }
+      if (retryHome !== home) {
+        if (retryHome !== undefined) {
+          interrupted.clear(); lastFailureAt = 0; lastFailureAccountId = undefined; selectionAccepted = false;
+        }
+        retryHome = home; observedAccountId = undefined; resetRetry();
+      }
       let pending = context.workspaceState.get<boolean>(key) === true;
       if (!isAutoResumeAvailable()) {
-        resetRetry();
+        const needsSelection = switchEnabled() && lastFailureAccountId && !selectionAccepted;
+        if (!needsSelection) resetRetry();
         exhaustionHome = undefined;
         interrupted.clear();
         if (pending)
@@ -79,7 +90,8 @@ export function registerQuotaRecoveryAutoResume(
             5_000,
             "Quota recovery state could not be cleared."
           );
-        return;
+        pending = false;
+        if (!needsSelection) return;
       }
       if (exhaustionHome === home) {
         await waitWithin(
@@ -98,7 +110,7 @@ export function registerQuotaRecoveryAutoResume(
         pending = true;
       }
       const accounts = await waitWithin(repo.listAccounts(), 5_000, "Quota recovery could not read accounts.");
-      if (disposed || home !== resolveCodexHome() || !isAutoResumeAvailable()) return;
+      if (disposed || home !== resolveCodexHome()) return;
       const active = accounts.find((account) => account.isActive);
       if (!active || active.enabled === false || !canUseAccount(active.id)) return;
       const switched = observedAccountId !== undefined && observedAccountId !== active.id;
@@ -106,13 +118,35 @@ export function registerQuotaRecoveryAutoResume(
       // A replacement account must not inherit the failed account's retry delay.
       if (Date.now() < retryAt && !switched) return;
       if (switched) resetRetry();
-      if (switched) {
+      if (switched && isAutoResumeAvailable()) {
         await waitWithin(Promise.resolve(context.workspaceState.update(key, true)), 5_000, 'Account switch recovery could not be saved.');
         pending = true;
       }
+      // Failure notifications can arrive before the rejected writer releases its turn.
+      if ((pending || !isAutoResumeAvailable()) && lastFailureAt > 0 && lastFailureAccountId === active.id && selectAfterRejection && switchEnabled() && !selectionAccepted && !quotaRefresh) {
+        if (attempts >= MAX_RECOVERY_ATTEMPTS) return;
+        attempts++;
+        scheduleRetry();
+        if (await waitWithin(selectAfterRejection(active.id), 30_000, 'Automatic quota selection is still pending. Saved recovery was retained.')) { selectionAccepted = true; dirty = true; }
+        else if (attempts >= MAX_RECOVERY_ATTEMPTS)
+          publishDashboardRealtime({ type: 'dashboard:notice', level: 'warning', message: 'Automatic quota switching paused after 3 attempts. Saved work was kept. Check account availability and resume manually.' });
+        return;
+      }
+      if (!isAutoResumeAvailable()) return;
       const availability = accountQuotaAvailability(active);
       const activePolicy = getAccountAutoQueuePolicy();
       const activeQueue = toAutoQueueOrderValue(active);
+      const fresh = isAutoQueueSnapshotFresh(activeQueue, activePolicy);
+      // Switching starts an account session, which invalidates its pre-switch quota snapshot.
+      if (pending && lastFailureAccountId && active.id !== lastFailureAccountId && !fresh && !quotaRefresh &&
+          !active.resetCreditAttempt && !needsWindowReloadForAccount(active.id) && verificationAttempts < MAX_RECOVERY_ATTEMPTS) {
+        verificationAttempts++;
+        scheduleRetry(verificationAttempts);
+        await waitWithin(Promise.resolve(vscode.commands.executeCommand('codexManager.refreshQuota', active)), 30_000,
+          'Replacement quota verification timed out. Saved recovery was retained.');
+        dirty = true;
+        return;
+      }
       // A failed refresh does not erase previously confirmed exhaustion.
       if (availability === "exhausted" || accountQuotaAvailability({ ...active, quotaError: undefined }) === "exhausted") {
         if (!pending)
@@ -131,7 +165,7 @@ export function registerQuotaRecoveryAutoResume(
         availability !== "available" ||
         active.resetCreditAttempt ||
         needsWindowReloadForAccount(active.id) ||
-        !isAutoQueueSnapshotFresh(activeQueue, activePolicy)
+        !fresh
       )
         return;
       attempts++;
@@ -213,6 +247,7 @@ export function registerQuotaRecoveryAutoResume(
     if (isAutoResumeAvailable()) interrupted.add(message.state.sessionId);
     // A turn can fail after recovery has already acknowledged its start.
     lastFailureAt = Date.now();
+    selectionAccepted = false;
     lastFailureAccountId = readRecordedSessionAccount(message.state.streamId) ?? observedAccountId;
     if (attempts > 0 && attempts < MAX_RECOVERY_ATTEMPTS && !retryTimer) scheduleRetry();
     if (attempts >= MAX_RECOVERY_ATTEMPTS && lastFailureAccountId === observedAccountId)
@@ -226,7 +261,7 @@ export function registerQuotaRecoveryAutoResume(
         if (!disposed && active && active.enabled !== false && canUseAccount(active.id) && (!refresh.accountId || refresh.accountId === active.id)) {
           refresh.accountId = active.id;
           lastFailureAccountId = active.id;
-          if (selectAfterRejection && rejectedAccountId === active.id && await selectAfterRejection(active.id)) return;
+          if (selectAfterRejection && switchEnabled() && rejectedAccountId === active.id && await selectAfterRejection(active.id)) { selectionAccepted = true; return; }
           if (disposed) return;
           await vscode.commands.executeCommand('codexManager.refreshQuota', active);
         }
@@ -237,7 +272,8 @@ export function registerQuotaRecoveryAutoResume(
     void check();
   });
   const stopConfiguration = onDidChangeConfiguration(event => {
-    if (event.affectsConfiguration('codexManager.autoResumeEnabled') || event.affectsConfiguration('codexManager.codexHome')) void check();
+    if (event.affectsConfiguration('codexManager.autoSwitchEnabled')) { resetRetry(); void check(); }
+    else if (event.affectsConfiguration('codexManager.autoResumeEnabled') || event.affectsConfiguration('codexManager.codexHome')) void check();
   });
   void check();
   const timer = setInterval(() => {

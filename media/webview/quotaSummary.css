@@ -20230,3 +20230,61 @@ html[data-theme] body .dashboard-content .saved-card.active:not(.quota-exhausted
 .cli-workspace .cli-activity > summary,
 .cli-workspace .cli-activity-group-details > summary { min-height: 32px; padding-block: 0; gap: 6px; }
 .cli-workspace .cli-agent-detail-toggle { flex-basis: 32px; width: 32px; min-height: 32px; }
+
+/* Add, reconnect, and verify accounts in the dashboard and VS Code. */
+.settings-modal.account-flow-dialog {
+  width: min(464px, calc(var(--dashboard-viewport-width, 100vw) - 24px));
+  max-height: calc(var(--dashboard-viewport-height, 100dvh) - 24px);
+  border-radius: 18px;
+  overflow: hidden;
+}
+.account-flow-dialog .settings-modal-head { min-height: 52px; padding: 4px 8px 4px 18px; }
+.account-flow-dialog .settings-modal-title { font-size: calc(15px * var(--dashboard-text-scale, 1)); font-weight: 700; }
+.account-flow-dialog .settings-close { width: 44px; height: 44px; }
+.account-flow-dialog .dashboard-modal-body { min-height: 0; padding: 16px 18px 18px; overflow: auto; }
+.account-flow { display: grid; gap: 12px; min-width: 0; color: var(--text-primary); container-type: inline-size; }
+.account-flow h2 { margin: 0; font-size: calc(19px * var(--dashboard-text-scale, 1)); line-height: 1.25; font-weight: 720; text-wrap: balance; }
+.account-flow h2:focus { outline: none; }
+.account-flow p, .account-flow small { margin: 0; font-size: calc(13px * var(--dashboard-text-scale, 1)); line-height: 1.45; color: var(--text-secondary); overflow-wrap: anywhere; }
+.account-flow .account-flow-identity { padding: 0 0 8px; border-bottom: 1px solid var(--border-default); font-weight: 600; }
+.account-flow-stage { display: flex; align-items: center; gap: 8px; font-size: calc(12px * var(--dashboard-text-scale, 1)); color: var(--text-secondary); }
+.account-flow-stage > :first-child { padding: 3px 8px; border-radius: 20px; color: var(--text-primary); background: color-mix(in srgb, var(--accent-blue) 15%, var(--bg-surface)); font-weight: 700; }
+.account-flow-methods { display: grid; gap: 8px; min-width: 0; }
+.account-flow-method, .account-flow-file {
+  position: relative; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 10px;
+  min-height: 54px; padding: 8px 10px; border: 1px solid var(--border-default); border-radius: 10px;
+  background: var(--bg-surface); color: inherit; text-align: start; cursor: pointer; font: inherit;
+}
+.account-flow-method.is-primary { border-color: color-mix(in srgb, var(--accent-blue) 55%, var(--border-default)); background: color-mix(in srgb, var(--accent-blue) 9%, var(--bg-surface)); }
+.account-flow-method:hover, .account-flow-file:hover { border-color: var(--accent-blue); background: color-mix(in srgb, var(--accent-blue) 12%, var(--bg-surface)); }
+.account-flow-method strong, .account-flow-file strong { display: block; font-size: calc(14px * var(--dashboard-text-scale, 1)); overflow-wrap: anywhere; }
+.account-flow-method small, .account-flow-file small { display: block; }
+.account-flow-icon { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; background: color-mix(in srgb, var(--accent-blue) 12%, var(--bg-surface)); color: var(--accent-blue); }
+.account-flow svg { flex: none; width: 16px; height: 16px; }
+.account-flow-chevron { color: var(--text-secondary); font-size: 21px; line-height: 1; padding-inline: 3px; }
+.account-flow-actions, .account-flow-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.account-flow-footer:empty { display: none; }
+.account-flow-footer { justify-content: space-between; }
+.account-flow button:is(.modal-primary-btn, .modal-secondary-btn, .account-flow-back) { min-width: 0; min-height: 44px; padding: 8px 12px; white-space: normal; }
+.account-flow .account-flow-back { border: 0; background: transparent; color: var(--text-secondary); font: inherit; font-weight: 600; cursor: pointer; }
+.account-flow .account-flow-back:hover { color: var(--text-primary); }
+.account-flow :is(button, summary, input, select, textarea):focus-visible, .account-flow-file:focus-within { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
+.account-flow-fallback { min-width: 0; padding-inline: 10px; border: 1px solid var(--border-default); border-radius: 9px; }
+.account-flow-fallback > summary { padding: 12px 0; min-height: 44px; cursor: pointer; color: var(--text-primary); font-weight: 600; }
+.account-flow-fallback small { font-weight: 400; margin-inline-start: 6px; }
+.account-flow-fallback[open] { padding-bottom: 10px; }
+.account-flow-fields, .account-flow-fields label, .account-flow-form-grid { display: grid; gap: 8px; min-width: 0; }
+.account-flow-fields label { gap: 5px; font-size: calc(13px * var(--dashboard-text-scale, 1)); font-weight: 600; }
+.account-flow-form-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.account-flow-fields .modal-input { box-sizing: border-box; width: 100%; min-height: 44px; min-width: 0; font-size: max(16px, calc(14px * var(--dashboard-text-scale, 1))); }
+.account-flow-fields textarea { resize: vertical; }
+.account-flow-file { grid-template-columns: 20px minmax(0, 1fr); border-style: dashed; }
+.account-flow-file input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.account-flow .account-flow-feedback { display: flex; align-items: flex-start; gap: 8px; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border-default); background: var(--bg-surface); font-size: calc(13px * var(--dashboard-text-scale, 1)); color: var(--text-primary); overflow-wrap: anywhere; }
+.account-flow .account-flow-feedback.is-error { border-color: color-mix(in srgb, var(--danger) 60%, var(--border-default)); }
+.account-flow .account-flow-wait { display: flex; align-items: center; gap: 7px; }
+.account-flow-dot { width: 7px; height: 7px; border-radius: 100%; background: var(--accent-blue); }
+@container (max-width: 290px) {
+  .account-flow-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .account-flow-actions > button { flex: 1 1 auto; }
+}

@@ -15,7 +15,7 @@ export function useOAuthSessionModal(params: {
   });
   const actionInFlight = useRef<"prepare" | "start" | "complete" | undefined>(undefined);
   const actionRequestIds = useRef<{ prepare?: string; start?: string; complete?: string }>({});
-  const oauthCopyPending = useRef(false);
+  const oauthCopyRequest = useRef<string>();
 
   const reset = (): void => {
     setOauthState({
@@ -26,7 +26,7 @@ export function useOAuthSessionModal(params: {
     });
     actionInFlight.current = undefined;
     actionRequestIds.current = {};
-    oauthCopyPending.current = false;
+    oauthCopyRequest.current = undefined;
   };
 
   const cancelSession = (): void => {
@@ -43,6 +43,7 @@ export function useOAuthSessionModal(params: {
       return;
     }
     actionInFlight.current = "prepare";
+    setOauthState(current => ({ ...current, oauthError: undefined }));
     actionRequestIds.current.prepare = params.sendAction("prepareOAuthSession", params.getPrepareAccountId?.());
   };
 
@@ -68,8 +69,7 @@ export function useOAuthSessionModal(params: {
       });
       return;
     }
-    oauthCopyPending.current = true;
-    params.sendAction("copyText", undefined, { text: authUrl });
+    oauthCopyRequest.current = params.sendAction("copyText", undefined, { text: authUrl });
   };
 
   const handleStartOAuthAutoFlow = (): void => {
@@ -111,17 +111,20 @@ export function useOAuthSessionModal(params: {
     message: Extract<DashboardHostMessage, { type: "dashboard:action-result" }>
   ): { handled: boolean; shouldCloseModal?: boolean } => {
     if (!isCurrentOAuthActionResult(message, actionRequestIds.current)) {
+      if (message.action === 'prepareOAuthSession' && message.status === 'completed' && message.payload?.oauthSession && message.payload.oauthSession.sessionId !== oauthState.oauthSession?.sessionId) {
+        params.sendAction('cancelOAuthSession', undefined, { oauthSessionId: message.payload.oauthSession.sessionId });
+      }
       return { handled: false };
     }
-    const copyOutcome = resolveOAuthCopyActionOutcome(message, oauthCopyPending.current);
+    const copyOutcome = resolveOAuthCopyActionOutcome(message, message.requestId === oauthCopyRequest.current);
     if (copyOutcome) {
-      oauthCopyPending.current = false;
+      oauthCopyRequest.current = undefined;
       if (copyOutcome === "copied") {
         params.showCopyFeedback("oauth-link");
       } else {
         setOauthState((current) => ({
           ...current,
-          oauthError: message.error ?? "The authorization link could not be copied. Use the copy icon to try again."
+          oauthError: message.error ?? "The sign-in link could not be copied. Try Copy link again."
         }));
       }
       return { handled: true };
@@ -139,7 +142,6 @@ export function useOAuthSessionModal(params: {
       actionRequestIds.current.prepare = undefined;
       const session = message.status === "completed" ? message.payload?.oauthSession : undefined;
       if (session) {
-        copyOauthLink(session.authUrl);
         actionInFlight.current = "start";
         actionRequestIds.current.start = params.sendAction("startOAuthAutoFlow", undefined, { oauthSessionId: session.sessionId });
       }
@@ -156,7 +158,7 @@ export function useOAuthSessionModal(params: {
     if (!reduced.matched) return false;
     actionInFlight.current = undefined;
     actionRequestIds.current = {};
-    oauthCopyPending.current = false;
+    oauthCopyRequest.current = undefined;
     setOauthState(reduced.next);
     return true;
   };

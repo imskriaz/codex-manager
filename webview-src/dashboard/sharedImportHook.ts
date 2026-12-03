@@ -6,6 +6,8 @@ import { reduceSharedImportActionResult, type SharedImportState } from "./sessio
 export function useSharedImportModal(params: { sendAction: SendAction; importJsonFileReadError: string }) {
   const [importJsonText, setImportJsonText] = useState("");
   const [importState, setImportState] = useState<SharedImportState>({});
+  const [importFileReady, setImportFileReady] = useState(false);
+  const request = useRef<string>();
 
   const pendingRead = useRef<{ reader: FileReader; timer: ReturnType<typeof setTimeout> }>();
   const invalidateRead = (): void => {
@@ -20,6 +22,8 @@ export function useSharedImportModal(params: { sendAction: SendAction; importJso
 
   const clearImportFeedback = (): void => {
     invalidateRead();
+    request.current = undefined;
+    setImportFileReady(false);
     setImportState({});
   };
 
@@ -39,10 +43,16 @@ export function useSharedImportModal(params: { sendAction: SendAction; importJso
       if (pendingRead.current?.reader !== reader) return;
       const text = typeof reader.result === "string" ? reader.result : "";
       invalidateRead();
-      setImportState({});
+      setImportState(text.trim() ? {} : { importJsonError: 'The JSON file is empty. Choose another file.' });
       setImportJsonText(text);
+      setImportFileReady(Boolean(text.trim()));
     };
     reader.onerror = reader.onabort = fail;
+    if (file.size > 10 * 1024 * 1024) {
+      fail();
+      setImportState({ importJsonError: 'Choose a JSON export smaller than 10 MB.' });
+      return;
+    }
     try {
       reader.readAsText(file);
     } catch {
@@ -56,14 +66,21 @@ export function useSharedImportModal(params: { sendAction: SendAction; importJso
   };
 
   const handleSubmitImport = (recoveryMode: boolean): void => {
-    setImportState((current) => ({ ...current, importJsonError: undefined }));
-    params.sendAction("importSharedJson", undefined, {
+    if (request.current || !importFileReady) return;
+    setImportState({});
+    request.current = params.sendAction("importSharedJson", undefined, {
       jsonText: importJsonText,
       recoveryMode
     });
   };
 
   const applyActionResult = (message: Extract<DashboardHostMessage, { type: "dashboard:action-result" }>): boolean => {
+    if (message.action !== 'importSharedJson' || message.requestId !== request.current) return false;
+    request.current = undefined;
+    if (message.status === 'cancelled' || message.status === 'completed' && !message.payload?.importResult) {
+      setImportState({ importJsonError: message.error ?? 'Import was not confirmed. Refresh the account list before retrying.' });
+      return true;
+    }
     const reduced = reduceSharedImportActionResult(importState, message);
     if (!reduced.handled) {
       return false;
@@ -76,6 +93,7 @@ export function useSharedImportModal(params: { sendAction: SendAction; importJso
     importJsonText,
     importJsonError: importState.importJsonError,
     importResult: importState.importResult,
+    importFileReady,
     clearImportFeedback,
     handleImportFileSelected,
     handleImportTextChange,

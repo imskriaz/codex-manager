@@ -46,7 +46,7 @@ export function reduceOAuthActionResult(
   message: Extract<DashboardHostMessage, { type: "dashboard:action-result" }>
 ): { handled: boolean; next: OAuthModalState; shouldCloseModal?: boolean } {
   if (
-    message.status === "failed" &&
+    (message.status !== "completed" || message.action === "prepareOAuthSession" && !message.payload?.oauthSession) &&
     (message.action === "prepareOAuthSession" ||
       message.action === "completeOAuthSession" ||
       message.action === "startOAuthAutoFlow")
@@ -59,7 +59,7 @@ export function reduceOAuthActionResult(
           message.action === "completeOAuthSession" || message.action === "startOAuthAutoFlow"
             ? false
             : state.oauthFlowStarted,
-        oauthError: message.error
+        oauthError: message.error ?? 'Sign-in was not confirmed. Check your account or start over.'
       }
     };
   }

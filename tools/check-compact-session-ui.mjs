@@ -56,11 +56,12 @@ try {
     page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
     await useWorkspaceDashboardAssets(page, origin, context);
     // Fixture host intercepts every action; only navigation and assets reach the local host.
-    await context.route('**/api/**', route => route.abort());
+    await context.route('**/api/**', route => route.fulfill({ contentType: 'application/json', body: '{}' }));
     await context.route('**/assets/browserHost.js*', route => route.fulfill({ contentType: 'text/javascript', body: fixtureHost }));
     const start = Date.now();
     await page.goto(`${origin}/workspace/${session.id}`, { waitUntil: 'domcontentloaded' });
-    await page.locator('.cli-conversation .cli-error-notice').first().waitFor();
+    await page.locator('.dashboard-notice.is-error').filter({ hasText: messages.at(-1).text }).waitFor();
+    assert.equal(await page.locator('.cli-conversation .cli-error-notice').count(), 0, 'General errors use initiating UI feedback');
     const loadMs = Date.now() - start;
     const recovery = page.locator('.cli-conversation .cli-capacity-notice').filter({ hasText: /Temporarily unavailable\. Expected back at/ });
     await recovery.waitFor();
@@ -69,10 +70,10 @@ try {
     assert.equal(await page.locator('.cli-conversation .cli-quota-recovery-detail').count(), 0);
     const geometry = await page.locator('.cli-conversation .cli-capacity-notice, .cli-conversation .cli-error-notice').evaluateAll(elements => elements.map(element => {
       const style = getComputedStyle(element), label = element.querySelector(':scope > span');
-      return { height: element.getBoundingClientRect().height, labelHeight: label.getBoundingClientRect().height, lineHeight: parseFloat(style.lineHeight), border: style.borderBottomWidth, width: element.clientWidth, scroll: element.scrollWidth };
+      return { height: element.getBoundingClientRect().height, labelHeight: label.getBoundingClientRect().height, lineHeight: parseFloat(style.lineHeight), diagnosticsHeight: element.querySelector('.cli-debug-details')?.getBoundingClientRect().height ?? 0, border: style.borderBottomWidth, width: element.clientWidth, scroll: element.scrollWidth };
     }));
-    assert.equal(geometry.length, 4, 'Capacity, retry, failure and one quota recovery notice');
-    assert.ok(geometry.every(item => item.height <= Math.max(22, item.lineHeight) + 1 && item.labelHeight <= item.lineHeight + 1 && item.border === '0px' && item.scroll <= item.width + 1), JSON.stringify(geometry));
+    assert.equal(geometry.length, 3, 'Capacity, retry and one quota recovery notice remain inline');
+    assert.ok(geometry.every(item => item.height <= Math.max(22, item.lineHeight) + item.diagnosticsHeight + 1 && item.labelHeight <= item.lineHeight + 1 && item.border === '0px' && item.scroll <= item.width + 1), JSON.stringify(geometry));
     const diagnostics = recovery.locator('summary');
     await diagnostics.click();
     await recovery.getByText('Quota diagnostics preserved', { exact: false }).waitFor();

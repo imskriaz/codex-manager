@@ -12,6 +12,7 @@ export function ApiAccountCard(props: ComponentProps<typeof SavedAccountCard>) {
   const { account, copy, onAction } = props;
   const [menuOpen, setMenuOpen] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
   const menuAnchor = useRef<HTMLButtonElement>(null);
   const menuContent = useRef<HTMLDivElement>(null);
   useAnchoredPopover(menuOpen, menuAnchor, menuContent);
@@ -76,7 +77,14 @@ export function ApiAccountCard(props: ComponentProps<typeof SavedAccountCard>) {
     </div>
   </>;
 
-  return <>{editing && props.sendAction ? <ModalShell open title="API account details" closeLabel="Close" onClose={() => setEditing(false)}><ApiAccountForm account={account} sendAction={props.sendAction} onBack={() => setEditing(false)} onSaved={() => setEditing(false)} /></ModalShell> : null}{props.compactRow ? <article class={`saved-table-row saved-api-account ${stateClass}`} aria-label={label}>
+  return <>{editing && props.sendAction ? <ModalShell open title="Manage API key" closeLabel="Close" className="dashboard-modal-compact account-flow-dialog" closeDisabled={saving} closeOnBackdrop={false} onClose={() => setEditing(false)}>
+    <div class="account-flow">
+      <p class="account-flow-identity">{account.authProviderLabel} · {name}</p>
+      <h2>Verify or replace your key</h2>
+      {offline ? <p role="status" class="account-flow-feedback is-warning">Offline. Reconnect to verify your key.</p> : null}
+      <ApiAccountForm account={account} connected={!offline} sendAction={props.sendAction} onPending={setSaving} onBack={() => setEditing(false)} onSaved={() => setEditing(false)} />
+    </div>
+  </ModalShell> : null}{props.compactRow ? <article class={`saved-table-row saved-api-account ${stateClass}`} aria-label={label}>
     <div class="saved-table-identity">{selection}<div class="saved-table-name-block"><div class="saved-table-name-line"><strong title={label}>API Key</strong></div><div class="saved-table-meta">{metadata}</div></div></div>
     <div class="saved-table-metrics">{metrics}</div><div class="saved-table-actions">{primary}{secondary}</div>
   </article> : <article class={`saved-card-container saved-api-account ${stateClass}`} aria-label={label}>

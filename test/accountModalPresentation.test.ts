@@ -1,6 +1,5 @@
 import { readFileSync } from "fs";
 import { describe, expect, it } from "vitest";
-import { resolveAccountModalTitle, resolveCreateOAuthLinkLabel } from "../webview-src/dashboard/accountModals";
 import { resolveAccountAccessAction } from "../webview-src/dashboard/savedAccountCard";
 
 describe("add account OAuth actions", () => {
@@ -13,27 +12,11 @@ describe("add account OAuth actions", () => {
     expect(card).not.toContain("account.isActive && !account.isCurrentWindowAccount ?");
   });
 
-  it("shows Create Link before the authorization actions are available", () => {
-    expect(resolveCreateOAuthLinkLabel("en")).toBe("Create Link");
-
-    const source = readFileSync("webview-src/dashboard/accountModals.tsx", "utf8");
-    expect(source).not.toContain("Generate on click");
-    expect(source).not.toContain("oauth-link-status");
-    expect(source).toMatch(
-      /oauthLinkReady \? \([\s\S]*oauth-copy-btn[\s\S]*oauth-open-btn[\s\S]*\) : \([\s\S]*oauth-create-link-btn/
-    );
-  });
-
-  it("shows the selected email in the reauthorization modal title", () => {
-    expect(resolveAccountModalTitle("Add Codex Account", "person@example.com")).toBe(
-      "Re Auth person@example.com"
-    );
-    expect(resolveAccountModalTitle("Add Codex Account")).toBe("Add Codex Account");
-
+  it("passes the selected account independently of the reconnect title and masks its identity", () => {
     const source = readFileSync("webview-src/dashboard/main.tsx", "utf8");
     expect(source).toContain('modals.openReauthorizeModal(accountId, account?.email ?? "")');
     expect(source).toContain(
-      'getSensitiveDisplayValue(modals.reauthorizeEmail, state.privacyMode, "email")'
+      "getSensitiveDisplayValue(modals.reauthorizeEmail, state.privacyMode, 'email', '')"
     );
   });
 
@@ -47,25 +30,6 @@ describe("add account OAuth actions", () => {
     expect(modal).toContain('className="dashboard-modal-compact account-info-modal"');
   });
 
-  it("uses compact staged account-add layers without a pasted JSON surface", () => {
-    const modal = readFileSync("webview-src/dashboard/accountModals.tsx", "utf8");
-    expect(modal).toContain("modal-stack account-add-flow");
-    expect(modal).toContain("oauth-link-row");
-    expect(modal).toContain('oauth-link-row ${oauthLinkReady ? "" : "is-create"}');
-    expect(modal).toContain('layer === "callback"');
-    expect(modal).toContain("<textarea");
-    expect(modal).toContain("rows={3}");
-    expect(modal).toContain('layer === "import"');
-    expect(modal).toContain('class="account-add-choice-divider"');
-    expect(modal).toContain('class="account-add-layer-actions"');
-    expect(modal).toContain('props.inline ? "is-inline" : ""');
-    expect(modal).toContain("props.onImportFileSelected(file)");
-    expect(modal).toContain("props.onSubmitImport");
-    expect(modal).not.toContain('class="modal-textarea"');
-    expect(modal).not.toContain("IMPORT_SINGLE_EXAMPLE");
-    expect(modal).not.toContain("IMPORT_BATCH_EXAMPLE");
-  });
-
   it("removes empty overview identity placeholders and preserves equal-height columns", () => {
     const overview = readFileSync("webview-src/dashboard/overviewSection.tsx", "utf8");
     const styles = readFileSync("media/webview/quotaSummary.css", "utf8");
@@ -75,6 +39,5 @@ describe("add account OAuth actions", () => {
     expect(styles).toMatch(/\.overview-account,\s*\n\.overview-main\s*\{[\s\S]*?align-self:\s*stretch;/);
     expect(styles).not.toContain('.overview-shell > .overview-account:not(.overview-inline-add-panel) { display: none; }');
     expect(styles).toContain('.overview-account, .overview-main, .overview-account-main { height: auto; min-width: 0; grid-column: auto; }');
-    expect(styles).toMatch(/\.oauth-modal-stack \.oauth-open-btn,[\s\S]*?max-width:\s*30px;/);
   });
 });

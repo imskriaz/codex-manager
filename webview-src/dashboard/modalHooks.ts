@@ -36,7 +36,7 @@ export function useDashboardModals(params: {
         const notice = noticeFromActionResult(message, isAutomaticRequest(message.requestId));
         if (notice) {
           if (message.action === "syncNow") params.onSyncNotice(notice);
-          else params.onNotice(notice, message.action === "consumeResetCredit");
+          else params.onNotice(notice, ['consumeResetCredit', 'importCurrent', 'saveApiAccount'].includes(message.action));
         }
         if (accountModal.applyActionResult(message)) {
           return;
@@ -45,7 +45,7 @@ export function useDashboardModals(params: {
         return;
       case "dashboard:oauth-authorized":
         if (accountModal.applyOAuthAuthorized(message.oauthSessionId)) {
-          params.onNotice({ level: "info", message: "Account authorized. Finishing setup…" });
+          params.onNotice({ level: "info", message: "Account connected. Checking quota…" }, true);
         }
         return;
       case "dashboard:notice":

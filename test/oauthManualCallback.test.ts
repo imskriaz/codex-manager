@@ -29,11 +29,11 @@ it("submits manually during automatic listening and blocks duplicates even if th
   modal.handlePrepareOauthLink();
   const prepared = sendAction.mock.results[0]!.value;
   modal.applyActionResult({ type: "dashboard:action-result", action: "prepareOAuthSession", requestId: prepared, status: "completed", payload: { oauthSession: { sessionId: "login", authUrl: "https://auth.example.test", redirectUri: "http://localhost/callback" } } });
-  const listener = sendAction.mock.results[2]!.value;
+  const listener = sendAction.mock.results[1]!.value;
   modal = render(); modal.setOauthCallbackUrl("http://localhost/callback?state=state&code=code");
   modal = render(); modal.handleCompleteOAuth(); modal.handleCompleteOAuth();
   expect(sendAction.mock.calls.filter(([action]) => action === "completeOAuthSession")).toHaveLength(1);
-  const completion = sendAction.mock.results[3]!.value;
+  const completion = sendAction.mock.results[2]!.value;
   modal.applyActionResult({ type: "dashboard:action-result", action: "startOAuthAutoFlow", requestId: listener, status: "failed", error: "Listener unavailable" });
   modal = render(); modal.handleCompleteOAuth();
   expect(sendAction.mock.calls.filter(([action]) => action === "completeOAuthSession")).toHaveLength(1);

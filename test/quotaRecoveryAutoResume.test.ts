@@ -7,6 +7,7 @@ import { createAutoQueuePolicy } from '../src/domain/autoQueuePolicy';
 
 const mocks = vi.hoisted(() => ({
   enabled: vi.fn(),
+  switchEnabled: vi.fn(),
   policy: vi.fn(),
   home: vi.fn(),
   capture: vi.fn(),
@@ -18,7 +19,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('../src/storage/sqliteState', () => ({ getSqliteStateStore: () => ({ subscribe: mocks.subscribe }) }));
 vi.mock('../src/services/sessionRecording', () => ({ readRecordedSessionAccount: vi.fn() }));
-vi.mock("../src/infrastructure/config/extensionSettings", () => ({ isRuntimeModuleEnabled: () => true, assertRuntimeModuleEnabled: () => undefined, isAutoResumeEnabled: mocks.enabled }));
+vi.mock("../src/infrastructure/config/extensionSettings", () => ({ isRuntimeModuleEnabled: () => true, assertRuntimeModuleEnabled: () => undefined, isAutoResumeEnabled: mocks.enabled, getCodexManagerConfiguration: () => ({ get: mocks.switchEnabled }) }));
 vi.mock("../src/services/codexSessionResume", () => ({ resolveCodexHome: mocks.home }));
 vi.mock("../src/services/codexSessionAutoResume", () => ({
   isAutoResumeAvailable: mocks.enabled,
@@ -81,6 +82,7 @@ beforeEach(() => {
   saved = new Map();
   for (const mock of Object.values(mocks)) if (vi.isMockFunction(mock)) mock.mockReset();
   mocks.enabled.mockReturnValue(true);
+  mocks.switchEnabled.mockReturnValue(true);
   mocks.policy.mockImplementation(() => createAutoQueuePolicy());
   mocks.home.mockReturnValue("test-home");
   mocks.needsReload.mockReturnValue(false);
@@ -115,6 +117,85 @@ afterEach(() => {
   for (const service of services.splice(0)) service.dispose();
   Reflect.deleteProperty(vscode.env, 'appHost');
   vi.useRealTimers();
+});
+
+it.each(['node', 'desktop'])('retries %s account selection after the rejected writer releases its turn', async host => {
+  Object.defineProperty(vscode.env, 'appHost', { configurable: true, value: host });
+  recover();
+  const select = vi.fn().mockResolvedValue(false);
+  services.push(registerQuotaRecoveryAutoResume(context, { listAccounts: read } as never, allowed, select));
+  await flush();
+  mocks.liveListener!({ type: 'dashboard:codex-session-live', state: { sessionId: 'first', streamId: 'late-release', status: 'failed', error: 'You have hit your usage limit' } });
+  await flush();
+  const calls = select.mock.calls.length;
+  expect(calls).toBe(2);
+  expect(mocks.resume).not.toHaveBeenCalled();
+  select.mockImplementation(async () => { account = { ...account, id: 'replacement', lastQuotaAt: Date.now() }; return true; });
+  await vi.advanceTimersByTimeAsync(host === 'node' ? 5_000 : 60_000);
+  expect(select).toHaveBeenCalledTimes(calls + 1);
+  expect(mocks.resume).toHaveBeenCalledOnce();
+});
+
+it('bounds deferred quota selection without replaying the rejected turn', async () => {
+  Object.defineProperty(vscode.env, 'appHost', { configurable: true, value: 'node' });
+  recover();
+  const select = vi.fn().mockResolvedValue(false);
+  services.push(registerQuotaRecoveryAutoResume(context, { listAccounts: read } as never, allowed, select));
+  await flush();
+  mocks.liveListener!({ type: 'dashboard:codex-session-live', state: { sessionId: 'first', streamId: 'blocked-selection', status: 'failed', error: 'usage limit reached' } });
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(select).toHaveBeenCalledTimes(4);
+  expect(mocks.resume).not.toHaveBeenCalled();
+  expect(saved.get('codexManager.quotaRecovery:test-home')).toBe(true);
+  expect(mocks.notice).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('switching paused after 3 attempts') }));
+});
+
+it('retries deferred account selection with Auto Resume off without continuing the session', async () => {
+  Object.defineProperty(vscode.env, 'appHost', { configurable: true, value: 'node' });
+  recover(); mocks.enabled.mockReturnValue(false);
+  vi.mocked(readRecordedSessionAccount).mockReturnValue('active');
+  const select = vi.fn().mockResolvedValue(false);
+  services.push(registerQuotaRecoveryAutoResume(context, { listAccounts: read } as never, allowed, select));
+  await flush();
+  mocks.liveListener!({ type: 'dashboard:codex-session-live', state: { sessionId: 'first', streamId: 'resume-off', status: 'failed', error: 'usage limit reached' } });
+  await flush();
+  select.mockImplementation(async () => { account = { ...account, id: 'replacement' }; return true; });
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(select).toHaveBeenCalledTimes(3);
+  expect(mocks.resume).not.toHaveBeenCalled();
+  expect(mocks.capture).not.toHaveBeenCalled();
+});
+
+it('refreshes replacement quota after switching invalidates its earlier snapshot', async () => {
+  recover();
+  const select = vi.fn(async () => {
+    account = { ...account, id: 'replacement', sessionStartedAt: Date.now() + 1 };
+    return true;
+  });
+  const refresh = vi.mocked(vscode.commands.executeCommand);
+  refresh.mockClear();
+  refresh.mockImplementationOnce(async () => {
+    await vi.advanceTimersByTimeAsync(1);
+    account.lastQuotaAt = Date.now();
+  });
+  services.push(registerQuotaRecoveryAutoResume(context, { listAccounts: read } as never, allowed, select));
+  await flush();
+  mocks.liveListener!({ type: 'dashboard:codex-session-live', state: { sessionId: 'first', streamId: 'switch-stale', status: 'failed', error: 'usage limit reached' } });
+  await vi.advanceTimersByTimeAsync(60_001);
+  expect(refresh).toHaveBeenCalledExactlyOnceWith('codexManager.refreshQuota', expect.objectContaining({ id: 'replacement' }));
+  expect(mocks.resume).toHaveBeenCalledOnce();
+});
+
+it('keeps recovery pending without selecting a replacement when Auto Switch is off', async () => {
+  recover(); mocks.switchEnabled.mockReturnValue(false);
+  account.quotaSummary!.hourlyPercentage = 0;
+  const select = vi.fn().mockResolvedValue(false);
+  services.push(registerQuotaRecoveryAutoResume(context, { listAccounts: read } as never, allowed, select));
+  await flush();
+  mocks.liveListener!({ type: 'dashboard:codex-session-live', state: { sessionId: 'first', streamId: 'switch-off', status: 'failed', error: 'usage limit reached' } });
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(select).not.toHaveBeenCalled();
+  expect(saved.get('codexManager.quotaRecovery:test-home')).toBe(true);
 });
 
 it('does not reject a replacement account when a delayed failure belongs to an older account', async () => {

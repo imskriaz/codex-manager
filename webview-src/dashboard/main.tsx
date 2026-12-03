@@ -84,14 +84,13 @@ import {
   AccountInfoModal,
   AccountTagsModal,
   TagManagerModal,
-  AddAccountModal,
   CliSessionsPage,
   ConfirmCancelOauthModal,
-  resolveAccountModalTitle,
   SettingsOverlay,
   ShareTokenModal,
   ApiWorkspace
 } from "./panels";
+import { AddAccountModal } from './addAccountFlow';
 import { SavedAccountCard } from "./savedAccountCard";
 import { createInitialState, reducer, visibleDashboardSnapshot } from "./state";
 import { resolveDashboardThemeFromMedia } from "./theme";
@@ -517,9 +516,11 @@ function App() {
     showNotice(feedback);
   }, [showNotice]);
   const lastTerminalNoticeAtRef = useRef<number>();
+  const accountActionTimeout = useRef<(action: DashboardActionName, requestId: string) => void>();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const handleActionTimeout = useCallback(
     (action: DashboardActionName, requestId: string) => {
+      accountActionTimeout.current?.(action, requestId);
       finishOptimisticSession(requestId, true);
       sessionActionRequests.current.delete(requestId);
       if (action === "syncNow") setSyncNotice({ level: "warning", message: "Sync could not be confirmed. Check the connection before retrying." });
@@ -865,6 +866,9 @@ function App() {
     onSyncNotice: setSyncNotice,
     isBrowserDashboard
   });
+  accountActionTimeout.current = (action, requestId) => {
+    modals.applyActionResult({ type: 'dashboard:action-result', action, requestId, status: 'failed', error: 'The host did not confirm this request. Check the account list before retrying.' });
+  };
   useDashboardHostSync({
     handleHostMessage: (message) => {
       if (message.type === "dashboard:snapshot") {
@@ -2570,38 +2574,40 @@ function App() {
 
   const renderAddAccount = (inline: boolean, open: boolean) => (
     <AddAccountModal
+      key={`${inline}:${modals.addAccountTab}:${modals.importRecoveryMode}:${modals.reauthorizeEmail ?? 'add'}`}
       sendAction={sendAction}
       open={open}
       inline={inline}
-      title={resolveAccountModalTitle(
-        snapshot.copy.addAccountModalTitle,
-        getSensitiveDisplayValue(modals.reauthorizeEmail, state.privacyMode, "email")
-      )}
-      tab={modals.addAccountTab}
+      connected={!connectionUnavailable && !selectedPeerOffline}
+      title={modals.reauthorizeEmail !== undefined ? 'Reconnect account' : !inline && modals.addAccountTab === 'import' ? 'Import accounts' : 'Add account'}
+      reauthorizeIdentity={modals.reauthorizeEmail !== undefined ? getSensitiveDisplayValue(modals.reauthorizeEmail, state.privacyMode, 'email', '') : undefined}
+      tab={inline ? 'oauth' : modals.addAccountTab}
+      recoveryImport={modals.importRecoveryMode}
       copy={snapshot.copy}
       oauthSession={modals.oauthSession}
       oauthCallbackUrl={modals.oauthCallbackUrl}
       oauthError={modals.oauthError}
-      importJsonText={modals.importJsonText}
+      importFileReady={modals.importFileReady}
       importJsonError={modals.importJsonError}
       importResult={modals.importResult}
       copyFeedbackKey={modals.copyFeedbackKey}
-      lang={snapshot.lang}
+      currentImportFeedback={modals.currentImportFeedback}
+      currentImportFinished={modals.currentImportFinished}
       prepareOAuthPending={prepareOAuthPending}
       startOAuthAutoPending={startOAuthAutoPending}
       completeOAuthPending={completeOAuthPending}
       importCurrentPending={isActionPending("importCurrent")}
       importSharedPending={importSharedPending}
+      saveApiPending={isActionPending('saveApiAccount')}
       onClose={() => modals.closeAddAccountModal(completeOAuthPending)}
-      onSelectTab={modals.handleAddAccountTabChange}
       onCreateOauthLink={modals.handlePrepareOauthLink}
+      onResetOAuth={modals.resetAccountOAuth}
       onCopyOauthLink={modals.handleCopyOauthLink}
       onOpenInBrowser={modals.handleStartOAuthAutoFlow}
       onOauthCallbackChange={modals.setOauthCallbackUrl}
       onCompleteOAuth={modals.handleCompleteOAuth}
-      onImportCurrent={() => sendAction("importCurrent")}
+      onImportCurrent={modals.handleImportCurrent}
       onImportFileSelected={modals.handleImportFileSelected}
-      onImportTextChange={modals.handleImportTextChange}
       onSubmitImport={modals.handleSubmitImport}
     />
   );
@@ -2988,7 +2994,7 @@ function App() {
             consumeResetCreditPending={Boolean(
               overviewAccount && isActionPending("consumeResetCredit", overviewAccount.id)
             )}
-            emptyAccountContent={!overviewAccount ? renderAddAccount(true, true) : undefined}
+            emptyAccountContent={!overviewAccount && !modals.addAccountModalOpen ? renderAddAccount(true, true) : undefined}
             metricPriority={uiPreferences.metricPriority}
             usageGraphData={usageGraphDataSourceRef.current === selectedPeerId ? usageGraphData : undefined}
             usageGraphError={usageGraphError}
@@ -3571,14 +3577,11 @@ function App() {
           )
         : null}
 
-      {overviewAccount ? renderAddAccount(false, modals.addAccountModalOpen) : null}
+      {modals.addAccountModalOpen ? renderAddAccount(false, true) : null}
 
       <ConfirmCancelOauthModal
         open={modals.confirmCancelOauthOpen}
-        title={resolveAccountModalTitle(
-          snapshot.copy.addAccountModalTitle,
-          getSensitiveDisplayValue(modals.reauthorizeEmail, state.privacyMode, "email")
-        )}
+        title="Cancel sign-in?"
         copy={snapshot.copy}
         onClose={modals.closeConfirmCancelOauth}
         onConfirm={modals.confirmCancelOauth}
