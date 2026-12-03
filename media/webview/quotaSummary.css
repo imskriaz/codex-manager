@@ -20261,7 +20261,7 @@ html[data-theme] body .dashboard-content .saved-card.active:not(.quota-exhausted
 .account-flow-method small, .account-flow-file small { display: block; }
 .account-flow-icon { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; background: color-mix(in srgb, var(--accent-blue) 12%, var(--bg-surface)); color: var(--accent-blue); }
 .account-flow svg { flex: none; width: 16px; height: 16px; }
-.account-flow-chevron { color: var(--text-secondary); font-size: 21px; line-height: 1; padding-inline: 3px; }
+.account-flow-chevron { color: var(--text-secondary); font-size: calc(21px * var(--dashboard-text-scale, 1)); line-height: 1; padding-inline: 3px; }
 .account-flow-actions, .account-flow-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .account-flow-footer:empty { display: none; }
 .account-flow-footer { justify-content: space-between; }
