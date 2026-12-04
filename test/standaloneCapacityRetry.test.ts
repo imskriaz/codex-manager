@@ -73,7 +73,7 @@ it('retries a structured capacity error even when the top-level message is gener
   expect(m.resume).toHaveBeenCalledOnce();
 });
 beforeEach(() => {
-  vi.mocked(vscode.extensions.getExtension).mockReturnValue({} as never);
+  vi.mocked(vscode.extensions.getExtension).mockReturnValue({ isActive: true } as never);
   Object.defineProperty(vscode.env, 'appHost', { configurable: true, writable: true, value: 'node' });
   m.deleted = false;
   m.paused = false; m.lease = undefined;

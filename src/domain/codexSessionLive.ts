@@ -275,7 +275,7 @@ export class CodexSessionLiveReducer {
   refreshPresentation(): void { this.changed(); }
 
   noteCapacityRetry(): void {
-    if (this.capacityRetry || this.state.status !== "running") return;
+    if (this.state.status !== "running") return;
     this.capacityRetry = true;
     this.setError({ message: "Selected model is at capacity. Codex is retrying. You can stop this turn and choose another model." }, true);
     this.changed();

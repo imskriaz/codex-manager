@@ -166,16 +166,16 @@ describe("handleDashboardSettingUpdate", () => {
       get: vi.fn(),
       update,
       inspect: vi.fn(() => ({
-        key: "codexManager.autoSwitchReloadWindowEnabled",
+        key: "codexManager.autoSwitchRefreshAllBeforeSwitchEnabled",
         defaultValue: false,
         globalValue: true,
         workspaceValue: false
       }))
     } as never);
 
-    await expect(handleDashboardSettingUpdate("autoSwitchReloadWindowEnabled", true)).resolves.toBe(true);
+    await expect(handleDashboardSettingUpdate("autoSwitchRefreshAllBeforeSwitchEnabled", true)).resolves.toBe(true);
 
-    expect(update).toHaveBeenCalledWith("autoSwitchReloadWindowEnabled", true, vscode.ConfigurationTarget.Workspace);
+    expect(update).toHaveBeenCalledWith("autoSwitchRefreshAllBeforeSwitchEnabled", true, vscode.ConfigurationTarget.Workspace);
   });
 
   it("uses global settings when there is no workspace override", async () => {
@@ -184,14 +184,14 @@ describe("handleDashboardSettingUpdate", () => {
       get: vi.fn(),
       update,
       inspect: vi.fn(() => ({
-        key: "codexManager.autoSwitchReloadWindowEnabled",
+        key: "codexManager.autoSwitchRefreshAllBeforeSwitchEnabled",
         defaultValue: false
       }))
     } as never);
 
-    await expect(handleDashboardSettingUpdate("autoSwitchReloadWindowEnabled", true)).resolves.toBe(true);
+    await expect(handleDashboardSettingUpdate("autoSwitchRefreshAllBeforeSwitchEnabled", true)).resolves.toBe(true);
 
-    expect(update).toHaveBeenCalledWith("autoSwitchReloadWindowEnabled", true, vscode.ConfigurationTarget.Global);
+    expect(update).toHaveBeenCalledWith("autoSwitchRefreshAllBeforeSwitchEnabled", true, vscode.ConfigurationTarget.Global);
   });
 
   it("stores autoResumeEnabled globally", async () => {

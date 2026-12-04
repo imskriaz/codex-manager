@@ -2,7 +2,7 @@
   "name": "codex-manager",
   "displayName": "Codex Manager",
   "description": "Manage Codex across connected PCs from your browser: remote sessions, files, Git, terminals, accounts, quota, task boards, and Auto Resume.",
-  "version": "3.0.9",
+  "version": "3.1.0",
   "publisher": "imskriaz",
   "preview": false,
   "icon": "media/product-icons/codex-openai.png",
@@ -41,22 +41,6 @@
     "configuration": {
       "title": "Codex Manager",
       "properties": {
-        "codexManager.codexAppRestartMode": {
-          "type": "string",
-          "scope": "machine",
-          "enum": [
-            "auto",
-            "manual"
-          ],
-          "default": "auto",
-          "markdownDescription": "Restart the running desktop app automatically or ask each time."
-        },
-        "codexManager.codexAppRestartEnabled": {
-          "type": "boolean",
-          "scope": "machine",
-          "default": false,
-          "markdownDescription": "Manage desktop app restarts after account switches."
-        },
         "codexManager.dashboardTheme": {
           "type": "string",
           "enum": [
@@ -188,7 +172,16 @@
           "maximum": 10,
           "multipleOf": 1,
           "default": 3,
-          "markdownDescription": "Consecutive model-capacity failures within one hour before Manager tries an untagged replacement. C1, C2 and higher tags show the count. Failures while another session is running do not count. Counts and automatic tags expire after one hour or clear after a successful turn."
+          "markdownDescription": "Number of affected turns within the capacity tag window before Manager can try an untagged account. Automatic switching waits until the current turn has failed and other sessions are idle."
+        },
+        "codexManager.modelCapacityCooldownMinutes": {
+          "type": "number",
+          "minimum": 5,
+          "maximum": 240,
+          "multipleOf": 5,
+          "default": 60,
+          "scope": "machine",
+          "markdownDescription": "How long each affected turn counts toward the automatic C1, C2 and higher account tags. A successful turn clears the count sooner."
         },
         "codexManager.standaloneCapacityRetryDelaySeconds": {
           "type": "number",
@@ -204,11 +197,6 @@
           "default": false,
           "scope": "machine",
           "markdownDescription": "Wait for running chats before automatic switches or resets; manual switching stays available."
-        },
-        "codexManager.autoSwitchReloadWindowEnabled": {
-          "type": "boolean",
-          "default": true,
-          "markdownDescription": "Automatically reload VS Code after an account switch changes the active account."
         },
         "codexManager.autoResumeEnabled": {
           "type": "boolean",

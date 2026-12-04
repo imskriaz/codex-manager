@@ -1030,7 +1030,7 @@ async function runDashboardAction(
           clearApiAccountSelection('openai');
           const held = isAutoSwitchLocked(currentAccount.id);
           const reloadNeeded = deferWindowReloadForAccount(currentAccount.id);
-          const reloadScheduled = reloadNeeded && getCodexManagerConfiguration().get<boolean>("autoSwitchReloadWindowEnabled", true);
+          const reloadScheduled = reloadNeeded;
           ctx.schedulePublishState();
           return {
             notice: {
@@ -1049,7 +1049,7 @@ async function runDashboardAction(
         clearTokenAutomationError(currentAccount.id);
         void handleCodexAppRestartPreference({ allowManualPrompt: false });
         const reloadRequired = deferWindowReloadForAccount(currentAccount.id);
-        const reloadScheduled = reloadRequired && getCodexManagerConfiguration().get<boolean>("autoSwitchReloadWindowEnabled", true);
+        const reloadScheduled = reloadRequired;
         ctx.schedulePublishState();
         return {
           notice: {
@@ -1074,7 +1074,7 @@ async function runDashboardAction(
         if ((result?.status === "switched" || result?.status === "already-active") && result.account) {
           const reloadRequired =
             result.reloadNeeded && !result.reloaded ? deferWindowReloadForAccount(result.account.id) : false;
-          const reloadScheduled = reloadRequired && getCodexManagerConfiguration().get<boolean>("autoSwitchReloadWindowEnabled", true);
+          const reloadScheduled = reloadRequired;
           const held = isAutoSwitchLocked(result.account.id);
           return {
             notice: {
@@ -1771,8 +1771,6 @@ export function parseAccountsBackup(value: ReturnType<typeof parseSharedJsonInpu
 async function applyBackupSettings(settings: Record<string, unknown>): Promise<void> {
   const supported = new Set([
     "dashboardTheme",
-    "codexAppRestartEnabled",
-    "codexAppRestartMode",
     "autoRefreshMinutes",
     "autoRefreshCurrentMinutes",
     "usageHistoryRetentionDays",
@@ -1785,8 +1783,8 @@ async function applyBackupSettings(settings: Record<string, unknown>): Promise<v
     "autoSwitchEnabled",
     "modelCapacityAutoSwitchEnabled",
     "modelCapacityFailureCount",
+    "modelCapacityCooldownMinutes",
     "autoSwitchWaitForSessionsEnabled",
-    "autoSwitchReloadWindowEnabled",
     "autoResumeEnabled",
     "crossWindowAccountModeEnabled",
     "autoSwitchRefreshAllBeforeSwitchEnabled",

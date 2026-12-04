@@ -57,7 +57,7 @@ describe("account switch reload effects", () => {
     }
   });
   beforeEach(() => {
-    vi.mocked(vscode.extensions.getExtension).mockReturnValue({} as never);
+    vi.mocked(vscode.extensions.getExtension).mockReturnValue({ isActive: true } as never);
     vi.mocked(vscode.commands.executeCommand).mockReset();
     vi.mocked(vscode.window.showInformationMessage).mockReset();
     vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
@@ -103,99 +103,29 @@ describe("account switch reload effects", () => {
     expect(vscode.commands.executeCommand).not.toHaveBeenCalledWith("workbench.action.restartExtensionHost");
   });
 
-  it("queues shared-auth changes and offers an explicit reload when automatic reload is off", async () => {
-    vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
-      get: (key: string, fallback?: unknown) => ["autoSwitchReloadWindowEnabled", "autoResumeEnabled", "autoSwitchEnabled"].includes(key) ? false : fallback
-    } as vscode.WorkspaceConfiguration);
-    vi.mocked(vscode.window.showInformationMessage).mockResolvedValue("Later" as never);
-    await expect(promptWindowReloadForAccount({ id: "shared-next", email: "next@example.com" })).resolves.toBe(false);
-    expect(vscode.window.showInformationMessage).toHaveBeenCalled();
-    expect(vscode.commands.executeCommand).not.toHaveBeenCalled();
-    expect(getQueuedAccountSwitch()?.toAccountId).toBe("shared-next");
-  });
-
-  it("keeps deferred and observed account changes pending while automatic reload is off", async () => {
-    vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
-      get: (key: string, fallback?: unknown) => ["autoSwitchReloadWindowEnabled", "autoResumeEnabled", "autoSwitchEnabled"].includes(key) ? false : fallback
-    } as vscode.WorkspaceConfiguration);
-    expect(deferWindowReloadForAccount("shared-next")).toBe(true);
-    await expect(autoReloadWindowForAccount("shared-next")).resolves.toBe(false);
-    expect(getQueuedAccountSwitch()?.toAccountId).toBe("shared-next");
-    expect(vscode.commands.executeCommand).not.toHaveBeenCalled();
-  });
-
-  it("allows a manually requested reload even when automatic reload is off", async () => {
-    vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
-      get: (key: string, fallback?: unknown) => ["autoSwitchReloadWindowEnabled", "autoResumeEnabled", "autoSwitchEnabled"].includes(key) ? false : fallback
-    } as vscode.WorkspaceConfiguration);
-    vi.mocked(vscode.window.showInformationMessage).mockResolvedValue("Reload Now" as never);
-    await expect(promptWindowReloadForAccount({ id: "shared-next", email: "next@example.com" })).resolves.toBe(true);
+  it("reloads a running Codex extension despite retired Off settings", async () => {
+    vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({ get: (_key: string, fallback?: unknown) => fallback === true ? false : fallback } as never);
+    await expect(autoReloadWindowForAccount("next-account")).resolves.toBe(true);
     expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.reloadWindow");
-    expect(getQueuedAccountSwitch()).toBeUndefined();
   });
 
-  it("rechecks the reload preference after session capture and keeps the account queued", async () => {
-    let finishCapture: (() => void) | undefined;
-    vi.mocked(vscode.commands.executeCommand).mockImplementation(async (command) => {
-      if (command === "codexManager.prepareDashboardForExtensionHostRestart") {
-        await new Promise<void>((resolve) => {
-          finishCapture = resolve;
-        });
-      }
-      return undefined;
+  it.each([undefined, { isActive: false }])("keeps a Manager sidebar running without an active Codex extension", async extension => {
+    vi.mocked(vscode.extensions.getExtension).mockReturnValue(extension as never);
+    await expect(autoReloadWindowForAccount("next-account")).resolves.toBe(false);
+    expect(vscode.commands.executeCommand).not.toHaveBeenCalled();
+  });
+
+  it("cancels automatic reload if Codex stops during session capture", async () => {
+    let finishCapture!: () => void;
+    vi.mocked(vscode.commands.executeCommand).mockImplementation(async command => {
+      if (command === "codexManager.prepareDashboardForExtensionHostRestart") await new Promise<void>(resolve => { finishCapture = resolve; });
     });
     const automatic = autoReloadWindowForAccount("next-account");
-    vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
-      get: (key: string, fallback?: unknown) => ["autoSwitchReloadWindowEnabled", "autoResumeEnabled", "autoSwitchEnabled"].includes(key) ? false : fallback
-    } as vscode.WorkspaceConfiguration);
-    finishCapture?.();
+    vi.mocked(vscode.extensions.getExtension).mockReturnValue({ isActive: false } as never);
+    finishCapture();
     await expect(automatic).resolves.toBe(false);
     expect(vscode.commands.executeCommand).not.toHaveBeenCalledWith("workbench.action.reloadWindow");
     expect(getQueuedAccountSwitch()?.toAccountId).toBe("next-account");
-    expect(vscode.window.showInformationMessage).not.toHaveBeenCalledWith(
-      expect.stringContaining("Automatic reload is disabled")
-    );
-  });
-
-  it("honors an explicit reload joined to an automatic capture after its setting changes", async () => {
-    let finishCapture: (() => void) | undefined;
-    vi.mocked(vscode.commands.executeCommand).mockImplementation(async (command) => {
-      if (command === "codexManager.prepareDashboardForExtensionHostRestart") {
-        await new Promise<void>((resolve) => {
-          finishCapture = resolve;
-        });
-      }
-      return undefined;
-    });
-    const automatic = autoReloadWindowForAccount("next-account");
-    const explicit = reloadWindowNow();
-    vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
-      get: (key: string, fallback?: unknown) => ["autoSwitchReloadWindowEnabled", "autoResumeEnabled", "autoSwitchEnabled"].includes(key) ? false : fallback
-    } as vscode.WorkspaceConfiguration);
-    finishCapture?.();
-    await expect(Promise.all([automatic, explicit])).resolves.toEqual([true, true]);
-    expect(
-      vi
-        .mocked(vscode.commands.executeCommand)
-        .mock.calls.filter(([command]) => command === "workbench.action.reloadWindow")
-    ).toHaveLength(1);
-  });
-
-  it("cancels a scheduled automatic reload when its preference changes", async () => {
-    vi.useFakeTimers();
-    try {
-      deferWindowReloadForAccount("next-account");
-      scheduleExtensionHostReload(undefined, 10, "Shared Codex account changed", true, true);
-      vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
-        get: (key: string, fallback?: unknown) => ["autoSwitchReloadWindowEnabled", "autoResumeEnabled", "autoSwitchEnabled"].includes(key) ? false : fallback
-      } as vscode.WorkspaceConfiguration);
-      await vi.advanceTimersByTimeAsync(10);
-      expect(vscode.commands.executeCommand).not.toHaveBeenCalled();
-      expect(getQueuedAccountSwitch()?.toAccountId).toBe("next-account");
-      expect(vscode.window.showInformationMessage).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
   });
 
   it("preserves an explicit scheduled reload coalesced with an automatic request", async () => {
@@ -217,7 +147,7 @@ describe("account switch reload effects", () => {
     vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
       get: (key: string, fallback?: unknown) => ["autoSwitchReloadWindowEnabled", "autoResumeEnabled", "autoSwitchEnabled"].includes(key) ? false : fallback
     } as vscode.WorkspaceConfiguration);
-    vi.mocked(vscode.extensions.getExtension).mockReturnValueOnce({} as never).mockReturnValue(undefined);
+    vi.mocked(vscode.extensions.getExtension).mockReturnValueOnce({ isActive: true } as never).mockReturnValue(undefined);
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     vi.mocked(vscode.window.showInformationMessage).mockResolvedValue("Reload Now" as never);
     vi.mocked(vscode.commands.executeCommand).mockImplementation(async (command: string) => {
@@ -227,7 +157,7 @@ describe("account switch reload effects", () => {
       return undefined;
     });
 
-    await expect(promptWindowReloadForAccount({ id: "next-account", email: "next@example.com" })).resolves.toBe(true);
+    await expect(autoReloadWindowForAccount("next-account", false)).resolves.toBe(true);
 
     expect(vscode.commands.executeCommand).toHaveBeenNthCalledWith(
       1,

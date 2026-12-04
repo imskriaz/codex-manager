@@ -61,7 +61,7 @@ const workspace = {
   getConfiguration(section = "") {
     return {
       get(key, fallback) { const full = `${section}.${key}`; return values.has(full) ? values.get(full) : configurationDefaults[full]?.default ?? fallback; },
-      inspect(key) { const full = `${section}.${key}`; return { defaultValue: configurationDefaults[full]?.default, globalValue: values.get(full) }; },
+      inspect(key) { const full = `${section}.${key}`; return configurationDefaults[full] || values.has(full) ? { defaultValue: configurationDefaults[full]?.default, globalValue: values.get(full) } : undefined; },
       async update(key, value) { const full = `${section}.${key}`; if (value === undefined) values.delete(full); else values.set(full, value); configurationChanges.fire({ affectsConfiguration: name => name === section || name === full || full.startsWith(`${name}.`) }); }
     };
   },

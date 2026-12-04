@@ -13,8 +13,6 @@ export type DashboardSettingKey =
   | "persistentLoggingEnabled"
   | "persistentLogRetentionDays"
   | "persistentLogLevel"
-  | "codexAppRestartEnabled"
-  | "codexAppRestartMode"
   | "cliIntegrationEnabled"
   | "codexModuleEnabled"
   | "claudeModuleEnabled"
@@ -30,9 +28,9 @@ export type DashboardSettingKey =
   | "dailyTokenUsageIntervalMinutes"
   | "modelCapacityAutoSwitchEnabled"
   | "modelCapacityFailureCount"
+  | "modelCapacityCooldownMinutes"
   | "autoSwitchEnabled"
   | "autoSwitchWaitForSessionsEnabled"
-  | "autoSwitchReloadWindowEnabled"
   | "autoResumeEnabled"
   | "crossWindowAccountModeEnabled"
   | "autoSwitchHourlyThreshold"
@@ -71,8 +69,6 @@ export interface DashboardSettings {
   persistentLoggingEnabled?: boolean;
   persistentLogRetentionDays?: number;
   persistentLogLevel?: "debug" | "info" | "warning" | "error";
-  codexAppRestartEnabled: boolean;
-  codexAppRestartMode: "auto" | "manual";
   /** Master gate for local Codex session access. */
   cliIntegrationEnabled?: boolean;
   codexModuleEnabled?: boolean;
@@ -94,10 +90,10 @@ export interface DashboardSettings {
   dailyTokenUsageIntervalMinutes?: number;
   modelCapacityAutoSwitchEnabled?: boolean;
   modelCapacityFailureCount?: number;
+  modelCapacityCooldownMinutes?: number;
   autoSwitchEnabled: boolean;
   autoSwitchWaitForSessionsEnabled?: boolean;
   hourlyQuotaControlEnabled: boolean;
-  autoSwitchReloadWindowEnabled: boolean;
   /** Restore local parent Codex conversation tabs after VS Code restarts. */
   autoResumeEnabled?: boolean;
   /** Assign independent accounts and CODEX_HOME values to VS Code windows. */
@@ -430,6 +426,13 @@ export interface DashboardUsageSummary {
   count: number;
 }
 
+export interface DashboardCapacityAccountHistory {
+  accountId: string;
+  count: number;
+  overloaded: number;
+  errors: Array<{ at: number; message: string }>;
+}
+
 export interface DashboardAccountViewModel {
   provider?: 'codex' | 'claude';
   tags?: string[];
@@ -554,6 +557,7 @@ export interface DashboardState {
   usageHistory?: DashboardUsageSample[];
   dailyUsageCache?: DashboardDailyUsageCacheEntry[];
   usageSummary?: DashboardUsageSummary;
+  capacityHistory?: { accounts: DashboardCapacityAccountHistory[]; unavailable?: boolean };
   connectedPeers?: DashboardPeerView[];
   /** Account/card state published by connected PCs over the peer WebSocket. */
   peerAccounts?: Record<string, DashboardAccountViewModel[]>;
@@ -925,6 +929,7 @@ export interface DashboardCliSessionMessage {
     | "image"
     | "review"
     | "compaction"
+    | "model-change"
     | "error";
   role?: "user" | "assistant";
   text: string;

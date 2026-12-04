@@ -6,6 +6,7 @@ import { appendDashboardUsageSnapshot, initializeDashboardUsageStorage, queryDas
 import { configureSqliteStateStore, SqliteStateStore } from "../src/storage/sqliteState";
 import { initializeUsageStorage, queryUsageRows, readDailyUsageRow } from "../src/storage/sqliteUsage";
 import { removeTestDirectory } from "./testFilesystem";
+import { pruneCapacityHistory, readCapacityHistory, recordCapacityFailure } from "../src/storage/sqliteCapacityHistory";
 
 let store: SqliteStateStore;
 let root: string;
@@ -24,6 +25,27 @@ afterEach(async () => {
 });
 
 describe("database-driven usage graphs", () => {
+  it('retains a deduplicated account capacity stack across reopen without clearing or changing quota history', async () => {
+    const now = Date.now(), message = 'Selected model is at capacity';
+    await saveDashboardUsageHistory(ctx(), [{ accountId: 'a', at: now, hourly: 80 }]);
+    for (let i = 1; i <= 14; i++) recordCapacityFailure(store, 'a', `turn-${i}`, now - i, message);
+    recordCapacityFailure(store, 'b', 'turn-1', now, 'Misattributed duplicate');
+    recordCapacityFailure(store, 'b', 'turn-b', now, 'Server overloaded');
+    recordCapacityFailure(store, 'b', 'expired', now - 31 * day, message);
+    recordCapacityFailure(store, 'removed', 'unlisted', now, message);
+    pruneCapacityHistory(store, 30, now);
+    store.close();
+    store = await SqliteStateStore.open(path.join(root, 'manager.sqlite'));
+    configureSqliteStateStore(store);
+    const history = readCapacityHistory(store, ['a', 'b'], 30, now);
+    expect(history.map(({ accountId, count, overloaded }) => [accountId, count, overloaded])).toEqual([['a', 14, 0], ['b', 1, 1]]);
+    expect(history[0]?.errors).toEqual(Array.from({ length: 12 }, (_, index) => ({ at: now - index - 1, message })));
+    expect(history[1]?.errors).toEqual([{ at: now, message: 'Server overloaded' }]);
+    expect(readDashboardUsageSummary(ctx()).count).toBe(1);
+    await saveDashboardUsageHistory(ctx(), []);
+    expect(readCapacityHistory(store, ['a', 'b'], 30, now)).toEqual(history);
+    expect(readCapacityHistory(store, ['b'], 90, now)[0]?.count).toBe(1);
+  });
   it('retains more than ten thousand quota samples across appends, imports, and database reopen without enlarging graph responses', async () => {
     const context = ctx(), now = Date.now(), start = now - 20_000;
     await saveDashboardUsageHistory(context,Array.from({length:10_020},(_,index)=>({accountId:'a',at:start+index,hourly:index%100})));

@@ -50,6 +50,7 @@ const AUTO_SWITCH_VALUES = Array.from({ length: 21 }, (_, index) => index);
 const AUTO_RESET_VALUES = Array.from({ length: 101 }, (_, index) => index);
 const CAPACITY_FAILURE_VALUES = Array.from({ length: 10 }, (_, index) => index + 1);
 const CAPACITY_RETRY_VALUES = Array.from({ length: 60 }, (_, index) => index + 1);
+const CAPACITY_COOLDOWN_VALUES = Array.from({ length: 48 }, (_, index) => (index + 1) * 5);
 const WEBVIEW_ZOOM_VALUES = Array.from({ length: 7 }, (_, index) => 80 + index * 10);
 // Warning thresholds are intentionally available at every percentage point.
 // The native range input already moves in single-point steps; keeping the
@@ -152,7 +153,7 @@ export function SettingsOverlay(props: {
     { id: "sessions" as const, label: "Sessions", heading: "Workspace & sessions", description: "Editor limits and accounts in VS Code windows." },
     { id: "connections" as const, label: "Connections", heading: "Cross-system connections", description: "Shared server address for connected systems." },
     { id: "sync" as const, label: "Sync & claim", heading: "Sync & claim", description: "Account reservations, sync behavior, and recovery." },
-    { id: "desktop" as const, label: "Desktop app", heading: "Desktop app", description: "Restart policy and application path." },
+    { id: "desktop" as const, label: "Desktop app", heading: "Desktop app", description: "Application path and automatic account recovery." },
     { id: "usage" as const, label: "Usage log", heading: "Usage log", description: "Automatic token usage recording." },
     { id: "system-log" as const, label: "System log", heading: "System log", description: "Diagnostic detail, retention, and logs." },
     { id: "tools" as const, label: "Tools", heading: "Tools", description: "Review data, clean up, and troubleshoot this system." },
@@ -428,7 +429,6 @@ export function SettingsOverlay(props: {
 <SettingsToggleBlock settingKey="apiAccessEnabled" title="Dashboard API" sub="Allow generated Bearer tokens to call the local dashboard API." enabled={props.settings.apiAccessEnabled === true}  disabled={!props.settings.webDashboardEnabled} onToggle={(enabled) => patchAndSend("apiAccessEnabled", enabled)} />
 <SettingsToggleBlock settingKey="webSocketServerEnabled" title="WS Cross System" sub="Connect systems through a shared server." enabled={props.settings.webSocketServerEnabled !== false}   onToggle={(enabled) => patchAndSend("webSocketServerEnabled", enabled)} />
 <SettingsToggleBlock settingKey="encryptedSyncEnabled" title="Sync and Claim" sub="Sync account data and reserve accounts across your PCs." enabled={props.settings.encryptedSyncEnabled} disabled={props.crossPcSyncPending}  onToggle={props.onSetCrossPcSyncEnabled} />
-<SettingsToggleBlock settingKey="codexAppRestartEnabled" title="Desktop app restart" sub="Restart the desktop app after switching accounts." enabled={props.settings.codexAppRestartEnabled}   onToggle={(enabled) => patchAndSend("codexAppRestartEnabled", enabled)} />
 <SettingsToggleBlock settingKey="dailyTokenUsageEnabled" title="Usage log" sub="Record verified token usage for your accounts." enabled={props.settings.dailyTokenUsageEnabled === true}   onToggle={(enabled) => patchAndSend("dailyTokenUsageEnabled", enabled)} />
 <SettingsToggleBlock settingKey="persistentLoggingEnabled" title="System Log" sub="Save diagnostic logs with account secrets hidden." enabled={props.settings.persistentLoggingEnabled === true}   onToggle={(enabled) => patchAndSend("persistentLoggingEnabled", enabled)} /></div></div><div class="settings-tab-panel" id="settings-panel-dashboard" role="tabpanel" aria-labelledby="settings-tab-connections" hidden={panelHidden("dashboard")} ><SettingsPanelIntro tab={allTabs.find(tab => tab.id === "dashboard")!} /><div class="settings-layout"><SettingsToggleBlock
                       title="Always Active"
@@ -495,26 +495,7 @@ export function SettingsOverlay(props: {
                           ? "簡要設定：cloudflared tunnel --url http://127.0.0.1:39875；先設定面板密碼，再將此 HTTPS 網域分享給其他電腦。"
                           : "Set a password before sharing this dashboard."}
                     </div>
-                  </div></div></div></div><div class="settings-tab-panel" id="settings-panel-desktop" role="tabpanel" aria-labelledby="settings-tab-sessions" hidden={panelHidden("desktop")} ><SettingsPanelIntro tab={allTabs.find(tab => tab.id === "desktop")!} /><div class="settings-layout"><div class="settings-block settings-block-wide"><div class="settings-block-head"><div class="settings-block-title">{props.copy.codexAppRestartTitle}</div></div><div class={`settings-stack ${props.settings.codexAppRestartEnabled ? "" : "is-hidden"}`}>
-                  <div class="settings-segment">
-                    <button
-                      class={`segment-btn ${props.settings.codexAppRestartMode === "auto" ? "active" : ""}`}
-                      type="button"
-                      onClick={() => patchAndSend("codexAppRestartMode", "auto")}
-                    >
-                      <span class="segment-title">{props.copy.restartModeAuto}</span>
-                      <span class="segment-copy">{props.copy.restartModeAutoDesc}</span>
-                    </button>
-                    <button
-                      class={`segment-btn ${props.settings.codexAppRestartMode === "manual" ? "active" : ""}`}
-                      type="button"
-                      onClick={() => patchAndSend("codexAppRestartMode", "manual")}
-                    >
-                      <span class="segment-title">{props.copy.restartModeManual}</span>
-                      <span class="segment-copy">{props.copy.restartModeManualDesc}</span>
-                    </button>
-                  </div>
-                  <div class="settings-note">{props.copy.restartModeNote}</div>
+                  </div></div></div></div><div class="settings-tab-panel" id="settings-panel-desktop" role="tabpanel" aria-labelledby="settings-tab-sessions" hidden={panelHidden("desktop")} ><SettingsPanelIntro tab={allTabs.find(tab => tab.id === "desktop")!} /><div class="settings-layout"><div class="settings-block settings-block-wide"><div class="settings-block-head"><div class="settings-block-title">Desktop app</div><div class="settings-block-sub">The app restarts automatically when it is running and an account switch requires it.</div></div><div class="settings-stack"><div class="settings-note">This behavior follows the current account and app state.</div>
                   <SettingsPathBlock
                     copy={props.copy}
                     pathValue={props.settings.resolvedCodexAppPath}
@@ -695,7 +676,7 @@ export function SettingsOverlay(props: {
                     onPreview={(value) => props.onPatchSettings({ autoSwitchWeeklyThreshold: value })}
                     onCommit={(value) => patchAndSend("autoSwitchWeeklyThreshold", value)}
                   />
-                  <SettingsToggleBlock title="Switch after model-capacity failures" sub="C1, C2 and higher tags count consecutive failures in the last hour. At or above the limit, Manager can switch to an untagged account when other sessions are idle. Counts and automatic tags expire after one hour or clear after a successful turn." enabled={props.settings.modelCapacityAutoSwitchEnabled !== false} onToggle={enabled => patchAndSend('modelCapacityAutoSwitchEnabled', enabled)} >
+                  <SettingsToggleBlock title="Switch after model-capacity failures" sub="Manager can switch to an untagged account after the failure limit when other sessions are idle." enabled={props.settings.modelCapacityAutoSwitchEnabled !== false} onToggle={enabled => patchAndSend('modelCapacityAutoSwitchEnabled', enabled)} >
                   <div class="settings-capacity-controls" hidden={props.settings.modelCapacityAutoSwitchEnabled === false}>
                     <SettingsDiscreteSlider
                       value={props.settings.modelCapacityFailureCount ?? 3}
@@ -718,6 +699,19 @@ export function SettingsOverlay(props: {
                       onCommit={value => patchAndSend('standaloneCapacityRetryDelaySeconds', value)}
                     />
                   </div></SettingsToggleBlock>
+                  <div class="settings-capacity-controls">
+                    <SettingsDiscreteSlider
+                      value={props.settings.modelCapacityCooldownMinutes ?? 60}
+                      values={CAPACITY_COOLDOWN_VALUES}
+                      accent="amber"
+                      scaleValues={[5, 60, 120, 180, 240]}
+                      valueLabel={value => `${value} min`}
+                      description={() => 'Capacity tag cooldown'}
+                      onPreview={value => props.onPatchSettings({ modelCapacityCooldownMinutes: value })}
+                      onCommit={value => patchAndSend('modelCapacityCooldownMinutes', value)}
+                    />
+                    <small>C1, C2 and higher tags count affected turns. The count drops as turns age out and clears after a successful turn.</small>
+                  </div>
                   <div class="settings-integration-grid settings-switch-options">
                     <SettingsToggleBlock
                       title={props.copy.autoResetTitle ?? "Automatic quota reset plan"}
@@ -767,12 +761,6 @@ export function SettingsOverlay(props: {
                       sub={props.copy.autoResumeSub}
                       enabled={props.settings.autoResumeEnabled === true}
                       onToggle={(enabled) => patchAndSend("autoResumeEnabled", enabled)}
-                    />
-                    <SettingsToggleBlock
-                      title={props.copy.autoSwitchReloadTitle}
-                      sub={props.copy.autoSwitchReloadSub}
-                      enabled={props.settings.autoSwitchReloadWindowEnabled}
-                      onToggle={(enabled) => patchAndSend("autoSwitchReloadWindowEnabled", enabled)}
                     />
                   </div>
                   <div class="settings-note">{props.copy.autoSwitchAnyNote}</div>

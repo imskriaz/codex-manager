@@ -41,9 +41,9 @@ describe("5-hour quota control defaults", () => {
   it("matches the shipped portable defaults in fresh dashboard settings and keeps explicit Off", () => {
     const manifest = require("../package.json").contributes.configuration.properties;
     const expected = {
-      codexAppRestartEnabled: false, codexAppRestartMode: "auto", autoRefreshMinutes: 10, usageHistoryRetentionDays: 30,
+      autoRefreshMinutes: 10, usageHistoryRetentionDays: 30,
       cliIntegrationEnabled: false, apiAccessEnabled: false, autoSwitchEnabled: true,
-      autoSwitchWaitForSessionsEnabled: false, autoSwitchReloadWindowEnabled: true,
+      autoSwitchWaitForSessionsEnabled: false,
       modelCapacityAutoSwitchEnabled: true, modelCapacityFailureCount: 3,
       autoResumeEnabled: true, autoSwitchRefreshAllBeforeSwitchEnabled: true,
       autoResetEnabled: true, quotaWarningEnabled: true, webDashboardEnabled: false,

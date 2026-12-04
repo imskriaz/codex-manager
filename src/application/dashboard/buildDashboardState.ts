@@ -50,6 +50,8 @@ import {
 import { waitWithin } from "../../utils/concurrency";
 import { claudeDashboardAccount } from './claudeAccount';
 import { apiDashboardAccounts } from './apiAccounts';
+import { getSqliteStateStore } from '../../storage/sqliteState';
+import { readCapacityHistory } from '../../storage/sqliteCapacityHistory';
 
 // A dashboard snapshot can be rebuilt several times while an expired account
 // remains on screen. Suppress duplicate attempts briefly, but do not let a
@@ -154,6 +156,15 @@ export async function buildDashboardState(
   const extraSelectedCount = sortedAccounts.filter((account) => !account.isActive && account.showInStatusBar).length;
   const claudeAccount = claudeDashboardAccount();
   const apiAccounts = apiDashboardAccounts();
+  let capacityHistory: DashboardState['capacityHistory'];
+  try {
+    const store = getSqliteStateStore();
+    capacityHistory = store
+      ? { accounts: readCapacityHistory(store, [...accounts, ...apiAccounts.filter(account => account.provider === 'codex')].map(account => account.id), settings.usageHistoryRetentionDays) }
+      : { accounts: [], unavailable: true };
+  } catch {
+    capacityHistory = { accounts: [], unavailable: true };
+  }
 
   return {
     lang,
@@ -176,6 +187,7 @@ export async function buildDashboardState(
       lastFailureMessage: tokenAutomation.lastFailureMessage
     },
     indexHealth,
+    capacityHistory,
     terminalNotice: resolveTerminalNotice(autoSwitchRuntime.dashboardNotice, activeAccount, copy),
     accounts: [...sortedAccounts.map((account) =>
       mapAccount(

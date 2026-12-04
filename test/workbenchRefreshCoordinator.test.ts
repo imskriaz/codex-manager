@@ -60,7 +60,7 @@ describe("workbench external account synchronization", () => {
     expect(refresh).toHaveBeenCalledTimes(2);
   });
   beforeEach(() => {
-    vi.mocked(vscode.extensions.getExtension).mockReturnValue({} as never);
+    vi.mocked(vscode.extensions.getExtension).mockReturnValue({ isActive: true } as never);
     vi.mocked(autoReloadWindowForAccount).mockReset();
     vi.mocked(promptWindowReloadForAccount).mockReset();
     vi.mocked(readCurrentAuthAccountStorageId).mockReset();

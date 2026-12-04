@@ -24,7 +24,8 @@ export function readSubAgentMetadata(source: unknown): SubAgentMetadata {
   const spawnValue = detail["thread_spawn"] ?? detail["threadSpawn"];
   const spawn = spawnValue && typeof spawnValue === "object" ? spawnValue as Record<string, unknown> : detail;
   const parent = spawn["parentSessionId"] ?? spawn["parent_thread_id"] ?? spawn["parentThreadId"] ?? parentValue ?? nested.parentSessionId;
-  const name = spawn["agentName"] ?? spawn["agent_nickname"] ?? spawn["agentNickname"] ?? spawn["agent_role"] ?? spawn["agentRole"] ?? spawn["agent_path"] ?? nested.agentName;
+  const name = [spawn["agent_nickname"], spawn["agentNickname"], spawn["agentName"], nested.agentName, spawn["agent_role"], spawn["agentRole"], spawn["agent_path"]]
+    .find((value): value is string => typeof value === 'string' && Boolean(value.trim()));
   return { subAgent: true,
     ...(typeof parent === "string" && parent.trim() ? { parentSessionId: parent } : {}),
     ...(typeof name === "string" ? { agentName: presentAgentName(name) } : {}) };

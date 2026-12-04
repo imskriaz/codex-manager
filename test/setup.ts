@@ -1,5 +1,12 @@
 import { beforeEach, vi } from "vitest";
 
+// Native restart is exercised separately on Windows. Unit account switches
+// must never close the developer's desktop app.
+vi.mock('../src/utils/codexApp', async importActual => ({
+  ...await importActual<typeof import('../src/utils/codexApp')>(),
+  restartCodexAppIfInstalled: vi.fn(async () => false)
+}));
+
 // Existing session fixtures represent hosts with their providers enabled.
 // Module/configuration suites unmock this to exercise fresh-install defaults.
 vi.mock('../src/infrastructure/config/extensionSettings', async importActual => {

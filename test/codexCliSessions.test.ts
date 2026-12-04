@@ -1219,3 +1219,12 @@ it('acknowledges document-only echoes while keeping private file paths out of th
   expect(JSON.stringify(messages)).not.toContain('/private/manager/file');
   expect(isCliSubmissionEcho(messages[0]!, { text: '', attachments: prepared.attachments }, new Set(), 'turn')).toBe(true);
 });
+
+it('keeps a model change as its own transcript event', () => {
+  const messages = parseCodexAppServerThreadItems({ thread: { turns: [{ id: 'turn', items: [{
+    id: 'model-change', type: 'modelChanged', fromModel: 'gpt-6.2-sol', toModel: 'gpt-6.1-sol'
+  }] }] } });
+  expect(messages).toEqual(expect.arrayContaining([expect.objectContaining({
+    kind: 'model-change', text: 'Model changed from gpt-6.2-sol to gpt-6.1-sol.'
+  })]));
+});

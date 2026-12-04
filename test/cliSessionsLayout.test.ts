@@ -432,7 +432,7 @@ describe("sessions sidebar layout", () => {
   it("keeps the removed CLI path out while retaining restart and parallel settings", () => {
     const settings = readFileSync("webview-src/dashboard/settingsOverlay.tsx", "utf8");
     expect(settings).not.toContain("Codex CLI path");
-    expect(settings).toContain("codexAppRestartTitle");
+    expect(settings).toContain("settings-panel-desktop");
     expect(settings).toContain("crossWindowAccountModeTitle");
   });
 
@@ -463,8 +463,8 @@ describe("sessions sidebar layout", () => {
     const switchStart = settings.indexOf("title={props.copy.autoSwitchTitle}");
     const reloadStart = settings.indexOf("title={props.copy.autoSwitchReloadTitle}");
     const resumeStart = settings.indexOf("title={props.copy.autoResumeTitle}");
-    const outerSwitchEnd = settings.indexOf("</SettingsToggleBlock>", reloadStart);
-    expect(outerSwitchEnd).toBeGreaterThan(reloadStart);
+    const outerSwitchEnd = settings.indexOf("title={props.copy.warningTitle}", resumeStart);
+    expect(reloadStart).toBe(-1);
     expect(resumeStart).toBeGreaterThan(switchStart);
     expect(resumeStart).toBeLessThan(outerSwitchEnd);
     const switchContent = settings.slice(switchStart, outerSwitchEnd);
@@ -474,7 +474,7 @@ describe("sessions sidebar layout", () => {
       expect(switchContent).toContain(`props.copy.${title}`);
     }
     expect(switchContent).toContain('title="Wait for running sessions"');
-    expect(switchContent).toContain("autoSwitchReloadTitle");
+    expect(switchContent).not.toContain("autoSwitchReloadTitle");
     expect(settings.slice(resumeStart, settings.indexOf("/>", resumeStart))).not.toContain(
       'className="settings-block-wide"'
     );

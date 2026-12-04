@@ -17,7 +17,7 @@ vi.mock("../src/services/quota", async (importOriginal) => ({
 
 describe("manual account switch command", () => {
   beforeEach(() => {
-    vi.mocked(vscode.extensions.getExtension).mockReturnValue({} as never);
+    vi.mocked(vscode.extensions.getExtension).mockReturnValue({ isActive: true } as never);
     vi.mocked(vscode.commands.executeCommand).mockReset();
     vi.mocked(vscode.workspace.getConfiguration).mockReset().mockReturnValue({
       get: (key: string, defaultValue?: unknown) => key === "autoSwitchReloadWindowEnabled" ? false : defaultValue,

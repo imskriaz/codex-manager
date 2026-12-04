@@ -18,6 +18,7 @@ export { formatTokenCount } from "./helpers";
 import { formatAccountUsageDuration } from "../../src/utils/accountUsage";
 import { ActionButton } from "./primitives";
 import { MetricGauge } from "./accountMetricPrimitives";
+import { CapacityGraph } from "./capacityGraph";
 import { AccountAccessIcon, CodexSessionsIcon, EditTagsIcon, renderRefreshIcon, renderSyncIcon, ResetCreditIcon } from "./icons";
 import { loadUsageGraphPreferences, saveUsageGraphPreferences, type UsageGraphPreferences, type UsageGraphRange } from "./preferences";
 
@@ -75,6 +76,7 @@ export function OverviewSection(props: {
   emptyAccountContent?: ComponentChildren;
   metricPriority?: string;
   usageGraphData?: DashboardUsageGraphData;
+  capacityHistory?: DashboardState["capacityHistory"];
   usageGraphPending?: boolean;
   usageGraphError?: string;
   usageGraphRevision?: string;
@@ -297,6 +299,8 @@ export function OverviewSection(props: {
               privacyMode={privacyMode}
               lang={props.lang}
               usageGraphData={props.usageGraphData}
+              capacityHistory={props.capacityHistory}
+              capacityRetentionDays={settings.usageHistoryRetentionDays}
               usageGraphPending={props.usageGraphPending}
               usageGraphError={props.usageGraphError}
               usageGraphRevision={props.usageGraphRevision}
@@ -737,6 +741,8 @@ function UsageGraph(props: {
   privacyMode: boolean;
   lang: DashboardState["lang"];
   usageGraphData?: DashboardUsageGraphData;
+  capacityHistory?: DashboardState["capacityHistory"];
+  capacityRetentionDays: number;
   usageGraphPending?: boolean;
   usageGraphError?: string;
   usageGraphRevision?: string;
@@ -749,7 +755,9 @@ function UsageGraph(props: {
   const [preferences, setPreferences] = useState(loadUsageGraphPreferences);
   const preferencesRef = useRef(preferences);
   const [preferenceSaveFailed, setPreferenceSaveFailed] = useState(false);
-  const { mode: graphMode, windowOffset } = preferences;
+  const { windowOffset } = preferences;
+  const capacityMode = preferences.mode === "capacity";
+  const graphMode: "tokens" | "quota" = preferences.mode === "tokens" ? "tokens" : "quota";
   const range = graphMode === "tokens" ? preferences.tokenRange : preferences.quotaRange;
   const updatePreferences = (patch: Partial<UsageGraphPreferences>): void => {
     const next = { ...preferencesRef.current, ...patch };
@@ -809,7 +817,7 @@ function UsageGraph(props: {
     const end = graphMode === "tokens" ? (Math.floor(props.now / 86_400_000) + 1) * 86_400_000 : props.now;
     return { mode: graphMode, from: end - (windowOffset + 1) * rangeDuration, to: end - windowOffset * rangeDuration };
   }, [graphMode, rangeDuration, windowOffset, props.usageGraphRevision, props.usageGraphSource]);
-  useEffect(() => { if (!props.usageGraphPaused) loadQueryRef.current?.(queryWindow); }, [queryWindow, props.usageGraphPaused]);
+  useEffect(() => { if (!capacityMode && !props.usageGraphPaused) loadQueryRef.current?.(queryWindow); }, [capacityMode, queryWindow, props.usageGraphPaused]);
   const graphStartAt = data?.from ?? queryWindow.from;
   const graphEndAt = data?.to ?? queryWindow.to;
   const duration = graphEndAt - graphStartAt;
@@ -885,11 +893,11 @@ function UsageGraph(props: {
     if (event.at >= hovered.bar.bucketStart && event.at < hovered.bar.bucketEnd) dayUsageByAccount.set(event.accountId, (dayUsageByAccount.get(event.accountId) ?? 0) + event.used);
   }
   return (
-    <div class="usage-graph-card" ref={cardRef} data-mode={graphMode} aria-label={graphMode === "tokens" ? "Token usage chart" : "Quota usage chart"}>
+    <div class="usage-graph-card" ref={cardRef} data-mode={preferences.mode} aria-label={capacityMode ? "Accounts capacity chart" : graphMode === "tokens" ? "Token usage chart" : "Quota usage chart"}>
       <div class="usage-graph-head">
         <div class="usage-graph-title">
-          <strong>{graphMode === "tokens" ? "Tokens" : "Quota"}</strong>
-          <button ref={summaryButtonRef} type="button" class="usage-graph-summary-trigger" aria-label="View account usage stats" aria-expanded={Boolean(accountSummary)} aria-describedby={accountSummary ? summaryTooltipId : undefined}
+          <strong>{capacityMode ? "Accounts" : graphMode === "tokens" ? "Tokens" : "Quota"}</strong>
+          {!capacityMode ? <button ref={summaryButtonRef} type="button" class="usage-graph-summary-trigger" aria-label="View account usage stats" aria-expanded={Boolean(accountSummary)} aria-describedby={accountSummary ? summaryTooltipId : undefined}
             onMouseEnter={event => { keepSummaryOpen(); setHovered(undefined); setSettingsOpen(false); const anchor = event.currentTarget.getBoundingClientRect(); setAccountSummary(current => current?.pinned ? current : { anchor, pinned: false }); }}
             onMouseLeave={dismissSummaryLater}
             onFocus={event => { keepSummaryOpen(); setHovered(undefined); setSettingsOpen(false); const anchor = event.currentTarget.getBoundingClientRect(); setAccountSummary(current => current?.pinned ? current : { anchor, pinned: false }); }}
@@ -905,20 +913,22 @@ function UsageGraph(props: {
             })}
             {legend.length > USAGE_GRAPH_MAX_COLOR_KEYS ? <small>+{legend.length - USAGE_GRAPH_MAX_COLOR_KEYS}</small> : null}
           </span>
-          </button>
+          </button> : null}
         </div>
         <div class="usage-graph-controls">
-          <div class="usage-graph-ranges">
+          {!capacityMode ? <div class="usage-graph-ranges">
             <select value={activeRange} aria-label="Graph time range" onChange={event => updatePreferences({ [graphMode === "tokens" ? "tokenRange" : "quotaRange"]: event.currentTarget.value as UsageGraphRange, windowOffset: 0 })}>
               {availableRanges.map(candidate => <option key={candidate.key} value={candidate.key}>{graphMode === "tokens" && candidate.key === "24h" ? "1D" : candidate.label}</option>)}
             </select>
-          </div>
+          </div> : null}
           <div class="usage-graph-settings-wrap">
             <button ref={menuButtonRef} type="button" class={settingsOpen ? "active" : ""} aria-label="Graph settings" aria-expanded={settingsOpen} title="Graph settings" onClick={() => { setHovered(undefined); setSettingsOpen(open => !open); }}>⚙</button>
             {settingsOpen ? createPortal(<div ref={menuRef} class="usage-graph-settings-popover" role="dialog" aria-label="Graph settings">
               <strong>Chart data</strong>
-              <button type="button" class={graphMode === "quota" ? "active" : ""} aria-pressed={graphMode === "quota"} onClick={() => { updatePreferences({ mode: "quota", windowOffset: 0 }); setSettingsOpen(false); }}>Quota changes</button>
+              <button type="button" class={preferences.mode === "quota" ? "active" : ""} aria-pressed={preferences.mode === "quota"} onClick={() => { updatePreferences({ mode: "quota", windowOffset: 0 }); setSettingsOpen(false); }}>Quota changes</button>
               <button type="button" class={graphMode === "tokens" ? "active" : ""} aria-pressed={graphMode === "tokens"} onClick={() => { updatePreferences({ mode: "tokens", windowOffset: 0 }); setSettingsOpen(false); }}>Token usage</button>
+              <button type="button" class={capacityMode ? "active" : ""} aria-pressed={capacityMode} onClick={() => { updatePreferences({ mode: "capacity", windowOffset: 0 }); setAccountSummary(undefined); setSettingsOpen(false); }}>Accounts</button>
+              {capacityMode ? <p class="usage-graph-details-note">Recorded capacity errors by account. Select a column for the latest quota and errors.</p> : <>
               <p class="usage-graph-details-note">{graphMode === "tokens" ? `Saved VS Code tokens across accounts · UTC. ${props.automaticTokenHistory ? "Checked on account load, at the configured interval. Missing history loads automatically." : "Automatic collection is off. Enable Automatic token history in Settings to collect usage."}` : "Quota used by each account in the selected period. Timing is estimated between quota checks."}</p>
               <div class="usage-graph-cache-head"><span>{graphMode === "tokens" ? "Saved accounts" : "Account usage"}</span>
                 {graphMode === "tokens" ? <button type="button" disabled={props.tokenHistoryRefresh?.busy || !props.accounts.length} onClick={() => props.tokenHistoryRefresh?.refresh(props.accounts.map(account => account.id))}>{renderRefreshIcon()} Refresh all</button> : <small>Used · last checked</small>}
@@ -944,15 +954,17 @@ function UsageGraph(props: {
               </div>
               {feedback ? <div class="usage-graph-settings-error" role={error || data?.truncated ? "alert" : "status"}>{feedback}</div> : null}
               {props.usageGraphError ? <button type="button" disabled={props.usageGraphPending} aria-label="Retry saved graph" onClick={() => loadQueryRef.current?.(queryWindow)}>Retry</button> : null}
+              </>}
               {preferenceSaveFailed ? <div class="usage-graph-settings-error" role="alert">Chart choices could not be saved on this device.</div> : null}
             </div>, document.body) : null}
           </div>
-          <div class="usage-graph-navigation">
+          {!capacityMode ? <div class="usage-graph-navigation">
             <button type="button" disabled={windowOffset >= 10_000 || typeof data?.oldestAt !== "number" || !Number.isFinite(data.oldestAt) || data.oldestAt >= graphStartAt} title="Older period" aria-label="Older period" onClick={() => updatePreferences({ windowOffset: windowOffset + 1 })}>‹</button>
             <button type="button" disabled={windowOffset === 0} title="Newer period" aria-label="Newer period" onClick={() => updatePreferences({ windowOffset: Math.max(0, windowOffset - 1) })}>›</button>
-          </div>
+          </div> : null}
         </div>
       </div>
+      {capacityMode ? <CapacityGraph accounts={props.accounts} history={props.capacityHistory} retentionDays={props.capacityRetentionDays} privacyMode={props.privacyMode} /> : <>
       <div class="usage-graph-stage" ref={graphStageRef} onMouseLeave={dismissBarTooltipLater}>
         <div class="usage-graph-axis" aria-hidden="true">
           {[maximum, maximum / 2, 0].map((value, index) => <span key={index} style={{ top: `${([10, 31, 52][index]! / USAGE_GRAPH_VIEWBOX_HEIGHT) * 100}%` }}>{formatAxis(value)}</span>)}
@@ -991,6 +1003,7 @@ function UsageGraph(props: {
         rows={graphAccounts.map(account => ({ ...accountMap.get(account.id)!, used: usageByAccount.get(account.id), checkedAt: graphMode === "tokens" ? cacheByAccount.get(account.id)?.fetchedAt : account.lastQuotaAt, refresh: graphMode === "tokens" ? props.tokenHistoryRefresh?.statuses[account.id] : undefined }))} /> : null}
       {hovered ? <UsageGraphTooltip id={tooltipId} panelRef={barTooltipRef} onMouseEnter={keepBarTooltipOpen} onMouseLeave={dismissBarTooltipLater} bar={hovered.bar} anchor={hovered.anchor} account={accountMap.get(hovered.bar.event.accountId)} mode={graphMode} lang={props.lang} now={props.now} bucketTotal={bucketTotal}
         dayAccounts={graphAccounts.map(account => ({ ...accountMap.get(account.id)!, used: dayUsageByAccount.get(account.id), fetchedAt: cacheByAccount.get(account.id)?.fetchedAt }))} /> : null}
+      </>}
     </div>
   );
 }

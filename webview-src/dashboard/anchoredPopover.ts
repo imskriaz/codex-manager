@@ -14,7 +14,7 @@ export function anchoredPopoverPosition(anchor: Anchor, menu: { width: number; h
 }
 
 /** Keep flyouts beside their trigger as content, scroll and the mobile keyboard change. */
-export function useAnchoredPopover(open: boolean, anchor: { current?: Pick<HTMLElement, 'isConnected' | 'getBoundingClientRect'> | null }, panel: { current?: HTMLElement | null }, align: 'start' | 'center' | 'end' = 'end', attached = false) {
+export function useAnchoredPopover(open: boolean, anchor: { current?: Pick<HTMLElement, 'isConnected' | 'getBoundingClientRect'> | null }, panel: { current?: HTMLElement | null }, align: 'start' | 'center' | 'end' = 'end', attached = false, anchorKey?: string) {
   useLayoutEffect(() => {
     const menu = panel.current;
     if (!open || !menu) return;
@@ -39,5 +39,5 @@ export function useAnchoredPopover(open: boolean, anchor: { current?: Pick<HTMLE
     window.addEventListener('resize', place); window.addEventListener('scroll', place, true);
     window.visualViewport?.addEventListener('resize', place); window.visualViewport?.addEventListener('scroll', place);
     return () => { observer.disconnect(); window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); window.visualViewport?.removeEventListener('resize', place); window.visualViewport?.removeEventListener('scroll', place); };
-  }, [open, align, attached]);
+  }, [open, align, attached, anchorKey]);
 }

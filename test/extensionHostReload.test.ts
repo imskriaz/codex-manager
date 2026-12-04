@@ -39,6 +39,7 @@ describe("bounded shared extension host reload", () => {
     } finally { extension.mockRestore(); vi.useRealTimers(); }
   });
   beforeEach(() => {
+    vi.mocked(vscode.extensions.getExtension).mockReturnValue(undefined);
     vi.mocked(vscode.commands.executeCommand).mockReset();
     vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
       get: (_key: string, fallback: unknown) => fallback
@@ -122,6 +123,7 @@ describe("bounded shared extension host reload", () => {
 
   it("uses one 500ms budget across capture, notification clearing and delivery for automatic reload", async () => {
     vi.useFakeTimers();
+    vi.mocked(vscode.extensions.getExtension).mockReturnValue({ isActive: true } as never);
     vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({ get: (key: string, fallback: unknown) =>
       key === "autoSwitchReloadWindowEnabled" ? true : fallback } as never);
     const warningCount = vi.mocked(vscode.window.showWarningMessage).mock.calls.length;
@@ -133,7 +135,7 @@ describe("bounded shared extension host reload", () => {
       const work = reloadExtensionHostWithSessionCapture(true, true, true);
       await vi.advanceTimersByTimeAsync(500);
       await work;
-      expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.restartExtensionHost");
+      expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.reloadWindow");
       expect(vscode.window.showWarningMessage.mock.calls.slice(warningCount)).not.toContainEqual(
         expect.arrayContaining([expect.stringContaining("could not be fully preserved")])
       );
@@ -209,6 +211,7 @@ describe("bounded shared extension host reload", () => {
 
   it.each(["capture", "clear", "delivery"])("a manual reload interrupts an automatic optional %s wait", async (phase) => {
     vi.useFakeTimers();
+    vi.mocked(vscode.extensions.getExtension).mockReturnValue({ isActive: true } as never);
     let finish!: () => void;
     let delivery: { dispose(): void } | undefined;
     const execute = vi.mocked(vscode.commands.executeCommand);
@@ -225,12 +228,12 @@ describe("bounded shared extension host reload", () => {
     try {
       const background = reloadExtensionHostWithSessionCapture(true, true, true);
       await vi.advanceTimersByTimeAsync(0);
-      expect(execute).not.toHaveBeenCalledWith("workbench.action.restartExtensionHost");
+      expect(execute).not.toHaveBeenCalledWith("workbench.action.reloadWindow");
       const manual = reloadExtensionHostWithSessionCapture(true);
       expect(manual).toBe(background);
       await vi.advanceTimersByTimeAsync(0);
       await manual;
-      expect(execute.mock.calls.filter(([name]) => name === "workbench.action.restartExtensionHost")).toHaveLength(1);
+      expect(execute.mock.calls.filter(([name]) => name === "workbench.action.reloadWindow")).toHaveLength(1);
       finish?.();
       await vi.advanceTimersByTimeAsync(0);
       expect(vi.getTimerCount()).toBe(0);

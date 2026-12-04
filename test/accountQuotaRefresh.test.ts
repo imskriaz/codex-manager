@@ -218,7 +218,7 @@ describe("refreshSingleQuota token automation state", () => {
     clearTokenAutomationErrorMock.mockReset();
     getTokenAutomationSnapshotMock.mockReset().mockReturnValue({ accounts: {} });
     handleCodexAppRestartPreferenceMock.mockReset();
-    vi.mocked(vscode.extensions.getExtension).mockReturnValue({} as never);
+    vi.mocked(vscode.extensions.getExtension).mockReturnValue({ isActive: true } as never);
     autoReloadWindowForAccountMock.mockReset();
     promptWindowReloadForAccountMock.mockReset().mockResolvedValue(false);
     reloadWindowNowMock.mockReset();
@@ -696,7 +696,7 @@ describe("refreshSingleQuota token automation state", () => {
     if (scenario === 'newly-tagged-candidate') repo.listAccounts.mockResolvedValueOnce([active, { ...next, tags: [] }]).mockResolvedValue([active, { ...next, tags: ['C3'] }]);
     vi.spyOn(runningSessions, 'readRunningCodexSessionIds').mockResolvedValue(scenario === 'running' ? ['another-session'] : []);
     const switched = await maybeAutoSwitchForActiveQuota(repo as never, { refresh: vi.fn() }, { modelCapacityAccountId: active.id, capacityStillNeeded: () => scenario !== 'stale-trigger' });
-    expect(switched).toBe(scenario === 'switch'); expect(repo.switchAccount).toHaveBeenCalledTimes(scenario === 'switch' ? 1 : 0);
+    expect(switched).toBe(['switch', 'running'].includes(scenario)); expect(repo.switchAccount).toHaveBeenCalledTimes(['switch', 'running'].includes(scenario) ? 1 : 0);
     if (switched) expect(getAutoSwitchRuntimeSnapshot().lastReason?.trigger).toBe('model_capacity');
   });
 

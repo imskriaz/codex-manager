@@ -1,20 +1,23 @@
-import { listCodexSessionLiveStates } from './codexSessionLive';
 import { waitWithin } from '../utils/concurrency';
 import * as vscode from 'vscode';
 import type { AccountsRepository } from '../storage';
 import type { RefreshView } from '../application/accounts/quota';
 import { maybeAutoSwitchForActiveQuota } from '../application/accounts/quota';
 import { isModelCapacityTag, isCodexCapacityInterruption, isCodexQuotaInterruption } from '../domain/codexSessionState';
-import { getCodexManagerConfiguration, normalizeModelCapacityFailures } from '../infrastructure/config/extensionSettings';
-import { getSqliteStateStore } from '../storage/sqliteState';
+import { getCodexManagerConfiguration, normalizeModelCapacityCooldownMinutes, normalizeModelCapacityFailures, normalizeUsageHistoryRetentionDays } from '../infrastructure/config/extensionSettings';
+import { getSqliteStateStore, isSqliteBusy } from '../storage/sqliteState';
+import { pruneCapacityHistory, recordCapacityFailure } from '../storage/sqliteCapacityHistory';
 import { onDidChangeConfiguration } from '../storage/configurationEvents';
 import { runCrossWindowExclusive } from '../utils/crossWindowOperations';
 import { captureSessionAccount, readRecordedSessionAccount } from './sessionRecording';
-import { onDidInspectRunningCodexSessions, readRecentRunningCodexSessionIds, observeRunningCodexSession, readRunningCodexSessionIds, resolveCodexHome } from './codexSessionResume';
+import { onDidInspectRunningCodexSessions, readRecentRunningCodexSessionIds, observeRunningCodexSession, resolveCodexHome } from './codexSessionResume';
 import { publishDashboardRealtime, subscribeDashboardRealtime } from './dashboardRealtime';
 
-type CapacityFailures = { accountId: string; count: number; seen: string[]; failures?: number[] };
+type CapacityFailures = { accountId: string; count: number; seen: string[]; failures?: number[]; retrying?: string[] };
 export const CAPACITY_TAG_TTL_MS = 60 * 60_000;
+function capacityCooldownMs(): number {
+  return normalizeModelCapacityCooldownMinutes(getCodexManagerConfiguration().get<number>('modelCapacityCooldownMinutes', 60)) * 60_000;
+}
 // The retry service can hold this lease for up to 30 seconds while awaiting
 // dispatch confirmation. Give its terminal outcome time to reach the counter.
 const CAPACITY_LEASE_WAIT_MS = 40_000;
@@ -23,8 +26,8 @@ type CapacityTagLedger = Record<string, number | CapacityTagEntry>;
 function capacityTagEntry(entry: number | CapacityTagEntry): CapacityTagEntry {
   return typeof entry === 'number' ? { taggedAt: entry, tags: ['Capacity'] } : entry;
 }
-export function isCapacityTagExpired(taggedAt: number, now = Date.now()): boolean {
-  return Number.isFinite(taggedAt) && now - taggedAt >= CAPACITY_TAG_TTL_MS;
+export function isCapacityTagExpired(taggedAt: number, now = Date.now(), cooldown = capacityCooldownMs()): boolean {
+  return Number.isFinite(taggedAt) && now - taggedAt >= cooldown;
 }
 
 async function setCapacityTag(repo: AccountsRepository, view: RefreshView, accountId: string, count: number, canUseAccount: (id: string) => boolean, ownedTags: string[] = [], beforeAdd?: (alreadyTagged: boolean, collision: boolean) => boolean): Promise<{ saved: boolean; owned: boolean }> {
@@ -52,6 +55,7 @@ async function expireCapacityTags(repo: AccountsRepository, view: RefreshView, h
   if (!store) return;
   const key = JSON.stringify([home]);
   const ledger = store.get<CapacityTagLedger>('model-capacity-tags', key) ?? {};
+  const now = Date.now(), cooldown = capacityCooldownMs();
   // Counters must expire even when automatic tag storage failed or a manual tag won.
   for (const counterKey of store.keys('model-capacity')) {
     let identity: unknown;
@@ -59,14 +63,14 @@ async function expireCapacityTags(repo: AccountsRepository, view: RefreshView, h
     if (!Array.isArray(identity) || identity[0] !== home) continue;
     const counter = store.get<CapacityFailures>('model-capacity', counterKey);
     if (!counter || !canUseAccount(counter.accountId)) continue;
-    const failures = (Array.isArray(counter.failures) ? counter.failures : []).filter(time => Number.isFinite(time) && !isCapacityTagExpired(time));
+    const failures = recentCapacityFailures(counter, now, cooldown);
     if (counter.count !== failures.length) store.set('model-capacity', counterKey, { ...counter, failures, count: failures.length });
   }
   for (const [accountId, entry] of Object.entries(ledger)) {
     if (!canUseAccount(accountId)) continue;
     const owned = capacityTagEntry(entry);
     const counter = store.get<CapacityFailures>('model-capacity', JSON.stringify([home, accountId]));
-    if (!counter?.failures && !isCapacityTagExpired(owned.taggedAt)) continue;
+    if (!counter?.failures && !isCapacityTagExpired(owned.taggedAt, now, cooldown)) continue;
     const count = counter?.count ?? 0;
     const nextTag = `C${count}`;
     const result = await setCapacityTag(repo, view, accountId, count, canUseAccount, owned.tags, (_tagged, collision) => {
@@ -81,13 +85,23 @@ async function expireCapacityTags(repo: AccountsRepository, view: RefreshView, h
   }
   }, { background: true });
 }
-export function countModelCapacityOutcome(previous: CapacityFailures | undefined, accountId: string, eventId: string, capacity: boolean | undefined): CapacityFailures {
+function recentCapacityFailures(counter: CapacityFailures | undefined, now = Date.now(), cooldown = capacityCooldownMs()): number[] {
+  return (Array.isArray(counter?.failures) ? counter.failures : []).filter(time => Number.isFinite(time) && !isCapacityTagExpired(time, now, cooldown));
+}
+
+export function countModelCapacityOutcome(previous: CapacityFailures | undefined, accountId: string, eventId: string, capacity: boolean | undefined, isRetry = false, retryId = eventId): CapacityFailures {
   const state = previous?.accountId === accountId && Number.isSafeInteger(previous.count) && previous.count >= 0 && Array.isArray(previous.seen) && previous.seen.every(id => typeof id === 'string') ? previous : { accountId, count: 0, seen: [] };
-  if (state.seen.includes(eventId)) return state;
+  const retrying = Array.isArray(state.retrying) ? state.retrying : [];
+  const seen = state.seen.includes(eventId);
+  if (isRetry ? state.seen.includes(retryId) : seen && capacity !== false && !retrying.includes(eventId)) return state;
   const now = Date.now();
-  const recent = (Array.isArray(state.failures) ? state.failures : []).filter(time => Number.isFinite(time) && !isCapacityTagExpired(time, now));
-  const failures = capacity === undefined ? recent : capacity ? [...recent, now].slice(-1000) : [];
-  return { accountId, count: failures.length, failures, seen: [...state.seen, eventId].slice(-512) };
+  const recent = recentCapacityFailures(state, now);
+  const failures = capacity === false ? [] : capacity && (isRetry || !seen) ? [...recent, now].slice(-1000) : recent;
+  return {
+    accountId, count: failures.length, failures,
+    seen: [...new Set([...state.seen, eventId, ...(isRetry ? [retryId] : [])])].slice(-512),
+    retrying: isRetry ? [...new Set([...retrying, eventId])].slice(-512) : retrying.filter(id => id !== eventId)
+  };
 }
 
 /** Count terminal attempts once across sessions and reloads, using the normal switch guards. */
@@ -99,11 +113,40 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
   const sources = new Map<string, { home: string; accountId: string }>();
   const startedAt = Date.now();
   const observed = new Set<string>();
+  const historyRetries = new Map<string, NodeJS.Timeout>();
   let disposed = false, revision = 0, queued = 0;
   let pending = Promise.resolve();
-  const expiryTimer = setInterval(() => { void expireCapacityTags(repo, view, resolveCodexHome(), canUseAccount).catch(error => console.warn('[codexManager] Capacity tag expiry failed', error)); }, 60_000);
+  const saveHistory = (accountId: string, eventId: string, at: number, message: string, attempt = 0): void => {
+    if (disposed || historyRetries.has(eventId)) return;
+    try {
+      const store = getSqliteStateStore();
+      if (!store) throw new Error('Capacity history storage is unavailable.');
+      recordCapacityFailure(store, accountId, eventId, at, message);
+    } catch (error) {
+      if (attempt < 2 && historyRetries.size < 128 && isSqliteBusy(error)) {
+        const timer = setTimeout(() => {
+          historyRetries.delete(eventId);
+          saveHistory(accountId, eventId, at, message, attempt + 1);
+        }, 250 * (attempt + 1));
+        timer.unref?.();
+        historyRetries.set(eventId, timer);
+      } else console.warn('[codexManager] Capacity history could not save a failure', error);
+    }
+  };
+  let historyCleanupAt = 0;
+  const expire = () => {
+    if (Date.now() >= historyCleanupAt) {
+      try {
+        const store = getSqliteStateStore();
+        if (store) pruneCapacityHistory(store, normalizeUsageHistoryRetentionDays(getCodexManagerConfiguration().get<number>('usageHistoryRetentionDays', 30)));
+        historyCleanupAt = Date.now() + 60 * 60_000;
+      } catch (error) { console.warn('[codexManager] Capacity history cleanup deferred', error); }
+    }
+    void expireCapacityTags(repo, view, resolveCodexHome(), canUseAccount).catch(error => console.warn('[codexManager] Capacity tag expiry failed', error));
+  };
+  const expiryTimer = setInterval(expire, 60_000);
   expiryTimer.unref?.();
-  void expireCapacityTags(repo, view, resolveCodexHome(), canUseAccount).catch(error => console.warn('[codexManager] Capacity tag expiry failed', error));
+  expire();
   const enabled = () => {
     const config = getCodexManagerConfiguration();
     return config.get<boolean>('autoSwitchEnabled', true) && config.get<boolean>('modelCapacityAutoSwitchEnabled', true);
@@ -112,24 +155,34 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
     if (disposed || message.type !== 'dashboard:codex-session-live' || message.state.deviceId || message.state.provider === 'claude') return;
     const state = message.state, home = resolveCodexHome();
     const accountId = readRecordedSessionAccount(state.streamId, home) ?? sources.get(state.streamId)?.accountId ?? captureSessionAccount();
-    if (!accountId || state.updatedAt < startedAt) return;
+    if (!accountId || !Number.isSafeInteger(state.updatedAt) || state.updatedAt < startedAt || state.updatedAt > Date.now() + 5 * 60_000) return;
     if (!sources.has(state.streamId)) {
       sources.set(state.streamId, { home, accountId });
       if (sources.size > 512) sources.delete(sources.keys().next().value!);
     }
     const source = sources.get(state.streamId)!;
-    if (source.home !== home || source.accountId !== accountId || captureSessionAccount() !== accountId) return;
-    if (['running', 'starting'].includes(state.status)) { revision++; return; }
-    if (!['failed', 'completed', 'cancelled', 'disconnected'].includes(state.status)) return;
+    if (source.home !== home || source.accountId !== accountId) return;
+    const activeAccount = captureSessionAccount() === accountId;
     const eventId = JSON.stringify([state.sessionId, state.turnId ?? state.streamId]);
-    const failure = JSON.stringify([state.error, state.messages.filter(item => item.kind === 'error')]);
-    const capacity = state.status === 'failed' && !isCodexQuotaInterruption(failure) && isCodexCapacityInterruption(failure);
+    const live = state.status === 'running' || state.status === 'starting';
+    if (live && activeAccount) revision++;
+    const failure = JSON.stringify([state.error, state.messages.filter(item => item.kind === 'error' && (live ? item.status === 'inProgress' : item.status !== 'inProgress'))]);
+    const capacity = (live || state.status === 'failed') && !isCodexQuotaInterruption(failure) && isCodexCapacityInterruption(failure);
+    if (live ? !capacity : !['failed', 'completed', 'cancelled', 'disconnected'].includes(state.status)) return;
+    const retryMessage = state.messages.find(item => item.kind === 'error' && item.status === 'inProgress' && isCodexCapacityInterruption(JSON.stringify(item)));
+    const observationId = live ? JSON.stringify(['retry', eventId, retryMessage?.id]) : eventId;
+    if (observed.has(observationId)) return;
+    if (capacity) {
+      // Keep only a safe diagnostic. Provider payloads can include private details.
+      const message = /\b(?:server|provider)[_ -]*(?:is[_ -]*)?(?:server[_ -]*)?overloaded\b/i.test(failure)
+        ? 'Server overloaded' : 'Selected model is at capacity';
+      saveHistory(accountId, live ? observationId : eventId, state.updatedAt, message);
+    }
+    if (!activeAccount || !canUseAccount(accountId)) return;
     const policyEnabled = enabled();
-    if (observed.has(eventId)) return;
-    observed.add(eventId); if (observed.size > 512) observed.delete(observed.values().next().value!);
-    const anotherRunning = listCodexSessionLiveStates().some(other => other.sessionId !== state.sessionId && !other.deviceId && ['running', 'starting'].includes(other.status));
+    observed.add(observationId); if (observed.size > 512) observed.delete(observed.values().next().value!);
     const epoch = ++revision;
-    if (queued >= 128) { observed.delete(eventId); warn('Model-capacity recovery is busy. This failure was not counted; no switch was requested.'); return; }
+    if (queued >= 128) { observed.delete(observationId); warn('Model-capacity recovery is busy. This failure was not counted; no switch was requested.'); return; }
     queued++;
     pending = pending.then(() => runCrossWindowExclusive(`model-capacity:${home}`, 'Model capacity recovery', async () => {
       if (disposed || home !== resolveCodexHome() || captureSessionAccount() !== accountId) return;
@@ -141,13 +194,10 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
       const counterKey = JSON.stringify([home, accountId]);
       const previous = store.get<CapacityFailures>('model-capacity', counterKey) ?? store.get<CapacityFailures>('model-capacity', key);
       const tagLedger = () => store.get<CapacityTagLedger>('model-capacity-tags', key) ?? {};
-      let outcome: boolean | undefined = policyEnabled && enabled() && capacity;
-      if (capacity && policyEnabled && enabled()) {
-        const running = anotherRunning || (await waitWithin(readRunningCodexSessionIds(home), 5000, 'Running sessions could not be verified. The model-capacity failure was not counted.')).some(id => id !== state.sessionId);
-        if (running) outcome = undefined;
-      }
-      if (disposed || home !== resolveCodexHome() || captureSessionAccount() !== accountId) return;
-      const next = countModelCapacityOutcome(previous, accountId, eventId, outcome);
+      let outcome: boolean | undefined = capacity
+        ? (policyEnabled && enabled() ? true : undefined)
+        : state.status === 'completed' || state.status === 'failed' ? false : undefined;
+      const next = countModelCapacityOutcome(previous, accountId, eventId, outcome, live, observationId);
       if (next === previous) return;
       if (next.count === 0 && outcome !== undefined && canUseAccount(accountId)) {
         const tags = tagLedger();
@@ -159,7 +209,7 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
       }
       store.set('model-capacity', counterKey, next);
       const threshold = normalizeModelCapacityFailures(getCodexManagerConfiguration().get<number>('modelCapacityFailureCount', 3));
-      if (outcome !== true || disposed || !enabled() || !canUseAccount(accountId)) return;
+      if (outcome !== true || disposed || !canUseAccount(accountId) || !next.count) return;
       try {
         const tags = tagLedger();
         const owned = tags[accountId] === undefined ? undefined : capacityTagEntry(tags[accountId]);
@@ -187,16 +237,19 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
       } catch (error) {
         warn(`The Capacity tag could not be saved. Existing tags were kept. ${error instanceof Error ? error.message : ''}`);
       }
-      if (next.count < threshold) return;
-      const switched = await maybeAutoSwitchForActiveQuota(repo, view, { canUseAccount, modelCapacityAccountId: accountId, capacityStillNeeded: () => !disposed && epoch === revision && enabled() && (next.failures ?? []).filter(time => !isCapacityTagExpired(time)).length >= normalizeModelCapacityFailures(getCodexManagerConfiguration().get<number>('modelCapacityFailureCount', 3)) && home === resolveCodexHome() && captureSessionAccount() === accountId });
-      if (!switched) warn('Model capacity threshold reached. Automatic switching was deferred by account availability, ownership, lock or running-session rules. The capacity failure was saved for recovery.');
+      if (!policyEnabled || !enabled() || next.count < threshold) return;
+      const needed = () => !disposed && epoch === revision && enabled() && recentCapacityFailures(next).length >= normalizeModelCapacityFailures(getCodexManagerConfiguration().get<number>('modelCapacityFailureCount', 3)) && home === resolveCodexHome() && captureSessionAccount() === accountId;
+      if (!needed()) return;
+      const switched = await maybeAutoSwitchForActiveQuota(repo, view, { canUseAccount, modelCapacityAccountId: accountId, capacityStillNeeded: needed });
+      if (!switched) warn('Model capacity threshold reached. Automatic switching was deferred by account availability, ownership or lock rules. The capacity failure was saved for recovery.');
     }, { background: true, waitMs: CAPACITY_LEASE_WAIT_MS })).catch(error => {
-      observed.delete(eventId);
+      observed.delete(observationId);
       console.warn('[codexManager] model capacity recovery could not complete', error);
       warn(error instanceof Error ? error.message : 'Model capacity recovery could not complete. Refresh before retrying.');
     }).finally(() => { queued--; });
   });
   const changed = onDidChangeConfiguration(event => {
+    if (event.affectsConfiguration('codexManager.modelCapacityCooldownMinutes')) expire();
     if (event.affectsConfiguration('codexManager.modelCapacityFailureCount')) {
       if (queued >= 128) { warn('Model-capacity recovery is busy. The new threshold was saved; switching will be checked on the next failure.'); return; }
       const accountId = captureSessionAccount(), home = resolveCodexHome(), epoch = ++revision;
@@ -205,7 +258,7 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
       pending = pending.then(() => runCrossWindowExclusive(`model-capacity:${home}`, 'Model capacity threshold change', async () => {
         const needed = () => {
           const counter = getSqliteStateStore()?.get<CapacityFailures>('model-capacity', JSON.stringify([home, accountId]));
-          const count = (Array.isArray(counter?.failures) ? counter.failures : []).filter(time => Number.isFinite(time) && !isCapacityTagExpired(time)).length;
+          const count = recentCapacityFailures(counter).length;
           return !disposed && epoch === revision && enabled() && home === resolveCodexHome() && captureSessionAccount() === accountId && canUseAccount(accountId) && count >= normalizeModelCapacityFailures(getCodexManagerConfiguration().get<number>('modelCapacityFailureCount', 3));
         };
         if (!needed()) return;
@@ -216,14 +269,14 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
     }
     if (!event.affectsConfiguration('codexManager.autoSwitchEnabled') && !event.affectsConfiguration('codexManager.modelCapacityAutoSwitchEnabled')) return;
     revision++;
-    const store = getSqliteStateStore(), accountId = captureSessionAccount();
-    if (!store || !accountId) return;
-    try { store.set('model-capacity', JSON.stringify([resolveCodexHome(), accountId]), { accountId, count: 0, seen: [], failures: [] }); }
-    catch (error) { console.warn('[codexManager] model capacity counter reset failed', error); }
   });
   const inspections = onDidInspectRunningCodexSessions(home => {
     if (disposed || home !== resolveCodexHome()) return;
     for (const id of readRecentRunningCodexSessionIds(home) ?? []) observeRunningCodexSession({ id, title: id, status: 'running' });
   });
-  return { dispose() { disposed = true; revision++; clearInterval(expiryTimer); stop(); changed.dispose(); inspections.dispose(); sources.clear(); observed.clear(); } };
+  return { dispose() {
+    disposed = true; revision++; clearInterval(expiryTimer);
+    for (const timer of historyRetries.values()) clearTimeout(timer);
+    historyRetries.clear(); stop(); changed.dispose(); inspections.dispose(); sources.clear(); observed.clear();
+  } };
 }

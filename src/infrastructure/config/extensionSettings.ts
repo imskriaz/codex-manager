@@ -39,8 +39,6 @@ export class ExtensionSettingsStore {
       persistentLoggingEnabled: isPersistentLoggingEnabled(),
       persistentLogRetentionDays: getPersistentLogRetentionDays(),
       persistentLogLevel: getPersistentLogLevel(),
-      codexAppRestartEnabled: config.get<boolean>("codexAppRestartEnabled", false),
-      codexAppRestartMode: config.get<"auto" | "manual">("codexAppRestartMode") ?? "auto",
       cliIntegrationEnabled: config.get<boolean>("cliIntegrationEnabled", false),
       codexModuleEnabled: isRuntimeModuleEnabled('codex'),
       claudeModuleEnabled: isRuntimeModuleEnabled('claude'),
@@ -62,12 +60,12 @@ export class ExtensionSettingsStore {
       autoSwitchEnabled: config.get<boolean>("autoSwitchEnabled", true),
       modelCapacityAutoSwitchEnabled: config.get<boolean>('modelCapacityAutoSwitchEnabled', true),
       modelCapacityFailureCount: normalizeModelCapacityFailures(config.get<number>('modelCapacityFailureCount', 3)),
+      modelCapacityCooldownMinutes: normalizeModelCapacityCooldownMinutes(config.get<number>('modelCapacityCooldownMinutes', 60)),
       autoSwitchWaitForSessionsEnabled: config.get<boolean>("autoSwitchWaitForSessionsEnabled", false),
       // The 5-hour quota is always part of automatic quota control. Keep the
       // legacy field in the dashboard model for old snapshots, but do not read
       // the removed user setting anymore.
       hourlyQuotaControlEnabled: true,
-      autoSwitchReloadWindowEnabled: config.get<boolean>("autoSwitchReloadWindowEnabled", true),
       autoResumeEnabled: isAutoResumeEnabled(config),
       crossWindowAccountModeEnabled: config.get<boolean>("crossWindowAccountModeEnabled", false),
       autoSwitchHourlyThreshold: normalizeAutoSwitchThreshold(config.get<number>("autoSwitchHourlyThreshold", 0)),
@@ -268,6 +266,10 @@ export function normalizeTokenHistoryRetentionDays(value: number): number {
 
 export function normalizeModelCapacityFailures(value: number): number {
   return Number.isFinite(value) ? Math.max(1, Math.min(10, Math.round(value))) : 3;
+}
+
+export function normalizeModelCapacityCooldownMinutes(value: number): number {
+  return Number.isFinite(value) ? Math.max(5, Math.min(240, Math.round(value / 5) * 5)) : 60;
 }
 
 export function isRuntimeModuleEnabled(provider: 'codex' | 'claude'): boolean {

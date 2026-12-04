@@ -50,7 +50,7 @@ export function messageAgentIds(message: DashboardCliSessionMessage): string[] {
   const read = (value: unknown, depth = 0): void => {
     if (depth > 6 || !value || typeof value !== 'object') return;
     for (const [key, item] of Object.entries(value as Record<string, unknown>).slice(0, 100)) {
-      if (['agent_id', 'agentId', 'receiverThreadId', 'receiver_thread_id', 'target'].includes(key)) add(item);
+      if (['agent_id', 'agentId', 'agentThreadId', 'agent_thread_id', 'receiverThreadId', 'receiver_thread_id', 'target'].includes(key)) add(item);
       if (['receiverThreadIds', 'receiver_thread_ids', 'ids'].includes(key) && Array.isArray(item)) item.slice(0, 32).forEach(add);
       if (key === 'agentsStates' || key === 'status') { if (item && typeof item === 'object') Object.keys(item).slice(0, 32).forEach(add); }
       if (typeof item === 'string' && ['text', 'output', 'result', 'input', 'arguments'].includes(key) && item.length <= 64_000) { try { read(JSON.parse(item), depth + 1); } catch { /* Prose is not a protocol payload. */ } }
@@ -72,18 +72,25 @@ export function agentActivityLabel(message: DashboardCliSessionMessage, names: R
   if (ids.length > 1) return;
   let name = ids.length === 1 ? names[ids[0]!] : undefined;
   if (!name) {
-    const readName = (value: unknown, depth = 0): string | undefined => {
+    const readName = (value: unknown, keys: RegExp, depth = 0): string | undefined => {
       if (depth > 5 || !value || typeof value !== 'object') return undefined;
-      for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-        if (/^(?:agentName|agentNickname|agent_nickname|agent_role|agentRole|name|task_name)$/i.test(key) && typeof item === 'string' && item.trim()) return item.trim();
-        const nested = readName(item, depth + 1);
+      const entries = Object.entries(value as Record<string, unknown>);
+      for (const [key, item] of entries) {
+        if (keys.test(key) && typeof item === 'string' && item.trim()) return item.trim();
+      }
+      for (const [, item] of entries) {
+        const nested = readName(item, keys, depth + 1);
         if (nested) return nested;
       }
       return undefined;
     };
+    const payloads: unknown[] = [];
     for (const raw of [message.debug, message.arguments, message.result]) {
       if (!raw || raw.length > 64_000) continue;
-      try { name = readName(JSON.parse(raw)); } catch { /* Partial payloads keep their activity label. */ }
+      try { payloads.push(JSON.parse(raw)); } catch { /* Partial payloads keep their activity label. */ }
+    }
+    for (const keys of [/^agent_?nickname$/i, /^agent_?name$/i, /^(?:agent_?path|agent_?role|name|task_name)$/i]) {
+      name = payloads.map(payload => readName(payload, keys)).find(Boolean);
       if (name) break;
     }
   }

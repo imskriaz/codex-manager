@@ -130,12 +130,7 @@ describe("extension manifest configuration", () => {
 
     const property = manifest.contributes?.configuration?.properties?.["codexManager.autoSwitchReloadWindowEnabled"];
 
-    expect(property).toBeTruthy();
-    expect(property).toMatchObject({
-      type: "boolean",
-      default: true
-    });
-    expect(property?.markdownDescription).toContain("Automatically reload");
+    expect(property).toBeUndefined();
   });
 
   it("declares auto resume enabled by default", () => {
@@ -227,8 +222,8 @@ describe("extension manifest configuration", () => {
     };
     const properties = manifest.contributes?.configuration?.properties;
 
-    expect(properties?.["codexManager.codexAppRestartMode"]?.scope).toBe("machine");
-    expect(properties?.["codexManager.codexAppRestartEnabled"]?.scope).toBe("machine");
+    expect(properties?.["codexManager.codexAppRestartMode"]).toBeUndefined();
+    expect(properties?.["codexManager.codexAppRestartEnabled"]).toBeUndefined();
     expect(properties?.["codexManager.codexAppPath"]?.scope).toBe("machine");
     expect(properties?.["codexManager.codexCliPath"]?.scope).toBe("machine");
     expect(properties?.["codexManager.webDashboardEnabled"]?.scope).toBe("machine");

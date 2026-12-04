@@ -103,8 +103,8 @@ export function buildDashboardStateSignature(state: DashboardState): string {
     state.settings.autoSwitchEnabled ? "1" : "0",
     state.settings.modelCapacityAutoSwitchEnabled ? "1" : "0",
     state.settings.modelCapacityFailureCount ?? 3,
+    state.settings.modelCapacityCooldownMinutes ?? 60,
     state.settings.autoSwitchWaitForSessionsEnabled ? "1" : "0",
-    state.settings.autoSwitchReloadWindowEnabled ? "1" : "0",
     state.settings.autoResumeEnabled ? "1" : "0",
     state.settings.autoSwitchRefreshAllBeforeSwitchEnabled ? "1" : "0",
     state.settings.autoSwitchHourlyThreshold,
@@ -134,6 +134,7 @@ export function buildDashboardStateSignature(state: DashboardState): string {
     dailyUsageSignature,
     state.usageSummary?.revision ?? "",
     state.usageSummary?.count ?? "",
+    JSON.stringify(state.capacityHistory ?? null),
     JSON.stringify([state.connectedPeers, state.peerAccounts]),
     accountSignature
   ].join("||");

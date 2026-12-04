@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.0
+
+- Make account switch recovery follow the running desktop app and active Codex extension. Remove restart and reload toggles and preserve model change events in session history.
+- Add an Accounts chart with stacked capacity errors, quota, and saved diagnostics. Show automatic C1 and C2 tags during retries and let users set when they clear. Use Agents panel names in session activity and redesign the Session artifacts dialog.
 ## 3.0.9
 
 - Preserve desktop chat ownership during Auto Resume and show the writer lock even when the chat is idle. Show when a continuation was queued and report progress from the owner's journal when available.
@@ -91,5 +95,4 @@
 
 ## 1.0.9-1.0.0
 
-- Improve account cards, peer updates, dashboard performance, terminal and file workflows, reconnect handling, and startup reliability.
-- Initial release with Codex account management and browser dashboard support.
+- Launch Codex account management and the browser dashboard, then improve account cards, peer updates, terminal and file workflows, and startup reliability.

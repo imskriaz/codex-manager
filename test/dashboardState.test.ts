@@ -10,6 +10,10 @@ vi.mock("../src/auth/oauth", () => ({
   needsTokenRefresh: needsTokenRefreshMock,
   refreshTokens: refreshTokensMock
 }));
+vi.mock("../src/utils/codexApp", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../src/utils/codexApp")>(),
+  resolveCodexAppLaunchPath: vi.fn().mockResolvedValue(undefined)
+}));
 
 import {
   buildDashboardState,

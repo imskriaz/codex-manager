@@ -288,18 +288,8 @@ export class AccountsCommandService {
     if (!shouldSuppressDashboardNotifications()) {
       try {
         if (reloadNeeded) {
-          const reloadAutomatically = getCodexManagerConfiguration().get<boolean>(
-            "autoSwitchReloadWindowEnabled",
-            true
-          );
-          if (!reloadAutomatically) {
-            reloaded = await promptWindowReloadForAccount(account, {
-              message: `Switched to ${account.email}. Reload VS Code?`
-            });
-          } else {
-            void vscode.window.showInformationMessage(`Switched to ${account.email}. Reloading Codex…`);
-            reloaded = await autoReloadWindowForAccount(account.id, false);
-          }
+          void vscode.window.showInformationMessage(`Switched to ${account.email}. Reloading Codex…`);
+          reloaded = await autoReloadWindowForAccount(account.id, false);
         } else {
           reloaded = await autoReloadWindowForAccount(account.id, false);
         }

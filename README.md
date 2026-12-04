@@ -116,6 +116,13 @@ npm install -g @openai/codex
 codex-manager --background
 ```
 
+To upgrade, install the newer package and restart the running host.
+
+```sh
+npm install -g ./codex-manager-<version>.tgz
+codex-manager --restart
+```
+
 Use `codex-manager --version` to check the installed build. The browser dashboard provides account sign-in and runtime setup. A standalone installation can also discover the Codex desktop app CLI. The VS Code extension is optional.
 
 In **Settings > Workspace > Session modules**, use the compact icon beside each module switch to check for runtime updates. When a newer version is confirmed, the icon becomes a download action. Codex and Claude update independently of their editor extensions and desktop apps. New Manager processes use the verified runtime; existing processes keep their current version. Manager keeps the previous runtime if downloading or verification fails. Updating does not enable a disabled module. Check status after a disconnect or uncertain update before retrying, then refresh models. A successful live model list takes priority over the unverified offline fallback catalog.

@@ -11,7 +11,7 @@ let uncertainCommand: Promise<unknown> | undefined;
 class ReloadCommandTimeoutError extends Error {}
 export class AutomaticReloadCancelledError extends Error {
   constructor() {
-    super("Automatic reload is disabled. Reload VS Code to apply the queued account change.");
+    super("The Codex extension is no longer running in this window. The account change is saved.");
     this.name = "AutomaticReloadCancelledError";
   }
 }
@@ -76,13 +76,13 @@ export function reloadExtensionHostWithSessionCapture(
   manualReload = manual;
   const queued = getQueuedAccountSwitch();
   const reload = { type: "dashboard:host-reload" as const, startedAt: Date.now(), fromAccountId: queued?.fromAccountId, toAccountId: queued?.toAccountId };
-  const verifyAutomaticPreference = (): void => {
-    if (inFlightAutomatic && !getCodexManagerConfiguration().get<boolean>("autoSwitchReloadWindowEnabled", true)) {
+  const verifyAutomaticContext = (): void => {
+    if (inFlightAutomatic && (vscode.env.appHost === 'node' || vscode.extensions.getExtension('openai.chatgpt')?.isActive !== true)) {
       throw new AutomaticReloadCancelledError();
     }
   };
   const work = (async () => {
-    verifyAutomaticPreference();
+    verifyAutomaticContext();
     publishDashboardRealtime({ ...reload, phase: "reloading" });
     const deadline = Date.now() + 45_000;
     const preparationDeadline = Date.now() + 500;
@@ -104,7 +104,7 @@ export function reloadExtensionHostWithSessionCapture(
       console.warn("[codexManager] session capture did not complete before reload", error);
       captureWarning = `Reload will continue, but Codex sessions could not be fully preserved: ${detail}`;
     } finally { capture.abort(new Error("Reload session capture deadline ended.")); }
-    verifyAutomaticPreference();
+    verifyAutomaticContext();
     if (clearNotifications && !manual.signal.aborted && Date.now() < preparationDeadline) {
       try {
         await command("notifications.clearAll", preparationDeadline - Date.now(), [], false, manual.signal);
@@ -113,7 +113,7 @@ export function reloadExtensionHostWithSessionCapture(
       }
     }
     if (captureWarning && !inFlightAutomatic) void vscode.window.showWarningMessage(captureWarning);
-    verifyAutomaticPreference();
+    verifyAutomaticContext();
     const config = getCodexManagerConfiguration();
     let interruptDelivery: (() => void) | undefined;
     let delivered = false;
@@ -132,7 +132,7 @@ export function reloadExtensionHostWithSessionCapture(
     if (!delivered && !inFlightAutomatic) {
       void vscode.window.showWarningMessage("Reload will continue, but browser notification delivery could not be confirmed. Review the dashboard once reconnected.");
     }
-    verifyAutomaticPreference();
+    verifyAutomaticContext();
     const closing = new AbortController();
     try {
       await command("codexManager.closeEditorsForExtensionHostRestart", Math.min(8_000, deadline - Date.now()), [
@@ -142,7 +142,7 @@ export function reloadExtensionHostWithSessionCapture(
       console.warn("[codexManager] editor cleanup did not complete before reload", error);
       if (!inFlightAutomatic) void vscode.window.showWarningMessage(`Reload will continue, but some Codex or Codex Manager tabs could not close: ${error instanceof Error ? error.message : String(error)}`);
     } finally { closing.abort(new Error("Reload editor cleanup ended.")); }
-    verifyAutomaticPreference();
+    verifyAutomaticContext();
     // Codex webviews need a fresh window context to reconnect their native owner.
     if (vscode.extensions?.getExtension?.("openai.chatgpt") ||
         (typeof config.inspect === "function" && ["autoSwitchWaitForSessionsEnabled", "encryptedSyncClaimAllAccountsEnabled"].some(key => !config.inspect(key)))) {
@@ -155,7 +155,7 @@ export function reloadExtensionHostWithSessionCapture(
       // A timed-out command may already have restarted VS Code. Never issue a
       // second restart while its acknowledgement has an uncertain outcome.
       if (error instanceof ReloadCommandTimeoutError) throw error;
-      verifyAutomaticPreference();
+      verifyAutomaticContext();
       console.warn("[codexManager] extension host restart failed; reloading the window", error);
       await command("workbench.action.reloadWindow", deadline - Date.now());
     }

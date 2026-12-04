@@ -4,9 +4,11 @@ import * as operations from '../src/utils/crossWindowOperations';
 import type { AccountsRepository } from '../src/storage';
 import type { DashboardCodexSessionLiveState } from '../src/domain/dashboard/types';
 const mocks = vi.hoisted(() => ({ records: new Map<string, unknown>(), config: {} as Record<string, unknown>, account: 'active', home: 'D:/home', failStorage: false, failTagLedger: false, running: vi.fn(), live: vi.fn(), switch: vi.fn(), inspect: vi.fn(), recent: vi.fn(), observe: vi.fn() }));
-vi.mock('../src/storage/sqliteState', () => ({ getSqliteStateStore: () => ({ get: (n: string, k: string) => mocks.records.get(n + k), keys: (n: string) => [...mocks.records.keys()].filter(key => key.startsWith(n + '[')).map(key => key.slice(n.length)), set: (n: string, k: string, value: unknown) => { if (mocks.failStorage || mocks.failTagLedger && n === 'model-capacity-tags') throw Error('Storage full'); mocks.records.set(n + k, structuredClone(value)); } }) }));
+vi.mock('../src/storage/sqliteState', () => ({ isSqliteBusy: (error: { errcode?: number }) => error?.errcode === 5, getSqliteStateStore: () => ({ get: (n: string, k: string) => mocks.records.get(n + k), keys: (n: string) => [...mocks.records.keys()].filter(key => key.startsWith(n + '[')).map(key => key.slice(n.length)), set: (n: string, k: string, value: unknown) => { if (mocks.failStorage || mocks.failTagLedger && n === 'model-capacity-tags') throw Error('Storage full'); mocks.records.set(n + k, structuredClone(value)); } }) }));
 vi.mock('../src/infrastructure/config/extensionSettings', async original => ({ ...await original<typeof import('../src/infrastructure/config/extensionSettings')>(), getCodexManagerConfiguration: () => ({ get: (key: string, fallback: unknown) => mocks.config[key] ?? fallback }) }));
 const recordedAccount = vi.hoisted(() => vi.fn<() => string | undefined>());
+vi.mock('../src/storage/sqliteCapacityHistory', () => ({ pruneCapacityHistory: vi.fn(), recordCapacityFailure: vi.fn() }));
+import { recordCapacityFailure } from '../src/storage/sqliteCapacityHistory';
 vi.mock('../src/services/sessionRecording', () => ({ captureSessionAccount: () => mocks.account, readRecordedSessionAccount: recordedAccount }));
 vi.mock('../src/services/codexSessionResume', () => ({ resolveCodexHome: () => mocks.home, readRunningCodexSessionIds: mocks.running, onDidInspectRunningCodexSessions: mocks.inspect, readRecentRunningCodexSessionIds: mocks.recent, observeRunningCodexSession: mocks.observe }));
 vi.mock('../src/services/codexSessionLive', () => ({ listCodexSessionLiveStates: mocks.live }));
@@ -22,6 +24,7 @@ const emit = (state: DashboardCodexSessionLiveState) => publishDashboardRealtime
 const flush = async () => { for (let i = 0; i < 50; i++) await Promise.resolve(); };
 const ledger = () => mocks.records.get('model-capacity' + JSON.stringify([mocks.home, mocks.account])) as { count: number } | undefined;
 beforeEach(() => {
+  vi.mocked(recordCapacityFailure).mockClear();
   recordedAccount.mockReset();
   mocks.records.clear(); mocks.config = {}; mocks.account = 'active'; mocks.home = 'D:/home'; mocks.failStorage = false; mocks.failTagLedger = false;
   mocks.running.mockReset().mockResolvedValue([]); mocks.live.mockReset().mockReturnValue([]); mocks.switch.mockReset().mockResolvedValue(true);
@@ -83,6 +86,7 @@ it('uses the recorded turn account and keeps quota rejections out of capacity re
   emit(snapshot('quota', { error: 'Usage limit reached', messages: [{ id: 'earlier-capacity', kind: 'error', text: 'Selected model is at capacity', status: 'inProgress' }] })); await flush();
   expect(mocks.switch).not.toHaveBeenCalled();
   expect(tags).toEqual(['Work']);
+  expect(recordCapacityFailure).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'previous-account', JSON.stringify(['old-account','old-account']), expect.any(Number), 'Selected model is at capacity');
 });
 it('resets on success and other failures, and honors a configurable threshold', async () => {
   mocks.config.modelCapacityFailureCount = 2;
@@ -93,19 +97,29 @@ it('resets on success and other failures, and honors a configurable threshold', 
   emit(snapshot('three')); await flush(); expect(mocks.switch).not.toHaveBeenCalled();
   emit(snapshot('four')); await flush(); expect(mocks.switch).toHaveBeenCalledOnce();
 });
-it('ignores failures while any other session is running without tagging the account', async () => {
+it('counts capacity failures even while another session is running', async () => {
   emit(snapshot('one')); await flush();
   mocks.running.mockResolvedValue(['other']); emit(snapshot('ignored')); await flush();
-  expect(ledger()?.count).toBe(1); expect(tags).not.toContain('Capacity');
-  mocks.running.mockResolvedValue([]); emit(snapshot('ignored')); await flush(); expect(ledger()?.count).toBe(1);
-  mocks.live.mockReturnValue([snapshot('other', { status: 'running' })]); emit(snapshot('also-ignored')); await flush(); expect(ledger()?.count).toBe(1);
-  mocks.live.mockReturnValue([]); emit(snapshot('last')); await flush(); expect(ledger()?.count).toBe(2);
-  expect(mocks.switch).not.toHaveBeenCalled();
+  expect(ledger()?.count).toBe(2); expect(tags).toContain('C2');
+  emit(snapshot('ignored')); await flush(); expect(ledger()?.count).toBe(2);
+  mocks.live.mockReturnValue([snapshot('other', { status: 'running' })]); emit(snapshot('also-ignored')); await flush();
+  expect(ledger()?.count).toBe(3); expect(mocks.switch).toHaveBeenCalledOnce();
 });
 it.each(['autoSwitchEnabled', 'modelCapacityAutoSwitchEnabled'])('does not count or switch with %s off', async key => {
   mocks.config[key] = false;
   for (const id of ['one', 'two', 'three']) { emit(snapshot(id)); await flush(); }
   expect(ledger()?.count).toBe(0); expect(mocks.switch).not.toHaveBeenCalled(); expect(tags).not.toContain('Capacity');
+  expect(recordCapacityFailure).toHaveBeenCalledTimes(3);
+});
+it('retries a busy history write for the original account without changing switch policy', async () => {
+  vi.useFakeTimers();
+  mocks.config.modelCapacityAutoSwitchEnabled = false;
+  vi.mocked(recordCapacityFailure).mockImplementationOnce(() => { throw Object.assign(new Error('SQLite busy'), { errcode: 5 }); });
+  emit(snapshot('busy'));
+  mocks.account = 'new';
+  await vi.advanceTimersByTimeAsync(250);
+  expect(vi.mocked(recordCapacityFailure).mock.calls.map(call => call[1])).toEqual(['active', 'active']);
+  expect(mocks.switch).not.toHaveBeenCalled();
 });
 it('recovers counts across restart without counting replayed terminal events', async () => {
   emit(snapshot('one')); await flush(); emit(snapshot('two')); await flush(); registration.dispose();
@@ -119,12 +133,12 @@ it('rejects stale, remote, and old-account streams and resets on account changes
   expect(ledger()).toBeUndefined();
   emit(snapshot('new')); await flush(); expect(ledger()?.count).toBe(1); expect(mocks.switch).not.toHaveBeenCalled();
 });
-it('keeps failures inconclusive when storage or session inspection fails', async () => {
+it('retries a failed counter write without relying on optional session inspection', async () => {
   mocks.failStorage = true; emit(snapshot('disk')); await flush();
   mocks.failStorage = false; emit(snapshot('disk')); await flush();
   expect(ledger()?.count).toBe(1); expect(mocks.switch).not.toHaveBeenCalled();
   mocks.running.mockRejectedValueOnce(Error('Owner offline')); emit(snapshot('offline')); await flush();
-  expect(ledger()?.count).toBe(1); expect(mocks.switch).not.toHaveBeenCalled(); expect(notices.length).toBe(2);
+  expect(ledger()?.count).toBe(2); expect(mocks.switch).not.toHaveBeenCalled(); expect(notices.length).toBe(1);
 });
 it('does not lose user tags on a conflict and reports a full tag list separately', async () => {
   mocks.config.modelCapacityFailureCount = 1;
@@ -185,11 +199,35 @@ it('defers expiry for a foreign account and removes only Capacity after ownershi
   registration = registerModelCapacitySwitch(repo as unknown as AccountsRepository, { refresh: vi.fn() }, () => true);
   await flush(); expect(tags).toEqual(['Work']); expect(mocks.records.get(key)).toEqual({});
 });
-it('does not count or tag an old account when activation changes during session inspection', async () => {
-  let inspected!: (ids: string[]) => void;
-  mocks.running.mockReturnValueOnce(new Promise<string[]>(resolve => { inspected = resolve; }));
-  emit(snapshot('old-account')); await flush(); mocks.account = 'new'; inspected([]); await flush();
+it('does not count or tag an old account when activation changes before queued work', async () => {
+  emit(snapshot('old-account')); mocks.account = 'new'; await flush();
   expect(ledger()).toBeUndefined(); expect(repo.setAccountTags).not.toHaveBeenCalled(); expect(mocks.switch).not.toHaveBeenCalled();
+});
+
+it('tags each distinct retry and switches at the threshold while running', async () => {
+  mocks.config.modelCapacityFailureCount = 2;
+  const retry = (id: string) => snapshot('turn', { status: 'running', error: undefined, messages: [{ id, kind: 'error', text: 'Model at capacity · Retrying...', status: 'inProgress' }] });
+  emit(retry('retry-1')); await flush();
+  expect(tags).toContain('C1'); expect(mocks.switch).not.toHaveBeenCalled();
+  emit(retry('retry-1')); await flush(); expect(ledger()?.count).toBe(1);
+  emit(retry('retry-2')); await flush();
+  expect(tags).toContain('C2'); expect(mocks.switch).toHaveBeenCalledOnce();
+  emit(snapshot('turn')); await flush(); expect(ledger()?.count).toBe(2);
+});
+
+it('clears live retry tags when the same turn succeeds', async () => {
+  emit(snapshot('turn', { status: 'running', error: undefined, messages: [{ id: 'retry', kind: 'error', text: 'Model at capacity', status: 'inProgress' }] })); await flush();
+  expect(tags).toContain('C1');
+  emit(snapshot('turn', { status: 'completed', error: undefined })); await flush();
+  expect(tags).toEqual(['Work']); expect(ledger()?.count).toBe(0);
+});
+
+it('applies a shortened cooldown to persisted tags immediately', async () => {
+  emit(snapshot('one')); await flush();
+  vi.useFakeTimers(); vi.setSystemTime(Date.now() + 10 * 60_000);
+  mocks.config.modelCapacityCooldownMinutes = 5;
+  fireSqliteConfigurationChanges(['modelCapacityCooldownMinutes']); await flush();
+  expect(tags).toEqual(['Work']); expect(ledger()?.count).toBe(0);
 });
 it('leaves expiry untouched while the capacity operation lease is busy', async () => {
   registration.dispose(); tags = ['Work', 'Capacity'];

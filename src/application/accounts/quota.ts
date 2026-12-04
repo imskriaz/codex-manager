@@ -62,13 +62,11 @@ import {
 } from "./autoQueueOrder";
 import {
   autoReloadWindowForAccount,
-  handleCodexAppRestartPreference,
-  promptWindowReloadForAccount
+  handleCodexAppRestartPreference
 } from "./switchEffects";
 import { accountQuotaAvailability } from "../../utils/quotaWindows";
 
 const AUTO_SWITCH_ENABLED = "autoSwitchEnabled";
-const AUTO_SWITCH_RELOAD_WINDOW_ENABLED = "autoSwitchReloadWindowEnabled";
 const QUOTA_WARNING_ENABLED = "quotaWarningEnabled";
 // One native warning is enough while the same account/dimension remains below
 // the same threshold. The count resets after recovery or a threshold change.
@@ -762,7 +760,7 @@ async function evaluateAutoSwitchForActiveQuota(
     return false;
   }
 
-  if (!reauthorization && await deferAutoSwitchForSessions(options.userInitiated)) return false;
+  if (!reauthorization && !modelCapacity && await deferAutoSwitchForSessions(options.userInitiated)) return false;
 
   const candidates = accounts
     .filter(account => isAutoSwitchCandidate(account, options))
@@ -971,11 +969,10 @@ async function evaluateAutoSwitchForActiveQuota(
   // Session inspection can await native process checks. Complete it before
   // reading the state used to authorize the switch, since the user can switch
   // accounts or change automation settings while that inspection is pending.
-  if (!reauthorization && await deferAutoSwitchForSessions(options.userInitiated)) return false;
+  if (!reauthorization && !modelCapacity && await deferAutoSwitchForSessions(options.userInitiated)) return false;
   // Revalidate the active identity immediately before mutating auth state. A
   // manual/dashboard switch may have won a race while candidate selection was
   // running; never switch based on that stale list snapshot.
-  if (modelCapacity && (await waitWithin(readRunningCodexSessionIds(), 5000, 'Running sessions could not be verified before the model-capacity switch.')).length) return false;
   const latestAccounts = (await repo.listAccounts()).map(applyCoordinatedQuotaSnapshot);
   const latestActive = latestAccounts.find((account) => account.isActive);
   const latestNext = latestAccounts.find((account) => account.id === next.id);
@@ -1012,7 +1009,7 @@ async function evaluateAutoSwitchForActiveQuota(
         : activeHourlyTriggered
           ? "hourly"
           : "weekly",
-    reloadEnabled: config.get<boolean>(AUTO_SWITCH_RELOAD_WINDOW_ENABLED, false)
+    reloadNeeded: needsWindowReloadForAccount(latestNext.id)
   });
   clearAutoSwitchLock(active.id);
   recordAutoSwitchReason({
@@ -1342,12 +1339,6 @@ async function finishAutoSwitchReload(
   if (vscode.env.appHost === 'node') return;
   if (level === "info") void vscode.window.showInformationMessage(message);
   if (!needsWindowReloadForAccount(account.id)) return;
-  if (!getCodexManagerConfiguration().get<boolean>(AUTO_SWITCH_RELOAD_WINDOW_ENABLED, false)) {
-    // A dismissed or unanswered prompt must not hold the automation lock.
-    void Promise.resolve(promptWindowReloadForAccount(account, { message: `${message} Reload VS Code?` }))
-      .catch((error: unknown) => showAutoSwitchFailure(new Error(`${message} Reload failed: ${error instanceof Error ? error.message : String(error)}`), userInitiated));
-    return;
-  }
   queueAutoSwitchNotice(`${message} Codex reloaded.`, account.id);
   try {
     const reloaded = await autoReloadWindowForAccount(account.id, !userInitiated);

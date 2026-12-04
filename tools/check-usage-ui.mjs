@@ -3,18 +3,24 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
+import { useWorkspaceDashboardAssets } from './workspace-dashboard-assets.mjs';
 
 // Read the local shell and metadata only; intercept every action in this browser.
 const origin = "http://127.0.0.1:39875";
+const accountsSmoke = process.argv.includes('--accounts-smoke');
 const response = await fetch(`${origin}/api/state`);
 assert.ok(response.ok, "The read-only local dashboard must be available");
 const snapshot = await response.json();
 assert.ok(snapshot.accounts[0], "The smoke check needs one saved account as a rendering fixture");
 snapshot.onboardingCompleted = true;
 snapshot.settings = { ...snapshot.settings, privacyMode: false, dailyTokenUsageEnabled: false, cliIntegrationEnabled: false };
-snapshot.accounts = ["a", "b"].map((id, index) => ({ ...snapshot.accounts[0], id, email: `${id}@example.invalid`, displayName: id,
+snapshot.accounts = (accountsSmoke ? ["a", "b", "disabled"] : ["a", "b"]).map((id, index) => ({ ...snapshot.accounts[0], id, email: `${id}@example.invalid`, displayName: id, enabled: id !== "disabled", provider: "codex",
   accountName: "Usage fixture", runningDeviceName: undefined, isActive: index === 0, isCurrentWindowAccount: index === 0, switchQueued: false }));
 snapshot.usageSummary = { revision: 1, count: 4 };
+snapshot.capacityHistory = { accounts: [{ accountId: "a", count: 2, overloaded: 1, errors: [
+  { at: Date.now() - 1000, message: "Selected model is at capacity" },
+  { at: Date.now() - 2000, message: "Server overloaded" }
+] }, { accountId: "disabled", count: 4, overloaded: 4, errors: [] }] };
 delete snapshot.usageHistory;
 delete snapshot.dailyUsageCache;
 const mockHost = `(() => {
@@ -26,6 +32,7 @@ const mockHost = `(() => {
   window.__addUsageAccounts = () => { state = {...state, accounts:[...state.accounts, ...["c","d","e","f","g","h"].map(id => ({...state.accounts[1],id,email:id+"@example.invalid"}))]}; dispatch({type:"dashboard:snapshot",state}); };
   window.__setUsageAutomatic = enabled => { state = {...state,settings:{...state.settings,dailyTokenUsageEnabled:enabled}}; dispatch({type:"dashboard:snapshot",state}); };
   window.__setUsagePrivacy = enabled => { state = {...state,settings:{...state.settings,privacyMode:enabled}}; dispatch({type:"dashboard:snapshot",state}); };
+  window.__capacityUnavailable = () => { state = {...state,capacityHistory:{unavailable:true,accounts:[]}}; dispatch({type:"dashboard:snapshot",state}); };
   window.__addMissingAccounts = () => {
     window.__missingUsageIds = ["i","j","k","l"];
     state = {...state, settings:{...state.settings,dailyTokenUsageEnabled:true}, usageSummary:{...state.usageSummary,revision:state.usageSummary.revision+1}, accounts:[...state.accounts,...window.__missingUsageIds.map(id => ({...state.accounts[1],id,email:id+"@example.invalid"}))]};
@@ -46,11 +53,12 @@ const mockHost = `(() => {
       if (message.action === 'getUsageGraph') {
         const query = message.payload.usageGraph;
         const tokens = (query.to - query.from <= 7 * day ? 700 : 100) * (window.__tokenScale || 1);
+        const enabledAccounts = state.accounts.filter(account => account.enabled);
         payload.usageGraph = {...query, truncated:false, oldestAt:query.from - day,
-          history: query.mode === 'quota' ? state.accounts.flatMap(account => [
+          history: query.mode === 'quota' ? enabledAccounts.flatMap(account => [
             {accountId:account.id,at:query.from + 60000,hourly:90},
             {accountId:account.id,at:query.to - 60000,hourly:80}]) : [],
-          dailyUsageCache: query.mode === 'tokens' ? state.accounts.filter(account => !window.__missingUsageIds.includes(account.id)).map((account,index) => ({accountId:account.id,
+          dailyUsageCache: query.mode === 'tokens' ? enabledAccounts.filter(account => !window.__missingUsageIds.includes(account.id)).map((account,index) => ({accountId:account.id,
             fetchedAt:Date.now() - (index ? 60000 : 2 * 3600000),usage:{days:30,points:window.__emptyUsage ? [] : window.__richUsage ? Array.from({length:30},(_,i) => ({date:new Date(query.to-(30-i)*day).toISOString().slice(0,10),unit:"tokens",totalTokens:window.__zeroUsage || (window.__mixedZeroUsage && index === 0) ? 0 : 234,extensionTokens:window.__zeroUsage || (window.__mixedZeroUsage && index === 0) ? 0 : 134,otherTokens:window.__zeroUsage || (window.__mixedZeroUsage && index === 0) ? 0 : 100})) : [{date:query.to-query.from===day ? new Date(query.to-day).toISOString().slice(0,10) : date,unit:"tokens",totalTokens:tokens * (index + 1),extensionTokens:Math.floor(tokens * (index + 1) / 2),otherTokens:Math.ceil(tokens * (index + 1) / 2)}]}})) : []};
         if (window.__failUsage) { window.__failUsage = false; error = 'Saved graph database is temporarily unavailable.'; }
       } else if (message.action === 'getDailyUsage') {
@@ -78,10 +86,8 @@ try {
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.route("**/api/**", route => route.abort());
+    await useWorkspaceDashboardAssets(page, origin);
     await page.route("**/assets/browserHost.js*", route => route.fulfill({ contentType: "text/javascript", body: mockHost }));
-    for (const [url, file, contentType] of [["dashboard.js", "media/webview/dashboard/dashboard.js", "text/javascript"], ["dashboard.css", "media/webview/quotaSummary.css", "text/css"]]) {
-      await page.route(`**/assets/${url}*`, route => route.fulfill({ contentType, path: path.resolve(file) }));
-    }
     const started = Date.now();
     await page.goto(`${origin}/`);
     await page.locator(".usage-graph-bar-hitarea").first().waitFor({ timeout: 8000 }).catch(async error => {
@@ -90,12 +96,44 @@ try {
       throw error;
     });
     const loadMs = Date.now() - started;
+    const originalChartHeight = (await page.locator('.usage-graph-card').boundingBox()).height;
+    const settings = page.getByRole('button', { name: 'Graph settings', exact: true });
+    await settings.click();
+    assert.deepEqual(await page.getByRole('dialog', { name: 'Graph settings' }).locator('button').allTextContents(), ['Quota changes', 'Token usage', 'Accounts']);
+    await page.getByRole('button', { name: 'Accounts', exact: true }).click();
+    const capacity = page.getByRole('region', { name: 'Capacity by account' });
+    assert.equal((await page.locator('.usage-graph-card').boundingBox()).height, originalChartHeight, 'Accounts uses the same chart height');
+    const columns = capacity.getByRole('group', { name: 'Account capacity errors' }).getByRole('button');
+    assert.equal(await columns.count(), snapshot.accounts.length);
+    assert.match(await columns.first().getAttribute('aria-label'), /2 errors · 1 model at capacity · 1 server overloaded/);
+    assert.match(await columns.nth(1).getAttribute('aria-label'), /0 errors/);
+    assert.deepEqual(await columns.first().locator('.capacity-graph-segments i').evaluateAll(segments => segments.map(segment => segment.getBoundingClientRect().height)), accountsSmoke ? [10.75, 10.75] : [21.5, 21.5]);
+    await columns.nth(1).click();
+    const capacityTooltip = page.getByRole('tooltip');
+    assert.ok(await capacityTooltip.getByText('No saved capacity errors.', { exact: true }).isVisible());
+    await columns.first().click();
+    assert.ok(await capacityTooltip.getByRole('group', { name: 'Account quota', exact: true }).isVisible());
+    assert.ok(await capacityTooltip.getByText('Server overloaded', { exact: true }).isVisible());
+    assert.equal((await page.locator('.usage-graph-card').boundingBox()).height, originalChartHeight, 'Account details never resize the graph');
+    await page.keyboard.press('Escape');
+    await columns.first().press('Enter');
+    await capacityTooltip.waitFor();
+    assert.ok(await capacityTooltip.evaluate(node => { const bounds = node.getBoundingClientRect(); return bounds.left >= 0 && bounds.right <= innerWidth; }), 'Account tooltip fits the viewport');
+    assert.ok(await capacity.evaluate(node => node.scrollWidth <= node.clientWidth + 2), 'Capacity graph fits the viewport');
+    await capacity.screenshot({ path: path.join(output, `capacity-${width}.png`) });
+    await page.reload();
+    await capacity.waitFor();
+    await page.evaluate(() => window.__capacityUnavailable());
+    await capacity.getByRole('status').filter({ hasText: 'History unavailable' }).waitFor();
+    await settings.click();
+    await page.getByRole('button', { name: 'Quota changes', exact: true }).click();
+    await page.locator(".usage-graph-bar-hitarea").first().waitFor();
     assert.equal(await page.evaluate(() => window.__usageActions.filter(action => action.action === "getDailyUsage").length), 0, "Explicitly disabled collection does not fetch");
     assert.equal(await page.evaluate(() => window.__usageActions.filter(action => ["getWorkspaceEnvironment", "listWorkspaceTerminals"].includes(action.action)).length), 0, "The dashboard does not inspect an inactive workspace");
     const chart = page.locator(".usage-graph-card");
     const quotaHeight = (await chart.boundingBox()).height;
     if (width <= 760) assert.ok(quotaHeight <= 130, "Stacked charts keep their compact height");
-    else {
+    else if (!accountsSmoke) {
       const left = page.locator(".overview-shell > .overview-account").first();
       const right = page.locator(".overview-main");
       const leftBounds = await left.boundingBox();
@@ -118,10 +156,22 @@ try {
     await page.getByRole("button", { name: "Graph settings", exact: true }).click();
     const quotaSummary = page.getByLabel("Account quota summary", { exact: true });
     await quotaSummary.waitFor();
-    assert.equal(await quotaSummary.locator(".usage-graph-cache-row").count(), 2);
+    assert.equal(await quotaSummary.locator(".usage-graph-cache-row").count(), snapshot.accounts.length);
     assert.match(await quotaSummary.innerText(), /10%/);
+    if (accountsSmoke) {
+      await page.getByRole('button', { name: 'Token usage', exact: true }).click();
+      await page.locator('.usage-graph-bar-hitarea[aria-label*="100 tokens"]').waitFor();
+      assert.match(await chart.innerText(), /150 total/);
+      assert.deepEqual(errors, []);
+      results.push({ width, loadMs, accounts: 'all Codex account stacks, details, saved choice, and unavailable state passed', quota: 'layout and keyboard passed', tokens: 'VS Code usage passed' });
+      await context.close();
+      continue;
+    }
     await page.getByRole("button", { name: "Token usage", exact: true }).click();
-    await page.locator('.usage-graph-bar-hitarea[aria-label*="300 tokens"]').waitFor();
+    await page.locator('.usage-graph-bar-hitarea[aria-label*="300 tokens"]').waitFor({ timeout: 10000 }).catch(async error => {
+      console.log(JSON.stringify({ errors, chart: await chart.innerText(), queries: await page.evaluate(() => window.__usageActions.filter(action => action.action === 'getUsageGraph').map(action => action.payload.usageGraph)) }));
+      throw error;
+    });
     assert.equal(await page.locator(".usage-graph-bar-hitarea").count(), 1, "All accounts share one daily stacked bar");
     assert.deepEqual(new Set(await page.locator(".usage-graph-bar").evaluateAll(bars => bars.map(bar => bar.getAttribute("data-source")))), new Set(["VS Code", "Other"]), "The daily bar stacks VS Code and Other");
     assert.equal(await chart.locator(".usage-graph-status, .usage-graph-feedback, .usage-graph-empty").count(), 0, "Chart has no message overlays or badges");

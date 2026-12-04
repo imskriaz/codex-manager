@@ -6,19 +6,15 @@ import { AutomaticReloadCancelledError, reloadExtensionHostWithSessionCapture } 
 const reloadExtensionHostWithWindowFallback = (autoResume: boolean, automatic = false): Promise<void> =>
   reloadExtensionHostWithSessionCapture(autoResume, true, automatic);
 import type { CodexManagerAccountRecord } from "../../core/types";
-import { getCodexManagerConfiguration } from "../../infrastructure/config/extensionSettings";
 import {
   getCurrentWindowRuntimeAccountId,
   clearQueuedAccountSwitch,
   needsWindowReloadForAccount,
   queueAccountSwitch
 } from "../../presentation/workbench/windowRuntimeAccount";
-import { getCodexAppRestartCopy, getCodexAppState, getCommandCopy, restartCodexAppIfInstalled } from "../../utils";
+import { restartCodexAppIfInstalled } from "../../utils";
 import { shouldSuppressDashboardNotifications } from "../../utils/notificationPolicy";
 
-const CODEX_APP_RESTART_MODE = "codexAppRestartMode";
-const CODEX_APP_RESTART_ENABLED = "codexAppRestartEnabled";
-let reloadPromptInFlight: Promise<boolean> | undefined;
 let scheduledExtensionHostReload: NodeJS.Timeout | undefined;
 const reloadFailureListeners = new Set<(message: string) => void>();
 let scheduledAutoResume = false;
@@ -45,18 +41,6 @@ export function scheduleExtensionHostReload(
     scheduledReloadIsAutomatic = true;
     const failureListeners = [...reloadFailureListeners];
     reloadFailureListeners.clear();
-    if (automaticOnly && !isAutomaticWindowReloadEnabled()) {
-      const message = "Automatic reload is disabled. Reload VS Code to apply the queued account change.";
-      console.info("[codexManager] automatic reload skipped", message);
-      for (const listener of failureListeners) {
-        try {
-          listener(message);
-        } catch (error) {
-          console.warn("[codexManager] reload cancellation callback failed", error);
-        }
-      }
-      return;
-    }
     void reloadExtensionHostWithWindowFallback(preserveSessions, automaticOnly)
       .then(() => {
         clearQueuedAccountSwitch();
@@ -89,9 +73,9 @@ export function scheduleExtensionHostReload(
   return scheduledExtensionHostReload;
 }
 
-export async function handleCodexAppRestartPreference(options?: { allowManualPrompt?: boolean }): Promise<void> {
+export async function handleCodexAppRestartPreference(_options?: { allowManualPrompt?: boolean }): Promise<void> {
   try {
-    await waitWithin(applyCodexAppRestartPreference(options), 17_000, "Desktop app restart is still pending. Check the app before restarting it manually.");
+    await waitWithin(restartCodexAppIfInstalled(), 40_000, "Desktop app restart is still pending. Check the app before restarting it manually.");
   } catch (error) {
     const message = `The account changed, but desktop app restart could not be confirmed: ${error instanceof Error ? error.message : String(error)}`;
     publishDashboardRealtime({ type: "dashboard:notice", level: "warning", message });
@@ -99,91 +83,17 @@ export async function handleCodexAppRestartPreference(options?: { allowManualPro
   }
 }
 
-async function applyCodexAppRestartPreference(options?: { allowManualPrompt?: boolean }): Promise<void> {
-  if (!getCodexManagerConfiguration().get<boolean>(CODEX_APP_RESTART_ENABLED, false)) {
-    return;
-  }
-
-  const config = getCodexManagerConfiguration();
-  const mode = config.get<string>(CODEX_APP_RESTART_MODE);
-  if (mode === "auto") {
-    await restartCodexAppIfInstalled();
-    return;
-  }
-
-  if (mode !== "manual" || options?.allowManualPrompt === false) {
-    return;
-  }
-
-  // Dashboard-originated actions render their confirmation in the webview so
-  // the choice stays beside the account action. Command Palette/tree actions
-  // continue to use the native VS Code notification below.
-  if (shouldSuppressDashboardNotifications()) {
-    return;
-  }
-
-  const state = await getCodexAppState();
-  if (!state.installed || !state.running) return;
-  const copy = getCodexAppRestartCopy();
-  void Promise.resolve(vscode.window.showInformationMessage(copy.manualMessage, copy.restartNow, copy.later))
-    .then(async (manualChoice) => {
-      if (manualChoice === copy.restartNow) await restartCodexAppIfInstalled();
-    }).catch((error: unknown) => {
-      void vscode.window.showErrorMessage(`Desktop app restart failed: ${error instanceof Error ? error.message : String(error)}`);
-    });
-}
-
 export async function promptWindowReloadForAccount(
   account: Pick<CodexManagerAccountRecord, "id" | "email">,
-  options?: { message?: string }
+  _options?: { message?: string }
 ): Promise<boolean> {
   if (!needsWindowReloadForAccount(account.id)) {
     clearQueuedAccountSwitch();
     return false;
   }
-
   queueAccountChangeForReload(account.id);
-  if (isAutomaticWindowReloadEnabled()) {
-    // Apply the preference in both shared and isolated account windows.
-    scheduleExtensionHostReload(undefined, 0, "Codex account changed", true, true);
-    return true;
-  }
-
-  // The dashboard will render the Reload/Later choice in its action area.
-  // Returning false preserves the queued reload state without opening a
-  // second, detached native prompt.
-  if (shouldSuppressDashboardNotifications()) {
-    return false;
-  }
-
-  if (reloadPromptInFlight) {
-    return reloadPromptInFlight;
-  }
-
-  reloadPromptInFlight = (async () => {
-    const copy = getCommandCopy();
-    const choice = await vscode.window.showInformationMessage(
-      options?.message ?? copy.switchedAndAskReload(account.email),
-      copy.reloadNow,
-      copy.later
-    );
-    if (choice === copy.reloadNow) {
-      await reloadExtensionHostWithWindowFallback(true);
-      clearQueuedAccountSwitch();
-      return true;
-    }
-    const currentWindowAccountId = getCurrentWindowRuntimeAccountId();
-    if (currentWindowAccountId !== account.id) {
-      queueAccountSwitch(account.id, currentWindowAccountId);
-    } else {
-      clearQueuedAccountSwitch();
-    }
-    return false;
-  })().finally(() => {
-    reloadPromptInFlight = undefined;
-  });
-
-  return reloadPromptInFlight;
+  scheduleExtensionHostReload(undefined, 0, "Codex account changed", true, true);
+  return true;
 }
 
 export async function autoReloadWindowForAccount(accountId?: string, automatic = true): Promise<boolean> {
@@ -193,9 +103,6 @@ export async function autoReloadWindowForAccount(accountId?: string, automatic =
   }
 
   if (accountId) queueAccountChangeForReload(accountId);
-  if (!isAutomaticWindowReloadEnabled()) {
-    return false;
-  }
 
   try {
     await reloadExtensionHostWithWindowFallback(true, automatic);
@@ -225,10 +132,6 @@ export function deferWindowReloadForAccount(accountId: string): boolean {
   }
   queueAccountChangeForReload(accountId);
   return true;
-}
-
-function isAutomaticWindowReloadEnabled(): boolean {
-  return getCodexManagerConfiguration().get<boolean>("autoSwitchReloadWindowEnabled", true);
 }
 
 function queueAccountChangeForReload(accountId: string): void {

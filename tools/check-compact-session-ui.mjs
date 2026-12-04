@@ -17,31 +17,48 @@ state.connectedPeers = [{ id: 'fixture-local', name: 'This PC', local: true, con
 state.peerAccounts = {};
 state.accounts = state.accounts.slice(0, 1).map(account => ({ ...account, enabled: true, runningDeviceName: undefined, hasQuotaError: false, hasPendingResetCreditAttempt: false, metrics: [{ key: 'hourly', label: '5h', visible: true, percentage: 0, resetAt: Math.floor(Date.now() / 1000) + 3600 }, { key: 'weekly', label: 'Monthly', period: 'monthly', visible: true, percentage: 0, resetAt: Math.floor(Date.now() / 1000) + 90060 }] }));
 const session = { id: '01a04882-d037-7a42-ad24-9afb61901188', title: 'Compact session', status: 'idle', interrupted: true, autoResumeEnabled: true, projectPath: 'D:/demo', model: 'gpt-5', updatedAt: new Date().toISOString() };
+const agent = { ...session, id: '68bba366-8393-4a9c-895a-38c53e17fd84', title: 'Finish games', agentName: 'Arendt', subAgent: true, parentSessionId: session.id };
 const messages = [
   { id: 'user', kind: 'message', role: 'user', text: 'Check compact notices.' },
+  { id: 'model-change', kind: 'model-change', title: 'Model changed', text: 'Model changed from GPT-6.2 Sol to GPT-6.1 Sol.', status: 'completed' },
+  { id: 'agent-activity', kind: 'collaboration', title: '/root/finishgames started working', text: 'spawn', subtitle: 'spawn', status: 'completed', debug: JSON.stringify({ type: 'SubAgentActivity', agent_thread_id: agent.id, agent_path: '/root/finishgames' }) },
   { id: 'capacity', kind: 'error', text: 'Selected model is at capacity. Please try a different model.', debug: 'Capacity diagnostics preserved', status: 'failed' },
   { id: 'retry', kind: 'error', title: 'Retry attempt', text: 'Retrying in 2 seconds.', debug: 'Retry diagnostics preserved', status: 'interrupted' },
   { id: 'failure', kind: 'error', text: 'Authentication failed.\nOriginal provider detail.', debug: 'Failure diagnostics preserved', status: 'failed' },
   { id: 'quota', kind: 'error', text: 'You have hit your usage limit. Retry tomorrow.', debug: 'Quota diagnostics preserved', status: 'failed' }
 ];
 const fixtureHost = `(() => {
-  const state = ${JSON.stringify(state)}, session = ${JSON.stringify(session)}, messages = ${JSON.stringify(messages)};
+  const state = ${JSON.stringify(state)}, session = ${JSON.stringify(session)}, agent = ${JSON.stringify(agent)}, messages = ${JSON.stringify(messages)};
   const config = { standalone:true, models: [{id:'gpt-5',label:'GPT-5',reasoningEfforts:['medium','high']}], projects: [{id:'demo',path:'D:/demo',label:'demo'}], defaultModel:'gpt-5', defaultSandboxMode:'danger-full-access' };
   const task = {id:'session:'+session.id,title:session.title,prompt:'Check compact notices',stage:'planned',revision:1,createdAt:1,updatedAt:1,sessionId:session.id};
   const dispatch = data => window.dispatchEvent(new MessageEvent('message',{data}));
+  let links = [{id:'existing',kind:'file',title:'Release notes and install ZIP',url:'https://example.invalid/artifacts/release-notes',expiresAt:Date.now()+3600000}];
+  let failList = true, failCreate = true;
+  window.__artifactActions = [];
   window.acquireVsCodeApi = () => ({ getState(){}, setState(){}, postMessage(message) {
     setTimeout(() => {
       if(message.type === 'dashboard:ready') {dispatch({type:'dashboard:snapshot',state});dispatch({type:'dashboard:connection',connected:true});}
       if(message.type !== 'dashboard:action') return;
-      let payload = {};
-      if(message.action === 'listCodexCliSessions') payload = {cliSessions:[session],cliComposerConfig:config};
+      let payload = {}, error;
+      if(message.action === 'listCodexCliSessions') payload = {cliSessions:[session,agent],cliComposerConfig:config};
       if(message.action === 'getCodexCliSessionMessages') payload = {cliSession:session,cliSessionMessages:messages};
       if(message.action === 'getProjectBoard') payload = {projectBoard:{projectPath:'D:/demo',homeKey:'fixture',revision:1,tasks:[task],comments:[],sessions:[session],updatedAt:Date.now()}};
       if(message.action === 'getProjectTaskDetails') payload = {projectTaskDetails:{taskId:task.id,initialPrompt:task.prompt,messages,files:[],warnings:[]}};
       if(message.action === 'getWorkspaceEnvironment') payload = {workspaceEnvironment:{projectPath:'D:/demo',projectName:'demo',branch:'main',isGitRepository:true,changes:0}};
       if(message.action === 'listWorkspaceFiles') payload = {workspaceFiles:[]};
       if(message.action === 'listWorkspaceTerminals') payload = {workspaceTerminals:[]};
-      dispatch({type:'dashboard:action-result',action:message.action,requestId:message.requestId,status:'completed',payload});
+      if(message.action === 'sessionArtifact') {
+        const request = message.payload.artifactRequest;
+        window.__artifactActions.push(message.payload);
+        if(request.operation === 'list' && failList) { failList = false; error = 'Share links are temporarily unavailable.'; }
+        if(request.operation === 'create') {
+          if(failCreate) { failCreate = false; error = 'Could not save this link. Please retry.'; }
+          else links = [{id:'new',kind:request.kind,title:request.title,url:'https://example.invalid/artifacts/new',expiresAt:Date.now()+86400000},...links];
+        }
+        if(request.operation === 'revoke') links = links.filter(item => item.id !== request.id);
+        payload = {sessionArtifacts: links};
+      }
+      dispatch({type:'dashboard:action-result',action:message.action,requestId:message.requestId,status:error ? 'failed' : 'completed',payload,error});
     },0);
   }});
 })();`;
@@ -57,7 +74,9 @@ try {
     await useWorkspaceDashboardAssets(page, origin, context);
     // Fixture host intercepts every action; only navigation and assets reach the local host.
     await context.route('**/api/**', route => route.fulfill({ contentType: 'application/json', body: '{}' }));
-    await context.route('**/assets/browserHost.js*', route => route.fulfill({ contentType: 'text/javascript', body: fixtureHost }));
+    const theme = width === 1440 ? 'light' : 'dark';
+    const themedHost = fixtureHost.replace(JSON.stringify(state), JSON.stringify({ ...state, settings: { ...state.settings, dashboardTheme: theme } }));
+    await context.route('**/assets/browserHost.js*', route => route.fulfill({ contentType: 'text/javascript', body: themedHost }));
     const start = Date.now();
     await page.goto(`${origin}/workspace/${session.id}`, { waitUntil: 'domcontentloaded' });
     await page.locator('.dashboard-notice.is-error').filter({ hasText: messages.at(-1).text }).waitFor();
@@ -79,6 +98,56 @@ try {
     await recovery.getByText('Quota diagnostics preserved', { exact: false }).waitFor();
     await diagnostics.click();
     await page.screenshot({ path: path.join(output, `notices-${width}.png`) });
+    const agentActivity = page.locator('.cli-agent-activity-link').filter({ hasText: 'Arendt · Started working' });
+    await page.locator('.cli-model-change').filter({ hasText: 'Model changed from GPT-6.2 Sol to GPT-6.1 Sol.' }).waitFor();
+    await agentActivity.waitFor();
+    assert.match(await agentActivity.getAttribute('title'), /Open Arendt conversation/);
+    assert.doesNotMatch(await agentActivity.innerText(), /\/root\//);
+
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+    await page.getByRole('button', { name: 'Session actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Artifacts', exact: true }).click();
+    const artifacts = page.getByRole('dialog', { name: 'Session artifacts' });
+    await artifacts.getByRole('alert').filter({ hasText: 'Share links are temporarily unavailable.' }).waitFor();
+    await artifacts.getByRole('button', { name: 'Refresh', exact: true }).click();
+    const existing = artifacts.getByRole('listitem').filter({ hasText: 'Release notes and install ZIP' });
+    await existing.waitFor();
+    assert.equal(await artifacts.getByRole('radio', { name: 'Project file' }).isChecked(), true);
+    assert.ok(await artifacts.evaluate(dialog => {
+      const bounds = dialog.getBoundingClientRect();
+      return bounds.left >= 0 && bounds.right <= innerWidth && dialog.querySelector('.dashboard-modal-body').scrollWidth <= dialog.clientWidth;
+    }), 'Artifacts dialog fits the viewport');
+    await artifacts.screenshot({ path: path.join(output, `artifacts-${width}.png`) });
+    const allow = artifacts.getByRole('checkbox', { name: /Allow public access/ });
+    const create = artifacts.getByRole('button', { name: 'Create share link', exact: true });
+    await artifacts.getByRole('textbox', { name: 'Link title' }).fill('Test preview');
+    await artifacts.getByRole('textbox', { name: 'Path relative to the project' }).fill('dist/report.html');
+    assert.equal(await create.isDisabled(), true, 'Public access requires confirmation');
+    await allow.check();
+    await artifacts.getByRole('radio', { name: 'Running app' }).check();
+    assert.equal(await allow.isChecked(), false);
+    await artifacts.getByRole('textbox', { name: 'Local HTTP URL or port' }).fill('3000');
+    await artifacts.getByRole('radio', { name: 'Existing URL' }).check();
+    const source = artifacts.getByRole('textbox', { name: 'Public URL' });
+    assert.equal(await source.inputValue(), '', 'Switching the source clears the previous input');
+    await source.fill('https://example.invalid/preview');
+    await allow.check();
+    await create.click();
+    await artifacts.getByRole('alert').filter({ hasText: 'Could not save this link.' }).waitFor();
+    assert.equal(await source.inputValue(), 'https://example.invalid/preview', 'A failed request preserves the draft');
+    await artifacts.locator('form').evaluate(form => { form.requestSubmit(); form.requestSubmit(); });
+    const newLink = artifacts.getByRole('listitem').filter({ hasText: 'Test preview' });
+    await newLink.waitFor();
+    assert.deepEqual(await page.evaluate(() => window.__artifactActions.filter(action => action.artifactRequest.operation === 'create').map(action => [action.artifactRequest.kind, action.confirmed])), [['link', true], ['link', true]]);
+    await newLink.getByRole('button', { name: 'Copy shared link' }).click();
+    await artifacts.getByRole('status').filter({ hasText: 'Shared link copied.' }).waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'https://example.invalid/artifacts/new');
+    assert.equal(await newLink.getByRole('link', { name: 'Open Test preview' }).getAttribute('href'), 'https://example.invalid/artifacts/new');
+    await newLink.getByRole('button', { name: 'Revoke Test preview' }).click();
+    await newLink.waitFor({ state: 'detached' });
+    await artifacts.getByRole('status').filter({ hasText: 'Artifact link revoked.' }).waitFor();
+    await page.keyboard.press('Escape');
+    await artifacts.waitFor({ state: 'detached' });
 
     const showSidebar = page.getByRole('button', { name: 'Show sessions sidebar', exact: true });
     if (await showSidebar.isVisible()) await showSidebar.click();
@@ -110,7 +179,7 @@ try {
     assert.ok(await task.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
     await page.screenshot({ path: path.join(output, `task-${width}.png`) });
     assert.deepEqual(errors, []);
-    results.push({ width, loadMs, notices: geometry.length, consoleErrors: errors.length });
+    results.push({ width, theme, loadMs, notices: geometry.length, artifacts: 'layout, retry, create, copy and revoke passed', consoleErrors: errors.length });
     await context.close();
   }
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });

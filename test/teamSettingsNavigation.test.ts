@@ -14,7 +14,7 @@ describe("conditional Settings sections", () => {
   });
   it.each([
     ["dashboard", "webDashboardEnabled"],
-    ["sync", "encryptedSyncEnabled"], ["desktop", "codexAppRestartEnabled"],
+    ["sync", "encryptedSyncEnabled"],
     ["usage", "dailyTokenUsageEnabled"], ["system-log", "persistentLoggingEnabled"],
     ["connections", "webSocketServerEnabled"]
   ])("shows %s only when its module is enabled", (section, key) => {

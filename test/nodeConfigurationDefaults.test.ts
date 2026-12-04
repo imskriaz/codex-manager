@@ -15,7 +15,7 @@ it.each(["mcpAutoSetupEnabled", "officeAutoPresentation"])("keeps optional %s di
 it("uses the same Automation defaults as VS Code before caller fallbacks", async () => {
   const config = shim.workspace.getConfiguration("codexManager");
   expect(config.get("autoResumeEnabled", false)).toBe(true);
-  expect(config.get("autoSwitchReloadWindowEnabled", false)).toBe(true);
+  expect(config.inspect("autoSwitchReloadWindowEnabled")).toBeUndefined();
   expect(config.get("modelCapacityFailureCount", 99)).toBe(3);
   expect(config.inspect("autoResumeEnabled").defaultValue).toBe(true);
   expect(config.get("unknownSetting", "fallback")).toBe("fallback");

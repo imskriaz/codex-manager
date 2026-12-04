@@ -1,4 +1,4 @@
-import { normalizeModelCapacityFailures } from '../../infrastructure/config/extensionSettings';
+import { normalizeModelCapacityCooldownMinutes, normalizeModelCapacityFailures } from '../../infrastructure/config/extensionSettings';
 import * as vscode from "vscode";
 import { getDashboardCopy } from "../../application/dashboard/copy";
 import type { DashboardSettingKey } from "../../domain/dashboard/types";
@@ -82,11 +82,9 @@ export async function handleDashboardSettingUpdate(
       break;
     case "teamWorkspaceEnabled":
     case "privacyMode":
-    case "codexAppRestartEnabled":
     case "modelCapacityAutoSwitchEnabled":
     case "autoSwitchEnabled":
     case "autoSwitchWaitForSessionsEnabled":
-    case "autoSwitchReloadWindowEnabled":
     case "autoResumeEnabled":
     case "crossWindowAccountModeEnabled":
     case "autoSwitchRefreshAllBeforeSwitchEnabled":
@@ -133,15 +131,15 @@ export async function handleDashboardSettingUpdate(
         updated = true;
       }
       break;
-    case "codexAppRestartMode":
-      if (value === "auto" || value === "manual") {
-        await updateDashboardConfiguration(config, key, value, target);
-        updated = true;
-      }
-      break;
     case "modelCapacityFailureCount":
       if (typeof value === 'number' && Number.isFinite(value)) {
         await updateDashboardConfiguration(config, key, normalizeModelCapacityFailures(value), target); updated = true;
+      }
+      break;
+    case "modelCapacityCooldownMinutes":
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        await updateDashboardConfiguration(config, key, normalizeModelCapacityCooldownMinutes(value), target);
+        updated = true;
       }
       break;
     case "autoSwitchHourlyThreshold":
@@ -342,6 +340,7 @@ function resolveConfigurationTarget(
     key === "claudeModuleEnabled" ||
     key === "modelCapacityAutoSwitchEnabled" ||
     key === "modelCapacityFailureCount" ||
+    key === "modelCapacityCooldownMinutes" ||
     key === "standaloneCapacityRetryDelaySeconds" ||
     key === "autoResumeEnabled" ||
     key === "privacyMode" ||

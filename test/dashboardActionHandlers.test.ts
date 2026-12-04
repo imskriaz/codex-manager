@@ -94,7 +94,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  vi.mocked(vscode.extensions.getExtension).mockReturnValue({ extensionPath: '/codex' } as never);
+  vi.mocked(vscode.extensions.getExtension).mockReturnValue({ extensionPath: '/codex', isActive: true } as never);
   consumeResetCreditMock.mockReset().mockResolvedValue(undefined);
   fetchResetCreditsMock.mockReset();
   refreshQuotaMock.mockReset();
@@ -1220,7 +1220,8 @@ describe("executeDashboardActionMessage", () => {
     expect(result.errorMessage).toMatch(/choose an account/i);
   });
 
-  it("returns a visible reload outcome when the VS Code reload prompt is postponed", async () => {
+  it("returns a visible reload outcome when the Codex extension is not running", async () => {
+    vi.mocked(vscode.extensions.getExtension).mockReturnValue(undefined);
     vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({ get: (key: string, fallback?: unknown) => key === "crossWindowAccountModeEnabled" ? true : key === "autoSwitchReloadWindowEnabled" ? false : fallback } as vscode.WorkspaceConfiguration);
     setCurrentWindowRuntimeAccountId("account-before-reload");
     vi.mocked(vscode.window.showInformationMessage)
@@ -2300,7 +2301,7 @@ describe("executeDashboardActionMessage", () => {
     });
   });
 
-  it("queues a browser account change without falsely scheduling reload while auto reload is off", async () => {
+  it("schedules a browser account change for the running Codex extension despite a retired Off setting", async () => {
     vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({ get: (key: string, fallback: unknown) => key === "autoSwitchReloadWindowEnabled" ? false : fallback } as never);
     setCurrentWindowRuntimeAccountId("previous");
     vi.mocked(vscode.commands.executeCommand).mockReset();
@@ -2309,8 +2310,8 @@ describe("executeDashboardActionMessage", () => {
     const result = await executeDashboardActionMessage({ ...createContext(), repo: repo as never, hostKind: "browser" }, {
       type: "dashboard:action", action: "switch", requestId: "reload-off-switch", accountId: account.id
     });
-    expect(result).toMatchObject({ status: "completed", payload: { reloadScheduled: false,
-      notice: { message: expect.stringContaining("Reload VS Code to apply this account") } } });
+    expect(result).toMatchObject({ status: "completed", payload: { reloadScheduled: true,
+      notice: { message: expect.stringContaining("Reloading Codex") } } });
     expect(vscode.commands.executeCommand).not.toHaveBeenCalled();
   });
 

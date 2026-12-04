@@ -2777,6 +2777,7 @@ function ActivityMessage({ message, onOpenFile, onOpenReviews }: { message: Dash
   const failed = message.status === "failed" || message.kind === "error";
   const capacity = isCapacityMessage(message);
   const retrying = message.kind === 'error' && running;
+  if (message.kind === 'model-change') return <div class="cli-model-change" role="status"><span aria-hidden="true">◇</span><span>{message.text}</span></div>;
   if (capacity || retrying || (message.kind === 'error' && message.title === 'Retry attempt')) {
     const attempt = /^Reconnecting(?:\.\.\.)?\s+(\d{1,3})\/(\d{1,3})$/i.exec(message.text.trim());
     const delay = /\bretry(?:ing)?(?:\s+request)?\s+(?:in|after)\s+(\d+(?:\.\d+)?)\s*(?:seconds?|s)\b/i.exec(message.text);
@@ -3116,13 +3117,14 @@ function isTurnActivity(message: DashboardCliSessionMessage): boolean {
     || message.kind === "web-search"
     || message.kind === "image"
     || message.kind === "review"
-    || message.kind === "compaction";
+    || message.kind === "compaction"
+    || message.kind === "model-change";
 }
 
 function isGroupableTurnActivity(message: DashboardCliSessionMessage): boolean {
   // Image activities stay as their own rich preview card; tool/command/file
   // activity from the same turn is consolidated behind one disclosure.
-  return isTurnActivity(message) && !messageSessionPlan(message) && !isAgentActivity(message) && message.kind !== "reasoning" && message.kind !== "image" && message.kind !== "compaction";
+  return isTurnActivity(message) && !messageSessionPlan(message) && !isAgentActivity(message) && message.kind !== "reasoning" && message.kind !== "image" && message.kind !== "compaction" && message.kind !== "model-change";
 }
 
 function ActivityGroup({ messages, onOpenFile, onOpenReviews }: { messages: DashboardCliSessionMessage[]; onOpenFile?: (filePath: string) => void; onOpenReviews?: (filePath?: string) => void }) {

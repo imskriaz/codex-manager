@@ -1079,8 +1079,7 @@ function App() {
         (message.action === "switch" || message.action === "importCurrent") &&
         message.status === "completed" &&
         message.payload?.reloadRequired &&
-        message.payload.reloadAccountId &&
-        !state.snapshot?.settings.autoSwitchReloadWindowEnabled
+        message.payload.reloadAccountId
       ) {
         sendAction("reloadPrompt", message.payload.reloadAccountId, { forceReload: true, automatic: true });
       }
@@ -2997,6 +2996,7 @@ function App() {
             emptyAccountContent={!overviewAccount && !modals.addAccountModalOpen ? renderAddAccount(true, true) : undefined}
             metricPriority={uiPreferences.metricPriority}
             usageGraphData={usageGraphDataSourceRef.current === selectedPeerId ? usageGraphData : undefined}
+            capacityHistory={!selectedPeer || selectedPeer.local ? snapshot.capacityHistory : undefined}
             usageGraphError={usageGraphError}
             usageGraphPending={isActionPending("getUsageGraph")}
             usageGraphRevision={`${snapshot.usageSummary?.revision ?? 0}:${usageGraphVersion}:${snapshot.settings.tokenHistoryRetentionDays ?? 30}`}

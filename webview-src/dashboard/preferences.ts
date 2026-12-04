@@ -58,7 +58,7 @@ export function saveUiPreferences(value: UiPreferences): void {
 
 export type UsageGraphRange = "1h" | "3h" | "6h" | "24h" | "7d" | "30d";
 export type UsageGraphPreferences = {
-  mode: "quota" | "tokens";
+  mode: "quota" | "tokens" | "capacity";
   quotaRange: UsageGraphRange;
   tokenRange: "24h" | "7d" | "30d";
   windowOffset: number;
@@ -73,7 +73,7 @@ export function loadUsageGraphPreferences(): UsageGraphPreferences {
     const parsed = JSON.parse(window.localStorage.getItem(USAGE_GRAPH_PREFERENCES_STORAGE_KEY) ?? "null") as Partial<UsageGraphPreferences> | null;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return DEFAULT_USAGE_GRAPH_PREFERENCES;
     return {
-      mode: parsed.mode === "tokens" ? "tokens" : "quota",
+      mode: parsed.mode === "tokens" || parsed.mode === "capacity" ? parsed.mode : "quota",
       quotaRange: ["1h", "3h", "6h", "24h", "7d", "30d"].includes(parsed.quotaRange ?? "") ? parsed.quotaRange! : "1h",
       tokenRange: ["24h", "7d", "30d"].includes(parsed.tokenRange ?? "") ? parsed.tokenRange! : "30d",
       windowOffset: typeof parsed.windowOffset === "number" && Number.isSafeInteger(parsed.windowOffset) && parsed.windowOffset >= 0 && parsed.windowOffset <= 10_000 ? parsed.windowOffset : 0

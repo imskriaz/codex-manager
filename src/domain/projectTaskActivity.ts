@@ -15,7 +15,7 @@ export function projectTaskActivity(messages: DashboardCliSessionMessage[], comm
     const time = Date.parse(message.timestamp ?? '');
     // Keep transcript order when timestamps are missing or provider clocks go backwards.
     if (Number.isFinite(time)) order = Math.max(order, time);
-    const label = kind === 'message' ? message.role === 'user' ? 'You' : 'Codex' : ({ command: 'Command', 'tool-call': 'Tool', 'file-change': 'File changes', collaboration: 'Agents', 'web-search': 'Search', plan: 'Plan', image: 'Image', review: 'Review', error: 'Session issue', reasoning: 'Thinking', compaction: 'Context' })[kind];
+    const label = kind === 'message' ? message.role === 'user' ? 'You' : 'Codex' : ({ command: 'Command', 'tool-call': 'Tool', 'file-change': 'File changes', collaboration: 'Agents', 'web-search': 'Search', plan: 'Plan', image: 'Image', review: 'Review', error: 'Session issue', reasoning: 'Thinking', compaction: 'Context', 'model-change': 'Model changed' })[kind];
     events.push({ order, activity: { id: `message:${message.id}`, label, timestamp: Number.isFinite(time) ? message.timestamp : undefined, message } });
   }
   for (const comment of comments) events.push({ order: comment.createdAt > 0 ? comment.createdAt : Infinity, activity: { id: `comment:${comment.id}`, label: comment.author, timestamp: comment.createdAt > 0 && Number.isFinite(new Date(comment.createdAt).getTime()) ? new Date(comment.createdAt).toISOString() : undefined, comment } });

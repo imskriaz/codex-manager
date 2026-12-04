@@ -193,14 +193,14 @@ function nativeTurnStarted(home: string, id: string, turnId: string): void {
   publishNativeTurnState(home, id, "running", turnId);
 }
 
-function publishNativeTurnState(home: string, sessionId: string, status: "running" | "completed" | "cancelled" | "failed" | "disconnected", turnId?: string, streamId?: string, error?: string, capacityRetry = false): void {
+function publishNativeTurnState(home: string, sessionId: string, status: "running" | "completed" | "cancelled" | "failed" | "disconnected", turnId?: string, streamId?: string, error?: string, capacityRetry: boolean | number = false): void {
   if (home !== resolveCodexHome()) return;
   let updatedAt = Date.now();
   let previous: DashboardCodexSessionLiveState | undefined;
   try { previous = getCodexSessionLiveState(sessionId); updatedAt = Math.max(updatedAt, (previous?.updatedAt ?? 0) + 1); }
   catch (error) { recordPersistentEvent("debug", "session-resume", "Earlier live state unavailable for native update", { sessionRef: toSessionLogRef(sessionId) }, error); }
   const currentStreamId = streamId ?? ownedNativeTurn(home, sessionId)?.streamId ?? randomUUID();
-  const messages: DashboardCliSessionMessage[] = capacityRetry ? [{ id: `${turnId ?? currentStreamId}-capacity-retry`, kind: 'error', title: 'Retry attempt', text: 'Selected model is at capacity. Codex is retrying. You can stop this turn and choose another model.', status: 'inProgress' }] : [];
+  const messages: DashboardCliSessionMessage[] = capacityRetry ? [{ id: `${turnId ?? currentStreamId}-capacity-retry-${capacityRetry}`, kind: 'error', title: 'Retry attempt', text: 'Selected model is at capacity. Codex is retrying. You can stop this turn and choose another model.', status: 'inProgress' }] : [];
   const state = { sessionId, streamId: currentStreamId, sequence: previous?.streamId === currentStreamId ? previous.sequence + 1 : 1, status, turnId, updatedAt, messages, ...(error ? { error } : {}) };
   try { recordSessionLive(state); }
   catch (error) { recordPersistentEvent("warning", "session-resume", "Native update could not be saved", { sessionRef: toSessionLogRef(sessionId) }, error); }
@@ -1866,7 +1866,6 @@ async function waitForNativeSessionTurn(sessionId: string, transcript: string | 
   let deadline = startedAt + CLI_TURN_TIMEOUT_MS;
   let nextCapacityCheck = startedAt;
   let capacityLogCursor = 0;
-  let capacityReported = false;
   let status: "completed" | "cancelled" | "failed" | "disconnected" = "disconnected";
   let failure: unknown;
   const owned = ownedNativeTurn(home, sessionId);
@@ -1878,14 +1877,13 @@ async function waitForNativeSessionTurn(sessionId: string, transcript: string | 
         throw new CodexCliTurnCancelledError();
       }
       const state = await readRecentTranscriptTurnState(transcript);
-      if (expectedTurnId && Date.now() >= nextCapacityCheck && !capacityReported) {
+      if (expectedTurnId && Date.now() >= nextCapacityCheck) {
         nextCapacityCheck = Date.now() + 2_000;
         try {
           const result = await waitWithin(readNativeCapacityRetry(home, sessionId, expectedTurnId, capacityLogCursor), 1_000, 'Native retry diagnostics are busy.');
           capacityLogCursor = result.cursor;
           if (result.retrying) {
-            capacityReported = true;
-            publishNativeTurnState(home, sessionId, 'running', expectedTurnId, streamId, undefined, true);
+            publishNativeTurnState(home, sessionId, 'running', expectedTurnId, streamId, undefined, result.cursor);
           }
         } catch { /* The live turn remains usable when optional diagnostics are unavailable. */ }
       }
@@ -2862,6 +2860,14 @@ function parseAppServerThreadItem(
       status,
       timestamp
     };
+  }
+  if (["modelChanged", "modelChange", "modelRerouted", "model_changed", "model_change", "model_rerouted"].includes(type)) {
+    const previous = item["fromModel"] ?? item["from_model"] ?? item["previousModel"] ?? item["previous_model"];
+    const next = item["toModel"] ?? item["to_model"] ?? item["model"] ?? item["new_model"];
+    const text = typeof previous === 'string' && typeof next === 'string'
+      ? `Model changed from ${previous} to ${next}.`
+      : readHumanText(item["message"]) ?? 'The session model changed.';
+    return { id, kind: "model-change", title: "Model changed", text, debug: safeDisplayJson(item), status: "completed", timestamp };
   }
   if (type === "contextCompaction") {
     const compacting = status === "inProgress";
@@ -4845,6 +4851,9 @@ function normalizePersistedActivity(value: unknown): Record<string, unknown> | u
       ImageView: "imageView",
       imageView: "imageView",
       ContextCompaction: "contextCompaction",
+      ModelChanged: "modelChanged",
+      ModelChange: "modelChange",
+      ModelRerouted: "modelRerouted",
       contextCompaction: "contextCompaction",
       context_compaction: "contextCompaction",
       UserMessage: "userMessage",

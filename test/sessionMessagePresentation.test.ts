@@ -67,4 +67,13 @@ describe('readable activity payloads', () => {
     const message = { id: 'call', kind: 'collaboration' as const, title: 'Agent finished', text: '', arguments: JSON.stringify({ receiverThreadIds: [id], agentNickname: 'Reviewer' }), status: 'completed' as const };
     expect(agentActivityLabel(message, {})).toBe('Completed Reviewer');
   });
+  it('resolves native agent activity by the same thread ID as the Agents panel', () => {
+    const thread = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+    const message = { id: 'activity', kind: 'collaboration' as const, title: '/root/finishgames started working', text: '', status: 'completed' as const,
+      debug: JSON.stringify({ type: 'SubAgentActivity', agent_thread_id: thread, agent_path: '/root/finishgames' }) };
+    expect(messageAgentIds(message)).toEqual([thread]);
+    expect(agentActivityLabel(message, { [thread]: 'Arendt' })).toBe('Arendt · Started working');
+    expect(agentActivityLabel(message, {})).toBe('Finishgames · Started working');
+    expect(agentActivityLabel({ ...message, result: JSON.stringify({ agent_nickname: 'Arendt' }) }, {})).toBe('Arendt · Started working');
+  });
 });
