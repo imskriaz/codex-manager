@@ -6,7 +6,7 @@ const session = { id: 'session', title: 'Task', status: 'idle' as const, project
 function controls(patch: Partial<Parameters<typeof ComposerSessionSettings>[0]> = {}) {
   const props = { session, autoResume: true, disabled: false, running: false, onAutoResume: vi.fn(), onQueue: vi.fn(), ...patch };
   const [resume, queue, error] = ComposerSessionSettings(props).props.children;
-  return { props, resume: resume.props.children[1].props.children[0].props, queue: queue.props.children[1].props, error };
+  return { props, resume: resume.props.children[1].props.children[0].props, queue: queue?.props.children[1].props, error };
 }
 
 describe('composer session settings', () => {
@@ -24,11 +24,11 @@ describe('composer session settings', () => {
   });
 
   it('blocks unavailable actions and keeps queue failures visible', () => {
-    expect(controls({ running: true }).queue.disabled).toBe(true);
+    expect(controls({ running: true }).queue).toBeUndefined();
     for (const patch of [{ disabled: true }, { session: { ...session, archived: true } }, { session: { ...session, subAgent: true } }, { session: { ...session, parentSessionId: 'parent' } }]) {
       const { resume, queue } = controls(patch);
       expect(resume.disabled).toBe(true);
-      expect(queue.disabled).toBe(true);
+      expect(queue).toBeUndefined();
     }
     const failed = controls({ autoResume: false, session: { ...session, queueError: 'Queue storage unavailable' } });
     expect(failed.resume.disabled).toBe(true);

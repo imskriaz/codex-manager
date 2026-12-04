@@ -53,7 +53,7 @@ const fixtureHost = `(() => {
         if(request.operation === 'list' && failList) { failList = false; error = 'Share links are temporarily unavailable.'; }
         if(request.operation === 'create') {
           if(failCreate) { failCreate = false; error = 'Could not save this link. Please retry.'; }
-          else links = [{id:'new',kind:request.kind,title:request.title,url:'https://example.invalid/artifacts/new',expiresAt:Date.now()+86400000},...links];
+          else links = [{id:'new',kind:request.kind,title:request.title,url:'https://example.invalid/artifacts/new',expiresAt:0},...links];
         }
         if(request.operation === 'revoke') links = links.filter(item => item.id !== request.id);
         payload = {sessionArtifacts: links};
@@ -106,13 +106,22 @@ try {
 
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
     await page.getByRole('button', { name: 'Session actions', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Artifacts', exact: true }).click();
-    const artifacts = page.getByRole('dialog', { name: 'Session artifacts' });
+    assert.equal(await page.getByRole('menuitem', { name: /artifact/i }).count(), 0);
+    await page.keyboard.press('Escape');
+    const showSidebar = page.getByRole('button', { name: 'Show sessions sidebar', exact: true });
+    if (await showSidebar.isVisible()) await showSidebar.click();
+    const menuTrigger = page.getByRole('button', { name: 'Account menu', exact: true });
+    await menuTrigger.click();
+    await page.getByRole('menuitem', { name: 'Tools', exact: true }).click();
+    const tools = page.getByRole('dialog', { name: 'Tools', exact: true });
+    await tools.getByRole('button', { name: /Queue status/ }).waitFor();
+    await tools.getByRole('button', { name: /Artifact Manager/ }).click();
+    const artifacts = page.getByRole('dialog', { name: 'Artifact Manager', exact: true });
     await artifacts.getByRole('alert').filter({ hasText: 'Share links are temporarily unavailable.' }).waitFor();
     await artifacts.getByRole('button', { name: 'Refresh', exact: true }).click();
     const existing = artifacts.getByRole('listitem').filter({ hasText: 'Release notes and install ZIP' });
     await existing.waitFor();
-    assert.equal(await artifacts.getByRole('radio', { name: 'Project file' }).isChecked(), true);
+    assert.equal(await artifacts.getByRole('radio', { name: 'File', exact: true }).isChecked(), true);
     assert.ok(await artifacts.evaluate(dialog => {
       const bounds = dialog.getBoundingClientRect();
       return bounds.left >= 0 && bounds.right <= innerWidth && dialog.querySelector('.dashboard-modal-body').scrollWidth <= dialog.clientWidth;
@@ -121,7 +130,7 @@ try {
     const allow = artifacts.getByRole('checkbox', { name: /Allow public access/ });
     const create = artifacts.getByRole('button', { name: 'Create share link', exact: true });
     await artifacts.getByRole('textbox', { name: 'Link title' }).fill('Test preview');
-    await artifacts.getByRole('textbox', { name: 'Path relative to the project' }).fill('dist/report.html');
+    await artifacts.getByLabel('Choose file', { exact: true }).setInputFiles({ name:'report.html', mimeType:'text/html', buffer:Buffer.from('<p>report</p>') });
     assert.equal(await create.isDisabled(), true, 'Public access requires confirmation');
     await allow.check();
     await artifacts.getByRole('radio', { name: 'Running app' }).check();
@@ -138,7 +147,8 @@ try {
     await artifacts.locator('form').evaluate(form => { form.requestSubmit(); form.requestSubmit(); });
     const newLink = artifacts.getByRole('listitem').filter({ hasText: 'Test preview' });
     await newLink.waitFor();
-    assert.deepEqual(await page.evaluate(() => window.__artifactActions.filter(action => action.artifactRequest.operation === 'create').map(action => [action.artifactRequest.kind, action.confirmed])), [['link', true], ['link', true]]);
+    await newLink.getByText('No expiry', { exact: true }).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.__artifactActions.filter(action => action.artifactRequest.operation === 'create').map(action => [action.artifactRequest.kind, action.confirmed, action.targetDeviceId ?? null, action.sessionId ?? null])), [['link', true, null, null], ['link', true, null, null]]);
     await newLink.getByRole('button', { name: 'Copy shared link' }).click();
     await artifacts.getByRole('status').filter({ hasText: 'Shared link copied.' }).waitFor();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'https://example.invalid/artifacts/new');
@@ -146,12 +156,23 @@ try {
     await newLink.getByRole('button', { name: 'Revoke Test preview' }).click();
     await newLink.waitFor({ state: 'detached' });
     await artifacts.getByRole('status').filter({ hasText: 'Artifact link revoked.' }).waitFor();
-    await page.keyboard.press('Escape');
+    await artifacts.getByRole('radio', { name: 'File', exact: true }).check();
+    await artifacts.getByRole('textbox', { name: 'Link title' }).fill('File upload');
+    await artifacts.getByLabel('Choose file', { exact: true }).setInputFiles({ name:'report.html', mimeType:'text/html', buffer:Buffer.from('<p>report</p>') });
+    await allow.check();
+    await create.click();
+    await artifacts.getByRole('link', { name: 'Open File upload' }).waitFor();
+    assert.deepEqual(await page.evaluate(() => {
+      const { artifactRequest, sessionId, projectPath } = window.__artifactActions.findLast(action => action.artifactRequest.operation === 'create');
+      return [artifactRequest.upload, sessionId ?? null, projectPath ?? null];
+    }), [{name:'report.html',base64:Buffer.from('<p>report</p>').toString('base64')}, null, null]);
+    await artifacts.getByRole('button', { name: 'Back to Tools' }).click();
     await artifacts.waitFor({ state: 'detached' });
+    await tools.getByRole('button', { name: /Artifact Manager/ }).waitFor();
+    await page.keyboard.press('Escape');
+    await tools.waitFor({ state: 'detached' });
 
-    const showSidebar = page.getByRole('button', { name: 'Show sessions sidebar', exact: true });
     if (await showSidebar.isVisible()) await showSidebar.click();
-    const menuTrigger = page.getByRole('button', { name: 'Account menu', exact: true });
     await menuTrigger.click();
     const menu = page.getByRole('menu', { name: 'Account menu', exact: true });
     for (const name of ['Dashboard', 'Open account center', 'Settings', 'Sign out']) await menu.getByRole('menuitem', { name, exact: true }).waitFor();

@@ -4,15 +4,14 @@ import * as http from 'node:http';
 import * as path from 'node:path';
 import type { Duplex } from 'node:stream';
 import type { SessionArtifact, SessionArtifactRequest } from '../domain/sessionArtifacts';
+import { MAX_SESSION_ARTIFACT_FILE_BYTES as maxFileBytes } from '../domain/sessionArtifacts';
 import { getSqliteStateStore } from '../storage/sqliteState';
 import { waitWithin } from '../utils/concurrency';
 import { readSafeFileSnapshot } from '../utils/safeFileReads';
 
 const records = 'session-artifacts';
 const files = 'session-artifact-files';
-const maxFileBytes = 8 * 1024 * 1024;
 const maxStorageBytes = 32 * 1024 * 1024;
-const artifactLifetime = 24 * 60 * 60_000;
 const artifactPath = '/artifacts/';
 const previewPrefix = 'cm-preview-';
 const idPattern = /^[a-f0-9]{32}$/;
@@ -29,7 +28,7 @@ type Source =
   | { kind: 'app'; hostname: '127.0.0.1' | '::1'; port: number; entry: string }
   | { kind: 'link'; href: string };
 
-type Record = SessionArtifact & { sessionId: string; source: Source };
+type Record = SessionArtifact & { sessionId?: string; source: Source; createdAt?: number };
 type ArtifactRoute = { record: Record; mount: string; upstreamPath: string };
 
 function storage() {
@@ -40,18 +39,23 @@ function storage() {
 
 function active(id: string): Record | undefined {
   const record = typeof id === 'string' && idPattern.test(id) ? getSqliteStateStore()?.get<Record>(records, id) : undefined;
-  return record && record.expiresAt > Date.now() ? record : undefined;
+  return record && isAvailable(record) ? record : undefined;
+}
+
+function isAvailable(record: Record, now = Date.now()): boolean {
+  return record.expiresAt === 0 || record.expiresAt > now;
 }
 
 function visible({ id, kind, title, url, expiresAt }: Record): SessionArtifact {
   return { id, kind, title, url, expiresAt };
 }
 
-function list(sessionId: string): SessionArtifact[] {
+function list(sessionId?: string): SessionArtifact[] {
+  const now = Date.now();
   return storage().entries<Record>(records)
     .map(([, record]) => record)
-    .filter(record => record.sessionId === sessionId && record.expiresAt > Date.now())
-    .sort((a, b) => b.expiresAt - a.expiresAt)
+    .filter(record => (sessionId === undefined || record.sessionId === sessionId) && isAvailable(record, now))
+    .sort((a, b) => (b.createdAt ?? b.expiresAt) - (a.createdAt ?? a.expiresAt))
     .map(visible);
 }
 
@@ -107,28 +111,46 @@ export async function manageSessionArtifacts(
   request: SessionArtifactRequest | undefined,
   options: { dashboardOrigin?: string; resolveProject: () => Promise<string>; confirmed: boolean }
 ): Promise<{ sessionArtifacts: SessionArtifact[]; artifact?: SessionArtifact; warning?: string }> {
-  if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 256 || !request) throw new Error('Choose a session first.');
+  if (sessionId !== undefined && (typeof sessionId !== 'string' || !sessionId || sessionId.length > 256)) throw new Error('Choose a valid session.');
+  if (!request) throw new Error('Choose an artifact action.');
   if (request.operation === 'list') return { sessionArtifacts: list(sessionId) };
   if (request.operation === 'revoke') {
     const store = storage();
     store.transaction(() => {
       const record = active(request.id);
-      if (!record || record.sessionId !== sessionId) throw new Error('This artifact link has already expired or been revoked.');
+      if (!record || (sessionId !== undefined && record.sessionId !== sessionId)) throw new Error('This artifact link has already expired or been revoked.');
       remove(store, record.id);
     });
     return { sessionArtifacts: list(sessionId) };
   }
   if (request.operation !== 'create' || !options.confirmed) throw new Error('Confirm that anyone with the link may access the artifact.');
-  if (typeof request.title !== 'string' || !request.title.trim() || request.title.length > 120 ||
-    typeof request.source !== 'string' || !request.source.trim() || request.source.length > 2048) {
+  if (typeof request.title !== 'string' || !request.title.trim() || request.title.length > 120) {
+    throw new Error('Enter a link title.');
+  }
+  const upload = 'upload' in request ? request.upload : undefined;
+  const rawSource = 'source' in request ? request.source : undefined;
+  if (!upload && (typeof rawSource !== 'string' || !rawSource.trim() || rawSource.length > 2048)) {
     throw new Error('Enter a title and an artifact source.');
   }
   if (!options.dashboardOrigin) throw new Error('Set the public HTTPS dashboard domain before sharing an artifact.');
   const dashboard = new URL(options.dashboardOrigin);
-  const value = request.source.trim();
+  const value = typeof rawSource === 'string' ? rawSource.trim() : '';
   let source: Source;
   let data: Buffer | undefined;
-  if (request.kind === 'file') ({ source, data } = await snapshot(await options.resolveProject(), value));
+  if (request.kind === 'file' && upload) {
+    const { name, base64 } = upload;
+    if (typeof name !== 'string' || !name.trim() || name.length > 255 || /[\\/:\x00-\x1f]/.test(name) ||
+      typeof base64 !== 'string' || base64.length > Math.ceil(maxFileBytes / 3) * 4 ||
+      base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) {
+      throw new Error('Choose a valid file of up to 8 MiB.');
+    }
+    data = Buffer.from(base64, 'base64');
+    if (data.length > maxFileBytes || data.toString('base64') !== base64) throw new Error('Choose a valid file of up to 8 MiB.');
+    source = { kind: 'file', name, bytes: data.length, html: /\.html?$/i.test(name) };
+  } else if (request.kind === 'file') {
+    if (!sessionId) throw new Error('Choose a file to upload.');
+    ({ source, data } = await snapshot(await options.resolveProject(), value));
+  }
   else if (request.kind === 'app') source = artifactAppSource(value);
   else if (request.kind === 'link') source = { kind: 'link', href: httpUrl(value).href };
   else throw new Error('Choose a file, running app, or existing URL.');
@@ -138,19 +160,20 @@ export async function manageSessionArtifacts(
   const slug = title.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '')
     .replace(/[^a-z0-9]+/g, '-').slice(0, 60).replace(/^-|-$/g, '') || 'artifact';
   const url = new URL(`${artifactPath}${slug}-${id}`, dashboard).href;
-  const record: Record = { id, sessionId, url, source, kind: source.kind, title, expiresAt: Date.now() + artifactLifetime };
+  const record: Record = { id, sessionId, url, source, kind: source.kind, title, expiresAt: 0, createdAt: Date.now() };
   const store = storage();
   store.transaction(() => {
     let count = 0;
     let bytes = data?.length ?? 0;
+    const now = Date.now();
     for (const [key, saved] of store.entries<Record>(records)) {
-      if (saved.expiresAt <= Date.now()) remove(store, key);
+      if (!isAvailable(saved, now)) remove(store, key);
       else {
         count++;
         if (saved.source.kind === 'file') bytes += saved.source.bytes;
       }
     }
-    if (count >= 100 || bytes > maxStorageBytes) throw new Error('Artifact storage is full. Revoke a link or wait for one to expire.');
+    if (count >= 100 || bytes > maxStorageBytes) throw new Error('Artifact storage is full. Revoke a link to free space.');
     if (store.get(records, id)) throw new Error('An artifact link already uses this identifier. Retry once.');
     store.set(records, id, record);
     if (data) store.set(files, id, data.toString('base64'));

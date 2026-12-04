@@ -88,6 +88,29 @@ it('issues a distinct redirect for every share and revokes only the matching ses
   expect((await get(port, second.artifact!.url, 'different.example.test')).status).toBe(404);
 });
 
+it('manages links across sessions and keeps new links active after 24 hours and a database reopen', async () => {
+  const request = { operation: 'create', kind: 'link', source: 'https://example.org/page', title: 'Permanent link' } as const;
+  const port = await gateway();
+  const { artifact } = await manageSessionArtifacts(undefined, request, options);
+  expect(artifact!.expiresAt).toBe(0);
+  const scoped = (await manage(request)).artifact!;
+  const expiry = Date.now() + 86_400_000;
+  const old = store.get<object>('session-artifacts', scoped.id)!;
+  store.set('session-artifacts', scoped.id, { ...old, expiresAt: expiry });
+  expect((await manageSessionArtifacts(undefined, { operation: 'list' }, options)).sessionArtifacts).toHaveLength(2);
+  store.close();
+  store = await SqliteStateStore.open(join(folder, 'test.sqlite'));
+  configureSqliteStateStore(store);
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(expiry + 1);
+  try {
+    expect((await get(port, artifact!.url)).status).toBe(302);
+    expect((await get(port, scoped.url)).status).toBe(404);
+    expect((await manageSessionArtifacts(undefined, { operation: 'list' }, options)).sessionArtifacts).toEqual([artifact]);
+    await manageSessionArtifacts(undefined, { operation: 'revoke', id: artifact!.id }, options);
+    expect((await get(port, artifact!.url)).status).toBe(404);
+  } finally { clock.mockRestore(); }
+});
+
 it('serves a sandboxed HTML snapshot under its slug and blocks other paths', async () => {
   await writeFile(join(folder, 'demo.html'), '<h1>first version</h1>');
   const request = { operation: 'create', kind: 'file', title: 'Demo', source: 'demo.html' } as const;
@@ -106,6 +129,21 @@ it('serves a sandboxed HTML snapshot under its slug and blocks other paths', asy
   expect((await get(port, url.href.replace('/demo-', '/wrong-'))).status).toBe(404);
   expect((await get(port, new URL('/api/state', url).href)).body).toBe('dashboard');
   expect((await get(port, url.href, 'cm-preview-invalid.example.test')).status).toBe(404);
+});
+
+it('publishes uploaded bytes without a session or access to a project folder', async () => {
+  const port = await gateway();
+  const resolveProject = vi.fn(async () => { throw new Error('Project unavailable'); });
+  const request = { operation: 'create', kind: 'file', title: 'Upload', upload: { name: 'demo.html', base64: Buffer.from('<p>uploaded</p>').toString('base64') } } as const;
+  await expect(manageSessionArtifacts(undefined, request, { ...options, resolveProject, confirmed: false })).rejects.toThrow(/confirm/i);
+  await expect(manageSessionArtifacts(undefined, { ...request, upload: { name: '../demo.html', base64: 'aA==' } }, options)).rejects.toThrow(/valid file/);
+  await expect(manageSessionArtifacts(undefined, { ...request, upload: { name: 'demo.html', base64: 'a===' } }, options)).rejects.toThrow(/valid file/);
+  const { artifact } = await manageSessionArtifacts(undefined, request, { ...options, resolveProject });
+  expect(resolveProject).not.toHaveBeenCalled();
+  expect(artifact).toMatchObject({ kind: 'file', expiresAt: 0 });
+  const response = await get(port, artifact!.url);
+  expect(response.body).toBe('<p>uploaded</p>');
+  expect(response.headers['content-security-policy']).toContain('sandbox allow-scripts allow-forms');
 });
 
 it('proxies the selected loopback app, reports reachability, and supports its WebSocket', async () => {

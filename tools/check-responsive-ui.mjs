@@ -960,7 +960,7 @@ try {
     }
     if (process.argv.includes('--message-settings')) {
       await page.goto(origin + '/workspace/' + parentId);
-      await checkMessageSettingsUi(page, width, height, output);
+      await checkMessageSettingsUi(page, width, height, output, parentId);
       assert.deepEqual(errors, [], 'Message settings have no browser runtime errors');
       results.push({ width, height, checks: 'compact settings, body fonts, queue and auto resume, failure feedback' });
       await context.close(); continue;

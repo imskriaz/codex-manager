@@ -288,9 +288,9 @@ Cloudflare Tunnel exposes the dashboard’s HTTPS and secure WebSocket endpoints
 
 ### Share session artifacts
 
-On the dashboard host, open **Session actions → Artifacts**. Use **Project file** to publish a snapshot up to 8 MiB, **Existing URL** for an HTTP or HTTPS redirect, or **Running app** for a loopback HTTP server such as a Node.js development app. A self-contained HTML snapshot opens in the browser. Other files download. A running app must stay online and its routes are accessible to anyone with the link.
+On the dashboard host, open **Account menu → Tools → Artifact Manager**. Use **File** to upload a file up to 8 MiB from your device, **Existing URL** for an HTTP or HTTPS redirect, or **Running app** for a loopback HTTP server such as a Node.js development app. A self-contained HTML snapshot opens in the browser. Other files download. A running app must stay online and its routes are accessible to anyone with the link.
 
-Each share gets a unique URL and expires after 24 hours. Revoke individual URLs from the same session. Codex can use the local MCP tool `manager_session_artifact` when asked to share a deliverable. For work that only needs a local preview, use the workspace Browser.
+New links stay active until revoked. Artifact Manager lists the host's active links and lets you revoke them individually. Previously created links keep their original expiry. Codex can use the local MCP tool `manager_session_artifact` when asked to share a deliverable. For work that only needs a local preview, use the workspace Browser.
 
 All share links use the public HTTPS dashboard address and a unique `/artifacts/<id>` path. The ID starts with a slug based on the title and ends with a random suffix. HTML and running app pages open in a browser sandbox. Running apps should use relative asset and API URLs or honor the `X-Forwarded-Prefix` header for links rooted at the artifact path. Browser cookies and service workers are unavailable inside shared apps. The dashboard reports when it saves an artifact but cannot verify that its public URL is reachable.
 

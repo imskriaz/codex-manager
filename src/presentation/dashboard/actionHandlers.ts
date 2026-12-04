@@ -320,7 +320,12 @@ async function executeDashboardActionMessageInTransport(
     (message.action === "openCodexCliSession" && (ctx.hostKind !== "browser" || message.payload?.openInVsCode === true)))
     cancelCodexSessionAutoResume("Auto Resume was cancelled for this manual action.");
   // Routine reads and the console itself must not generate audit traffic.
-  if (message.action === 'sessionArtifact' && message.payload?.artifactRequest?.operation === 'list') return executeDashboardActionMessageCore(ctx, message);
+  if (message.action === 'sessionArtifact') {
+    if (ctx.hostKind === 'browser' && ctx.authenticatedMasterAccess !== true && ctx.actor?.id !== 'local-mcp') {
+      return { status: 'failed', errorMessage: 'Artifacts are managed from the master dashboard or local Codex Manager MCP.' };
+    }
+    if (message.payload?.artifactRequest?.operation === 'list') return executeDashboardActionMessageCore(ctx, message);
+  }
   if (["viewLogs", "downloadLogs", "clearLogs", "getMaintenanceStatus", "getMaintenancePage",
     "getUsageGraph", "getCodexSkills", "listCodexCliSessions", "getCodexCliSessionMessages", "getCodexSubAgentMessages",
     "getWorkspaceEnvironment", "listWorkspaceFiles", "readWorkspaceFile", "listWorkspaceTerminals", "workspaceTerminal", "workspaceBrowser", "workspacePanel", "coordinateCodexSessions"
@@ -331,7 +336,7 @@ async function executeDashboardActionMessageInTransport(
     { hostKind: ctx.hostKind ?? "webview" },
     (result) => ({ status: result.status, errorMessage: result.errorMessage })
   );
-  if (!["createWorkspaceProject", "startCodexCliSession", "sendCodexCliSessionMessage", "steerCodexCliSessionTurn", "resumeCodexSessions", "setCodexSessionGoalStatus", "respondCodexServerRequest", "setCodexSessionAccess"].includes(message.action)) return execute();
+  if (!["sessionArtifact", "createWorkspaceProject", "startCodexCliSession", "sendCodexCliSessionMessage", "steerCodexCliSessionTurn", "resumeCodexSessions", "setCodexSessionGoalStatus", "respondCodexServerRequest", "setCodexSessionAccess"].includes(message.action)) return execute();
   if (typeof message.requestId !== "string" || !message.requestId.trim() || message.requestId.length > 256)
     return { status: "failed", errorMessage: "The session request identifier is invalid. Refresh the session and try again." };
   let sessionActionRequests = sessionActionRequestsByContext.get(ctx.context);
@@ -365,8 +370,10 @@ async function executeDashboardActionMessageInTransport(
     request.pending = false;
     request.expiresAt = Date.now() + SESSION_REQUEST_TTL_MS;
     // Retain the outcome, without retaining transcripts, attachments or live snapshots.
-    request.result = Promise.resolve({ status: result.status, errorMessage: result.errorMessage,
-      payload: result.payload ? { cliSession: result.payload.cliSession, notice: result.payload.notice } : undefined });
+    request.result = Promise.resolve(message.action === 'sessionArtifact' ? result : {
+      status: result.status, errorMessage: result.errorMessage,
+      payload: result.payload ? { cliSession: result.payload.cliSession, notice: result.payload.notice } : undefined
+    });
     return result;
   }, (error: unknown) => {
     const result: SessionActionResult = { status: "failed", errorMessage: getErrorMessage(error) };
@@ -455,7 +462,7 @@ async function executeDashboardActionMessageCore(
         message.action === "batchRemove" ||
         message.action === "consumeResetCredit");
     payload =
-      COMMAND_ROUTED_ACTIONS.has(message.action) && !browserDirectMutation ? await execute() : await executeAndFlush();
+      message.action === 'sessionArtifact' || COMMAND_ROUTED_ACTIONS.has(message.action) && !browserDirectMutation ? await execute() : await executeAndFlush();
   } catch (error) {
     status =
       error instanceof CodexCliTurnCancelledError || error instanceof ClaudeTurnCancelledError ||
@@ -493,22 +500,22 @@ async function runDashboardAction(
 
   switch (action) {
     case 'sessionArtifact': {
-      if (ctx.hostKind === 'browser' && ctx.authenticatedMasterAccess !== true && ctx.actor?.id !== 'local-mcp') {
-        throw new Error('Session artifacts are managed from the master dashboard or local Codex Manager MCP.');
-      }
       const config = getCodexManagerConfiguration();
-      if (payload?.artifactRequest?.operation === 'create') {
+      const request = payload?.artifactRequest;
+      const sessionId = payload?.sessionId;
+      if (request?.operation === 'create') {
         if (!config.get<boolean>('webDashboardEnabled', false)) throw new Error('Enable Web Dashboard before publishing a session artifact.');
-        if (!payload.sessionId || typeof payload.sessionId !== 'string') throw new Error('Choose a session first.');
-        const session = await waitWithin(readCodexCliSessionSummary(payload.sessionId, undefined, 'display'), 3_000,
-          'This session could not be verified. Refresh the session and try again.');
-        if (!session) throw new Error('This session no longer exists on the dashboard host.');
       }
-      const result = await manageSessionArtifacts(payload?.sessionId, payload?.artifactRequest, {
+      const result = await manageSessionArtifacts(sessionId, request, {
         dashboardOrigin: normalizeCloudflaredDomain(config.get<string>('cloudflaredDomain', '')),
         confirmed: payload?.confirmed === true,
-        resolveProject: () => waitWithin(resolveRecordedSessionProject(payload?.sessionId ?? '', payload?.projectPath),
-          5_000, "This session's project folder is unavailable.")
+        resolveProject: async () => {
+          if (!sessionId) throw new Error('Open a local session to share a project file.');
+          const session = readNewCodexCliSessionSummary(sessionId) ?? await waitWithin(readCodexCliSessionSummary(sessionId, undefined, 'display'), 3_000,
+            'This session could not be verified. Refresh the session and try again.');
+          if (!session) throw new Error('This session no longer exists on the dashboard host.');
+          return waitWithin(resolveRecordedSessionProject(sessionId, payload?.projectPath), 5_000, "This session's project folder is unavailable.");
+        }
       });
       return {
         sessionArtifacts: result.sessionArtifacts,

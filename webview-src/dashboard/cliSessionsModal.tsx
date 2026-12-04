@@ -86,7 +86,7 @@ import { isCliTurnActive, isCliLiveStateCurrent, isCliTranscriptRunning, reconci
 import { handleTabKeyDown, ModalShell, useModalAccessibility } from "./primitives";
 import { isWorkspaceTerminalKeyboardEvent } from "./keyboardScope";
 import { ShareAccessReview, ShareLinkField } from "./shareControls";
-import { SessionArtifactsModal } from './sessionArtifacts';
+import type { ArtifactManagerRequest } from './sessionArtifacts';
 import { getSensitiveDisplayValue } from "./helpers";
 import { readCliComposerDraft, readLegacyCliComposerDraft, writeCliComposerDraft } from "./cliSessionCache";
 import { acknowledgeCliComposerDraft, canRestoreCliComposerDraft, cliComposerDraftKey, cliContextUsage, cliDraftChangesActiveTurnSettings, isCliSubmissionEcho, sameCliComposerDraft, resolveCliComposerSettings, restoreFailedCliComposerDraft, type CliComposerDraft, type CliSubmissionResult } from "./cliSessionComposerState";
@@ -528,6 +528,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
   const [newChatProject, setNewChatProject] = useState<string | undefined>(props.officeUser ? "" : undefined);
   const selectedDevice = props.selectedSession?.deviceId ?? props.selectedPeerId ?? props.peers?.find(peer => peer.local)?.id;
   const workspaceDownloadRequest = useWorkspaceRequest(props.selectedSession?.projectPath ?? newChatProject ?? projectPath, selectedDevice === 'local' ? undefined : selectedDevice, props.connected !== false, props.selectedSession?.id);
+  const artifactRequest = useWorkspaceRequest(undefined, undefined, props.connected !== false);
   const draftKey = cliComposerDraftKey(selectedDevice, props.selectedSession?.id, newChatProject ?? projectPath, props.browser && window.self !== window.top);
   const currentDraftKey = useRef(draftKey);
   currentDraftKey.current = draftKey;
@@ -690,7 +691,6 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
   const sessionReadError = props.selectedSession?.status === "unknown" && !isCodexSessionInspectionNotice(props.selectedSession.statusError ?? "") ? props.selectedSession.statusError : undefined;
   useEffect(() => { if (sessionReadError) props.onActionFeedback({ level: 'warning', message: sessionReadError }); }, [sessionReadError]);
   const [shareOpen, setShareOpen] = useState(false);
-  const [artifactSession, setArtifactSession] = useState<string>();
   const messageViewportRef = useRef<HTMLElement>(null);
   const messagesContentRef = useRef<HTMLDivElement>(null);
   const followLatestRef = useRef(true);
@@ -1803,7 +1803,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
             <div class="workspace-dialog-fields"><p>Future work in this conversation will use the destination project folder.</p><div>Destination project<ProjectPicker label="Destination project" value={moveDestination} projects={composerProjects.filter(project => canonicalWebPath(project.path) !== canonicalWebPath(moveTarget?.projectPath ?? ''))} scope={moveTarget?.deviceId} disabled={props.connected === false} onChange={setMoveDestination} /></div><footer class="workspace-dialog-footer"><button type="button" disabled={!moveDestination || props.connected === false} onClick={() => { if (moveTarget) props.onMoveSession?.(moveTarget, moveDestination); setMoveTarget(undefined); }}>Move session</button></footer></div>
           </ModalShell>
           </div>
-          {props.officeUser ? <UserWorkspaceFooter user={props.officeUser} onSettings={()=>{if(mobileLayout)setRailCollapsed(true);props.onSettings();}} /> : <SessionAccountFooter hostConnected={props.hostConnected} systemInfoEnabled={props.systemInfoEnabled} onFeedback={props.onActionFeedback} onOpenPanel={() => openContextTab("accounts")} connected={props.connected}
+          {props.officeUser ? <UserWorkspaceFooter user={props.officeUser} onSettings={()=>{if(mobileLayout)setRailCollapsed(true);props.onSettings();}} /> : <SessionAccountFooter hostConnected={props.hostConnected} systemInfoEnabled={props.systemInfoEnabled} onFeedback={props.onActionFeedback} onOpenPanel={() => openContextTab("accounts")} connected={props.connected} artifactRequest={artifactRequest}
 
             account={props.account}
             privacyMode={props.privacyMode}
@@ -1821,7 +1821,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
             onSwitchAccount={(peerId, accountId) => { if (mobileLayout) setRailCollapsed(true); props.onSwitchAccount(peerId, accountId); }}
           />}
         </aside>
-        {accountCenterOpen && !props.officeUser ? <SessionAccountFooter hostConnected={props.hostConnected} systemInfoEnabled={props.systemInfoEnabled} onFeedback={props.onActionFeedback} connected={props.connected} standalone onClose={() => setAccountCenterOpen(false)}  account={props.account} privacyMode={props.privacyMode} showLogout={props.showLogout} accounts={props.selectedPeerId && props.selectedPeerId !== localPeerId ? (props.peerAccounts?.[props.selectedPeerId] ?? []) : undefined} localAccounts={props.localAccounts} peers={props.peers} peerAccounts={props.peerAccounts} selectedPeerId={props.selectedPeerId} onPeerChange={props.onPeerChange} switching={props.switchingAccount} onDashboard={props.onDashboard} onSettings={props.onSettings} onSwitchAccount={props.onSwitchAccount} renderAccounts={props.renderAccounts} /> : null}
+        {accountCenterOpen && !props.officeUser ? <SessionAccountFooter hostConnected={props.hostConnected} systemInfoEnabled={props.systemInfoEnabled} onFeedback={props.onActionFeedback} connected={props.connected} artifactRequest={artifactRequest} standalone onClose={() => setAccountCenterOpen(false)}  account={props.account} privacyMode={props.privacyMode} showLogout={props.showLogout} accounts={props.selectedPeerId && props.selectedPeerId !== localPeerId ? (props.peerAccounts?.[props.selectedPeerId] ?? []) : undefined} localAccounts={props.localAccounts} peers={props.peers} peerAccounts={props.peerAccounts} selectedPeerId={props.selectedPeerId} onPeerChange={props.onPeerChange} switching={props.switchingAccount} onDashboard={props.onDashboard} onSettings={props.onSettings} onSwitchAccount={props.onSwitchAccount} renderAccounts={props.renderAccounts} /> : null}
         <PanelResizeHandle
           label="Resize sessions sidebar"
           value={layout.railWidth}
@@ -1854,7 +1854,6 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                 onOpenInCodex={props.nativeWorkspace || props.standalone || props.selectedSession?.provider === 'claude' ? undefined : () => props.onOpenInCodex(props.selectedSession!)}
                 onCopyLink={props.onCopyLink}
                 onShare={() => setShareOpen(true)}
-                onArtifacts={props.officeUser ? undefined : () => setArtifactSession(cliSessionTargetKey(props.selectedSession!))}
                 onArchive={() => props.onArchive(props.selectedSession!)}
                 onRestore={() => props.onUnarchive(props.selectedSession!)}
                 onDelete={() => setDeleteTarget(props.selectedSession)}
@@ -2133,9 +2132,6 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
       {shareOpen && props.selectedSession ? <SessionShareModal onFeedback={props.onActionFeedback} connected={props.connected !== false} key={cliSessionTargetKey(props.selectedSession)} title={props.selectedSession.title} sessionKey={cliSessionTargetKey(props.selectedSession)} messages={props.messages} onClose={() => setShareOpen(false)} /> : null}
       {props.browser && !props.nativeWorkspace && window.self === window.top ? <BrowserWorkWindow simple={!!props.officeUser} buttonTarget={workWindowButtonTarget} path={props.selectedSession ? buildCliSessionPath(props.selectedSession) : '/workspace'} onFeedback={reportLocalFeedback} /> : null}
       {downloadsPreparing > 0 ? createPortal(<div class="action-feedback-toast" role="status">Preparing download… Keep this tab open.</div>, document.body) : null}
-      {artifactSession && props.selectedSession && artifactSession === cliSessionTargetKey(props.selectedSession)
-        ? <SessionArtifactsModal key={artifactSession} request={workspaceDownloadRequest} onClose={() => setArtifactSession(undefined)} />
-        : null}
     </fieldset></PrivateWorkspaceContext.Provider>
   );
 }
@@ -2148,7 +2144,6 @@ export function ConversationHeader(props: {
   session: DashboardCliSessionSummary; readOnly?: boolean; archived?: boolean; busy?: boolean; sending?: boolean;
   onBack?: () => void; onRefresh: () => void;
   onRename?: (name: string) => void; onFork?: () => void; onCopyLink?: () => void; onShare?: () => void;
-  onArtifacts?: () => void;
   onArchive?: () => void; onRestore?: () => void; onDelete?: () => void; onRenameCancelled?: () => void; onOpenInCodex?: () => void;
   toolsAvailable?:boolean; terminalCollapsed?: boolean; onToggleTerminal?: () => void;
 }) {
@@ -2182,7 +2177,6 @@ export function ConversationHeader(props: {
         <button type="button" class="cli-icon-button" aria-label="Session actions" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}><MoreIcon /></button>
         {menuOpen ? <div class="cli-session-menu" role="menu">
           <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); props.onRefresh(); }}><RestoreIcon /> Reload conversation</button>
-          {props.onArtifacts ? <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); props.onArtifacts?.(); }}><LinkIcon /> Artifacts</button> : null}
           {!props.archived ? <>
 
             <span class="cli-mobile-menu-item" />
@@ -2216,7 +2210,7 @@ export function ComposerSessionSettings(props: {
   const priority = session.queuePriority ?? 3;
   return <>
     <label class="cli-approval-control"><span>Auto resume</span><span><input type="checkbox" aria-label="Auto resume session" checked={!session.queueEnabled && props.autoResume} disabled={disabled || session.goal?.status === 'complete' || session.goal?.status === 'paused' || (!props.autoResume && !!session.queueError)} onChange={event => props.onAutoResume(session, event.currentTarget.checked)} />{!session.queueEnabled && props.autoResume ? 'On' : 'Off'}</span></label>
-    <label><span>Session queue</span><select aria-label="Session queue" title="Lower priorities run first after active work finishes. Queuing turns off auto resume." value={session.queueEnabled ? String(priority) : 'off'} disabled={disabled || props.running} onChange={event => { const value = event.currentTarget.value; props.onQueue(session, value !== 'off', value === 'off' ? undefined : Number(value)); }}><option value="off">Off</option>{[1, 2, 3, ...(![1, 2, 3].includes(priority) ? [priority] : [])].map(value => <option key={value} value={String(value)}>Priority {value}</option>)}</select></label>
+    {!disabled && !props.running ? <label><span>Session queue</span><select aria-label="Session queue" title="Lower priorities run first after active work finishes. Queuing turns off auto resume." value={session.queueEnabled ? String(priority) : 'off'} onChange={event => { const value = event.currentTarget.value; props.onQueue(session, value !== 'off', value === 'off' ? undefined : Number(value)); }}><option value="off">Off</option>{[1, 2, 3, ...(![1, 2, 3].includes(priority) ? [priority] : [])].map(value => <option key={value} value={String(value)}>Priority {value}</option>)}</select></label> : null}
     {session.queueError ? <small class="cli-access-status" role="status">{session.queueError}</small> : null}
   </>;
 }
@@ -2345,7 +2339,7 @@ export function Composer(props: {
             {!props.simple?<>
         <label><span>Access</span><select name="sandbox-mode" value={props.permissionProfile && !props.permissionProfile.startsWith(":") ? "" : props.sandboxMode ?? ""} aria-label="Access mode" disabled={props.accessDisabled || props.fullAccessOnly} onChange={(event) => props.onSandbox(event.currentTarget.value as DashboardCliSandboxMode)}>{!props.sandboxMode || props.permissionProfile && !props.permissionProfile.startsWith(":") ? <option value="" disabled>{accessLabel}</option> : null}<option value="read-only">Read only</option><option value="workspace-write">Workspace write</option><option value="danger-full-access">Full access</option></select></label>
           <label class="cli-approval-control"><span>Auto approve</span><span><input type="checkbox" aria-label="Auto approve" checked={props.autoApprove === true} disabled={props.accessDisabled || !props.onAutoApprove} onChange={event => props.onAutoApprove?.(event.currentTarget.checked)} />{props.autoApprove ? 'On' : 'Off'}</span></label>
-          {props.onFollowUpMode ? <label><span>Follow-up</span><select name="follow-up-mode" aria-label="Follow-up mode" value={props.followUpMode ?? 'steer'} onChange={event => props.onFollowUpMode?.(event.currentTarget.value as 'queue' | 'steer')}><option value="steer">Steer now</option><option value="queue">Queue until turn completes</option></select></label> : null}
+          {props.sending && props.onFollowUpMode ? <label><span>Follow-up</span><select name="follow-up-mode" aria-label="Follow-up mode" value={props.followUpMode ?? 'steer'} onChange={event => props.onFollowUpMode?.(event.currentTarget.value as 'queue' | 'steer')}><option value="steer">Steer now</option><option value="queue">Queue until turn completes</option></select></label> : null}
           {props.sessionSettings}</>:null}
           </div>
           {props.feedback && props.feedback.level !== 'info' && props.onRetryFeedback ? <button type="button" disabled={props.retryFeedbackDisabled} onClick={props.onRetryFeedback}>Retry</button> : null}
@@ -3617,6 +3611,7 @@ function UserWorkspaceFooter(props: { user: import('../../src/domain/dashboard/t
 }
 
 function SessionAccountFooter(props: {
+  artifactRequest: ArtifactManagerRequest;
   onOpenPanel?: () => void;
   systemInfoEnabled?: boolean;
   hostConnected?: boolean;
@@ -3749,7 +3744,7 @@ function SessionAccountFooter(props: {
       <button type="button" role="menuitem" onClick={props.onDashboard}><DashboardIcon /><span>Dashboard</span></button>
       <button type="button" role="menuitem" aria-label="Open account center" onClick={() => props.onOpenPanel ? props.onOpenPanel() : openMenu(true)}><Icon><circle cx="12" cy="8" r="4" stroke="currentColor" stroke-width="1.7" /><path d="M4 21v-2a8 8 0 0 1 16 0v2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></Icon>Account center</button>
       <button type="button" role="menuitem" onClick={props.onSettings}><Icon><path d="m9 3-.5 2-1.7 1L5 5.5 3 9l1.5 1.5v2L3 14l2 3.5 1.8-.5 1.7 1L9 20h4l.5-2 1.7-1 1.8.5 2-3.5-1.5-1.5v-2L19 9l-2-3.5-1.8.5-1.7-1L13 3Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /><circle cx="11" cy="11.5" r="3" stroke="currentColor" stroke-width="1.6" /></Icon>Settings</button>
-      <QueueToolsMenuItem icon={<Icon><path d="M14.5 6.5 18 10l3-3a6 6 0 0 1-7.5 7.5l-6.8 6.8a2.1 2.1 0 0 1-3-3l6.8-6.8A6 6 0 0 1 18 4Z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></Icon>} />
+      <QueueToolsMenuItem artifactRequest={props.artifactRequest} icon={<Icon><path d="M14.5 6.5 18 10l3-3a6 6 0 0 1-7.5 7.5l-6.8 6.8a2.1 2.1 0 0 1-3-3l6.8-6.8A6 6 0 0 1 18 4Z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></Icon>} />
       </div>
       {props.showLogout ? <form method="post" action="/logout" class="cli-account-actions-signout"><button type="submit" role="menuitem"><SignOutIcon />Sign out</button></form> : null}
     </WorkspaceMenu>}
@@ -3780,7 +3775,7 @@ function SessionAccountFooter(props: {
       {systemPickerOpen ? <SystemPicker anchor={systemPickerTrigger} systemInfoEnabled={props.systemInfoEnabled !== false} peers={peers} selectedId={peer.id} connected={(props.hostConnected ?? props.connected) !== false} privacyMode={props.privacyMode} accountCount={item => item.local ? props.localAccounts?.length : props.peerAccounts?.[item.id]?.length} onSelect={id => props.onPeerChange?.(id)} onClose={() => setSystemPickerOpen(false)} /> : null}
       {!connected ? <p class="cli-account-status" role="status">Saved accounts. Reconnect this system to switch.</p> : null}
       <div class="cli-account-grid">{props.renderAccounts?.()}</div>
-      <nav class="cli-account-navigation" aria-label="Account shortcuts"><QueueToolsMenuItem /><button type="button" onClick={() => { closeMenu(); props.onDashboard(); }}><DashboardIcon />Dashboard</button><button type="button" onClick={() => { props.onSettings(); }}><Icon><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0-5v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></Icon>Settings</button>{props.showLogout ? <form method="post" action="/logout" class="cli-account-logout-form"><button type="submit" class="cli-account-logout"><SignOutIcon />Sign out</button></form> : null}</nav>
+      <nav class="cli-account-navigation" aria-label="Account shortcuts"><QueueToolsMenuItem artifactRequest={props.artifactRequest} /><button type="button" onClick={() => { closeMenu(); props.onDashboard(); }}><DashboardIcon />Dashboard</button><button type="button" onClick={() => { props.onSettings(); }}><Icon><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0-5v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></Icon>Settings</button>{props.showLogout ? <form method="post" action="/logout" class="cli-account-logout-form"><button type="submit" class="cli-account-logout"><SignOutIcon />Sign out</button></form> : null}</nav>
       <div class="cli-account-resize-footer"><div class="cli-account-resizer" role="separator" aria-label="Resize account center" aria-valuetext={size ? `${size.width} by ${size.height}` : 'Compact default'} tabIndex={0} onPointerDown={event => {
         if (event.button !== 0) return;
         event.preventDefault(); event.stopPropagation();

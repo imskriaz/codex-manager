@@ -20,7 +20,7 @@ async function checkIndependentModelThinking(panel) {
   assert.equal(await thinking.inputValue(), 'medium', 'Switching back keeps the thinking selection');
 }
 
-export async function checkMessageSettingsUi(page, width, height, output) {
+export async function checkMessageSettingsUi(page, width, height, output, sessionId) {
   const started = Date.now();
   await page.getByRole('textbox', { name: 'Message Codex', exact: true }).waitFor();
   await page.getByRole('button', { name: 'Message settings', exact: true }).click();
@@ -53,6 +53,12 @@ export async function checkMessageSettingsUi(page, width, height, output) {
   assert.ok(bounds.height <= 360, 'Automation settings retain a compact height');
   const resume = panel.getByRole('checkbox', { name: 'Auto resume session', exact: true });
   const queue = panel.getByRole('combobox', { name: 'Session queue', exact: true });
+  const followUp = panel.getByRole('combobox', { name: 'Follow-up mode', exact: true });
+  assert.equal(await followUp.count(), 0, 'Idle sessions hide Follow-up');
+  assert.ok(await queue.evaluate(select => {
+    const grid = select.closest('.cli-options-grid');
+    return select.getBoundingClientRect().width <= grid.getBoundingClientRect().width / 2;
+  }), 'Session queue stays in one column');
   await queue.selectOption('2');
   await page.waitForFunction(() => document.querySelector('[aria-label="Session queue"]')?.value === '2');
   assert.equal(await resume.isChecked(), false);
@@ -69,6 +75,16 @@ export async function checkMessageSettingsUi(page, width, height, output) {
   await page.getByText('Session preference storage is unavailable. The change was not saved.', { exact: false }).first().waitFor();
   assert.equal(await resume.isChecked(), true);
   await page.evaluate(() => { window.__failResume = false; });
+  const showTurn = (status, sequence) => page.evaluate(({ sessionId, status, sequence }) => {
+    const state = { sessionId, streamId: 'settings-live-fixture', turnId: 'settings-turn-fixture', status, sequence, updatedAt: Date.now(), messages: [] };
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'dashboard:codex-session-live', state } }));
+  }, { sessionId, status, sequence });
+  await showTurn('running', 1);
+  await followUp.waitFor();
+  assert.equal(await queue.count(), 0, 'A running turn hides Session queue');
+  await showTurn('completed', 2);
+  await queue.waitFor();
+  assert.equal(await followUp.count(), 0, 'Finishing the turn hides Follow-up');
   await page.keyboard.press('Escape');
   assert.equal(await panel.count(), 0);
   const sidebar = page.getByRole('button', { name: 'Show sessions sidebar', exact: true });

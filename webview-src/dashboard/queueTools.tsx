@@ -3,6 +3,7 @@ import type { ComponentChildren } from 'preact';
 import { ModalShell } from './primitives';
 import { copyWorkspaceText } from './clipboard';
 import { maintainCliQueues, readCliQueueStatuses, type CliQueuedMessage, type CliQueueStatus } from './cliMessageQueue';
+import { SessionArtifactsModal, type ArtifactManagerRequest } from './sessionArtifacts';
 
 const messageStates: Record<CliQueuedMessage['state'], string> = {
   queued: 'Waiting',
@@ -32,8 +33,8 @@ function QueueGlyph() {
   return <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M7 5h9M7 10h9M7 15h6M4 5h.01M4 10h.01M4 15h.01" /></svg>;
 }
 
-export function QueueToolsMenuItem(props: { icon?: ComponentChildren } = {}) {
-  const [view, setView] = useState<'tools' | 'queues'>();
+export function QueueToolsMenuItem(props: { icon?: ComponentChildren; artifactRequest?: ArtifactManagerRequest } = {}) {
+  const [view, setView] = useState<'tools' | 'queues' | 'artifacts'>();
   const [queues, setQueues] = useState<CliQueueStatus[]>();
   const [loadError, setLoadError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -141,19 +142,23 @@ export function QueueToolsMenuItem(props: { icon?: ComponentChildren } = {}) {
       setView('tools');
     }}>{props.icon}Tools</button>
     <ModalShell
-      open={!!view}
+      open={view === 'tools' || view === 'queues'}
       title={view === 'queues' ? 'Queue status' : 'Tools'}
       closeLabel={view === 'queues' ? 'Close queue status' : 'Close tools'}
       className={`dashboard-modal-compact queue-tools-modal${view === 'tools' ? ' queue-tools-home' : ''}`}
       closeDisabled={busy}
       onClose={() => { generation.current++; setView(undefined); setClearTarget(undefined); }}
     >
-      {view === 'tools' ? (
+      {view === 'tools' ? <>
         <button ref={toolsEntry} type="button" class="queue-tools-entry" onClick={() => setView('queues')}>
           <span class="queue-tools-glyph"><QueueGlyph /></span>
           <span class="queue-tools-row-copy"><strong>Queue status</strong><small>Review and manage messages saved in this browser</small></span>
         </button>
-      ) : (
+        {props.artifactRequest ? <button type="button" class="queue-tools-entry" onClick={() => setView('artifacts')}>
+          <span class="queue-tools-glyph" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 12l4-4M7 13l-1 1a2.8 2.8 0 0 1-4-4l3-3a2.8 2.8 0 0 1 4 0m4 0 1-1a2.8 2.8 0 0 1 4 4l-3 3a2.8 2.8 0 0 1-4 0" /></svg></span>
+          <span class="queue-tools-row-copy"><strong>Artifact Manager</strong><small>Create and revoke public links on this system</small></span>
+        </button> : null}
+      </> : (
         <div class="queue-tools-content">
           <div class="queue-tools-overview">
             <div class="queue-tools-summary" role="status">
@@ -219,6 +224,7 @@ export function QueueToolsMenuItem(props: { icon?: ComponentChildren } = {}) {
         </div>
       )}
     </ModalShell>
+    {view === 'artifacts' && props.artifactRequest ? <SessionArtifactsModal request={props.artifactRequest} onClose={() => setView(undefined)} onBack={() => setView('tools')} /> : null}
     <ModalShell
       open={!!view && !!clearTarget}
       title={selectedQueue ? 'Delete this queue?' : 'Clear all saved queues?'}

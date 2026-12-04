@@ -91,7 +91,9 @@ export function useWorkspaceRequest(
             type: "dashboard:action",
             requestId: id,
             action,
-            payload: { ...payload, ...(action === 'workspaceBrowser' && payload.browserRequest ? { browserRequest: { ...payload.browserRequest, sessionId } } : {}), ...(action === 'sessionArtifact' ? { sessionId } : {}), projectPath, targetDeviceId, automatic: action !== 'sessionArtifact' || payload.artifactRequest?.operation === 'list' }
+            payload: action === 'sessionArtifact'
+              ? { ...payload, automatic: payload.artifactRequest?.operation === 'list' }
+              : { ...payload, ...(action === 'workspaceBrowser' && payload.browserRequest ? { browserRequest: { ...payload.browserRequest, sessionId } } : {}), projectPath, targetDeviceId, automatic: true }
           });
         } catch (error) {
           finish();
