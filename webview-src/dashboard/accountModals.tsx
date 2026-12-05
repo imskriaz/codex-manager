@@ -1,5 +1,6 @@
 import type {
   DashboardAccountViewModel,
+  DashboardCapacityAccountHistory,
   DashboardCopy,
 
   DashboardState
@@ -7,9 +8,10 @@ import type {
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { normalizeAccountTags, MAX_ACCOUNT_TAGS } from '../../src/domain/accountTags';
+import { buildCapacityTimeline } from '../../src/domain/dashboard/capacityTimeline';
 import type { CliSubmissionResult } from './cliSessionComposerState';
 import { ModalShell } from "./components";
-import { createShareFileName, formatTemplate, getSensitiveDisplayValue, maskSharedJson } from "./helpers";
+import { createShareFileName, formatTemplate, formatTimestamp, getSensitiveDisplayValue, maskSharedJson } from "./helpers";
 import { CopyIcon, DownloadIcon, EditTagsIcon, EyeIcon, EyeOffIcon, SuccessIcon, renderRemoveIcon } from "./icons";
 
 export function TagManagerModal(props: {
@@ -149,6 +151,8 @@ function resolveAccountInfoCopy(lang: DashboardState["lang"]): {
 
 export function AccountInfoModal(props: {
   account?: DashboardAccountViewModel;
+  issueHistory?: DashboardCapacityAccountHistory;
+  issueHistoryAvailable: boolean;
   lang: DashboardState["lang"];
   privacyMode: boolean;
   closeLabel: string;
@@ -156,6 +160,8 @@ export function AccountInfoModal(props: {
 }) {
   const account = props.account;
   const copy = resolveAccountInfoCopy(props.lang);
+  const history = props.issueHistory;
+  const timeline = buildCapacityTimeline(history, props.lang);
   return (
     <ModalShell
       open={Boolean(account)}
@@ -166,7 +172,7 @@ export function AccountInfoModal(props: {
       className="dashboard-modal-compact account-info-modal"
       onClose={props.onClose}
     >
-      {account ? (
+      {account ? <>
         <div class="account-info-grid">
           <InfoRow label={copy.workspace} value={account.workspaceLabel} />
           <InfoRow label={copy.subscription} value={account.subscriptionText} title={account.subscriptionTitle} />
@@ -189,7 +195,31 @@ export function AccountInfoModal(props: {
             mono
           />
         </div>
-      ) : null}
+        {account.provider !== 'claude' ? <section class="account-issue-history" aria-label="Issues">
+          <div class="account-issue-history-head">
+            <strong>Issues</strong>
+            {props.issueHistoryAvailable ? <span>{history?.count ?? 0} recorded</span> : null}
+          </div>
+          {timeline ? <figure class="account-issue-timeline">
+            <svg viewBox="0 0 100 48" preserveAspectRatio="none" role="img" aria-label={`Daily issues in UTC, up to ${timeline.maximum} per day`}>
+              {[4, 24, 44].map(y => <line key={y} x1="0" y1={y} x2="100" y2={y} />)}
+              {timeline.bars.map(bar => <rect key={bar.day} x={bar.x} y={44 - bar.height} width={bar.width} height={bar.height}>
+                <title>{bar.date} · {bar.count} {bar.count === 1 ? 'issue' : 'issues'}</title>
+              </rect>)}
+            </svg>
+            <figcaption><span>{timeline.from}</span><span>Issues per day · UTC</span><span>{timeline.to}</span></figcaption>
+          </figure> : null}
+          {history?.errors.length ? <table aria-label="Recent capacity errors">
+            <thead><tr><th scope="col">Time</th><th scope="col">Error</th></tr></thead>
+            <tbody>{history.errors.map((error, index) => <tr key={`${error.at}:${index}`}>
+              <td><time dateTime={new Date(error.at).toISOString()}>{formatTimestamp(error.at, 'Unknown')}</time></td>
+              <td>{error.message}</td>
+            </tr>)}</tbody>
+          </table> : <p>{!props.issueHistoryAvailable ? 'Issue history unavailable for this system.'
+            : history?.count ? 'No recent error details available.' : 'No capacity errors recorded.'}</p>}
+          {history && history.errors.length < history.count && history.errors.length > 0 ? <p>Latest {history.errors.length} of {history.count}</p> : null}
+        </section> : null}
+      </> : null}
     </ModalShell>
   );
 }

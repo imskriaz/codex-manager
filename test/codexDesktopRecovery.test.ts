@@ -1,17 +1,17 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ execute: vi.fn(), get: vi.fn(), set: vi.fn(), running: vi.fn(), readTurn: vi.fn(), publish: vi.fn(), storage: true }));
+const mocks = vi.hoisted(() => ({ execute: vi.fn(), get: vi.fn(), set: vi.fn(), readTurn: vi.fn(), publish: vi.fn(), storage: true }));
 vi.mock('node:child_process', () => {
   Object.assign(mocks.execute, { [Symbol.for('nodejs.util.promisify.custom')]: (...args: unknown[]) => new Promise((resolve, reject) => {
     mocks.execute(...args, (error: Error | null, stdout: string, stderr: string) => error ? reject(error) : resolve({ stdout, stderr }));
   }) });
   return { execFile: mocks.execute };
 });
-vi.mock('../src/storage/sqliteState', () => ({ getSqliteStateStore: () => mocks.storage ? { get: mocks.get, set: mocks.set } : undefined }));
-vi.mock('../src/services/codexNativeSessionStatus', () => ({ readNativeCodexSessionRunning: mocks.running }));
-vi.mock('../src/services/codexSessionResume', () => ({ readDesktopRecoveryTurn: mocks.readTurn, resolveCodexHome: () => 'C:\\home' }));
+vi.mock('../src/storage/sqliteState', () => ({ getSqliteStateStore: () => mocks.storage ? { get: mocks.get, set: mocks.set, transaction: (run: () => void) => run() } : undefined }));
+vi.mock('../src/services/codexSessionResume', () => ({ readDesktopRecoveryTurn: mocks.readTurn, resolveCodexHome: () => 'C:\\home', toSessionLogRef: () => 'session-ref' }));
 vi.mock('../src/services/dashboardRealtime', () => ({ publishDashboardRealtime: mocks.publish }));
+vi.mock('../src/utils/persistentLog', () => ({ recordPersistentEvent: vi.fn() }));
 vi.mock('../src/utils/crossWindowOperations', () => ({ runCrossWindowExclusive: (_key: string, _label: string, run: (signal: AbortSignal) => Promise<void>) => run(new AbortController().signal) }));
-import { resumeDesktopConversation } from '../src/services/codexDesktopRecovery';
+import { reconcileDesktopRecoveryDispatch, resumeDesktopConversation } from '../src/services/codexDesktopRecovery';
 
 beforeEach(() => {
   vi.resetAllMocks(); mocks.storage = true;
@@ -19,11 +19,13 @@ beforeEach(() => {
     const stdout = args.includes('-Command') ? 'C:\\Program Files\\WindowsApps\\OpenAI.Codex' : args.includes('--help') ? '--resume' : 'Queued message for thread';
     callback(null, stdout, '');
   });
-  mocks.running.mockResolvedValue(true);
+  const state = new Map();
+  mocks.get.mockImplementation((_namespace, id) => state.get(id));
+  mocks.set.mockImplementation((_namespace, id, value) => state.set(id, value));
   mocks.readTurn.mockResolvedValue({ turnId: 'turn', status: 'completed', messages: [] });
 });
 
-it.skipIf(process.platform !== 'win32')('uses the desktop CLI and confirms the same owner without starting a private writer', async () => {
+it.skipIf(process.platform !== 'win32')('uses the desktop CLI and confirms the queued turn in its own journal', async () => {
   await resumeDesktopConversation('C:\\home', 'session', 'Continue');
   expect(mocks.execute).toHaveBeenLastCalledWith(expect.stringContaining('codex.exe'), ['queue', '--thread', 'session', '--message', 'Continue', '--resume'], expect.objectContaining({ env: expect.objectContaining({ CODEX_HOME: 'C:\\home' }) }), expect.any(Function));
   expect(mocks.set.mock.invocationCallOrder[0]).toBeLessThan(mocks.execute.mock.invocationCallOrder[2]!);
@@ -37,7 +39,6 @@ it.each(['pending', 'storage'])('does not dispatch when %s prevents durable dedu
 });
 
 it.skipIf(process.platform !== 'win32').each(['timeout', 'old-cli', 'storage-full'])('retains a dispatch or refuses to send after %s', async scenario => {
-  mocks.running.mockResolvedValue(false);
   if (scenario === 'storage-full') mocks.set.mockImplementation(() => { throw new Error('Storage full'); });
   mocks.execute.mockImplementation((_file, args, _options, callback) => {
     if (args.includes('-Command')) return callback(null, 'C:\\Program Files\\WindowsApps\\OpenAI.Codex', '');
@@ -48,4 +49,20 @@ it.skipIf(process.platform !== 'win32').each(['timeout', 'old-cli', 'storage-ful
   await expect(resumeDesktopConversation('C:\\home', 'session', 'Continue')).rejects.toThrow();
   expect(mocks.set).not.toHaveBeenCalledWith('desktop-resume-dispatch', expect.any(String), undefined);
   if (['old-cli', 'storage-full'].includes(scenario)) expect(mocks.execute).toHaveBeenCalledTimes(2);
+});
+
+it('reconciles an existing completed dispatch without sending another prompt', async () => {
+  mocks.get.mockReturnValue({ dispatchedAt: 123, prompt: 'Continue' });
+  expect(await reconcileDesktopRecoveryDispatch('C:\\home', 'previous', undefined)).toBe('idle');
+  expect(mocks.readTurn).toHaveBeenCalledWith('C:\\home', 'previous', 123, 'Continue');
+  expect(mocks.set).toHaveBeenCalledWith('desktop-resume-dispatch', expect.any(String), undefined);
+  expect(mocks.execute).not.toHaveBeenCalled();
+});
+
+it.skipIf(process.platform !== 'win32')('retains an acknowledged queue request when the desktop turn has not started', async () => {
+  mocks.readTurn.mockResolvedValue(undefined);
+  await expect(resumeDesktopConversation('C:\\home', 'queued', 'Continue')).rejects.toThrow('start is unconfirmed');
+  await expect(resumeDesktopConversation('C:\\home', 'queued', 'Continue')).rejects.toThrow('start is unconfirmed');
+  expect(mocks.execute.mock.calls.filter(([, args]) => args.includes('--thread'))).toHaveLength(1);
+  expect(mocks.set).not.toHaveBeenCalledWith('desktop-resume-dispatch', expect.any(String), undefined);
 });

@@ -198,6 +198,12 @@
           "scope": "machine",
           "markdownDescription": "Wait for running chats before automatic switches or resets; manual switching stays available."
         },
+        "codexManager.autoResumeRuntime": {
+          "type": "string",
+          "enum": ["original-first", "standalone"],
+          "default": "original-first",
+          "markdownDescription": "Resume in the original runtime first; use standalone after 10 seconds only when the session is confirmed idle and unlocked. Choose standalone to prefer it directly."
+        },
         "codexManager.autoResumeEnabled": {
           "type": "boolean",
           "scope": "machine",

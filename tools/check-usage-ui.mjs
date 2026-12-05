@@ -13,11 +13,14 @@ assert.ok(response.ok, "The read-only local dashboard must be available");
 const snapshot = await response.json();
 assert.ok(snapshot.accounts[0], "The smoke check needs one saved account as a rendering fixture");
 snapshot.onboardingCompleted = true;
-snapshot.settings = { ...snapshot.settings, privacyMode: false, dailyTokenUsageEnabled: false, cliIntegrationEnabled: false };
-snapshot.accounts = (accountsSmoke ? ["a", "b", "disabled"] : ["a", "b"]).map((id, index) => ({ ...snapshot.accounts[0], id, email: `${id}@example.invalid`, displayName: id, enabled: id !== "disabled", provider: "codex",
+snapshot.settings = { ...snapshot.settings, privacyMode: false, dailyTokenUsageEnabled: false, cliIntegrationEnabled: false, modelCapacityAutoSwitchEnabled: true };
+snapshot.accounts = (accountsSmoke ? ["a", "b", "disabled"] : ["a", "b"]).map((id, index) => ({ ...snapshot.accounts[0], id, email: `${id}@example.invalid`, displayName: "Personal", enabled: id !== "disabled", provider: "codex",
   accountName: "Usage fixture", runningDeviceName: undefined, isActive: index === 0, isCurrentWindowAccount: index === 0, switchQueued: false }));
 snapshot.usageSummary = { revision: 1, count: 4 };
-snapshot.capacityHistory = { accounts: [{ accountId: "a", count: 3, overloaded: 1, errors: [
+const today = Math.floor(Date.now() / 86_400_000);
+snapshot.capacityHistory = { accounts: [{ accountId: "a", count: 3, overloaded: 1, timeline: {
+  fromDay: today - 30, toDay: today, days: [{ day: today - 7, count: 1 }, { day: today, count: 2 }]
+}, errors: [
   { at: Date.now() - 1000, message: "Selected model is at capacity" },
   { at: Date.now() - 2000, message: "Server overloaded" }
 ] }, { accountId: "disabled", count: 4, overloaded: 4, errors: [] }] };
@@ -91,6 +94,8 @@ try {
   for (const width of [1440, 1024, 768, 390, 320].filter(width => !process.argv.includes("--desktop-only") || width === 1440)) {
     const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width <= 390, serviceWorkers: "block" });
     const page = await context.newPage();
+    page.setDefaultTimeout(12000);
+    console.log(`Checking issues at ${width}px`);
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.route("**/api/**", route => route.abort());
@@ -122,16 +127,15 @@ try {
     const capacityTooltip = page.getByRole('tooltip');
     if (width <= 390) await columns.first().tap();
     else await columns.first().click();
-    await capacityTooltip.getByText('Server overloaded', { exact: true }).waitFor({ timeout: 5000 }).catch(async error => {
+    await capacityTooltip.getByText('Selected model is at capacity', { exact: true }).waitFor({ timeout: 5000 }).catch(async error => {
       console.log(JSON.stringify({ width, tooltip: await capacityTooltip.allTextContents(), active: await columns.first().evaluate(node => node === document.activeElement) }));
       await page.screenshot({ path: path.join(output, `capacity-failure-${width}.png`) });
       throw error;
     });
     assert.equal(await capacityTooltip.getByRole('group', { name: 'Account quota', exact: true }).count(), 0, 'Issues details show errors only');
-    const timeline = capacityTooltip.getByRole('region', { name: 'Recent capacity errors', exact: true });
-    assert.ok(await timeline.getByText('Latest 2 of 3', { exact: true }).isVisible());
-    const times = await timeline.locator('time').evaluateAll(entries => entries.map(entry => Date.parse(entry.dateTime)));
-    assert.ok(times.length === 2 && times[0] > times[1], 'The timeline lists the newest error first with readable timestamps');
+    assert.match(await capacityTooltip.innerText(), /a@example.invalid/);
+    assert.ok(await capacityTooltip.getByText('3 issues', { exact: true }).isVisible());
+    assert.equal(await capacityTooltip.locator('time').count(), 1, 'Tooltip shows only the latest error');
     assert.equal((await page.locator('.usage-graph-card').boundingBox()).height, originalChartHeight, 'Account details never resize the graph');
     await page.keyboard.press('Escape');
     await columns.first().press('Enter');
@@ -145,12 +149,8 @@ try {
     await page.evaluate(() => window.__setManyCapacityAccounts(true));
     await page.waitForFunction(() => !document.querySelector('[aria-label="More accounts"]')?.disabled);
     assert.equal(await columns.count(), 22);
-    const labelFits = await columns.first().locator('.capacity-graph-column-label').evaluate(label => {
-      const bounds = label.getBoundingClientRect();
-      const plot = label.closest('.capacity-graph-columns');
-      return bounds.bottom <= plot.getBoundingClientRect().bottom && plot.clientHeight === plot.offsetHeight && label.scrollHeight <= label.clientHeight + 1;
-    });
-    assert.ok(labelFits, 'Labels are fully visible vertically and the scrollbar has no layout footprint');
+    assert.equal((await capacity.innerText()).includes('Personal'), false);
+    assert.equal(await capacity.locator('.capacity-graph-column-label').count(), 0, 'The bars have no repeated visible account labels');
     await nextAccounts.click();
     await page.waitForFunction(() => !document.querySelector('[aria-label="Previous accounts"]')?.disabled);
     await previousAccounts.click();
@@ -160,7 +160,7 @@ try {
     });
     const last = columns.last();
     await last.focus();
-    await capacityTooltip.getByText('Test 31 account', { exact: true }).waitFor();
+    await capacityTooltip.getByText('extra-30@example.invalid', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
     await columns.first().focus();
     await page.keyboard.press('Escape');
@@ -170,6 +170,32 @@ try {
     await page.reload();
     await capacity.waitFor();
     await issuesChart.waitFor();
+    const dashboard = page.locator('#dashboard-main');
+    for (const list of [false, true]) {
+      console.log(`Checking ${list ? 'list' : 'card'} tooltip at ${width}px`);
+      if ((await dashboard.locator('.saved-table-row').count() > 0) !== list) await dashboard.locator('.dashboard-account-toolbar .dashboard-view-toggle').click();
+      const account = dashboard.locator(list ? '.saved-table-row' : '.saved-card-container').filter({ hasText: 'a@example.invalid' }).first();
+      await account.hover();
+      await capacityTooltip.getByText('3 issues', { exact: true }).waitFor();
+      await page.mouse.move(0, 0);
+      await capacityTooltip.waitFor({ state: 'hidden' });
+      await account.focus();
+      await capacityTooltip.getByText('a@example.invalid', { exact: true }).waitFor();
+      await page.keyboard.press('Escape');
+      await capacityTooltip.waitFor({ state: 'hidden' });
+      await account.getByRole('button', { name: 'More account actions', exact: true }).click();
+      await page.getByRole('button', { name: 'Account info', exact: true }).click();
+      const info = page.getByRole('dialog', { name: /^Account info/ });
+      const table = info.getByRole('table', { name: 'Recent capacity errors' });
+      await table.waitFor();
+      assert.equal(await table.locator('tbody tr').count(), 2);
+      assert.ok(await info.getByText('Latest 2 of 3', { exact: true }).isVisible());
+      assert.equal(await info.getByRole('img', { name: /^Daily issues in UTC/ }).locator('rect').count(), 2);
+      assert.ok(await info.evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'Account Info fits the viewport');
+      if (list) await info.screenshot({ path: path.join(output, `account-issues-${width}.png`) });
+      await page.keyboard.press('Escape');
+      await info.waitFor({ state: 'hidden' });
+    }
     await page.evaluate(() => window.__capacityEmpty());
     await capacity.getByText('No capacity errors recorded.', { exact: true }).waitFor();
     assert.equal(await columns.count(), 0);
@@ -215,8 +241,21 @@ try {
       await page.getByRole('button', { name: 'Token usage', exact: true }).click();
       await page.locator('.usage-graph-bar-hitarea[aria-label*="100 tokens"]').waitFor();
       assert.match(await chart.innerText(), /150 total/);
+      const more = page.locator('.overview-more-wrap button');
+      await more.click();
+      await page.getByRole('menuitem', { name: 'Clear Caps', exact: true }).click();
+      await page.waitForFunction(() => window.__usageActions.some(action => action.action === 'clearCapacityTags'));
+      await more.click();
+      await page.getByRole('menuitem', { name: 'Disable Caps', exact: true }).click();
+      await more.click();
+      const enableCaps = page.getByRole('menuitem', { name: 'Enable Caps', exact: true });
+      await enableCaps.waitFor();
+      assert.equal(await page.getByRole('menuitem', { name: 'Clear Caps', exact: true }).count(), 0);
+      await enableCaps.click();
+      await more.click();
+      await page.getByRole('menuitem', { name: 'Clear Caps', exact: true }).waitFor();
       assert.deepEqual(errors, []);
-      results.push({ width, loadMs, accounts: 'enabled account stacks, navigation, details, saved choice and unavailable state passed', quota: 'layout and keyboard passed', tokens: 'VS Code usage passed' });
+      results.push({ width, loadMs, accounts: 'enabled account stacks, navigation, details, saved choice and unavailable state passed', capacityControls: 'clear, disable and re-enable passed', quota: 'layout and keyboard passed', tokens: 'VS Code usage passed' });
       await context.close();
       continue;
     }

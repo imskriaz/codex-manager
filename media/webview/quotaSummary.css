@@ -9383,33 +9383,14 @@ html[data-theme="dark"] .cli-terminal-panel {
   border-radius: 2px 2px 0 0;
 }
 .capacity-graph-segments i { flex-basis: 0; }
-.capacity-graph-column-label, .capacity-graph-detail > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.capacity-graph-detail { display: grid; gap: 8px; width: 320px; }
-.capacity-graph-stack time, .capacity-graph-empty { color: var(--text-secondary); }
+.usage-graph-tooltip.capacity-graph-detail { display: grid; gap: 5px; width: 260px; padding: 8px 10px; pointer-events: auto; }
+.account-issue-tooltip-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.account-issue-tooltip-head strong { min-width: 0; overflow-wrap: anywhere; }
+.account-issue-tooltip-head > span { flex: none; font-variant-numeric: tabular-nums; }
+.account-issue-tooltip-meta, .account-issue-tooltip-latest time, .capacity-graph-empty { color: var(--text-secondary); }
+.account-issue-tooltip-latest { display: grid; gap: 1px; border-top: 1px solid var(--border-muted); padding-top: 5px; overflow-wrap: anywhere; }
 .capacity-graph-empty { margin: 0; }
 .capacity-graph-empty-plot { position: absolute; inset: 0; display: grid; place-items: center; font-size: calc(10px * var(--dashboard-text-scale, 1)); }
-.capacity-graph-stack > div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding-bottom: 5px; }
-.capacity-graph-stack small { color: var(--text-secondary); }
-.capacity-graph-stack ol { list-style: none; margin: 0; padding: 0; }
-.capacity-graph-stack li {
-  position: relative;
-  display: grid;
-  gap: 1px;
-  margin-inline-start: 3px;
-  padding: 0 0 5px 10px;
-  border-inline-start: 1px solid var(--border-default);
-}
-.capacity-graph-stack li::before {
-  content: "";
-  position: absolute;
-  inset-block-start: 3px;
-  inset-inline-start: -3px;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--text-secondary);
-}
-.capacity-graph-stack li:last-child { padding-bottom: 0; }
 
 .usage-graph-head {
   flex: 0 0 20px;

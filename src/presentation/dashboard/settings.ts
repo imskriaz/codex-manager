@@ -40,6 +40,10 @@ export async function handleDashboardSettingUpdate(
   let updated = false;
 
   switch (key) {
+    case 'autoResumeRuntime':
+      if (value !== 'original-first' && value !== 'standalone') throw new Error('Choose a supported Auto Resume runtime.');
+      await updateDashboardConfiguration(config, key, value, target);
+      return true;
     case 'codexModuleEnabled':
     case 'claudeModuleEnabled':
       if (value === true) throw new Error('Open the module setup modal to verify or install the runtime before enabling it.');
@@ -343,6 +347,7 @@ function resolveConfigurationTarget(
     key === "modelCapacityCooldownMinutes" ||
     key === "standaloneCapacityRetryDelaySeconds" ||
     key === "autoResumeEnabled" ||
+    key === "autoResumeRuntime" ||
     key === "privacyMode" ||
     key === "encryptedSyncEnabled" ||
     key === "encryptedSyncClaimAllAccountsEnabled" ||

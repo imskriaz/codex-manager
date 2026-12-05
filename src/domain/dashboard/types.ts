@@ -32,6 +32,7 @@ export type DashboardSettingKey =
   | "autoSwitchEnabled"
   | "autoSwitchWaitForSessionsEnabled"
   | "autoResumeEnabled"
+  | "autoResumeRuntime"
   | "crossWindowAccountModeEnabled"
   | "autoSwitchHourlyThreshold"
   | "autoSwitchWeeklyThreshold"
@@ -96,6 +97,7 @@ export interface DashboardSettings {
   hourlyQuotaControlEnabled: boolean;
   /** Restore local parent Codex conversation tabs after VS Code restarts. */
   autoResumeEnabled?: boolean;
+  autoResumeRuntime?: 'original-first' | 'standalone';
   /** Assign independent accounts and CODEX_HOME values to VS Code windows. */
   crossWindowAccountModeEnabled?: boolean;
   autoSwitchHourlyThreshold: number;
@@ -431,6 +433,11 @@ export interface DashboardCapacityAccountHistory {
   count: number;
   overloaded: number;
   errors: Array<{ at: number; message: string }>;
+  timeline?: {
+    fromDay: number;
+    toDay: number;
+    days: Array<{ day: number; count: number }>;
+  };
 }
 
 export interface DashboardAccountViewModel {
@@ -668,6 +675,7 @@ export type DashboardActionName =
   | "setAccountQueuePriority"
   | "setAccountTags"
   | "manageAccountTag"
+  | "clearCapacityTags"
   | "setAccountTokenRefreshEnabled"
   | "setAccountAutoResetAllowed"
   | "refreshToken"
@@ -885,7 +893,7 @@ export interface DashboardCliSessionSummary {
   /** Project working directory associated with this session, when known. */
   projectPath?: string;
   /** Surface that originally created the session, when recorded by Codex. */
-  sessionSurface?: "cli" | "vscode" | "desktop" | "other";
+  sessionSurface?: "cli" | "vscode" | "desktop" | "app-server" | "other";
   /** An idle conversation still has a verified writer in another process. */
   writerLocked?: boolean;
   /** Human-readable owner shown while another surface holds the session lock. */

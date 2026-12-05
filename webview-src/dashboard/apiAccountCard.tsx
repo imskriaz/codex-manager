@@ -7,6 +7,7 @@ import { getSensitiveDisplayValue } from './helpers';
 import { renderReauthorizeIcon, renderRefreshIcon, renderRemoveIcon, renderSwitchIcon } from './icons';
 import { ActionButton, ModalShell } from './primitives';
 import { ApiAccountForm } from './apiAccountForm';
+import { useAccountIssueTooltip } from './accountIssueTooltip';
 
 export function ApiAccountCard(props: ComponentProps<typeof SavedAccountCard>) {
   const { account, copy, onAction } = props;
@@ -30,6 +31,10 @@ export function ApiAccountCard(props: ComponentProps<typeof SavedAccountCard>) {
   }, [menuOpen]);
 
   const name = getSensitiveDisplayValue(account.displayName || account.email, props.privacyMode, 'name');
+  const issues = useAccountIssueTooltip({
+    email: getSensitiveDisplayValue(account.email, props.privacyMode, 'email', name),
+    history: props.issueHistory, available: Boolean(props.issueHistoryAvailable), status: account.healthLabel
+  }, menuOpen || editing);
   const label = `API Key: ${account.authProviderLabel} · ${name}`;
   const stateClass = [account.isActive ? 'active' : '', account.healthKind === 'refresh_failed' ? 'health-error' : '', !account.enabled ? 'account-disabled' : '', props.selected ? 'selected' : '', menuOpen ? 'has-open-menu' : ''].filter(Boolean).join(' ');
   const offline = props.connected === false;
@@ -77,17 +82,17 @@ export function ApiAccountCard(props: ComponentProps<typeof SavedAccountCard>) {
     </div>
   </>;
 
-  return <>{editing && props.sendAction ? <ModalShell open title="Manage API key" closeLabel="Close" className="dashboard-modal-compact account-flow-dialog" closeDisabled={saving} closeOnBackdrop={false} onClose={() => setEditing(false)}>
+  return <>{issues.tooltip}{editing && props.sendAction ? <ModalShell open title="Manage API key" closeLabel="Close" className="dashboard-modal-compact account-flow-dialog" closeDisabled={saving} closeOnBackdrop={false} onClose={() => setEditing(false)}>
     <div class="account-flow">
       <p class="account-flow-identity">{account.authProviderLabel} · {name}</p>
       <h2>Verify or replace your key</h2>
       {offline ? <p role="status" class="account-flow-feedback is-warning">Offline. Reconnect to verify your key.</p> : null}
       <ApiAccountForm account={account} connected={!offline} sendAction={props.sendAction} onPending={setSaving} onBack={() => setEditing(false)} onSaved={() => setEditing(false)} />
     </div>
-  </ModalShell> : null}{props.compactRow ? <article class={`saved-table-row saved-api-account ${stateClass}`} aria-label={label}>
+  </ModalShell> : null}{props.compactRow ? <article class={`saved-table-row saved-api-account ${stateClass}`} aria-label={label} {...issues.trigger}>
     <div class="saved-table-identity">{selection}<div class="saved-table-name-block"><div class="saved-table-name-line"><strong title={label}>API Key</strong></div><div class="saved-table-meta">{metadata}</div></div></div>
     <div class="saved-table-metrics">{metrics}</div><div class="saved-table-actions">{primary}{secondary}</div>
-  </article> : <article class={`saved-card-container saved-api-account ${stateClass}`} aria-label={label}>
+  </article> : <article class={`saved-card-container saved-api-account ${stateClass}`} aria-label={label} {...issues.trigger}>
     <section class="saved-card saved-card-front" aria-label={label}>
       <div class="saved-head"><div class="saved-title"><div class="saved-identity-line"><h3>{selection}<span class="saved-title-text" title={label}>API Key</span></h3></div></div><div class="saved-top-actions">{primary}</div></div>
       <div class="saved-progress">{metrics}</div><div class="saved-card-footer"><div class="saved-credit-summary">{metadata}</div><div class="saved-actions">{secondary}</div></div>

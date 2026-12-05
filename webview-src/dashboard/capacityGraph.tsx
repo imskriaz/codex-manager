@@ -3,7 +3,8 @@ import type { RefObject } from 'preact';
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import { useAnchoredPopover } from './anchoredPopover';
-import { formatTimestamp, formatTokenCount, getSensitiveDisplayValue } from './helpers';
+import { formatTokenCount, getSensitiveDisplayValue } from './helpers';
+import { AccountIssueTooltipContent } from './accountIssueTooltip';
 
 export function CapacityGraph({ accounts, history, privacyMode, scrollRef }: {
   accounts: readonly DashboardAccountViewModel[];
@@ -32,7 +33,7 @@ export function CapacityGraph({ accounts, history, privacyMode, scrollRef }: {
   const saved = new Map(available ? history?.accounts.map(entry => [entry.accountId, entry]) : []);
   const rows = accounts.map(account => ({
     id: account.id,
-    label: getSensitiveDisplayValue(account.displayName || account.email, privacyMode, 'name', 'Account'),
+    email: getSensitiveDisplayValue(account.email, privacyMode, 'email', 'Account'),
     entry: saved.get(account.id)
   }));
   const selected = rows.find(row => row.id === selectedId);
@@ -43,7 +44,6 @@ export function CapacityGraph({ accounts, history, privacyMode, scrollRef }: {
 
   const largest = rows.reduce((max, row) => Math.max(max, row.entry?.count ?? 0), 1);
   const maximum = Math.ceil(largest / 2) * 2;
-  const count = selected?.entry?.count ?? 0;
   return <section class="usage-graph-stage" aria-label="Capacity by account">
     {available && rows.length > 0 ? <div class="usage-graph-axis" aria-hidden="true">
       {[maximum, maximum / 2, 0].map((value, index) => <span key={index} style={{ top: `${[10, 31, 52][index]! / 56 * 100}%` }}>{formatTokenCount(value)}</span>)}
@@ -61,13 +61,13 @@ export function CapacityGraph({ accounts, history, privacyMode, scrollRef }: {
       const active = anchor.current?.getBoundingClientRect();
       if (active && (active.right <= bounds.left || active.left >= bounds.right)) setSelectedId(undefined);
     }}>
-      {rows.map(({ id, entry, label }) => {
+      {rows.map(({ id, email, entry }) => {
         const total = entry?.count ?? 0;
         const overloaded = entry?.overloaded ?? 0;
         const detail = `${total} ${total === 1 ? 'error' : 'errors'} · ${total - overloaded} model at capacity · ${overloaded} server overloaded`;
         return <button key={id} type="button" class={id === selectedId ? 'capacity-graph-column is-active' : 'capacity-graph-column'}
           aria-describedby={id === selectedId ? tooltipId : undefined}
-          aria-label={`${label} · ${detail}`} onPointerEnter={event => {
+          aria-label={`${email} · ${detail}`} onPointerEnter={event => {
             if (event.pointerType === 'mouse') { keepOpen(); anchor.current = event.currentTarget; setSelectedId(id); }
           }}
           onFocus={event => { keepOpen(); anchor.current = event.currentTarget; setSelectedId(id); }}
@@ -79,19 +79,11 @@ export function CapacityGraph({ accounts, history, privacyMode, scrollRef }: {
               <i class="capacity-graph-model" style={{ flexGrow: total - overloaded }} />
             </span>
           </span>
-          <span class="capacity-graph-column-label">{label}</span>
         </button>;
       })}
     </div>
     {selected ? createPortal(<div id={tooltipId} role="tooltip" ref={panel} class="usage-graph-tooltip capacity-graph-detail" key={selected.id} onMouseEnter={keepOpen} onMouseLeave={closeLater} onFocus={keepOpen} onBlur={closeLater}>
-      <strong title={selected.label}>{selected.label}</strong>
-      {selected.entry?.errors.length ? <section class="capacity-graph-stack" aria-label="Recent capacity errors">
-        <div><strong>Error timeline</strong><small>{selected.entry.errors.length < count ? `Latest ${selected.entry.errors.length} of ${count}` : count}</small></div>
-        <ol role="list">{selected.entry.errors.map((error, index) => <li key={`${error.at}:${index}`}>
-          <time dateTime={new Date(error.at).toISOString()}>{formatTimestamp(error.at, 'Unknown')}</time>
-          <span>{error.message}</span>
-        </li>)}</ol>
-      </section> : <p class="capacity-graph-empty">No recent error details available.</p>}
+      <AccountIssueTooltipContent email={selected.email} history={selected.entry} available={available} />
     </div>, document.body) : null}
   </section>;
 }

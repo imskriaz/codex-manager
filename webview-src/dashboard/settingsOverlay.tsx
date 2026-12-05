@@ -762,6 +762,13 @@ export function SettingsOverlay(props: {
                       enabled={props.settings.autoResumeEnabled === true}
                       onToggle={(enabled) => patchAndSend("autoResumeEnabled", enabled)}
                     />
+                    {props.settings.autoResumeEnabled ? <label class="settings-field">
+                      <span>Resume runtime</span>
+                      <select aria-label="Resume runtime" value={props.settings.autoResumeRuntime ?? 'original-first'} onChange={event => patchAndSend('autoResumeRuntime', event.currentTarget.value)}>
+                        <option value="original-first">Original runtime · 10s fallback</option>
+                        <option value="standalone">Standalone</option>
+                      </select>
+                    </label> : null}
                   </div>
                   <div class="settings-note">{props.copy.autoSwitchAnyNote}</div>
                 </div>

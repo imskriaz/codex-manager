@@ -188,6 +188,7 @@ function canStopSessionTurn(home: string, id: string): boolean {
 }
 
 function nativeTurnStarted(home: string, id: string, turnId: string): void {
+  rememberSessionRuntime(home, id, getOwnerBridgeState(home, id) ? 'vscode' : 'desktop');
   activeNativeTurns.set(id, { home: path.resolve(home), turnId, streamId: randomUUID() });
   recordPersistentEvent("info", "session-turn", "Official native turn accepted", { sessionRef: toSessionLogRef(id), turnRef: toSessionLogRef(turnId), transport: "official-native" });
   publishNativeTurnState(home, id, "running", turnId);
@@ -413,6 +414,7 @@ async function readLocalSessionListInternal(codexHome: string, limit: number, ge
       summaries[index] = { id: entry.id, title: normalizeSessionTitle(entry.thread_name, entry.id), projectPath: record.cwd,
         model: record.model, reasoningEffort: record.reasoningEffort, access: record.access, sandboxMode: record.access?.mode, updatedAt: record.updatedAt, archived: archivedIds.has(entry.id),
         status: statusError ? "unknown" : "idle", statusError, locked: Boolean(statusError), canStop: false,
+        sessionSurface: resolveCliSessionSurface(record.originator, record.source),
         ...(goals ? { goal: goals.get(entry.id) ?? null } : {}), ...readSubAgentMetadata(record.source) };
       return;
     }
@@ -420,6 +422,7 @@ async function readLocalSessionListInternal(codexHome: string, limit: number, ge
       statusError ? { status: "unknown", statusError } : transcriptPaths.has(entry.id) || runningIds.has(entry.id) ? { status: runningIds.has(entry.id) ? "running" : "idle" } : undefined);
     const turnState = cliTranscriptTurnStateCache.get(transcriptPaths.get(entry.id) ?? "")?.state;
     summaries[index] = { ...withStoredSessionAccess(codexHome, summary, record?.access), model: summary.model ?? record?.model, reasoningEffort: summary.reasoningEffort ?? record?.reasoningEffort,
+      sessionSurface: resolveCliSessionSurface(record?.originator, record?.source) ?? summary.sessionSurface,
       interrupted: turnState && turnState !== "unknown" ? summary.status !== "running" && (["active", "failed", "quota-paused"].includes(turnState) || cliTranscriptTurnStateCache.get(transcriptPaths.get(entry.id) ?? "")?.cancelled === true) : undefined,
       ...(goals ? { goal: goals.get(entry.id) ?? null } : {}), ...readSubAgentMetadata(record?.source), ...(record?.cwd ? { projectPath: record.cwd } : {}) };
   });
@@ -565,6 +568,17 @@ export async function setCodexSessionGoalStatus(sessionId: string, status: "acti
 
 export type CodexSessionRecoveryMetadata = { title?: string; projectPath?: string; updatedAt: number; sessionSurface?: DashboardCliSessionSummary["sessionSurface"] };
 
+function rememberSessionRuntime(home: string, id: string, surface: DashboardCliSessionSummary['sessionSurface']): void {
+  try { getSqliteStateStore()?.set('session-runtime', JSON.stringify([path.resolve(home), id]), surface); }
+  catch (error) { recordPersistentEvent('warning', 'session-resume', 'Session runtime could not be saved for recovery', { sessionRef: toSessionLogRef(id) }, error); }
+}
+
+function readLastSessionRuntime(home: string, id: string): DashboardCliSessionSummary['sessionSurface'] {
+  if (activeAppServerTurns.get(id)?.home === path.resolve(home)) return 'app-server';
+  try { return getSqliteStateStore()?.get<DashboardCliSessionSummary['sessionSurface']>('session-runtime', JSON.stringify([path.resolve(home), id])); }
+  catch (error) { recordPersistentEvent('debug', 'session-resume', 'Saved session runtime unavailable', { sessionRef: toSessionLogRef(id) }, error); return undefined; }
+}
+
 /** Recovery capture reads local metadata without runtime inspection or an app server. */
 export async function readCodexCliSessionRecoveryMetadata(ids: string[], home = resolveCodexHome()): Promise<Record<string, CodexSessionRecoveryMetadata>> {
   ids.forEach(validateSessionId);
@@ -578,12 +592,14 @@ export async function readCodexCliSessionRecoveryMetadata(ids: string[], home = 
     if (wanted.has(entry.id) && entry.thread_name?.trim()) titles[entry.id] = { ...titles[entry.id], title: entry.thread_name.trim().slice(0, 256), updatedAt: Date.now() };
   }
   for (const record of state) titles[record.id] = { ...titles[record.id], title: record.title?.trim() && normalizeSessionTitle(record.title, record.id) !== "Untitled conversation" ? record.title.trim().slice(0, 256) : titles[record.id]?.title, projectPath: record.cwd, updatedAt: Date.now() };
-  for (const record of state) {
-    if (resolveCliSessionSurface(record.originator, record.source) === 'desktop') titles[record.id]!.sessionSurface = 'desktop';
-  }
+  const records = new Map(state.map(record => [record.id, record]));
+  const openTabs = new Set(readOpenCodexSessionIds(false));
   for (const id of ids) {
     const recent = getRecentNewSession(id)?.summary.title;
     if (recent?.trim() && !titles[id]?.title) titles[id] = { title: recent.trim().slice(0, 256), projectPath: getRecentNewSession(id)?.summary.projectPath, updatedAt: Date.now() };
+    const record = records.get(id);
+    const sessionSurface = readLastSessionRuntime(home, id) ?? (openTabs.has(id) ? 'vscode' : resolveCliSessionSurface(record?.originator, record?.source));
+    if (sessionSurface) titles[id] = { updatedAt: Date.now(), ...titles[id], sessionSurface };
     if (titles[id]?.title) titles[id]!.title = normalizeSessionTitle(titles[id]!.title, id);
   }
   return titles;
@@ -628,7 +644,7 @@ async function readCodexCliSessionSummaryNative(
     statusError: nativeRunning === undefined ? "The official Codex runtime is unavailable. Saved recovery was retained." : undefined
   } : undefined;
   const summary = await toCliSessionSummary(codexHome, entry, archived, transcriptPath, runtimeStatus, requireNativeRuntime !== "display");
-  if (resolveCliSessionSurface(state?.originator, state?.source) === 'desktop') summary.sessionSurface = 'desktop';
+  summary.sessionSurface = readLastSessionRuntime(codexHome, sessionId) ?? resolveCliSessionSurface(state?.originator, state?.source) ?? summary.sessionSurface;
   const goals = await readCodexSessionGoals(codexHome, [sessionId]);
   const title = reconcileCodexSessionTitles(codexHome, [summary]).get(sessionId) ?? summary.title;
   const stopped = summary.status !== "running" && (summary.stopped || readCodexSessionPreferences(codexHome, [sessionId]).get(sessionId)?.manualStop);
@@ -946,8 +962,9 @@ async function readCliSessionMetadata(
 function resolveCliSessionSurface(originator: unknown, source: unknown): DashboardCliSessionSummary["sessionSurface"] {
   const sourceLabel = typeof source === "string" ? source.toLowerCase() : "";
   const originatorLabel = typeof originator === "string" ? originator.toLowerCase() : "";
-  if (originatorLabel === 'codex desktop') return 'desktop';
+  if (originatorLabel === 'codex desktop' || originatorLabel === 'chatgpt') return 'desktop';
   if (sourceLabel === "vscode" || originatorLabel.includes("vscode")) return "vscode";
+  if (originatorLabel === 'codex-manager' || /app[_ -]?server/.test(originatorLabel) || /app[_ -]?server/.test(sourceLabel)) return 'app-server';
   if (
     sourceLabel === "exec" ||
     sourceLabel === "cli" ||
@@ -1154,6 +1171,7 @@ export async function sendCodexCliSessionMessage(options: {
   clearManualStop?: boolean;
   interruptedOnly?: boolean;
   preferPrivate?: boolean;
+  nativeOnly?: boolean;
 }): Promise<'steered' | void> {
   if (!hasApiAccountRuntime()) return withApiAccountRuntime(() => sendCodexCliSessionMessage(options));
   options.signal?.throwIfAborted();
@@ -1362,6 +1380,7 @@ async function startAppServerSession(options: {
     }, CLI_TURN_TIMEOUT_MS, (turnId) => {
       const active = activeAppServerTurns.get(candidateThreadId);
       if (active) active.turnId = turnId;
+      rememberSessionRuntime(home, candidateThreadId, 'app-server');
       live.started(turnId);
       onStarted(candidateThreadId);
     });
@@ -1400,6 +1419,7 @@ async function sendAppServerSessionMessage(options: {
   signal?: AbortSignal;
   interruptedOnly?: boolean;
   preferPrivate?: boolean;
+  nativeOnly?: boolean;
   goalContinuation?: boolean;
   nativeGoalResume?: { status: string; origin: "user" | "automatic" };
   claimGoalContinuation?: (turnId: string) => boolean;
@@ -1512,14 +1532,16 @@ async function sendAppServerSessionMessage(options: {
     }
   };
   // A Manager API account needs its own runtime and cannot inherit desktop credentials.
+  // An explicit standalone recovery must leave an existing native writer alone.
   if (!options.nativeGoalResume && !options.claimGoalContinuation && !activeApiAccount('openai') &&
-      (getOwnerBridgeState(home, options.sessionId) || !options.preferPrivate &&
-        (getNativeCodexSessionRunning(home, options.sessionId) !== undefined || readOpenCodexSessionIds().includes(options.sessionId.toLowerCase()))) &&
+      ((!options.interruptedOnly || !options.preferPrivate) && getOwnerBridgeState(home, options.sessionId) ||
+        !options.preferPrivate && (getNativeCodexSessionRunning(home, options.sessionId) !== undefined || readOpenCodexSessionIds().includes(options.sessionId.toLowerCase()))) &&
       await startNative()) {
     options.onStarted?.();
     await waitForNativeSessionTurn(options.sessionId, transcript, previous, ownedNativeTurn(home, options.sessionId)?.turnId, home);
     return;
   }
+  if (options.nativeOnly) throw new CodexNativeOwnerUnavailableError('The original runtime is not ready. No private turn was started.');
   if ((options.interruptedOnly || options.goalContinuation || options.nativeGoalResume) &&
       await hasWindowsSessionWriter(home, options.sessionId)) {
     throw new CodexNativeOwnerUnavailableError('The original Codex app still holds this chat. No private turn was started.');
@@ -1567,6 +1589,7 @@ async function sendAppServerSessionMessage(options: {
           }
           live.attach(options.sessionId, owner.rpc, parseCodexAppServerThreadItems, () => isAppServerTurnCancelled(options.sessionId));
           owner.turnId = turnId;
+          rememberSessionRuntime(home, options.sessionId, 'app-server');
           live.started(turnId);
           if (!started) {
             started = true;
@@ -1590,6 +1613,7 @@ async function sendAppServerSessionMessage(options: {
         live.attach(options.sessionId, rpc, parseCodexAppServerThreadItems, () => isAppServerTurnCancelled(options.sessionId));
         await rpc.startAndWaitForTurn(options.sessionId, { ...params, input: appServerChatInput(CODEX_GOAL_CONTINUE_PROMPT) }, CLI_TURN_TIMEOUT_MS, turnId => {
           owner.turnId = turnId;
+          rememberSessionRuntime(home, options.sessionId, 'app-server');
           live.started(turnId);
           options.signal?.removeEventListener('abort', abort);
           options.onStarted?.();
@@ -1646,6 +1670,7 @@ async function sendAppServerSessionMessage(options: {
     await rpc.startAndWaitForTurn(options.sessionId, params, CLI_TURN_TIMEOUT_MS, (turnId) => {
       const active = activeAppServerTurns.get(options.sessionId);
       if (active) active.turnId = turnId;
+      rememberSessionRuntime(home, options.sessionId, 'app-server');
       live.started(turnId);
       options.signal?.removeEventListener("abort", abort);
       options.onStarted?.();
@@ -2512,9 +2537,14 @@ async function readCodexCliSessionMessagePageNative(sessionId: string, before?: 
   return { messages: await hydrateSessionImages(parsed.messages), olderThan: boundary > 0 ? String(boundary) : undefined, warnings };
 }
 
+export class CodexSessionTranscriptMissingError extends Error {
+  constructor() { super("The session transcript was not found on this PC."); }
+}
+
 async function readCodexCliSessionMessagesNative(
   sessionId: string,
-  codexHome = resolveCodexHome()
+  codexHome = resolveCodexHome(),
+  localTranscriptOnly = false
 ): Promise<DashboardCliSessionMessage[]> {
   if (claude.isClaudeSession(sessionId)) return (await claude.readClaudeHistory(sessionId)).messages;
   if (!SESSION_ID_PATTERN.test(sessionId)) {
@@ -2528,6 +2558,10 @@ async function readCodexCliSessionMessagesNative(
   let transcriptPath = await findCliSessionTranscript(codexHome, sessionId);
   if (Boolean(getRecentNewSession(sessionId)) && !transcriptPath) {
     return [{ id: `initial-${sessionId}`, kind: "message", role: "user", text: getRecentNewSession(sessionId)!.text }];
+  }
+  if (localTranscriptOnly) {
+    if (!transcriptPath) throw new CodexSessionTranscriptMissingError();
+    return (await readCachedCliTranscriptMessages(transcriptPath)).messages;
   }
   if (path.resolve(codexHome) === path.resolve(resolveCodexHome()) && !transcriptPath) {
     try {
@@ -2553,7 +2587,7 @@ async function readCodexCliSessionMessagesNative(
     if (!transcriptPath) {
       const recent = getRecentNewSession(sessionId);
       if (recent) return [{ id: `initial-${sessionId}`, kind: "message", role: "user", text: recent.text }];
-      throw new Error("The session transcript was not found on this PC.");
+      throw new CodexSessionTranscriptMissingError();
     }
     const result = await readCachedCliTranscriptMessages(transcriptPath);
     return await hydrateSessionImages(result.messages);
@@ -4939,7 +4973,8 @@ export async function readCodexCliSessionMessagePage(id: string, before?: string
   if (!providerRoutingSuppressed() && providerConversation(id)) return providerHistoryPage(id, before, (nativeId, cursor) => withNativeSession(() => readCodexCliSessionMessagePageNative(nativeId, cursor, home)));
   return readCodexCliSessionMessagePageNative(id, before, home);
 }
-export async function readCodexCliSessionMessages(id: string, home = resolveCodexHome()): Promise<DashboardCliSessionMessage[]> {
+export async function readCodexCliSessionMessages(id: string, home = resolveCodexHome(), localTranscriptOnly = false): Promise<DashboardCliSessionMessage[]> {
+  if (localTranscriptOnly) return readCodexCliSessionMessagesNative(id, home, true);
   if (!providerRoutingSuppressed() && providerConversation(id)) return (await readCodexCliSessionMessagePage(id, undefined, home)).messages;
   return readCodexCliSessionMessagesNative(id, home);
 }

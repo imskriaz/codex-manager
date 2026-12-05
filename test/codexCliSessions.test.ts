@@ -550,6 +550,23 @@ describe("Codex session integration", () => {
     ]);
   });
 
+  it.each([
+    ['codex desktop', 'app-server', 'desktop'],
+    ['codex-manager', 'cli', 'app-server'],
+    ['codex_vscode', 'vscode', 'vscode'],
+    ['codex_cli_rs', 'cli', 'cli']
+  ])('preserves the recorded client %s when listing a saved session', async (originator, source, surface) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'codex-client-label-'));
+    roots.push(root);
+    const directory = path.join(root, 'sessions', '2026', '08', '28');
+    await mkdir(directory, { recursive: true });
+    await writeFile(path.join(root, 'session_index.jsonl'), JSON.stringify({ id: sessionId, thread_name: 'Client' }));
+    await writeFile(path.join(directory, `rollout-${sessionId}.jsonl`), JSON.stringify({
+      type: 'session_meta', payload: { originator, source }
+    }));
+    expect((await readCodexCliSessions(root))[0]?.sessionSurface).toBe(surface);
+  });
+
   it("lists sessions with running status and reads only user/assistant messages", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "codex-cli-sessions-"));
     roots.push(root);

@@ -34,19 +34,34 @@ export function readCapacityHistory(store: SqliteStateStore, accountIds: readonl
   if (!accountIds.length) return [];
   initialize(store);
   const rows = store.prepare(`
-    WITH ranked AS (
-      SELECT account_id,event_id,at,message,COUNT(*) OVER (PARTITION BY account_id) AS total,
-        SUM(message='Server overloaded') OVER (PARTITION BY account_id) AS overloaded,
-        ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY at DESC,event_id DESC) AS position
+    WITH events AS (
+      SELECT account_id,event_id,at,message,CAST(at / 86400000 AS INTEGER) AS utc_day
       FROM capacity_history
       WHERE at>=? AND at<=? AND account_id IN (SELECT value FROM json_each(?))
+    ), ranked AS (
+      SELECT account_id,at,message,COUNT(*) OVER (PARTITION BY account_id) AS total,
+        SUM(message='Server overloaded') OVER (PARTITION BY account_id) AS overloaded,
+        ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY at DESC,event_id DESC) AS position
+      FROM events
     )
-    SELECT account_id,at,message,total,overloaded FROM ranked WHERE position<=? ORDER BY account_id,position
+    SELECT account_id,at,message,total,overloaded,position,NULL AS utc_day FROM ranked WHERE position<=?
+    UNION ALL
+    SELECT account_id,NULL,NULL,COUNT(*),NULL,NULL,utc_day FROM events GROUP BY account_id,utc_day
+    ORDER BY account_id,utc_day,position
   `).all(now - days * day, now, JSON.stringify(accountIds), stackSize);
   const accounts = new Map<string, DashboardCapacityAccountHistory>();
+  const fromDay = Math.floor((now - days * day) / day);
+  const toDay = Math.floor(now / day);
   for (const row of rows) {
     const accountId = String(row['account_id']);
-    const history = accounts.get(accountId) ?? { accountId, count: Number(row['total']), overloaded: Number(row['overloaded']), errors: [] };
+    if (row['utc_day'] !== null) {
+      accounts.get(accountId)?.timeline?.days.push({ day: Number(row['utc_day']), count: Number(row['total']) });
+      continue;
+    }
+    const history = accounts.get(accountId) ?? {
+      accountId, count: Number(row['total']), overloaded: Number(row['overloaded']),
+      errors: [], timeline: { fromDay, toDay, days: [] }
+    };
     history.errors.push({ at: Number(row['at']), message: String(row['message']) });
     accounts.set(accountId, history);
   }

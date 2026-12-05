@@ -102,6 +102,9 @@ export function OverviewSection(props: {
   onUnloadAuth: () => void;
   onEnableAllValid: () => void;
   onDisableAll: () => void;
+  onSetCapacityEnabled: (enabled: boolean) => void;
+  onClearCapacityTags: () => void;
+  clearCapacityPending: boolean;
   showCliSessions?: boolean;
   onOpenCliSessions?: () => void;
   onOpenCodex?: () => void;
@@ -508,6 +511,12 @@ export function OverviewSection(props: {
                               {resolveOverviewMenuLabel(account.autoSwitchLockedUntil && account.autoSwitchLockedUntil > props.now ? "unlock" : "lock", props.lang)}
                             </button>
                           ) : null}
+                          <button type="button" role="menuitem" onClick={() => { setMoreOpen(false); props.onSetCapacityEnabled(settings.modelCapacityAutoSwitchEnabled === false); }}>
+                            <span class="overview-menu-icon" aria-hidden="true">◇</span>{settings.modelCapacityAutoSwitchEnabled === false ? "Enable Caps" : "Disable Caps"}
+                          </button>
+                          {settings.modelCapacityAutoSwitchEnabled !== false ? <button type="button" role="menuitem" disabled={props.clearCapacityPending} onClick={() => { setMoreOpen(false); props.onClearCapacityTags(); }}>
+                            <span class="overview-menu-icon" aria-hidden="true">↺</span>Clear Caps
+                          </button> : null}
                           {props.showCliSessions ? <>
                             <div class="overview-menu-section" role="presentation">{props.lang === "zh" ? "工作区" : props.lang === "zh-hant" ? "工作區" : "Workspace"}</div>
                             {props.onOpenCodex ? <button type="button" role="menuitem" disabled={props.codexOpenPending} onClick={() => { setMoreOpen(false); props.onOpenCodex?.(); }}><CodexSessionsIcon />Codex</button> : null}
@@ -956,7 +965,7 @@ function UsageGraph(props: {
               <button type="button" class={preferences.mode === "quota" ? "active" : ""} aria-pressed={preferences.mode === "quota"} onClick={() => { updatePreferences({ mode: "quota", windowOffset: 0 }); setSettingsOpen(false); }}>Quota changes</button>
               <button type="button" class={graphMode === "tokens" ? "active" : ""} aria-pressed={graphMode === "tokens"} onClick={() => { updatePreferences({ mode: "tokens", windowOffset: 0 }); setSettingsOpen(false); }}>Token usage</button>
               <button type="button" class={capacityMode ? "active" : ""} aria-pressed={capacityMode} onClick={() => { updatePreferences({ mode: "capacity", windowOffset: 0 }); setAccountSummary(undefined); setSettingsOpen(false); }}>Issues</button>
-              {capacityMode ? <p class="usage-graph-details-note">Capacity errors recorded over the last {props.capacityRetentionDays} days. Select a bar to see its recent error timeline.</p> : <>
+              {capacityMode ? <p class="usage-graph-details-note">Capacity errors recorded over the last {props.capacityRetentionDays} days. Select a bar to see the account and its latest error.</p> : <>
               <p class="usage-graph-details-note">{graphMode === "tokens" ? `Saved VS Code tokens across accounts · UTC. ${props.automaticTokenHistory ? "Checked on account load, at the configured interval. Missing history loads automatically." : "Automatic collection is off. Enable Automatic token history in Settings to collect usage."}` : "Quota used by each account in the selected period. Timing is estimated between quota checks."}</p>
               <div class="usage-graph-cache-head"><span>{graphMode === "tokens" ? "Saved accounts" : "Account usage"}</span>
                 {graphMode === "tokens" ? <button type="button" disabled={props.tokenHistoryRefresh?.busy || !props.accounts.length} onClick={() => props.tokenHistoryRefresh?.refresh(props.accounts.map(account => account.id))}>{renderRefreshIcon()} Refresh all</button> : <small>Used · last checked</small>}

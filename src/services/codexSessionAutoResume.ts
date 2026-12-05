@@ -2,7 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { recordPersistentEvent } from "../utils/persistentLog";
 import { onDidChangeConfiguration } from "../storage/configurationEvents";
 import * as vscode from "vscode";
-import { isAutoResumeEnabled, isRuntimeModuleEnabled } from "../infrastructure/config/extensionSettings";
+import { getCodexManagerConfiguration, isAutoResumeEnabled, isRuntimeModuleEnabled } from "../infrastructure/config/extensionSettings";
 import { closeOpenCodexSessionTabs, openCodexSessionInVsCode, observeRunningCodexSession, readCodexCliSessionRecoveryMetadata, toSessionLogRef, readOpenCodexSessionIds, readRecentRunningCodexSessionIds, onDidInspectRunningCodexSessions, resolveCodexHome, SESSION_ID_PATTERN } from "./codexSessionResume";
 import { listCodexSessionLiveStates } from "./codexSessionLive";
 import * as path from "path";
@@ -13,7 +13,7 @@ import { runCrossWindowExclusive } from "../utils/crossWindowOperations";
 import { getCodexHomeStateKey } from "../codex/authFile";
 import type { DashboardCliSessionSummary } from "../domain/dashboard/types";
 import type { CodexSessionRecoveryMetadata } from "./codexSessionResume";
-import { resumeCodexSessionWork } from "./codexSessionRecovery";
+import { ORIGINAL_RUNTIME_GRACE_MS, resumeCodexSessionWork } from "./codexSessionRecovery";
 import { getNativeCodexSessionRunning, readNativeCodexSessionRunning } from "./codexNativeSessionStatus";
 import { createAutoResumeKeepAwake } from './autoResumeKeepAwake';
 import { waitWithin } from '../utils/concurrency';
@@ -206,7 +206,8 @@ function readSavedMetadata(context: AutoResumeContext): Record<string, CodexSess
     records[id.toLowerCase()] = {
       title: title === id || title === `Codex session ${id.slice(0, 8)}` ? "Untitled conversation" : title,
       projectPath: typeof row["projectPath"] === "string" && path.isAbsolute(row["projectPath"]) && row["projectPath"].length <= 4096 ? row["projectPath"] : undefined,
-      updatedAt: row["updatedAt"]
+      updatedAt: row["updatedAt"],
+      ...(['cli', 'vscode', 'desktop', 'app-server', 'other'].includes(String(row['sessionSurface'])) ? { sessionSurface: row['sessionSurface'] as CodexSessionRecoveryMetadata['sessionSurface'] } : {})
     };
   }
   return records;
@@ -629,58 +630,64 @@ export function registerCodexSessionAutoResumeTracking(context: AutoResumeContex
   } };
 }
 
-/** Open official conversation tabs and resume only after readiness; retain uncertain work. */
+/** Open the original runtime and confirm that it resumed before consuming the snapshot. */
+async function reopenSavedCodexSession(sessionId: string, signal?: AbortSignal, surface?: CodexSessionRecoveryMetadata['sessionSurface']) {
+  if (getCodexManagerConfiguration().get<string>('autoResumeRuntime', 'original-first') === 'standalone') return resumeCodexSessionWork(sessionId, signal, 'automatic', 'private');
+  if (!surface) surface = (await waitWithin(readCodexCliSessionRecoveryMetadata([sessionId]), 2_000, 'Session runtime lookup is still pending.', signal).catch(() => undefined))?.[sessionId]?.sessionSurface;
+  signal?.throwIfAborted();
+  if (surface === 'desktop' || surface === 'vscode' && (vscode.env.appHost === 'node' || !vscode.extensions.getExtension('openai.chatgpt')))
+    return resumeCodexSessionWork(sessionId, signal, 'automatic', 'native', surface);
+  if (surface === 'cli' || surface === 'app-server') return resumeCodexSessionWork(sessionId, signal, 'automatic', 'private');
+  if (vscode.env.appHost === "node" || !vscode.extensions.getExtension('openai.chatgpt')) return resumeCodexSessionWork(sessionId, signal, "automatic", "private");
+  const startedAt = Date.now();
+  const home = resolveCodexHome();
+  const details = { sessionRef: toSessionLogRef(sessionId), recoveryPath: "vscode" };
+  let phase = "eligibility";
+  let readyDeadline: number | undefined;
+  try {
+    signal?.throwIfAborted();
+    if (!(await filterAutoResumeGoalSessionIds([sessionId], home, signal, false, true)).length) {
+      recordPersistentEvent("info", "auto-resume", "Recovery skipped before opening Codex", { ...details, reason: "no-longer-eligible" });
+      return "idle";
+    }
+    if (resolveCodexHome() !== home) throw new Error("The Codex home changed. Saved recovery was retained.");
+    // Refresh the native owner state before waiting for the official editor.
+    // After an extension-host reload the short in-memory lease is empty even
+    // when Codex kept the turn alive, which otherwise makes every recovery
+    // wait through the full editor-readiness timeout before discovering it.
+    const nativeRunning = (await readNativeCodexSessionRunning(home, sessionId, signal, true) ?? getNativeCodexSessionRunning(home, sessionId)) === true;
+    // A surviving native turn needs neither an editor tab nor another start.
+    if (nativeRunning) {
+      observeRunningCodexSession({ id: sessionId, title: sessionId, status: 'running' });
+      recordPersistentEvent("info", "auto-resume", "Native session already running; no editor opened or turn replayed", details);
+      return "running";
+    }
+    phase = "readiness";
+    const timeout = surface === 'vscode' ? ORIGINAL_RUNTIME_GRACE_MS : AUTO_RESUME_VSCODE_READINESS_TIMEOUT_MS;
+    readyDeadline = Date.now() + ORIGINAL_RUNTIME_GRACE_MS;
+    recordPersistentEvent("info", "auto-resume", "Opening official Codex before recovery", details);
+    await openCodexSessionInVsCode(sessionId, signal, !readOpenCodexSessionIds(false).includes(sessionId), timeout, true);
+    phase = "continuation";
+    const outcome = await resumeCodexSessionWork(sessionId, signal);
+    recordPersistentEvent("info", "auto-resume", "Official recovery path completed", { ...details, outcome, durationMs: Date.now() - startedAt });
+    return outcome;
+  } catch (error) {
+    if (phase === 'readiness' && !signal?.aborted && !(error instanceof Error && /cancel|abort/i.test(error.message))) {
+      const remaining = (readyDeadline ?? Date.now()) - Date.now();
+      if (remaining > 0) await delay(remaining, undefined, { signal });
+      recordPersistentEvent('warning', 'auto-resume', 'Official UI unavailable; checking private recovery fallback', { ...details, phase }, error);
+      const outcome = await resumeCodexSessionWork(sessionId, signal, 'automatic', 'private');
+      recordPersistentEvent('info', 'auto-resume', 'Private recovery fallback completed', { ...details, outcome, durationMs: Date.now() - startedAt });
+      return outcome;
+    }
+    recordPersistentEvent("warning", "auto-resume", "Official recovery path failed", { ...details, phase, durationMs: Date.now() - startedAt, cancelled: signal?.aborted === true, recoveryRetained: true }, error);
+    throw error;
+  }
+}
+
 export function resumePersistedCodexSessions(
   context: AutoResumeContext,
-  openSession: (sessionId: string, signal?: AbortSignal) => Promise<void | Awaited<ReturnType<typeof resumeCodexSessionWork>>> = async (sessionId, signal) => {
-    if (vscode.env.appHost === "node" || !vscode.extensions.getExtension('openai.chatgpt')) return resumeCodexSessionWork(sessionId, signal, "automatic", "private");
-    const startedAt = Date.now();
-    const home = resolveCodexHome();
-    const details = { sessionRef: toSessionLogRef(sessionId), recoveryPath: "vscode" };
-    let phase = "eligibility";
-    try {
-      signal?.throwIfAborted();
-      if (!(await filterAutoResumeGoalSessionIds([sessionId], home, signal, false, true)).length) {
-        recordPersistentEvent("info", "auto-resume", "Recovery skipped before opening Codex", { ...details, reason: "no-longer-eligible" });
-        return "idle";
-      }
-      if (resolveCodexHome() !== home) throw new Error("The Codex home changed. Saved recovery was retained.");
-      // Refresh the native owner state before waiting for the official editor.
-      // After an extension-host reload the short in-memory lease is empty even
-      // when Codex kept the turn alive, which otherwise makes every recovery
-      // wait through the full editor-readiness timeout before discovering it.
-      const nativeRunning = (await readNativeCodexSessionRunning(home, sessionId, signal, true) ?? getNativeCodexSessionRunning(home, sessionId)) === true;
-      // A surviving native turn needs neither an editor tab nor another start.
-      if (nativeRunning) {
-        observeRunningCodexSession({ id: sessionId, title: sessionId, status: 'running' });
-        recordPersistentEvent("info", "auto-resume", "Native session already running; no editor opened or turn replayed", details);
-        return "running";
-      }
-      if (process.platform === 'win32') {
-        const metadata = await waitWithin(readCodexCliSessionRecoveryMetadata([sessionId], home), 2_000,
-          'Session origin lookup is still pending.', signal).catch(() => undefined);
-        signal?.throwIfAborted();
-        if (metadata?.[sessionId]?.sessionSurface === 'desktop')
-          return resumeCodexSessionWork(sessionId, signal, 'automatic', 'private');
-      }
-      phase = "readiness";
-      recordPersistentEvent("info", "auto-resume", "Opening official Codex before recovery", details);
-      await openCodexSessionInVsCode(sessionId, signal, !readOpenCodexSessionIds(false).includes(sessionId), AUTO_RESUME_VSCODE_READINESS_TIMEOUT_MS, true);
-      phase = "continuation";
-      const outcome = await resumeCodexSessionWork(sessionId, signal);
-      recordPersistentEvent("info", "auto-resume", "Official recovery path completed", { ...details, outcome, durationMs: Date.now() - startedAt });
-      return outcome;
-    } catch (error) {
-      if (phase === 'readiness' && !signal?.aborted && !(error instanceof Error && /cancel|abort/i.test(error.message))) {
-        recordPersistentEvent('warning', 'auto-resume', 'Official UI unavailable; checking private recovery fallback', { ...details, phase }, error);
-        const outcome = await resumeCodexSessionWork(sessionId, signal, 'automatic', 'private');
-        recordPersistentEvent('info', 'auto-resume', 'Private recovery fallback completed', { ...details, outcome, durationMs: Date.now() - startedAt });
-        return outcome;
-      }
-      recordPersistentEvent("warning", "auto-resume", "Official recovery path failed", { ...details, phase, durationMs: Date.now() - startedAt, cancelled: signal?.aborted === true, recoveryRetained: true }, error);
-      throw error;
-    }
-  },
+  openSession?: (sessionId: string, signal?: AbortSignal) => Promise<void | Awaited<ReturnType<typeof resumeCodexSessionWork>>>,
   closeSessions: (signal?: AbortSignal) => Promise<void> = () => Promise.resolve(),
   canResume?: () => Promise<boolean>
 ): Promise<AutoResumeResult> {
@@ -783,7 +790,7 @@ export function resumePersistedCodexSessions(
       }
       for (const id of ids) {
         const title = savedTitles[id]?.title;
-        let outcome: Awaited<ReturnType<typeof openSession>>;
+        let outcome: void | Awaited<ReturnType<typeof resumeCodexSessionWork>>;
         if (!isAutoResumeAvailable())
           controller.abort(new Error("Auto Resume was turned off. Remaining sessions were not reopened."));
         if (Date.now() >= deadline)
@@ -814,7 +821,7 @@ export function resumePersistedCodexSessions(
               recordPersistentEvent("debug", "auto-resume", "Joining recovery already in progress", { sessionId: id, sessionRef: toSessionLogRef(id) });
             } else {
               inFlight = bounded(
-                () => openSession(id, sessionController.signal),
+                () => openSession ? openSession(id, sessionController.signal) : reopenSavedCodexSession(id, sessionController.signal, savedTitles[id]?.sessionSurface),
               Math.min(PER_SESSION_OPEN_TIMEOUT_MS, remainingMs),
               remainingMs < PER_SESSION_OPEN_TIMEOUT_MS
                 ? "Auto Resume reached its three minute deadline. Remaining sessions will retry on the next activation."

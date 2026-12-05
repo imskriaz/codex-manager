@@ -210,3 +210,40 @@ html[data-theme="light"] ::-webkit-scrollbar-thumb {
 html[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
   background: #8b949e;
 }
+.account-issue-history {
+  display: grid;
+  gap: 8px;
+  margin-block-start: 12px;
+  padding-block-start: 10px;
+  border-block-start: 1px solid var(--border-default);
+  color: var(--text-primary);
+  font-size: calc(11px * var(--dashboard-text-scale, 1));
+}
+.account-issue-history-head, .account-issue-timeline figcaption {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+.account-issue-history-head > span, .account-issue-history p, .account-issue-timeline figcaption {
+  color: var(--text-secondary);
+}
+.account-issue-timeline, .account-issue-history p { margin: 0; }
+.account-issue-timeline svg { display: block; width: 100%; height: 56px; }
+.account-issue-timeline rect { fill: var(--accent-red); }
+.account-issue-timeline line {
+  stroke: var(--border-muted);
+  stroke-width: .6;
+  vector-effect: non-scaling-stroke;
+}
+.account-issue-timeline figcaption { font-variant-numeric: tabular-nums; }
+.account-issue-history table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.account-issue-history :is(th, td) {
+  text-align: start;
+  vertical-align: top;
+  padding: 4px 6px;
+  border-block-end: 1px solid var(--border-default);
+  overflow-wrap: anywhere;
+}
+.account-issue-history thead th:first-child { width: 42%; }
+.account-issue-history time { font-variant-numeric: tabular-nums; color: var(--text-secondary); }

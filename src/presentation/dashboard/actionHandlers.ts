@@ -1,4 +1,5 @@
 import { checkSystemStartup } from '../../services/systemStartupCheck';
+import { clearModelCapacityTags } from '../../services/modelCapacitySwitch';
 import { ClaudeTurnCancelledError } from '../../services/claudeSessions';
 import { saveCodexFallbackCatalog } from '../../services/codexFallbackCatalog';
 import { loadCodexModels, testCodexModel } from '../../services/codexSessionResume';
@@ -1182,6 +1183,12 @@ async function runDashboardAction(
       const message = `${changed.length} account${changed.length === 1 ? '' : 's'} updated${failedCount ? `; ${failedCount} failed or unconfirmed` : ''}.${operation === 'disable' && accounts.some(account => account.isActive) ? ' The current account stays loaded until you unload it.' : ''}`;
       return { tagResult: { successCount: changed.length, failedCount, errors, accounts: changed }, notice: { level: failedCount ? 'warning' : 'info', message } };
     }
+    case 'clearCapacityTags': {
+      if (getCodexManagerConfiguration().get<boolean>('modelCapacityAutoSwitchEnabled', true) === false) throw new Error('Enable Caps before clearing capacity tags.');
+      const result = await clearModelCapacityTags(ctx.repo);
+      ctx.schedulePublishState();
+      return { notice: { level: result.failed ? 'warning' : 'info', message: `Capacity tags and counters cleared for ${result.cleared} account${result.cleared === 1 ? '' : 's'}.${result.failed ? ` ${result.failed} failed or unconfirmed. ${result.errors.join(' ')}` : ''} Issue history is kept.` } };
+    }
     case 'setAccountTags': {
       if (!payload?.tags) throw new Error('Enter tags as a list of text labels.');
       const updated = await ctx.repo.setAccountTags(account!.id, payload.tags, payload.expectedTags);
@@ -1793,6 +1800,7 @@ async function applyBackupSettings(settings: Record<string, unknown>): Promise<v
     "modelCapacityCooldownMinutes",
     "autoSwitchWaitForSessionsEnabled",
     "autoResumeEnabled",
+    "autoResumeRuntime",
     "crossWindowAccountModeEnabled",
     "autoSwitchRefreshAllBeforeSwitchEnabled",
     "autoSwitchHourlyThreshold",

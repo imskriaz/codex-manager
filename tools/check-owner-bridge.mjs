@@ -18,6 +18,8 @@ const { ownerBridgeDirectory } = require('../out/services/codexOwnerBridge.js');
 const { readNativeCodexSessionRunning, getNativeCodexSessionTurnId, startNativeCodexSessionTurn, steerNativeCodexSessionTurn, cancelNativeCodexSessionTurn, disposeNativeCodexSessionStatus } = require('../out/services/codexNativeSessionStatus.js');
 const { SqliteStateStore, configureSqliteStateStore } = require('../out/storage/sqliteState.js');
 const { coordinateCodexSessions } = require('../out/services/sessionCoordination.js');
+const { resumeCodexSessionWork } = require('../out/services/codexSessionRecovery.js');
+const { readDesktopRecoveryTurn } = require('../out/services/codexSessionResume.js');
 const vscode = require('vscode');
 await vscode.workspace.getConfiguration('codexManager').update('codexModuleEnabled', true);
 await vscode.workspace.getConfiguration('codexManager').update('cliIntegrationEnabled', true);
@@ -69,10 +71,22 @@ try {
   const previousInferenceRequests = inferenceRequests;
   assert.equal(await readNativeCodexSessionRunning(root, source.id, undefined, true), false);
   let sourceTurn;
-  assert.equal(await startNativeCodexSessionTurn(root, source.id, { threadId: source.id, input: [{ type: 'text', text: 'Wait for a handover.' }] }, undefined, id => { sourceTurn = id; }), true);
+  const prompt = 'Wait for a handover.';
+  const dispatchedAt = Date.now();
+  assert.equal(await startNativeCodexSessionTurn(root, source.id, { threadId: source.id, input: [{ type: 'text', text: prompt }] }, undefined, id => { sourceTurn = id; }), true);
   for (let attempt = 0; attempt < 200 && inferenceRequests === previousInferenceRequests; attempt++) await new Promise(resolve => setTimeout(resolve, 50));
   assert.ok(inferenceRequests > previousInferenceRequests, `The isolated turn reached the local inference fixture: ${stderr.slice(-1500)}`);
   assert.equal(await readNativeCodexSessionRunning(root, source.id, undefined, true), true);
+  let journalTurn;
+  for (let attempt = 0; attempt < 40 && !journalTurn; attempt++) {
+    journalTurn = await readDesktopRecoveryTurn(root, source.id, dispatchedAt, prompt);
+    if (!journalTurn) await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.equal(journalTurn?.turnId, sourceTurn, 'The actual native journal confirms the exact continuation turn');
+  assert.equal(journalTurn?.status, 'running');
+  const originalOwnerRequests = inferenceRequests;
+  assert.equal(await resumeCodexSessionWork(source.id, undefined, 'automatic', 'native', 'vscode'), 'running');
+  assert.equal(inferenceRequests, originalOwnerRequests, 'Auto Resume must keep the original running turn without sending a second prompt');
   assert.equal(await steerNativeCodexSessionTurn(root, source.id, sourceTurn, [{ type: 'text', text: 'Keep the same task context.' }], root), true);
   const handover = { operation: 'handover', operationId: 'verified-handover', toSessionId: source.id, expectedTurnId: sourceTurn, handoverToSessionId: destination.id, text: 'Continue the source task after its confirmed Stop.', start: true };
   assert.equal((await coordinateCodexSessions(root, destination.id, handover)).control.status, 'completed');
@@ -81,7 +95,7 @@ try {
   assert.equal(await readNativeCodexSessionRunning(root, destination.id, undefined, true), true);
   const destinationTurn = getNativeCodexSessionTurnId(root, destination.id);
   assert.equal(await cancelNativeCodexSessionTurn(root, destination.id, destinationTurn), true);
-  console.log(JSON.stringify({ officialAppServer: true, nativeLauncher: process.platform === 'win32', sameOwnerSend: true, steer: true, confirmedStop: true, coordinatedHandover: true, duplicateStartPrevented: true, inferenceRequests, externalModelCalls: 0 }));
+  console.log(JSON.stringify({ officialAppServer: true, nativeLauncher: process.platform === 'win32', sameOwnerSend: true, originalOwnerAutoResume: true, steer: true, confirmedStop: true, coordinatedHandover: true, duplicateStartPrevented: true, inferenceRequests, externalModelCalls: 0 }));
 } finally {
   disposeNativeCodexSessionStatus();
   for (const request of pending.values()) clearTimeout(request.timer);

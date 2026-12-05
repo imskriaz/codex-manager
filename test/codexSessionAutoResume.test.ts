@@ -48,6 +48,7 @@ const selectNativeSessions = autoResumeSelection.readAutoResumeCodexSessionIds;
 
 beforeEach(() => { vi.mocked(vscode.extensions.getExtension).mockReturnValue({ extensionPath: '/codex' } as never); });
 
+
 it.each(['node', 'desktop'])("restores work through the private app-server without a Codex extension on %s", async host => {
   const id = "01a04882-d037-7a42-ad24-9afb61901181", state = createContext([id]);
   Object.defineProperty(vscode.env, "appHost", { configurable: true, value: host });

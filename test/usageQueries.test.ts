@@ -26,21 +26,27 @@ afterEach(async () => {
 
 describe("database-driven usage graphs", () => {
   it('retains a deduplicated account capacity stack across reopen without clearing or changing quota history', async () => {
-    const now = Date.now(), message = 'Selected model is at capacity';
+    const now = Math.floor(Date.now() / day) * day + 1000, message = 'Selected model is at capacity';
     await saveDashboardUsageHistory(ctx(), [{ accountId: 'a', at: now, hourly: 80 }]);
     for (let i = 1; i <= 14; i++) recordCapacityFailure(store, 'a', `turn-${i}`, now - i, message);
     recordCapacityFailure(store, 'b', 'turn-1', now, 'Misattributed duplicate');
     recordCapacityFailure(store, 'b', 'turn-b', now, 'Server overloaded');
     recordCapacityFailure(store, 'b', 'expired', now - 31 * day, message);
+    recordCapacityFailure(store, 'a', 'older-day', now - day, message);
+    recordCapacityFailure(store, 'a', 'future', now + 1, message);
     recordCapacityFailure(store, 'removed', 'unlisted', now, message);
     pruneCapacityHistory(store, 30, now);
     store.close();
     store = await SqliteStateStore.open(path.join(root, 'manager.sqlite'));
     configureSqliteStateStore(store);
     const history = readCapacityHistory(store, ['a', 'b'], 30, now);
-    expect(history.map(({ accountId, count, overloaded }) => [accountId, count, overloaded])).toEqual([['a', 14, 0], ['b', 1, 1]]);
+    expect(history.map(({ accountId, count, overloaded }) => [accountId, count, overloaded])).toEqual([['a', 15, 0], ['b', 1, 1]]);
     expect(history[0]?.errors).toEqual(Array.from({ length: 12 }, (_, index) => ({ at: now - index - 1, message })));
     expect(history[1]?.errors).toEqual([{ at: now, message: 'Server overloaded' }]);
+    const today = Math.floor(now / day);
+    expect(history[0]?.timeline).toEqual({
+      fromDay: today - 30, toDay: today, days: [{ day: today - 1, count: 1 }, { day: today, count: 14 }]
+    });
     expect(readDashboardUsageSummary(ctx()).count).toBe(1);
     await saveDashboardUsageHistory(ctx(), []);
     expect(readCapacityHistory(store, ['a', 'b'], 30, now)).toEqual(history);

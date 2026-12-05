@@ -2885,7 +2885,10 @@ export function WorkspaceEnvironmentView(props: {
   const projectTerminals = props.terminals.filter(terminal => terminal.cwd && props.projectPath && canonicalWebPath(terminal.cwd) === canonicalWebPath(props.projectPath));
   const detail = (label: string, value?: string | number) => <div><dt>{label}</dt><dd title={String(value ?? '')}>{value ?? 'Unavailable'}</dd></div>;
   const iconDetail = (label: string, value: string | number | undefined, icon: ComponentChildren) => <div title={`${label}: ${value ?? 'Unavailable'}`}><dt class="sr-only">{label}</dt><dd><span class="cli-information-icon" aria-hidden="true">{icon}</span><span>{value ?? 'Unavailable'}</span></dd></div>;
-  const surface = props.standalone && !props.targetDeviceId ? 'codex-manager' : props.session?.sessionSurface;
+  const surface = props.session?.sessionSurface === 'desktop' ? 'ChatGPT'
+    : props.session?.sessionSurface === 'vscode' ? 'VS Code Extension'
+    : props.session?.sessionSurface === 'cli' ? 'CLI'
+    : props.session?.sessionSurface === 'app-server' ? 'App Server' : undefined;
   const usage=props.liveState?.tokenUsage??props.session?.tokenUsage,context=cliContextUsage(usage);
   const contextSummary=context?<section class="environment-context" aria-label="Context usage"><header><span>Context</span><strong>{context.percent}% used</strong></header><progress aria-label="Context used" max={context.limit} value={context.used}/><small>{formatTokenCount(context.used)} / {formatTokenCount(context.limit)} tokens</small></section>:null;
   if (props.officeFeatures) return <section class="cli-inspector-view cli-environment-view user-environment compact-environment" aria-label="Environment"><div class="cli-inspector-body">

@@ -67,6 +67,7 @@ export class ExtensionSettingsStore {
       // the removed user setting anymore.
       hourlyQuotaControlEnabled: true,
       autoResumeEnabled: isAutoResumeEnabled(config),
+      autoResumeRuntime: config.get<string>('autoResumeRuntime', 'original-first') === 'standalone' ? 'standalone' : 'original-first',
       crossWindowAccountModeEnabled: config.get<boolean>("crossWindowAccountModeEnabled", false),
       autoSwitchHourlyThreshold: normalizeAutoSwitchThreshold(config.get<number>("autoSwitchHourlyThreshold", 0)),
       autoSwitchWeeklyThreshold: normalizeAutoSwitchThreshold(config.get<number>("autoSwitchWeeklyThreshold", 0), 0),

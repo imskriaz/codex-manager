@@ -8,6 +8,7 @@ vi.mock('../src/services/codexSessionResume', async importActual => ({
   readCodexCliSessionMessages: mocks.messages
 }));
 import { WebDashboardServer } from '../src/services/webDashboardServer';
+import { CodexSessionTranscriptMissingError } from '../src/services/codexSessionResume';
 
 const busy = '11111111-1111-4111-8111-111111111111';
 const healthy = '22222222-2222-4222-8222-222222222222';
@@ -33,6 +34,20 @@ beforeEach(() => {
   }) as QuestionHost;
 });
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks(); });
+
+it('stops retrying a missing transcript until a new filesystem event and uses only local history', async () => {
+  mocks.messages.mockRejectedValue(new CodexSessionTranscriptMissingError());
+  host.scheduleQuestionPush(`${busy}.jsonl`);
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(mocks.messages).toHaveBeenCalledTimes(3);
+  expect(mocks.messages).toHaveBeenCalledWith(busy, 'question-fixture', true);
+  expect(host.questionPushSessions.size).toBe(0);
+  expect(console.warn).not.toHaveBeenCalled();
+  mocks.messages.mockResolvedValue([]);
+  host.scheduleQuestionPush(`${busy}.jsonl`);
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(host.notifyAsyncQuestions).toHaveBeenCalledWith(busy, []);
+});
 
 it('backs off unreadable question history and recovers without another filesystem event', async () => {
   mocks.messages.mockRejectedValueOnce(new Error('File is busy')).mockResolvedValueOnce([]);

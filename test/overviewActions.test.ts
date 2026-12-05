@@ -9,6 +9,13 @@ import {
 } from "../webview-src/dashboard/overviewSection";
 
 describe("overview actions", () => {
+  it('offers conditional capacity controls through the shared backend action', () => {
+    const overview = readFileSync('webview-src/dashboard/overviewSection.tsx', 'utf8');
+    expect(overview).toContain('"Enable Caps" : "Disable Caps"');
+    expect(overview).toContain('settings.modelCapacityAutoSwitchEnabled !== false ? <button');
+    expect(overview).toContain('props.onClearCapacityTags()');
+    expect(readFileSync('webview-src/dashboard/main.tsx', 'utf8')).toContain('sendAction("clearCapacityTags")');
+  });
   it("uses the current account action slot to unload with a reload icon", () => {
     const card = readFileSync("webview-src/dashboard/savedAccountCard.tsx", "utf8");
 

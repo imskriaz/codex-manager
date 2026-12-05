@@ -189,9 +189,17 @@ async function findChatGptWindowsAppFamily(): Promise<string | undefined> {
   }
 }
 
-function runWindowsAppCommand(command: string, appPath: string) {
-  return execFileAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference = 'Stop'; ${command}`],
-    { windowsHide: true, timeout: 8_000, maxBuffer: 16 * 1024, env: { ...process.env, CODEX_MANAGER_DESKTOP_TARGET: appPath } });
+async function runWindowsAppCommand(command: string, appPath: string) {
+  try {
+    return await execFileAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference = 'Stop'; ${command}`],
+      { windowsHide: true, timeout: 8_000, maxBuffer: 16 * 1024, env: { ...process.env, CODEX_MANAGER_DESKTOP_TARGET: appPath } });
+  } catch (error) {
+    const failure = error as { killed?: boolean; stderr?: string };
+    const detail = failure.killed ? "Windows process inspection timed out." :
+      failure.stderr?.includes("The ChatGPT desktop package is unavailable.") ? "Windows could not find the registered ChatGPT desktop package." :
+      "Windows could not inspect or stop the ChatGPT desktop process.";
+    throw new Error(detail, { cause: error });
+  }
 }
 
 async function windowsAppProcesses(appPath: string, stop = false): Promise<boolean> {
@@ -205,8 +213,8 @@ async function windowsAppProcesses(appPath: string, stop = false): Promise<boole
     "} else { $paths = @($target) }",
     "$names = $paths | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) }",
     "$session = (Get-Process -Id $PID).SessionId",
-    "$apps = @(Get-Process | Where-Object { $_.ProcessName -in $names -and $_.SessionId -eq $session -and $_.Path -in $paths })",
-    stop ? "$apps | Stop-Process -Force" : "$apps.Count"
+    "$apps = @(Get-Process -Name $names -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session -and $_.Path -in $paths })",
+    stop ? "$apps | Stop-Process -Force -PassThru | Wait-Process -Timeout 5" : "$apps.Count"
   ].join("\n");
   const { stdout } = await runWindowsAppCommand(command, appPath);
   return Number(stdout.trim()) > 0;

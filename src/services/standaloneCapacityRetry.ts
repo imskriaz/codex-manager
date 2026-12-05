@@ -200,7 +200,9 @@ export function registerStandaloneCapacityRetry(
               store.set(NAMESPACE, recordKey, undefined);
               return;
             }
-            if (session.status !== "idle" || session.locked) return;
+            const originalFirst = getCodexManagerConfiguration().get<string>('autoResumeRuntime', 'original-first') !== 'standalone';
+            const nativeSurface = originalFirst && (session.sessionSurface === 'desktop' || session.sessionSurface === 'vscode') ? session.sessionSurface : undefined;
+            if (session.status !== "idle" || session.locked && !nativeSurface) return;
             const pending = store.get<Retry>(NAMESPACE, recordKey);
             const latestLive = getCodexSessionLiveState(retry.sessionId);
             if (!pending || pending.streamId !== retry.streamId || pending.attempts !== retry.attempts ||
@@ -216,7 +218,8 @@ export function registerStandaloneCapacityRetry(
             active.add(retry.sessionId);
             try {
               const outcome = await waitWithin(
-                resumeCodexSessionWork(retry.sessionId, runSignal, "automatic", vscode.env.appHost === 'node' || !vscode.extensions.getExtension('openai.chatgpt') ? 'private' : 'native'),
+                nativeSurface ? resumeCodexSessionWork(retry.sessionId, runSignal, 'automatic', 'native', nativeSurface)
+                  : resumeCodexSessionWork(retry.sessionId, runSignal, 'automatic', !originalFirst || vscode.env.appHost === 'node' || !vscode.extensions.getExtension('openai.chatgpt') ? 'private' : 'native'),
                 30000,
                 "Capacity retry was not confirmed. Review the session before retrying.",
                 runSignal

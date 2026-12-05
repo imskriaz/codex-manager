@@ -101,7 +101,7 @@ import { recordPeerQuotaChecks } from "./quotaCheckCoordination";
 import { AccountsRepository } from "../storage";
 import type { EncryptedSyncManager } from "./encryptedSync";
 import { isValidSyncAccountEnablement, type SyncAccountEnablement } from "./syncEnablementRegistry";
-import { getCodexSessionReadNotice, readCodexCliSessionMessages, readCodexCliSessionRecoveryMetadata, readCodexCliSessionSummary, readCodexCliSessions, resolveCodexHome, SESSION_ID_PATTERN, SESSION_DISCOVERY_RETRY_GAP_MS } from "./codexSessionResume";
+import { CodexSessionTranscriptMissingError, getCodexSessionReadNotice, readCodexCliSessionMessages, readCodexCliSessionRecoveryMetadata, readCodexCliSessionSummary, readCodexCliSessions, resolveCodexHome, SESSION_ID_PATTERN, SESSION_DISCOVERY_RETRY_GAP_MS } from "./codexSessionResume";
 import { stabilizeSessionProjectPaths } from "./sessionProjectBindings";
 import { recordPersistentEvent } from "../utils/persistentLog";
 import {
@@ -3319,7 +3319,7 @@ export class WebDashboardServer implements vscode.Disposable {
       void Promise.allSettled(pending.map(async id => {
         // Observing the official owner also mirrors permission requests while the browser is closed.
         const summary = await waitWithin(readCodexCliSessionSummary(id, home), 5000, 'Native prompt inspection is still pending.').catch(() => undefined);
-        const messages = await waitWithin(readCodexCliSessionMessages(id, home), 5000, 'Question history is still loading.');
+        const messages = await waitWithin(readCodexCliSessionMessages(id, home, true), 5000, 'Question history is still loading.');
         if (!this.peerStopped && home === resolveCodexHome()) {
           this.notifyAsyncQuestions(id, messages);
           const latest = getCodexSessionLiveState(id);
@@ -3334,10 +3334,13 @@ export class WebDashboardServer implements vscode.Disposable {
         for (const [index, result] of results.entries()) {
           const id = pending[index]!;
           if (result.status === 'fulfilled') { this.questionPushRetry.delete(id); continue; }
-          console.warn('[codexManager] question notification check deferred', result.reason);
           if (this.peerStopped || home !== resolveCodexHome() || (!this.pushWatching && !this.emailWatching)) { this.questionPushRetry.delete(id); continue; }
           if (!this.questionPushSessions.has(id) && this.questionPushSessions.size >= 128) { this.questionPushRetry.delete(id); continue; }
-          const attempts = Math.min(6, (this.questionPushRetry.get(id)?.attempts ?? 0) + 1);
+          const previousAttempts = this.questionPushRetry.get(id)?.attempts ?? 0;
+          const missing = result.reason instanceof CodexSessionTranscriptMissingError;
+          if (missing && previousAttempts >= 2) { this.questionPushRetry.delete(id); continue; }
+          if (!missing && previousAttempts < 6) console.warn('[codexManager] question notification check deferred', result.reason);
+          const attempts = Math.min(6, previousAttempts + 1);
           this.questionPushRetry.set(id, { attempts, at: Date.now() + Math.min(60_000, 1500 * 2 ** attempts) });
           this.questionPushSessions.add(id);
         }

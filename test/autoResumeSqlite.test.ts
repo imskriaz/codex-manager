@@ -11,7 +11,10 @@ import { saveSessionDiscovery, saveSessionStatus } from "../src/storage/sqliteSe
 import { disposeSessionRecording } from "../src/services/sessionRecording";
 import { removeTestDirectory } from "./testFilesystem";
 import * as sessionEditor from "../src/services/codexSessionResume";
-vi.mock("../src/services/codexSessionRecovery", () => ({ resumeCodexSessionWork: vi.fn().mockResolvedValue("continued") }));
+vi.mock("../src/services/codexSessionRecovery", async importOriginal => ({
+  ...await importOriginal<typeof import("../src/services/codexSessionRecovery")>(),
+  resumeCodexSessionWork: vi.fn().mockResolvedValue("continued")
+}));
 import { resumeCodexSessionWork } from "../src/services/codexSessionRecovery";
 import { markExplicitSessionGoalPause } from "../src/services/codexSessionGoals";
 import { waitForNativeCodexSessionReady } from "../src/services/codexNativeSessionStatus";

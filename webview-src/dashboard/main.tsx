@@ -271,7 +271,7 @@ function App() {
   const usageGraphRequestRef = useRef<string>();
   const usageGraphSourceRef = useRef<string>();
   const usageGraphDataSourceRef = useRef<string>();
-  const [accountInfoAccountId, setAccountInfoAccountId] = useState<string>();
+  const [accountInfo, setAccountInfo] = useState<{ id: string; deviceId?: string }>();
   const [taskTitleItem, setTaskTitleItem] = useState<string>();
   const [browserPath, setBrowserPath] = useState(() => isNativeWorkspace ? "/workspace" : isBrowserDashboard ? window.location.pathname : "/");
   const apiView = apiViewFromPath(browserPath);
@@ -2009,9 +2009,10 @@ function App() {
   const displayedAccounts =
     selectedPeer && !selectedPeer.local ? (snapshot.peerAccounts?.[selectedPeer.id] ?? []) : snapshot.accounts;
   const overviewAccount = resolveOverviewAccount(displayedAccounts);
-  const accountInfoAccount = accountInfoAccountId
-    ? displayedAccounts.find((account) => account.id === accountInfoAccountId)
-    : undefined;
+  const accountInfoAccounts = accountInfo?.deviceId ? snapshot.peerAccounts?.[accountInfo.deviceId] : snapshot.accounts;
+  const accountInfoAccount = accountInfoAccounts?.find(account => account.id === accountInfo?.id);
+  const capacityHistory = snapshot.capacityHistory;
+  const capacityByAccount = new Map(capacityHistory?.unavailable ? [] : capacityHistory?.accounts.map(entry => [entry.accountId, entry]));
   const openCliSessions = (): void => {
     if (!isWorkspaceHost) {
       sendAction("openWebDashboard", undefined, { path: "/workspace", targetDeviceId: undefined });
@@ -2226,7 +2227,7 @@ function App() {
       }
     }
     if (action === "details" && isBrowserDashboard && accountId) {
-      setAccountInfoAccountId(accountId);
+      setAccountInfo({ id: accountId, deviceId: targetDeviceId });
       return;
     }
     if (action === "reauthorize" && accountId) {
@@ -2284,6 +2285,8 @@ function App() {
                   settings={snapshot.settings}
                   now={state.now}
                   privacyMode={state.privacyMode}
+                  issueHistory={selectedPeer && !selectedPeer.local ? undefined : capacityByAccount.get(account.id)}
+                  issueHistoryAvailable={(!selectedPeer || selectedPeer.local) && Boolean(capacityHistory && !capacityHistory.unavailable)}
                   busy={state.pendingActions.some(request => request.action === "switch")}
                   lockPending={isActionPending('setAutoSwitchLock', account.id)}
                   connected={(!isBrowserDashboard || !connectionUnavailable) && selectedPeer?.connected !== false}
@@ -3045,6 +3048,9 @@ function App() {
             onUnloadAuth={() => sendAction("unloadAuth")}
             onEnableAllValid={() => sendAction("enableAllValid")}
             onDisableAll={() => sendAction("disableAll")}
+            onSetCapacityEnabled={(enabled) => sendSetting("modelCapacityAutoSwitchEnabled", enabled)}
+            onClearCapacityTags={() => sendAction("clearCapacityTags")}
+            clearCapacityPending={isActionPending("clearCapacityTags")}
             showCliSessions={snapshot.settings.cliIntegrationEnabled === true}
             onOpenCliSessions={openCliSessions}
             onOpenCodex={cliComposerConfig?.standalone ? undefined : () => sendAction("openNewCodexWebview")}
@@ -3274,10 +3280,12 @@ function App() {
         }} /> : null}
       <AccountInfoModal
         account={isBrowserDashboard ? accountInfoAccount : undefined}
+        issueHistory={accountInfo?.deviceId ? undefined : capacityByAccount.get(accountInfoAccount?.id ?? '')}
+        issueHistoryAvailable={!accountInfo?.deviceId && Boolean(capacityHistory && !capacityHistory.unavailable)}
         lang={snapshot.lang}
         privacyMode={state.privacyMode}
         closeLabel={snapshot.copy.closeModal}
-        onClose={() => setAccountInfoAccountId(undefined)}
+        onClose={() => setAccountInfo(undefined)}
       />
 
       {

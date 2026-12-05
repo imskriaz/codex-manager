@@ -14,6 +14,7 @@ import {
 } from "../../presentation/workbench/windowRuntimeAccount";
 import { restartCodexAppIfInstalled } from "../../utils";
 import { shouldSuppressDashboardNotifications } from "../../utils/notificationPolicy";
+import { recordPersistentEvent } from "../../utils/persistentLog";
 
 let scheduledExtensionHostReload: NodeJS.Timeout | undefined;
 const reloadFailureListeners = new Set<(message: string) => void>();
@@ -75,8 +76,10 @@ export function scheduleExtensionHostReload(
 
 export async function handleCodexAppRestartPreference(_options?: { allowManualPrompt?: boolean }): Promise<void> {
   try {
-    await waitWithin(restartCodexAppIfInstalled(), 40_000, "Desktop app restart is still pending. Check the app before restarting it manually.");
+    const restarted = await waitWithin(restartCodexAppIfInstalled(), 40_000, "Desktop app restart is still pending. Check the app before restarting it manually.");
+    recordPersistentEvent('info', 'desktop-restart', restarted ? 'Desktop app restarted after account change' : 'No running desktop app required restart');
   } catch (error) {
+    recordPersistentEvent('warning', 'desktop-restart', 'Desktop app restart could not be confirmed', undefined, error);
     const message = `The account changed, but desktop app restart could not be confirmed: ${error instanceof Error ? error.message : String(error)}`;
     publishDashboardRealtime({ type: "dashboard:notice", level: "warning", message });
     if (!shouldSuppressDashboardNotifications()) void vscode.window.showWarningMessage(message);

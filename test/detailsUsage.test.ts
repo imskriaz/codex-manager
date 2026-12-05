@@ -3,6 +3,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openDetailsPanel } from '../src/ui/details';
 import * as history from '../src/services/dashboardUsageHistory';
 import { loadDailyTokenUsage } from '../src/services/dailyTokenUsage';
+import * as sqlite from '../src/storage/sqliteState';
+import * as capacity from '../src/storage/sqliteCapacityHistory';
 
 vi.mock('../src/services/dailyTokenUsage', () => ({ loadDailyTokenUsage: vi.fn() }));
 let dispose: () => void, receive: (message: unknown) => Promise<void>;
@@ -61,4 +63,21 @@ it('finishes loading visibly when credentials and saved history are missing', as
   openDetailsPanel(context as never, repo as never, account);
   await vi.waitFor(() => expect(panel.webview.html).toContain('No access token is available.'));
   expect(panel.webview.html).not.toContain('Loading daily usage');
+});
+
+it('renders the issue timeline and escaped event table when token usage is unavailable', async () => {
+  const now = Date.now();
+  const day = Math.floor(now / 86_400_000);
+  vi.spyOn(sqlite, 'getSqliteStateStore').mockReturnValue({} as never);
+  vi.spyOn(capacity, 'readCapacityHistory').mockReturnValue([{
+    accountId: 'a', count: 5, overloaded: 1, errors: [{ at: now, message: 'Capacity <error>' }],
+    timeline: { fromDay: day - 5, toDay: day, days: [{ day, count: 5 }] }
+  }]);
+  vi.mocked(history.readDashboardDailyUsage).mockReturnValue(undefined);
+  openDetailsPanel(context as never, repo as never, account);
+  await vi.waitFor(() => expect(panel.webview.html).toContain('HTTP 401'));
+  expect(panel.webview.html).toContain('Daily issues in UTC, up to 5 per day');
+  expect(panel.webview.html).toContain('Recent capacity errors');
+  expect(panel.webview.html).toContain('Capacity &lt;error&gt;');
+  expect(panel.webview.html).toContain('Latest 1 of 5');
 });

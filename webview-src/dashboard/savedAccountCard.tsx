@@ -5,6 +5,7 @@ import type {
   DashboardAccountViewModel,
   DashboardActionPayload,
   DashboardCopy,
+  DashboardCapacityAccountHistory,
   DashboardSettings,
   DashboardState
 } from "../../src/domain/dashboard/types";
@@ -26,6 +27,7 @@ import { ApiAccountCard } from "./apiAccountCard";
 import { MetricRow, renderHealthPill } from "./accountMetricPrimitives";
 import { canRunAccountOnThisPc } from "./accountRunPolicy";
 import { isDashboardMainQuotaExhausted, isDashboardAccountOutOfQuota } from "./accountSorting";
+import { useAccountIssueTooltip } from "./accountIssueTooltip";
 
 export function resolvePrimaryAccountControl(
   account: Pick<DashboardAccountViewModel, "healthKind" | "dismissedHealth">
@@ -100,6 +102,8 @@ export function SavedAccountCard(props: {
   settings: DashboardSettings;
   now: number;
   privacyMode: boolean;
+  issueHistory?: DashboardCapacityAccountHistory;
+  issueHistoryAvailable?: boolean;
   busy: boolean;
   lockPending?: boolean;
   connected?: boolean;
@@ -210,6 +214,10 @@ export function SavedAccountCard(props: {
   const [flipped, setFlipped] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   const [claimPopoverOpen, setClaimPopoverOpen] = useState(false);
+  const issues = useAccountIssueTooltip({
+    email: emailDisplay, history: props.issueHistory,
+    available: Boolean(props.issueHistoryAvailable), status: account.healthLabel
+  }, flipped || actionsOpen || claimPopoverOpen);
   const actionsMenuRef = useRef<HTMLDivElement>(null);
   const actionsAnchor = useRef<HTMLElement>();
   const editTags = (): void => {
@@ -454,9 +462,11 @@ export function SavedAccountCard(props: {
   if (props.compactRow) {
     return (
       <>
+        {issues.tooltip}
         <article
           class={`saved-table-row ${cardStateClass} ${lowQuota ? "low-quota" : ""} ${actionsOpen ? "has-open-menu" : ""}`}
           aria-label={emailDisplay}
+          {...issues.trigger}
         >
           <div class="saved-table-identity">
             <button
@@ -695,8 +705,11 @@ export function SavedAccountCard(props: {
 
   return (
     <>
+      {issues.tooltip}
       <article
         class={`saved-card-container ${cardStateClass} ${lowQuota ? "low-quota" : ""} ${actionsOpen ? "has-open-menu" : ""}`}
+        aria-label={emailDisplay}
+        {...issues.trigger}
       >
         <div class={`saved-card-inner ${flipped ? "flipped" : ""}`}>
           <section

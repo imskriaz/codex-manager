@@ -5,8 +5,9 @@ import { resolveAccountHealth, isHealthDismissed } from "../application/accounts
 import { resolveSubscriptionDisplay } from "../application/dashboard/buildDashboardState";
 import { formatAccountStructure } from "../application/dashboard/copy";
 import { getDashboardCopy } from "../application/dashboard/copy";
-import type { DashboardThemeOption } from "../domain/dashboard/types";
-import { getCodexManagerConfiguration, normalizeDashboardTheme } from "../infrastructure/config/extensionSettings";
+import type { DashboardCapacityAccountHistory, DashboardThemeOption } from "../domain/dashboard/types";
+import { buildCapacityTimeline } from "../domain/dashboard/capacityTimeline";
+import { getCodexManagerConfiguration, normalizeDashboardTheme, normalizeUsageHistoryRetentionDays } from "../infrastructure/config/extensionSettings";
 import type { DashboardLanguage } from "../localization/languages";
 import { getIntlLocale } from "../localization/languages";
 import { detailCopyResources } from "../localization/resources/details";
@@ -16,6 +17,8 @@ import { fetchAccountDailyUsage, toVSCodeDailyUsage } from "../services/usage";
 import { loadDailyTokenUsage } from "../services/dailyTokenUsage";
 import { readDashboardDailyUsage } from "../services/dashboardUsageHistory";
 import { AccountsRepository } from "../storage";
+import { readCapacityHistory } from "../storage/sqliteCapacityHistory";
+import { getSqliteStateStore } from "../storage/sqliteState";
 import {
   colorForPercentage,
   escapeHtml,
@@ -426,6 +429,7 @@ function renderHtml(
       ${options.usageState === "error" ? `<div class="usage-feedback" role="alert">${escapeHtml(options.usageError ?? copy.usageError)} <button type="button" data-role="retry-usage" data-account-id="${escapeHtmlAttr(account.id)}">Retry</button></div>` : ""}
       ${options.usageFetchedAt ? `<div class="meta">Saved ${escapeHtml(formatTimestamp(options.usageFetchedAt))}${options.usageState === "error" ? " · Refresh failed; saved history kept" : ""}</div>` : ""}
       ${renderUsageSection(options.usageState, options.usage, copy)}
+      ${renderAccountIssues(account.id, copy)}
     </section>
 
     <section class="meta-card">
@@ -549,6 +553,38 @@ function renderUsageSection(
       <span>${escapeHtml(endLabel)}</span>
     </div>
   </div>`;
+}
+
+function renderAccountIssues(accountId: string, copy: DetailCopy): string {
+  let history: DashboardCapacityAccountHistory | undefined;
+  let available = false;
+  try {
+    const store = getSqliteStateStore();
+    if (store) {
+      const days = normalizeUsageHistoryRetentionDays(getCodexManagerConfiguration().get<number>('usageHistoryRetentionDays', 30));
+      [history] = readCapacityHistory(store, [accountId], days);
+      available = true;
+    }
+  } catch {
+    // Issue storage can be temporarily unavailable while saved token usage is still readable.
+  }
+  const timeline = buildCapacityTimeline(history, copy.lang);
+  const chart = timeline ? `<figure class="account-issue-timeline">
+    <svg viewBox="0 0 100 48" preserveAspectRatio="none" role="img" aria-label="Daily issues in UTC, up to ${timeline.maximum} per day">
+      ${[4, 24, 44].map(y => `<line x1="0" y1="${y}" x2="100" y2="${y}" />`).join('')}
+      ${timeline.bars.map(bar => `<rect x="${bar.x}" y="${44 - bar.height}" width="${bar.width}" height="${bar.height}"><title>${escapeHtml(bar.date)} · ${bar.count} ${bar.count === 1 ? 'issue' : 'issues'}</title></rect>`).join('')}
+    </svg>
+    <figcaption><span>${escapeHtml(timeline.from)}</span><span>Issues per day · UTC</span><span>${escapeHtml(timeline.to)}</span></figcaption>
+  </figure>` : '';
+  const table = history?.errors.length ? `<table aria-label="Recent capacity errors">
+    <thead><tr><th scope="col">Time</th><th scope="col">Error</th></tr></thead>
+    <tbody>${history.errors.map(error => `<tr><td><time datetime="${new Date(error.at).toISOString()}">${escapeHtml(formatTimestamp(error.at))}</time></td><td>${escapeHtml(error.message)}</td></tr>`).join('')}</tbody>
+  </table>${history.errors.length < history.count ? `<p>Latest ${history.errors.length} of ${history.count}</p>` : ''}`
+    : `<p>${available ? 'No capacity errors recorded.' : 'Issue history unavailable.'}</p>`;
+  return `<section class="account-issue-history" aria-label="Issues">
+    <div class="account-issue-history-head"><strong>Issues</strong>${available ? `<span>${history?.count ?? 0} recorded</span>` : ''}</div>
+    ${chart}${table}
+  </section>`;
 }
 
 function renderQuotaValue(value: number | undefined): string {

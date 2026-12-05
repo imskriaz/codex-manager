@@ -13,7 +13,7 @@ vi.mock('../src/services/sessionRecording', () => ({ captureSessionAccount: () =
 vi.mock('../src/services/codexSessionResume', () => ({ resolveCodexHome: () => mocks.home, readRunningCodexSessionIds: mocks.running, onDidInspectRunningCodexSessions: mocks.inspect, readRecentRunningCodexSessionIds: mocks.recent, observeRunningCodexSession: mocks.observe }));
 vi.mock('../src/services/codexSessionLive', () => ({ listCodexSessionLiveStates: mocks.live }));
 vi.mock('../src/application/accounts/quota', () => ({ maybeAutoSwitchForActiveQuota: mocks.switch }));
-import { CAPACITY_TAG_TTL_MS, countModelCapacityOutcome, isCapacityTagExpired, registerModelCapacitySwitch } from '../src/services/modelCapacitySwitch';
+import { CAPACITY_TAG_TTL_MS, clearModelCapacityTags, countModelCapacityOutcome, isCapacityTagExpired, registerModelCapacitySwitch } from '../src/services/modelCapacitySwitch';
 import { fireSqliteConfigurationChanges } from '../src/storage/configurationEvents';
 import { publishDashboardRealtime, subscribeDashboardRealtime } from '../src/services/dashboardRealtime';
 
@@ -36,6 +36,32 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 afterEach(() => { registration.dispose(); stopNotices(); vi.restoreAllMocks(); vi.useRealTimers(); });
+
+it('clears capacity tags and counters, keeps other tags and fences old retry events', async () => {
+  emit(snapshot('before-clear')); await flush();
+  tags.push('Capacity', 'C9', 'Customer');
+  const result = await clearModelCapacityTags(repo as unknown as AccountsRepository);
+  expect(result).toEqual({ cleared: 1, failed: 0, errors: [] });
+  expect(tags).toEqual(['Work', 'Customer']);
+  expect(ledger()?.count).toBe(0);
+  emit(snapshot('before-clear')); await flush();
+  expect(tags).toEqual(['Work', 'Customer']);
+  expect(vi.mocked(recordCapacityFailure)).toHaveBeenCalled();
+});
+it('reports partial clear failures without clearing failed account counters', async () => {
+  emit(snapshot('before-clear')); await flush();
+  repo.setAccountTags.mockRejectedValue(new Error('Tags changed'));
+  expect(await clearModelCapacityTags(repo as unknown as AccountsRepository)).toMatchObject({ cleared: 0, failed: 1, errors: ['Tags changed'] });
+  expect(ledger()?.count).toBe(1); expect(tags).toContain('C1');
+});
+it('reports full storage instead of claiming capacity was cleared', async () => {
+  mocks.failStorage = true;
+  expect(await clearModelCapacityTags(repo as unknown as AccountsRepository)).toMatchObject({ cleared: 0, failed: 1, errors: ['Storage full'] });
+});
+it('counts Reconnecting attempts while the turn is running', async () => {
+  for (const attempt of [1, 2, 3]) { emit(snapshot('reconnect', { status: 'running', messages: [{ id: `retry-${attempt}`, kind: 'error', text: `model at capacity · Reconnecting ${attempt}/5`, status: 'inProgress' }] })); await flush(); }
+  expect(tags).toContain('C3'); expect(mocks.switch).toHaveBeenCalledOnce();
+});
 
 it('counts consecutive failures across sessions once, preserves tags, and switches at the threshold', async () => {
   emit(snapshot('one')); await flush(); emit(snapshot('one', { streamId: 'mirrored-stream' })); await flush(); emit(snapshot('two')); await flush();

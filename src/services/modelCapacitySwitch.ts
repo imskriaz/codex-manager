@@ -13,7 +13,7 @@ import { captureSessionAccount, readRecordedSessionAccount } from './sessionReco
 import { onDidInspectRunningCodexSessions, readRecentRunningCodexSessionIds, observeRunningCodexSession, resolveCodexHome } from './codexSessionResume';
 import { publishDashboardRealtime, subscribeDashboardRealtime } from './dashboardRealtime';
 
-type CapacityFailures = { accountId: string; count: number; seen: string[]; failures?: number[]; retrying?: string[] };
+type CapacityFailures = { accountId: string; count: number; seen: string[]; failures?: number[]; retrying?: string[]; clearedAt?: number };
 export const CAPACITY_TAG_TTL_MS = 60 * 60_000;
 function capacityCooldownMs(): number {
   return normalizeModelCapacityCooldownMinutes(getCodexManagerConfiguration().get<number>('modelCapacityCooldownMinutes', 60)) * 60_000;
@@ -89,8 +89,42 @@ function recentCapacityFailures(counter: CapacityFailures | undefined, now = Dat
   return (Array.isArray(counter?.failures) ? counter.failures : []).filter(time => Number.isFinite(time) && !isCapacityTagExpired(time, now, cooldown));
 }
 
+/** Clear restrictions while keeping history and duplicate fences for old failures. */
+export async function clearModelCapacityTags(repo: AccountsRepository): Promise<{ cleared: number; failed: number; errors: string[] }> {
+  const home = resolveCodexHome();
+  return runCrossWindowExclusive(`model-capacity:${home}`, 'Clear capacity tags', async () => {
+    const store = getSqliteStateStore();
+    if (!store) throw new Error('Capacity storage is unavailable. No tags were cleared.');
+    const key = JSON.stringify([home]);
+    const accounts = await waitWithin(repo.listAccounts(), 5000, 'Accounts could not be read. No capacity tags were cleared.');
+    const errors: string[] = [];
+    let cleared = 0, failed = 0;
+    const deadline = Date.now() + 15_000;
+    for (const account of accounts) {
+      if (Date.now() >= deadline) { failed += accounts.length - cleared - failed; errors.push('Time limit reached; remaining accounts were kept unchanged.'); break; }
+      try {
+        if (resolveCodexHome() !== home) throw new Error('Codex home changed. Remaining tags were kept.');
+        const tags = account.tags ?? [];
+        const next = tags.filter(tag => !isModelCapacityTag(tag));
+        if (next.length !== tags.length) await waitWithin(repo.setAccountTags(account.id, next, tags), 5000, 'A capacity tag update was not confirmed. Refresh before retrying.');
+        const counterKey = JSON.stringify([home, account.id]);
+        const previous = store.get<CapacityFailures>('model-capacity', counterKey) ?? store.get<CapacityFailures>('model-capacity', key);
+        store.set('model-capacity', counterKey, { accountId: account.id, count: 0, failures: [], seen: previous?.accountId === account.id ? previous.seen : [], clearedAt: Date.now() });
+        const ledger = store.get<CapacityTagLedger>('model-capacity-tags', key) ?? {};
+        delete ledger[account.id];
+        store.set('model-capacity-tags', key, ledger);
+        cleared++;
+      } catch (error) {
+        failed++;
+        if (errors.length < 10) errors.push(error instanceof Error ? error.message : String(error));
+      }
+    }
+    return { cleared, failed, errors };
+  });
+}
+
 export function countModelCapacityOutcome(previous: CapacityFailures | undefined, accountId: string, eventId: string, capacity: boolean | undefined, isRetry = false, retryId = eventId): CapacityFailures {
-  const state = previous?.accountId === accountId && Number.isSafeInteger(previous.count) && previous.count >= 0 && Array.isArray(previous.seen) && previous.seen.every(id => typeof id === 'string') ? previous : { accountId, count: 0, seen: [] };
+  const state: CapacityFailures = previous?.accountId === accountId && Number.isSafeInteger(previous.count) && previous.count >= 0 && Array.isArray(previous.seen) && previous.seen.every(id => typeof id === 'string') ? previous : { accountId, count: 0, seen: [] };
   const retrying = Array.isArray(state.retrying) ? state.retrying : [];
   const seen = state.seen.includes(eventId);
   if (isRetry ? state.seen.includes(retryId) : seen && capacity !== false && !retrying.includes(eventId)) return state;
@@ -98,7 +132,7 @@ export function countModelCapacityOutcome(previous: CapacityFailures | undefined
   const recent = recentCapacityFailures(state, now);
   const failures = capacity === false ? [] : capacity && (isRetry || !seen) ? [...recent, now].slice(-1000) : recent;
   return {
-    accountId, count: failures.length, failures,
+    accountId, count: failures.length, failures, ...(state.clearedAt ? { clearedAt: state.clearedAt } : {}),
     seen: [...new Set([...state.seen, eventId, ...(isRetry ? [retryId] : [])])].slice(-512),
     retrying: isRetry ? [...new Set([...retrying, eventId])].slice(-512) : retrying.filter(id => id !== eventId)
   };
@@ -193,6 +227,7 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
       const key = JSON.stringify([home]);
       const counterKey = JSON.stringify([home, accountId]);
       const previous = store.get<CapacityFailures>('model-capacity', counterKey) ?? store.get<CapacityFailures>('model-capacity', key);
+      if (previous?.clearedAt && state.updatedAt <= previous.clearedAt) return;
       const tagLedger = () => store.get<CapacityTagLedger>('model-capacity-tags', key) ?? {};
       let outcome: boolean | undefined = capacity
         ? (policyEnabled && enabled() ? true : undefined)

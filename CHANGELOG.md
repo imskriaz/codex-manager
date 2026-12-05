@@ -1,9 +1,10 @@
 # Changelog
 ## 3.1.0
+- Auto Resume saves the original runtime and defaults to a ten-second wait before falling back to an idle, unlocked standalone chat. It confirms desktop continuations from history, reconciles saved dispatches after restart, and lets manual runtime choices cancel background verification. Notification checks stop retrying missing transcripts until the file changes.
+- Add Enable Caps, Disable Caps and Clear Caps to More. Hide Clear Caps while disabled and preserve issue history when clearing tags and counters. Show automatic C1 and C2 tags during retries and let users set when they clear.
 - Move Artifact Manager under Tools with session-free uploads and links that stay active until revoked. Show Session queue when idle and Follow-up during a turn. Remove Reload conversation.
-- Add a compact Issues chart with stacked capacity errors and recent error timelines for enabled Codex accounts.
-- Make account switch recovery follow the running desktop app and active Codex extension. Remove restart and reload toggles and preserve model change events in session history.
-- Show automatic C1 and C2 tags during retries and let users set when they clear. Use Agents panel names in session activity and redesign the Session artifacts dialog.
+- Add a compact Issues chart with stacked capacity errors for enabled Codex accounts. Show issue tooltips on chart bars and account cards or rows, plus a red daily chart and recent errors in Account Info.
+- Make account switch recovery follow the running desktop app and active Codex extension. Remove restart and reload toggles, preserve model changes in session history, use Agents panel names in session activity, and redesign the Session artifacts dialog.
 ## 3.0.9
 
 - Preserve desktop chat ownership during Auto Resume and show the writer lock even when the chat is idle. Show when a continuation was queued and report progress from the owner's journal when available.

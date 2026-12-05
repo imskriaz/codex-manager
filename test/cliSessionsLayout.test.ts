@@ -65,7 +65,8 @@ describe("sessions sidebar layout", () => {
     expect(source).toContain('aria-label="System and session information"');
     expect(source).toContain("<SystemStatusRows peer={{ id: 'environment-system'");
     expect(source).toContain("systemInfoEnabled={props.systemInfoEnabled}");
-    expect(source).toContain("const surface = props.standalone && !props.targetDeviceId ? 'codex-manager' : props.session?.sessionSurface;");
+    expect(source).toContain("props.session?.sessionSurface === 'desktop' ? 'ChatGPT'");
+    expect(source).toContain("props.session?.sessionSurface === 'app-server' ? 'App Server'");
     expect(source).toContain("standalone={props.standalone === true}");
     expect(source).not.toContain('key="System information"');
     expect(source).not.toContain('key="Session" title="Session"');
