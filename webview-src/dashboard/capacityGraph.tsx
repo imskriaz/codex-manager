@@ -1,89 +1,81 @@
-import type { DashboardAccountViewModel, DashboardState } from '../../src/domain/dashboard/types';
-import type { RefObject } from 'preact';
+import type { DashboardAccountViewModel, DashboardCapacityAccountHistory, DashboardState } from '../../src/domain/dashboard/types';
+import { getIntlLocale } from '../../src/localization/languages';
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import { useAnchoredPopover } from './anchoredPopover';
 import { formatTokenCount, getSensitiveDisplayValue } from './helpers';
-import { AccountIssueTooltipContent } from './accountIssueTooltip';
 
-export function CapacityGraph({ accounts, history, privacyMode, scrollRef }: {
-  accounts: readonly DashboardAccountViewModel[];
-  history: DashboardState['capacityHistory'];
+export function CapacityGraph({ account, history, available, privacyMode, lang }: {
+  account?: DashboardAccountViewModel;
+  history?: DashboardCapacityAccountHistory;
+  available: boolean;
   privacyMode: boolean;
-  scrollRef: RefObject<HTMLDivElement>;
+  lang: DashboardState['lang'];
 }) {
-  const [selectedId, setSelectedId] = useState<string>();
+  const [selectedDay, setSelectedDay] = useState<number>();
   const tooltipId = useId();
   const anchor = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout>>();
   const keepOpen = () => clearTimeout(closeTimer.current);
-  const closeLater = () => { keepOpen(); closeTimer.current = setTimeout(() => setSelectedId(undefined), 200); };
+  const closeLater = () => { keepOpen(); closeTimer.current = setTimeout(() => setSelectedDay(undefined), 200); };
   useEffect(() => {
     const close = (event: Event) => {
       if (event instanceof KeyboardEvent && event.key !== 'Escape') return;
       if (event instanceof PointerEvent && (panel.current?.contains(event.target as Node) || anchor.current?.contains(event.target as Node))) return;
-      keepOpen(); setSelectedId(undefined);
+      keepOpen(); setSelectedDay(undefined);
     };
     document.addEventListener('pointerdown', close);
     document.addEventListener('keydown', close);
     return () => { keepOpen(); document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', close); };
   }, []);
-  const available = Boolean(history && !history.unavailable);
-  const saved = new Map(available ? history?.accounts.map(entry => [entry.accountId, entry]) : []);
-  const rows = accounts.map(account => ({
-    id: account.id,
-    email: getSensitiveDisplayValue(account.email, privacyMode, 'email', 'Account'),
-    entry: saved.get(account.id)
-  }));
-  const selected = rows.find(row => row.id === selectedId);
-  useEffect(() => {
-    if (selectedId && !selected) setSelectedId(undefined);
-  }, [selectedId, Boolean(selected)]);
-  useAnchoredPopover(Boolean(selected), anchor, panel, 'center', false, selected?.id);
-
-  const largest = rows.reduce((max, row) => Math.max(max, row.entry?.count ?? 0), 1);
-  const maximum = Math.ceil(largest / 2) * 2;
-  return <section class="usage-graph-stage" aria-label="Capacity by account">
-    {available && rows.length > 0 ? <div class="usage-graph-axis" aria-hidden="true">
-      {[maximum, maximum / 2, 0].map((value, index) => <span key={index} style={{ top: `${[10, 31, 52][index]! / 56 * 100}%` }}>{formatTokenCount(value)}</span>)}
+  const timeline = history?.timeline;
+  const slots = timeline ? timeline.toDay - timeline.fromDay + 1 : 0;
+  const rows = timeline && slots > 0 ? timeline.days : [];
+  const selected = rows.find(row => row.day === selectedDay);
+  useAnchoredPopover(Boolean(selected), anchor, panel, 'center', false, selected && String(selected.day));
+  const maximum = Math.ceil(rows.reduce((max, row) => Math.max(max, row.count), 1) / 2) * 2;
+  const email = getSensitiveDisplayValue(account?.email, privacyMode, 'email', 'Account');
+  const format = new Intl.DateTimeFormat(getIntlLocale(lang), { timeZone: 'UTC', month: 'short', day: 'numeric' });
+  const date = (day: number) => format.format(day * 86_400_000);
+  return <section class="usage-graph-stage" aria-label="Current account issue timeline">
+    {rows.length ? <div class="usage-graph-axis" aria-hidden="true">
+      {[maximum, maximum / 2, 0].map((value, index) => <span key={index} style={{ top: [10, 31, 52][index]! / 56 * 100 + '%' }}>{formatTokenCount(value)}</span>)}
     </div> : null}
-    <div class="usage-graph-scroll capacity-graph-backdrop" aria-hidden="true">
+    <div class="usage-graph-scroll">
       <div class="usage-graph-scroll-content">
-        <svg class="usage-graph" viewBox="0 0 100 56" preserveAspectRatio="none">
-          {[10, 31, 52].map(y => <line key={y} x1="0" y1={y} x2="100" y2={y} class="usage-graph-gridline" />)}
-        </svg>
+        <div class="capacity-graph-plot">
+          <svg class="usage-graph" viewBox="0 0 100 56" preserveAspectRatio="none" aria-hidden="true">
+            {[10, 31, 52].map(y => <line key={y} x1="0" y1={y} x2="100" y2={y} class="usage-graph-gridline" />)}
+          </svg>
+          {rows.map(row => {
+            const overloaded = row.overloaded ?? 0;
+            return <button key={row.day} type="button" class={row.day === selectedDay ? 'capacity-graph-column is-active' : 'capacity-graph-column'}
+              style={{ left: (row.day - timeline!.fromDay) / slots * 100 + '%', width: 100 / slots + '%' }}
+              aria-describedby={row.day === selectedDay ? tooltipId : undefined}
+              aria-label={date(row.day) + ' UTC · ' + (row.count - overloaded) + ' capacity · ' + overloaded + ' overload'}
+              onPointerEnter={event => { if (event.pointerType === 'mouse') { keepOpen(); anchor.current = event.currentTarget; setSelectedDay(row.day); } }}
+              onFocus={event => { keepOpen(); anchor.current = event.currentTarget; setSelectedDay(row.day); }}
+              onPointerLeave={event => { if (event.pointerType === 'mouse') closeLater(); }} onBlur={closeLater}
+              onClick={event => { keepOpen(); anchor.current = event.currentTarget; setSelectedDay(row.day); }}>
+              <span class="capacity-graph-segments" aria-hidden="true" style={{ height: row.count / maximum * 75 + '%' }}>
+                <i class="capacity-graph-server" style={{ flexGrow: overloaded }} />
+                <i class="capacity-graph-model" style={{ flexGrow: row.count - overloaded }} />
+              </span>
+            </button>;
+          })}
+        </div>
+        {timeline && rows.length ? <div class="usage-graph-time-axis" aria-hidden="true">
+          <span class="is-start">{date(timeline.fromDay)}</span>
+          <span class="is-end" style={{ left: '100%' }}>{date(timeline.toDay)}</span>
+        </div> : null}
       </div>
     </div>
-    {available && !rows.length ? <p class="capacity-graph-empty capacity-graph-empty-plot">No capacity errors recorded.</p> : null}
-    <div ref={scrollRef} class="usage-graph-scroll capacity-graph-columns" role="group" aria-label="Account capacity errors" onScroll={event => {
-      const bounds = event.currentTarget.getBoundingClientRect();
-      const active = anchor.current?.getBoundingClientRect();
-      if (active && (active.right <= bounds.left || active.left >= bounds.right)) setSelectedId(undefined);
-    }}>
-      {rows.map(({ id, email, entry }) => {
-        const total = entry?.count ?? 0;
-        const overloaded = entry?.overloaded ?? 0;
-        const detail = `${total} ${total === 1 ? 'error' : 'errors'} · ${total - overloaded} model at capacity · ${overloaded} server overloaded`;
-        return <button key={id} type="button" class={id === selectedId ? 'capacity-graph-column is-active' : 'capacity-graph-column'}
-          aria-describedby={id === selectedId ? tooltipId : undefined}
-          aria-label={`${email} · ${detail}`} onPointerEnter={event => {
-            if (event.pointerType === 'mouse') { keepOpen(); anchor.current = event.currentTarget; setSelectedId(id); }
-          }}
-          onFocus={event => { keepOpen(); anchor.current = event.currentTarget; setSelectedId(id); }}
-          onPointerLeave={event => { if (event.pointerType === 'mouse') closeLater(); }} onBlur={closeLater}
-          onClick={event => { keepOpen(); anchor.current = event.currentTarget; setSelectedId(id); }}>
-          <span class="capacity-graph-plot" aria-hidden="true">
-            <span class="capacity-graph-segments" style={{ height: `${total / maximum * 75}%` }}>
-              <i class="capacity-graph-server" style={{ flexGrow: overloaded }} />
-              <i class="capacity-graph-model" style={{ flexGrow: total - overloaded }} />
-            </span>
-          </span>
-        </button>;
-      })}
-    </div>
-    {selected ? createPortal(<div id={tooltipId} role="tooltip" ref={panel} class="usage-graph-tooltip capacity-graph-detail" key={selected.id} onMouseEnter={keepOpen} onMouseLeave={closeLater} onFocus={keepOpen} onBlur={closeLater}>
-      <AccountIssueTooltipContent email={selected.email} history={selected.entry} available={available} />
+    {available && !rows.length ? <p class="capacity-graph-empty capacity-graph-empty-plot">{account ? 'No capacity errors recorded.' : 'No current Codex account.'}</p> : null}
+    {selected ? createPortal(<div id={tooltipId} role="tooltip" ref={panel} class="usage-graph-tooltip capacity-graph-detail" onMouseEnter={keepOpen} onMouseLeave={closeLater}>
+      <strong>{email}</strong>
+      <span>{date(selected.day)} UTC</span>
+      <span>{selected.count - (selected.overloaded ?? 0)} Capacity · {selected.overloaded ?? 0} Overload</span>
     </div>, document.body) : null}
   </section>;
 }

@@ -2,7 +2,7 @@
   "name": "codex-manager",
   "displayName": "Codex Manager",
   "description": "Manage Codex across connected PCs from your browser: remote sessions, files, Git, terminals, accounts, quota, task boards, and Auto Resume.",
-  "version": "3.1.0",
+  "version": "3.1.1-pre.1",
   "publisher": "imskriaz",
   "preview": false,
   "icon": "media/product-icons/codex-openai.png",
@@ -202,7 +202,7 @@
           "type": "string",
           "enum": ["original-first", "standalone"],
           "default": "original-first",
-          "markdownDescription": "Resume in the original runtime first; use standalone after 10 seconds only when the session is confirmed idle and unlocked. Choose standalone to prefer it directly."
+          "markdownDescription": "Resume in the original runtime first. Use standalone after 5 seconds when the session is confirmed idle and unlocked, or choose standalone directly."
         },
         "codexManager.autoResumeEnabled": {
           "type": "boolean",

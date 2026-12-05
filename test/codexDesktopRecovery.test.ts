@@ -59,6 +59,14 @@ it('reconciles an existing completed dispatch without sending another prompt', a
   expect(mocks.execute).not.toHaveBeenCalled();
 });
 
+it('clears a delivered dispatch superseded by a later turn and allows recovery to reassess', async () => {
+  mocks.get.mockReturnValue({ dispatchedAt: 123, prompt: 'Continue' });
+  mocks.readTurn.mockResolvedValue({ status: 'superseded' });
+  expect(await reconcileDesktopRecoveryDispatch('C:\\home', 'previous')).toBe('superseded');
+  expect(mocks.set).toHaveBeenCalledWith('desktop-resume-dispatch', expect.any(String), undefined);
+  expect(mocks.execute).not.toHaveBeenCalled();
+});
+
 it.skipIf(process.platform !== 'win32')('retains an acknowledged queue request when the desktop turn has not started', async () => {
   mocks.readTurn.mockResolvedValue(undefined);
   await expect(resumeDesktopConversation('C:\\home', 'queued', 'Continue')).rejects.toThrow('start is unconfirmed');

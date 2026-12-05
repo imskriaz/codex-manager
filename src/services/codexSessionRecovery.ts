@@ -15,7 +15,7 @@ import type { DashboardCliSessionSummary } from '../domain/dashboard/types';
 
 const recovering = new Map<string, Promise<"running" | "continued" | "goal" | "idle">>();
 const manualRecovery = new WeakMap<Promise<"running" | "continued" | "goal" | "idle">, (connection: 'native' | 'private') => boolean>();
-export const ORIGINAL_RUNTIME_GRACE_MS = 10_000;
+export const ORIGINAL_RUNTIME_GRACE_MS = 5_000;
 
 /** Recheck after the native editor loads; never replace an active writer or resend after acceptance. */
 export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, origin: "user" | "automatic" | "queue" = "automatic", connection: "native" | "private" = vscode.env.appHost === "node" ? "private" : "native", preferredSurface?: DashboardCliSessionSummary['sessionSurface']): Promise<"running" | "continued" | "goal" | "idle"> {
@@ -51,7 +51,9 @@ export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, 
     let session = await waitWithin(readCodexCliSessionSummary(sessionId, home, !privateFallback && !originalNative), 6_000, "Session state could not be verified after opening.", controller.signal);
     if (origin !== 'user' && session && !session.archived && !session.subAgent && !session.parentSessionId && resolveCodexHome() === home) {
       const earlier = await reconcileDesktopRecoveryDispatch(home, sessionId, controller.signal);
-      if (earlier) return earlier;
+      if (earlier === 'superseded') {
+        session = await waitWithin(readCodexCliSessionSummary(sessionId, home, false), 6_000, 'The newer turn could not be verified.', controller.signal);
+      } else if (earlier) return earlier;
     }
     // Read-only waiting holds no writer or operation lease; manual actions can cancel it.
     if (originalNative && origin !== 'user' && session?.status !== 'running') {
@@ -71,7 +73,7 @@ export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, 
         session = await waitWithin(readCodexCliSessionSummary(sessionId, home, false), 6000, 'Fallback ownership could not be verified.', controller.signal);
         if (preferredSurface === 'desktop' && session?.status === 'idle' && (session.locked || session.writerLocked)) desktopQueue = true;
         else if (session?.status !== 'running' && (!session || session.status !== 'idle' || session.locked || session.writerLocked))
-          throw new Error('The original runtime did not resume within 10 seconds and ownership is not released. Recovery was kept; manual actions remain available.');
+          throw new Error('The original runtime did not resume within 5 seconds and ownership is not released. Recovery was kept; manual actions remain available.');
         privateFallback = !desktopQueue;
       }
     }

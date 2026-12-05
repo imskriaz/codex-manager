@@ -46,7 +46,7 @@ export function readCapacityHistory(store: SqliteStateStore, accountIds: readonl
     )
     SELECT account_id,at,message,total,overloaded,position,NULL AS utc_day FROM ranked WHERE position<=?
     UNION ALL
-    SELECT account_id,NULL,NULL,COUNT(*),NULL,NULL,utc_day FROM events GROUP BY account_id,utc_day
+    SELECT account_id,NULL,NULL,COUNT(*),SUM(message='Server overloaded'),NULL,utc_day FROM events GROUP BY account_id,utc_day
     ORDER BY account_id,utc_day,position
   `).all(now - days * day, now, JSON.stringify(accountIds), stackSize);
   const accounts = new Map<string, DashboardCapacityAccountHistory>();
@@ -55,7 +55,7 @@ export function readCapacityHistory(store: SqliteStateStore, accountIds: readonl
   for (const row of rows) {
     const accountId = String(row['account_id']);
     if (row['utc_day'] !== null) {
-      accounts.get(accountId)?.timeline?.days.push({ day: Number(row['utc_day']), count: Number(row['total']) });
+      accounts.get(accountId)?.timeline?.days.push({ day: Number(row['utc_day']), count: Number(row['total']), overloaded: Number(row['overloaded']) });
       continue;
     }
     const history = accounts.get(accountId) ?? {

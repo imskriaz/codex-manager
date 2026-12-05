@@ -436,7 +436,7 @@ export interface DashboardCapacityAccountHistory {
   timeline?: {
     fromDay: number;
     toDay: number;
-    days: Array<{ day: number; count: number }>;
+    days: Array<{ day: number; count: number; overloaded?: number }>;
   };
 }
 

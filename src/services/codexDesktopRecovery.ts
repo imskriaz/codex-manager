@@ -46,6 +46,10 @@ async function monitorDesktopConversation(home: string, id: string, text: string
     while (Date.now() < deadline && path.resolve(resolveCodexHome()) === path.resolve(home)) {
       const turn = await inspectDispatch(home, id, text, dispatchedAt);
       if (path.resolve(resolveCodexHome()) !== path.resolve(home)) return;
+      if (turn?.status === 'superseded') {
+        clearObservedDispatch(identity, dispatchedAt);
+        return;
+      }
       if (turn && (!turnId || turn.turnId === turnId)) {
         turnId = turn.turnId;
         const state = { ...turn, messages: turn.messages.slice(-20) };
@@ -79,7 +83,7 @@ async function monitorDesktopConversation(home: string, id: string, text: string
 }
 
 /** Resolve an earlier dispatch from the matching journal turn, including after a reboot. */
-export async function reconcileDesktopRecoveryDispatch(home: string, id: string, signal?: AbortSignal): Promise<'running' | 'idle' | undefined> {
+export async function reconcileDesktopRecoveryDispatch(home: string, id: string, signal?: AbortSignal): Promise<'running' | 'idle' | 'superseded' | undefined> {
   const identity = key(home, id);
   const pending = getSqliteStateStore()?.get<DesktopDispatch>(namespace, identity);
   if (!pending) return undefined;
@@ -99,6 +103,8 @@ export async function reconcileDesktopRecoveryDispatch(home: string, id: string,
     return 'running';
   }
   clearObservedDispatch(identity, pending.dispatchedAt);
+  // A later turn now determines whether recovery is necessary.
+  if (turn.status === 'superseded') return 'superseded';
   if (turn.status === 'failed') throw new Error(turn.error || 'The desktop continuation failed. The saved dispatch was cleared for recovery to retry.');
   return 'idle';
 }
@@ -113,7 +119,9 @@ export async function resumeDesktopConversation(home: string, id: string, text: 
     const identity = key(home, id);
     const pending = store.get<DesktopDispatch>(namespace, identity);
     if (pending) {
-      await reconcileDesktopRecoveryDispatch(home, id, signal);
+      const earlier = await reconcileDesktopRecoveryDispatch(home, id, signal);
+      if (!earlier || earlier === 'superseded')
+        throw new Error('The earlier continuation was delivered before a newer turn. Refresh the chat before starting another turn.');
       return;
     }
     if (process.platform !== 'win32') throw new Error('The desktop owner is unavailable. Close the chat in its owning app and retry recovery.');

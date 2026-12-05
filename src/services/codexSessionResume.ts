@@ -4007,20 +4007,48 @@ async function readCliRunningSince(transcriptPath: string | undefined): Promise<
 export async function readDesktopRecoveryTurn(home: string, id: string, dispatchedAt: number, prompt: string) {
   const transcript = await findCliSessionTranscript(home, id);
   if (!transcript) return;
-  const state = await readRecentTranscriptTurnState(transcript);
+  const state = await readRecentTranscriptTurnState(transcript, true);
   const turn = cliTranscriptTurnStateCache.get(transcript);
-  if (!turn?.turnId || turn.startedAt === undefined || turn.startedAt < dispatchedAt || state === 'unknown') return;
+  if (!turn?.turnId || turn.startedAt === undefined || state === 'unknown') return;
+  const expected = prompt.trim();
+  if (!expected) return;
+  const matches = (message: DashboardCliSessionMessage) => message.role === 'user' &&
+    message.text.trim() === expected && Date.parse(message.timestamp ?? '') >= dispatchedAt;
   const messages = (await readCodexCliSessionMessagePageNative(id, undefined, home)).messages.filter(message => message.turnId === turn.turnId);
-  if (!messages.some(message => message.role === 'user' && message.text.trim() === prompt.trim())) return;
+  if (!messages.some(matches)) {
+    // shortcut: search a bounded history window; retain dispatches whose delivery cannot be proved within it.
+    const maxBytes = 16 * 1024 * 1024;
+    const snapshot = await readSafeFileSnapshot(transcript, {
+      maxBytes, startOffset: stat => Math.max(0, stat.size - maxBytes), timeoutMs: 2_000
+    });
+    if (snapshot.size !== turn.size || snapshot.mtimeMs !== turn.mtimeMs) return;
+    const start = snapshot.startOffset ? snapshot.buffer.indexOf(0x0a) + 1 : 0;
+    if (snapshot.startOffset && !start) return;
+    const { complete } = splitCompleteJsonlRecords(snapshot.buffer.subarray(start));
+    const needle = JSON.stringify(expected).slice(1, -1);
+    let earlierDelivery = false;
+    let currentDelivery = false;
+    for (const [line] of complete.toString('utf8').matchAll(/[^\n]+/g)) {
+      if (!line.includes(needle)) continue;
+      const message = parseCliSessionMessage(line, 0);
+      if (!message || !matches(message)) continue;
+      if (Date.parse(message.timestamp!) < turn.startedAt) earlierDelivery = true;
+      else currentDelivery = true;
+      if (currentDelivery) break;
+    }
+    if (!currentDelivery) return earlierDelivery ? { status: 'superseded' } as const : undefined;
+  }
   const status = state === 'active' ? 'running' : state === 'stopped' || turn.cancelled ? 'cancelled' : state === 'terminal' ? 'completed' : 'failed';
   const error = status === 'failed' ? [...messages].reverse().find((message: DashboardCliSessionMessage) => message.kind === 'error' && message.status === 'failed')?.text ??
     (turn.capacity ? 'Selected model is at capacity.' : undefined) : undefined;
   return { turnId: turn.turnId, status, messages, error } as const;
 }
 
-async function readRecentTranscriptTurnState(transcriptPath: string | undefined): Promise<RecentTranscriptTurnState> {
+async function readRecentTranscriptTurnState(transcriptPath: string | undefined, requireStart = false): Promise<RecentTranscriptTurnState> {
   if (!transcriptPath) return "unknown";
-  const previous = cliTranscriptTurnStateCache.get(transcriptPath);
+  const cached = cliTranscriptTurnStateCache.get(transcriptPath);
+  const previous = requireStart && cached?.startedAt === undefined ? undefined : cached;
+  const maxWindow = requireStart ? 16 * 1024 * 1024 : MAX_SESSION_TRANSCRIPT_READ_BYTES;
   let maxBytes = previous ? MAX_SESSION_TRANSCRIPT_READ_BYTES : 128 * 1024;
   for (;;) {
     let incremental = false;
@@ -4114,8 +4142,8 @@ async function readRecentTranscriptTurnState(transcriptPath: string | undefined)
         }
       } catch { /* Ignore partial records and quoted event text. */ }
     }
-    if (state === "unknown" && !incremental && snapshot.startOffset > 0 && maxBytes < MAX_SESSION_TRANSCRIPT_READ_BYTES) {
-      maxBytes = Math.min(MAX_SESSION_TRANSCRIPT_READ_BYTES, maxBytes * 8);
+    if ((state === "unknown" || requireStart && startedAt === undefined) && !incremental && snapshot.startOffset > 0 && maxBytes < maxWindow) {
+      maxBytes = Math.min(maxWindow, maxBytes * 8);
       continue;
     }
     cliTranscriptTurnStateCache.set(transcriptPath, {

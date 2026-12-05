@@ -27,6 +27,7 @@ import {
   readCodexCliComposerConfig,
   readCodexCliSessionMessages,
   readCodexCliSessionMessagePage,
+  readDesktopRecoveryTurn,
   readCodexCliSessionInitialPrompt,
   readCodexCliSessionSummary,
   readNewCodexCliSessionSummary,
@@ -54,6 +55,26 @@ afterEach(async () => {
 });
 
 describe("Codex session integration", () => {
+  it('reconciles an older desktop continuation after a later turn exceeds the most recent history page', async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), 'codex-desktop-history-')); roots.push(home);
+    await mkdir(path.join(home, 'sessions'));
+    const now = Date.now();
+    const prompt = 'Continue if not completed';
+    const record = (at: number, type: string, payload: object) => JSON.stringify({ timestamp: new Date(at).toISOString(), type, payload });
+    const transcript = path.join(home, 'sessions', `rollout-${sessionId}.jsonl`);
+    await writeFile(transcript, [
+      record(now, 'session_meta', { id: sessionId, cwd: home }),
+      record(now + 1, 'event_msg', { type: 'task_started', turn_id: 'original' }),
+      record(now + 2, 'response_item', { type: 'message', id: 'queued', role: 'user', content: [{ type: 'input_text', text: prompt }] }),
+      record(now + 3, 'event_msg', { type: 'task_complete', turn_id: 'original' }),
+      record(now + 4, 'event_msg', { type: 'task_started', turn_id: 'later' }),
+      ...Array.from({length: 45}, () => record(now + 5, 'test_fixture', { ignored: 'x'.repeat(8_192) })),
+      record(now + 6, 'event_msg', { type: 'task_failed', turn_id: 'later' }),
+      ''
+    ].join('\n'));
+    expect(await readDesktopRecoveryTurn(home, sessionId, now, prompt)).toEqual({ status: 'superseded' });
+    expect(await readDesktopRecoveryTurn(home, sessionId, now + 3, prompt)).toBeUndefined();
+  });
   it('supports terminals on both hosts and keeps standalone mode separate from the shared composer configuration', async () => {
     const home = await mkdtemp(path.join(os.tmpdir(), 'codex-composer-host-')); roots.push(home);
     expect(await readCodexCliComposerConfig(home)).toMatchObject({ terminalSupported: true, standalone: false });

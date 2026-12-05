@@ -26,7 +26,6 @@ export const MAX_AUTO_RESUME_SESSIONS = 200;
 const OPERATION_TIMEOUT_MS = 30_000;
 const PER_SESSION_OPEN_TIMEOUT_MS = 135_000;
 // Keep VS Code recovery responsive while still waiting for the official tab to become safe to resume.
-const AUTO_RESUME_VSCODE_READINESS_TIMEOUT_MS = 40_000;
 const STORAGE_TIMEOUT_MS = 5_000;
 const EMPTY_STARTUP_RETRY_DELAYS_MS = [1_000, 2_000] as const;
 type AutoResumeContext = Pick<vscode.ExtensionContext, "workspaceState">;
@@ -663,10 +662,16 @@ async function reopenSavedCodexSession(sessionId: string, signal?: AbortSignal, 
       return "running";
     }
     phase = "readiness";
-    const timeout = surface === 'vscode' ? ORIGINAL_RUNTIME_GRACE_MS : AUTO_RESUME_VSCODE_READINESS_TIMEOUT_MS;
     readyDeadline = Date.now() + ORIGINAL_RUNTIME_GRACE_MS;
     recordPersistentEvent("info", "auto-resume", "Opening official Codex before recovery", details);
-    await openCodexSessionInVsCode(sessionId, signal, !readOpenCodexSessionIds(false).includes(sessionId), timeout, true);
+    const readiness = new AbortController();
+    const readinessSignal = signal ? AbortSignal.any([signal, readiness.signal]) : readiness.signal;
+    try {
+      await waitWithin(openCodexSessionInVsCode(sessionId, readinessSignal, !readOpenCodexSessionIds(false).includes(sessionId), ORIGINAL_RUNTIME_GRACE_MS, true),
+        ORIGINAL_RUNTIME_GRACE_MS, 'The official Codex editor is still loading.', readinessSignal);
+    } finally {
+      readiness.abort();
+    }
     phase = "continuation";
     const outcome = await resumeCodexSessionWork(sessionId, signal);
     recordPersistentEvent("info", "auto-resume", "Official recovery path completed", { ...details, outcome, durationMs: Date.now() - startedAt });

@@ -45,8 +45,9 @@ describe("database-driven usage graphs", () => {
     expect(history[1]?.errors).toEqual([{ at: now, message: 'Server overloaded' }]);
     const today = Math.floor(now / day);
     expect(history[0]?.timeline).toEqual({
-      fromDay: today - 30, toDay: today, days: [{ day: today - 1, count: 1 }, { day: today, count: 14 }]
+      fromDay: today - 30, toDay: today, days: [{ day: today - 1, count: 1, overloaded: 0 }, { day: today, count: 14, overloaded: 0 }]
     });
+    expect(history[1]?.timeline?.days).toEqual([{ day: today, count: 1, overloaded: 1 }]);
     expect(readDashboardUsageSummary(ctx()).count).toBe(1);
     await saveDashboardUsageHistory(ctx(), []);
     expect(readCapacityHistory(store, ['a', 'b'], 30, now)).toEqual(history);

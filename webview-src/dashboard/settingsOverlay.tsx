@@ -765,7 +765,7 @@ export function SettingsOverlay(props: {
                     {props.settings.autoResumeEnabled ? <label class="settings-field">
                       <span>Resume runtime</span>
                       <select aria-label="Resume runtime" value={props.settings.autoResumeRuntime ?? 'original-first'} onChange={event => patchAndSend('autoResumeRuntime', event.currentTarget.value)}>
-                        <option value="original-first">Original runtime · 10s fallback</option>
+                        <option value="original-first">Original runtime · 5s fallback</option>
                         <option value="standalone">Standalone</option>
                       </select>
                     </label> : null}

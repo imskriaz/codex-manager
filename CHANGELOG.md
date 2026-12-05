@@ -1,16 +1,16 @@
 # Changelog
+## 3.1.1
+- Fix recovery of previously delivered desktop continuations, use a five-second fallback wait, and show daily Issues for the current account.
 ## 3.1.0
-- Auto Resume saves the original runtime and defaults to a ten-second wait before falling back to an idle, unlocked standalone chat. It confirms desktop continuations from history, reconciles saved dispatches after restart, and lets manual runtime choices cancel background verification. Notification checks stop retrying missing transcripts until the file changes.
+- Auto Resume saves the original runtime and confirms desktop continuations from history. Manual runtime choices cancel background verification, and notification checks stop retrying missing transcripts until the file changes.
 - Add Enable Caps, Disable Caps and Clear Caps to More. Hide Clear Caps while disabled and preserve issue history when clearing tags and counters. Show automatic C1 and C2 tags during retries and let users set when they clear.
 - Move Artifact Manager under Tools with session-free uploads and links that stay active until revoked. Show Session queue when idle and Follow-up during a turn. Remove Reload conversation.
-- Add a compact Issues chart with stacked capacity errors for enabled Codex accounts. Show issue tooltips on chart bars and account cards or rows, plus a red daily chart and recent errors in Account Info.
+- Show Capacity and Overload in the compact Issues chart, account card tooltips and recent errors in Account Info.
 - Make account switch recovery follow the running desktop app and active Codex extension. Remove restart and reload toggles, preserve model changes in session history, use Agents panel names in session activity, and redesign the Session artifacts dialog.
 ## 3.0.9
-
 - Preserve desktop chat ownership during Auto Resume and show the writer lock even when the chat is idle. Show when a continuation was queued and report progress from the owner's journal when available.
 - Use readable agent names in activity and group the Agents panel by current status.
 ## 3.0.8
-
 - Rebuild Add account and Reconnect account with compact stages for ChatGPT sign-in, API key verification, JSON import, and importing the current sign-in.
 - Fix Windows native owner launcher stream forwarding and rebuild managed launchers when their source changes (#1).
 - Recover interrupted desktop conversations through the desktop queue when native ownership cannot be reached, with duplicate-dispatch protection and visible fallback warnings.

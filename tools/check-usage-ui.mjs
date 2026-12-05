@@ -19,11 +19,11 @@ snapshot.accounts = (accountsSmoke ? ["a", "b", "disabled"] : ["a", "b"]).map((i
 snapshot.usageSummary = { revision: 1, count: 4 };
 const today = Math.floor(Date.now() / 86_400_000);
 snapshot.capacityHistory = { accounts: [{ accountId: "a", count: 3, overloaded: 1, timeline: {
-  fromDay: today - 30, toDay: today, days: [{ day: today - 7, count: 1 }, { day: today, count: 2 }]
+  fromDay: today - 30, toDay: today, days: [{ day: today - 7, count: 1, overloaded: 0 }, { day: today, count: 2, overloaded: 1 }]
 }, errors: [
   { at: Date.now() - 1000, message: "Selected model is at capacity" },
   { at: Date.now() - 2000, message: "Server overloaded" }
-] }, { accountId: "disabled", count: 4, overloaded: 4, errors: [] }] };
+] }, { accountId: "b", count: 6, overloaded: 2, timeline: { fromDay: today - 30, toDay: today, days: [{ day: today - 3, count: 6, overloaded: 2 }] }, errors: [] }, { accountId: "disabled", count: 4, overloaded: 4, errors: [] }] };
 delete snapshot.usageHistory;
 delete snapshot.dailyUsageCache;
 const mockHost = `(() => {
@@ -38,10 +38,10 @@ const mockHost = `(() => {
   window.__capacityUnavailable = () => { state = {...state,capacityHistory:{unavailable:true,accounts:[]}}; dispatch({type:"dashboard:snapshot",state}); };
   window.__capacityEmpty = () => { state = {...state,capacityHistory:{accounts:[]}}; dispatch({type:"dashboard:snapshot",state}); };
   const originalAccounts = state.accounts, originalCapacity = state.capacityHistory;
-  window.__setManyCapacityAccounts = enabled => {
-    const extra = Array.from({ length: 32 }, (_, index) => ({...originalAccounts[1], id: "extra-" + index, displayName: "Test " + (index + 1) + " account", email: "extra-" + index + "@example.invalid"}));
-    const capacityHistory = enabled ? { accounts: [...originalCapacity.accounts, ...extra.filter((_, index) => index % 3 !== 1).map((account, index) => ({ accountId: account.id, count: index % 6 + 2, overloaded: index % 3, errors: [] }))] } : originalCapacity;
-    state = {...state, capacityHistory, accounts: enabled ? [...originalAccounts, ...extra] : originalAccounts};
+  window.__switchIssueAccount = (id, email) => {
+    state = {...state, capacityHistory: originalCapacity, accounts: originalAccounts.map(account => ({
+      ...account, email: account.id === id && email ? email : account.email, isActive: account.id === id, isCurrentWindowAccount: account.id === id
+    }))};
     dispatch({type:"dashboard:snapshot",state});
   };
   window.__addMissingAccounts = () => {
@@ -114,59 +114,47 @@ try {
     await settings.click();
     assert.deepEqual(await page.getByRole('dialog', { name: 'Graph settings' }).locator('button').allTextContents(), ['Quota changes', 'Token usage', 'Issues']);
     await page.getByRole('button', { name: 'Issues', exact: true }).click();
-    const capacity = page.getByRole('region', { name: 'Capacity by account' });
+    const capacity = page.getByRole('region', { name: 'Current account issue timeline' });
     const issuesChart = page.getByLabel('Issues chart', { exact: true });
-    await issuesChart.getByText('Issues', { exact: true }).waitFor();
+    await capacity.waitFor();
+    const issueHeading = issuesChart.locator('.capacity-graph-account');
+    assert.equal(await issueHeading.innerText(), 'a@example.invalid');
     assert.equal((await issuesChart.boundingBox()).height, originalChartHeight, 'Issues uses the same chart height');
-    assert.ok(await page.locator('.capacity-graph-key small').evaluateAll(labels => labels.every(label => label.scrollWidth <= label.clientWidth)), 'Both legend labels fit');
-    const columns = capacity.getByRole('group', { name: 'Account capacity errors' }).getByRole('button');
-    assert.equal(await columns.count(), 1, 'Only enabled Codex accounts with recorded errors have bars');
-    assert.match(await columns.first().getAttribute('aria-label'), /3 errors · 2 model at capacity · 1 server overloaded/);
-    const segmentHeights = await columns.first().locator('.capacity-graph-segments i').evaluateAll(segments => segments.map(segment => segment.getBoundingClientRect().height));
-    assert.ok(segmentHeights[0] > 0 && Math.abs(segmentHeights[0] * 2 - segmentHeights[1]) < 0.1, 'Both capacity types use proportional segments');
+    const columns = capacity.getByRole('button');
+    assert.equal(await columns.count(), 2, 'Only the current account contributes daily bars');
+    assert.match(await columns.last().getAttribute('aria-label'), /UTC · 1 capacity · 1 overload/);
+    assert.ok(await columns.last().locator('.capacity-graph-segments i').evaluateAll(segments => {
+      const [overload, capacity] = segments.map(segment => segment.getBoundingClientRect().height);
+      return overload > 0 && capacity > 0 && Math.abs(overload - capacity) < 1;
+    }), 'Each day stacks its two issue types proportionally');
     const capacityTooltip = page.getByRole('tooltip');
-    if (width <= 390) await columns.first().tap();
-    else await columns.first().click();
-    await capacityTooltip.getByText('Selected model is at capacity', { exact: true }).waitFor({ timeout: 5000 }).catch(async error => {
-      console.log(JSON.stringify({ width, tooltip: await capacityTooltip.allTextContents(), active: await columns.first().evaluate(node => node === document.activeElement) }));
-      await page.screenshot({ path: path.join(output, `capacity-failure-${width}.png`) });
-      throw error;
-    });
-    assert.equal(await capacityTooltip.getByRole('group', { name: 'Account quota', exact: true }).count(), 0, 'Issues details show errors only');
-    assert.match(await capacityTooltip.innerText(), /a@example.invalid/);
-    assert.ok(await capacityTooltip.getByText('3 issues', { exact: true }).isVisible());
-    assert.equal(await capacityTooltip.locator('time').count(), 1, 'Tooltip shows only the latest error');
-    assert.equal((await page.locator('.usage-graph-card').boundingBox()).height, originalChartHeight, 'Account details never resize the graph');
+    if (width <= 390) await columns.last().tap();
+    else await columns.last().click();
+    await capacityTooltip.getByText('a@example.invalid', { exact: true }).waitFor();
+    await capacityTooltip.getByText('1 Capacity · 1 Overload', { exact: true }).waitFor();
+    assert.equal((await issuesChart.boundingBox()).height, originalChartHeight, 'Tooltip preserves chart height');
     await page.keyboard.press('Escape');
     await columns.first().press('Enter');
     await capacityTooltip.waitFor();
-    assert.ok(await capacityTooltip.evaluate(node => { const bounds = node.getBoundingClientRect(); return bounds.left >= 0 && bounds.right <= innerWidth; }), 'Account tooltip fits the viewport');
-    assert.ok(await capacity.evaluate(node => node.scrollWidth <= node.clientWidth + 2), 'Capacity graph fits the viewport');
+    assert.ok(await capacityTooltip.evaluate(node => { const bounds = node.getBoundingClientRect(); return bounds.left >= 0 && bounds.right <= innerWidth; }), 'Tooltip fits the viewport');
     await page.keyboard.press('Escape');
-    const nextAccounts = page.getByRole('button', { name: 'More accounts', exact: true });
-    const previousAccounts = page.getByRole('button', { name: 'Previous accounts', exact: true });
-    assert.equal(await nextAccounts.isDisabled(), true, 'A chart that fits needs no navigation');
-    await page.evaluate(() => window.__setManyCapacityAccounts(true));
-    await page.waitForFunction(() => !document.querySelector('[aria-label="More accounts"]')?.disabled);
-    assert.equal(await columns.count(), 22);
-    assert.equal((await capacity.innerText()).includes('Personal'), false);
-    assert.equal(await capacity.locator('.capacity-graph-column-label').count(), 0, 'The bars have no repeated visible account labels');
-    await nextAccounts.click();
-    await page.waitForFunction(() => !document.querySelector('[aria-label="Previous accounts"]')?.disabled);
-    await previousAccounts.click();
-    await page.waitForFunction(() => document.querySelector('[aria-label="Previous accounts"]')?.disabled, undefined, { timeout: 5000 }).catch(async error => {
-      console.log(JSON.stringify(await capacity.locator('.capacity-graph-columns').evaluate(plot => ({ width: plot.clientWidth, total: plot.scrollWidth, left: plot.scrollLeft }))));
-      throw error;
-    });
-    const last = columns.last();
-    await last.focus();
-    await capacityTooltip.getByText('extra-30@example.invalid', { exact: true }).waitFor();
+    const longEmail = 'another-account-with-a-long-address-that-must-fit@example.invalid';
+    await page.evaluate(email => window.__switchIssueAccount('b', email), longEmail);
+    const replacement = capacity.getByRole('button', { name: /4 capacity · 2 overload/ });
+    await replacement.waitFor();
+    assert.equal(await columns.count(), 1);
+    await replacement.focus();
+    await capacityTooltip.getByText(longEmail, { exact: true }).waitFor();
+    assert.equal(await issueHeading.innerText(), longEmail);
+    assert.ok(await issuesChart.locator('.usage-graph-head').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     await page.keyboard.press('Escape');
-    await columns.first().focus();
-    await page.keyboard.press('Escape');
-    await page.locator('.usage-graph-card').screenshot({ path: path.join(output, `capacity-${width}.png`) });
-    await page.evaluate(() => window.__setManyCapacityAccounts(false));
-    await page.waitForFunction(() => document.querySelector('[aria-label="More accounts"]')?.disabled);
+    await page.evaluate(() => window.__setUsagePrivacy(true));
+    await page.waitForFunction(email => document.querySelector('.capacity-graph-account')?.textContent !== email, longEmail);
+    assert.doesNotMatch(await issueHeading.getAttribute('title'), /another-account-with-a-long-address/);
+    await page.evaluate(() => window.__setUsagePrivacy(false));
+    await page.evaluate(() => window.__switchIssueAccount('a'));
+    await capacity.getByRole('button', { name: /1 capacity · 1 overload/ }).waitFor();
+    await issuesChart.screenshot({ path: path.join(output, 'capacity-' + width + '.png') });
     await page.reload();
     await capacity.waitFor();
     await issuesChart.waitFor();

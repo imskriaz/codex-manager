@@ -20,6 +20,7 @@ const { SqliteStateStore, configureSqliteStateStore } = require('../out/storage/
 const { coordinateCodexSessions } = require('../out/services/sessionCoordination.js');
 const { resumeCodexSessionWork } = require('../out/services/codexSessionRecovery.js');
 const { readDesktopRecoveryTurn } = require('../out/services/codexSessionResume.js');
+const { reconcileDesktopRecoveryDispatch } = require('../out/services/codexDesktopRecovery.js');
 const vscode = require('vscode');
 await vscode.workspace.getConfiguration('codexManager').update('codexModuleEnabled', true);
 await vscode.workspace.getConfiguration('codexManager').update('cliIntegrationEnabled', true);
@@ -95,7 +96,24 @@ try {
   assert.equal(await readNativeCodexSessionRunning(root, destination.id, undefined, true), true);
   const destinationTurn = getNativeCodexSessionTurnId(root, destination.id);
   assert.equal(await cancelNativeCodexSessionTurn(root, destination.id, destinationTurn), true);
-  console.log(JSON.stringify({ officialAppServer: true, nativeLauncher: process.platform === 'win32', sameOwnerSend: true, originalOwnerAutoResume: true, steer: true, confirmedStop: true, coordinatedHandover: true, duplicateStartPrevented: true, inferenceRequests, externalModelCalls: 0 }));
+  let newerTurn;
+  assert.equal(await startNativeCodexSessionTurn(root, source.id, { threadId: source.id, input: [{ type: 'text', text: 'Begin a later isolated turn.' }] }, undefined, id => { newerTurn = id; }), true);
+  assert.notEqual(newerTurn, sourceTurn);
+  const dispatchKey = JSON.stringify([path.resolve(root), source.id]);
+  store.set('desktop-resume-dispatch', dispatchKey, { dispatchedAt, prompt });
+  let newerHistory;
+  for (let attempt = 0; attempt < 40; attempt++) {
+    newerHistory = await readDesktopRecoveryTurn(root, source.id, dispatchedAt, prompt);
+    if (newerHistory?.status === 'superseded') break;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.equal(newerHistory?.status, 'superseded', 'The original app server must persist the newer turn');
+  const reconciled = await reconcileDesktopRecoveryDispatch(root, source.id);
+  assert.equal(reconciled, 'superseded', 'A newer native turn must not be blocked by an older delivered continuation');
+  assert.equal(store.get('desktop-resume-dispatch', dispatchKey), undefined);
+  assert.equal(await resumeCodexSessionWork(source.id, undefined, 'automatic', 'native', 'vscode'), 'running');
+  assert.equal(await cancelNativeCodexSessionTurn(root, source.id, newerTurn), true);
+  console.log(JSON.stringify({ officialAppServer: true, nativeLauncher: process.platform === 'win32', sameOwnerSend: true, originalOwnerAutoResume: true, supersededDesktopDispatch: true, steer: true, confirmedStop: true, coordinatedHandover: true, duplicateStartPrevented: true, inferenceRequests, externalModelCalls: 0 }));
 } finally {
   disposeNativeCodexSessionStatus();
   for (const request of pending.values()) clearTimeout(request.timer);

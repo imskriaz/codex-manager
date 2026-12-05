@@ -112,7 +112,7 @@ it.each([true, false])("opens the official tab regardless of the retired editor 
     const result = await resumePersistedCodexSessions(state.context);
     expect(result).toMatchObject({ attempted: 1, opened: 0, failed: [] });
     expect(resume).toHaveBeenCalledWith(id, expect.any(AbortSignal));
-    expect(open).toHaveBeenCalledWith(id, expect.any(AbortSignal), false, 40_000, true);
+    expect(open).toHaveBeenCalledWith(id, expect.any(AbortSignal), false, 5_000, true);
     expect(waitForNativeCodexSessionReady).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledWith("info", "auto-resume", "Official recovery path completed", expect.objectContaining({ recoveryPath: "vscode", outcome: "idle" }));
     expect(vscode.commands.executeCommand).not.toHaveBeenCalledWith("vscode.openWith", expect.anything(), expect.anything(), expect.anything());
@@ -130,7 +130,7 @@ it("opens the official Codex editor before requesting continuation", async () =>
   try {
     await resumePersistedCodexSessions(state.context);
     expect(resume).toHaveBeenCalledWith(id, expect.any(AbortSignal));
-    expect(open).toHaveBeenCalledWith(id, expect.any(AbortSignal), false, 40_000, true);
+    expect(open).toHaveBeenCalledWith(id, expect.any(AbortSignal), false, 5_000, true);
     expect(open.mock.invocationCallOrder[0]).toBeLessThan(resume.mock.invocationCallOrder[0]!);
     expect(log).toHaveBeenCalledWith("info", "auto-resume", "Official recovery path completed", expect.objectContaining({ recoveryPath: "vscode", outcome: "continued" }));
   } finally { resume.mockRestore(); open.mockRestore(); log.mockRestore(); }
@@ -198,7 +198,7 @@ it.each([true, false])('reuses an existing tab and opens only missing tabs durin
   const resume = vi.spyOn(await import('../src/services/codexSessionRecovery'), 'resumeCodexSessionWork').mockResolvedValue('continued');
   try {
     await resumePersistedCodexSessions(state.context);
-    expect(open).toHaveBeenCalledWith(id, expect.any(AbortSignal), !alreadyOpen, 40_000, true);
+    expect(open).toHaveBeenCalledWith(id, expect.any(AbortSignal), !alreadyOpen, 5_000, true);
     expect(resume).toHaveBeenCalledOnce();
   } finally { tabs.mockRestore(); open.mockRestore(); resume.mockRestore(); }
 });
