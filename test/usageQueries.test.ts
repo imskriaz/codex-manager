@@ -48,6 +48,13 @@ describe("database-driven usage graphs", () => {
       fromDay: today - 30, toDay: today, days: [{ day: today - 1, count: 1, overloaded: 0 }, { day: today, count: 14, overloaded: 0 }]
     });
     expect(history[1]?.timeline?.days).toEqual([{ day: today, count: 1, overloaded: 1 }]);
+    const detailed = readCapacityHistory(store, ['a', 'b'], 30, now, 'a');
+    const minute = Math.floor(now / 60_000), hour = Math.floor(now / 3_600_000);
+    expect(detailed[0]?.recent).toEqual({
+      minute: { from: minute - 59, to: minute, buckets: [{ slot: minute, count: 14, overloaded: 0 }] },
+      hour: { from: hour - 47, to: hour, buckets: [{ slot: hour - 24, count: 1, overloaded: 0 }, { slot: hour, count: 14, overloaded: 0 }] }
+    });
+    expect(detailed[1]?.recent).toBeUndefined();
     expect(readDashboardUsageSummary(ctx()).count).toBe(1);
     await saveDashboardUsageHistory(ctx(), []);
     expect(readCapacityHistory(store, ['a', 'b'], 30, now)).toEqual(history);

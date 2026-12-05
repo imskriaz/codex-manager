@@ -676,7 +676,7 @@ export function SettingsOverlay(props: {
                     onPreview={(value) => props.onPatchSettings({ autoSwitchWeeklyThreshold: value })}
                     onCommit={(value) => patchAndSend("autoSwitchWeeklyThreshold", value)}
                   />
-                  <SettingsToggleBlock title="Switch after model-capacity failures" sub="Manager can switch to an untagged account after the failure limit when other sessions are idle." enabled={props.settings.modelCapacityAutoSwitchEnabled !== false} onToggle={enabled => patchAndSend('modelCapacityAutoSwitchEnabled', enabled)} >
+                  <SettingsToggleBlock settingKey="modelCapacityAutoSwitchEnabled" title="Switch after model-capacity failures" sub="Try another eligible account when the failure count reaches the limit." enabled={props.settings.modelCapacityAutoSwitchEnabled !== false} onToggle={enabled => patchAndSend('modelCapacityAutoSwitchEnabled', enabled)} >
                   <div class="settings-capacity-controls" hidden={props.settings.modelCapacityAutoSwitchEnabled === false}>
                     <SettingsDiscreteSlider
                       value={props.settings.modelCapacityFailureCount ?? 3}
@@ -699,19 +699,6 @@ export function SettingsOverlay(props: {
                       onCommit={value => patchAndSend('standaloneCapacityRetryDelaySeconds', value)}
                     />
                   </div></SettingsToggleBlock>
-                  <div class="settings-capacity-controls">
-                    <SettingsDiscreteSlider
-                      value={props.settings.modelCapacityCooldownMinutes ?? 60}
-                      values={CAPACITY_COOLDOWN_VALUES}
-                      accent="amber"
-                      scaleValues={[5, 60, 120, 180, 240]}
-                      valueLabel={value => `${value} min`}
-                      description={() => 'Capacity tag cooldown'}
-                      onPreview={value => props.onPatchSettings({ modelCapacityCooldownMinutes: value })}
-                      onCommit={value => patchAndSend('modelCapacityCooldownMinutes', value)}
-                    />
-                    <small>C1, C2 and higher tags count affected turns. The count drops as turns age out and clears after a successful turn.</small>
-                  </div>
                   <div class="settings-integration-grid settings-switch-options">
                     <SettingsToggleBlock
                       title={props.copy.autoResetTitle ?? "Automatic quota reset plan"}
@@ -771,6 +758,20 @@ export function SettingsOverlay(props: {
                     </label> : null}
                   </div>
                   <div class="settings-note">{props.copy.autoSwitchAnyNote}</div>
+                </div>
+              </SettingsToggleBlock>
+              <SettingsToggleBlock settingKey="modelCapacityTagsEnabled" title="Capacity tags" sub="Add C1, C2 and higher account tags after capacity errors. Tags age out and clear after a successful turn." className="settings-block-wide" enabled={props.settings.modelCapacityTagsEnabled !== false} onToggle={enabled => patchAndSend('modelCapacityTagsEnabled', enabled)}>
+                <div class="settings-capacity-controls" hidden={props.settings.modelCapacityTagsEnabled === false && (!props.settings.autoSwitchEnabled || props.settings.modelCapacityAutoSwitchEnabled === false)}>
+                  <SettingsDiscreteSlider
+                    value={props.settings.modelCapacityCooldownMinutes ?? 60}
+                    values={CAPACITY_COOLDOWN_VALUES}
+                    accent="amber"
+                    scaleValues={[5, 60, 120, 180, 240]}
+                    valueLabel={value => `${value} min`}
+                    description={() => 'Capacity cooldown'}
+                    onPreview={value => props.onPatchSettings({ modelCapacityCooldownMinutes: value })}
+                    onCommit={value => patchAndSend('modelCapacityCooldownMinutes', value)}
+                  />
                 </div>
               </SettingsToggleBlock>
               <SettingsToggleBlock

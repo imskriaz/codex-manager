@@ -156,11 +156,13 @@ export async function buildDashboardState(
   const extraSelectedCount = sortedAccounts.filter((account) => !account.isActive && account.showInStatusBar).length;
   const claudeAccount = claudeDashboardAccount();
   const apiAccounts = apiDashboardAccounts();
+  const capacityAccountId = apiAccounts.find(account => account.provider === 'codex' && account.isActive)?.id ??
+    queuedSwitch?.fromAccountId ?? activeAccount?.id ?? currentWindowAccountId;
   let capacityHistory: DashboardState['capacityHistory'];
   try {
     const store = getSqliteStateStore();
     capacityHistory = store
-      ? { accounts: readCapacityHistory(store, [...accounts, ...apiAccounts.filter(account => account.provider === 'codex')].map(account => account.id), settings.usageHistoryRetentionDays) }
+      ? { accounts: readCapacityHistory(store, [...accounts, ...apiAccounts.filter(account => account.provider === 'codex')].map(account => account.id), settings.usageHistoryRetentionDays, Date.now(), capacityAccountId) }
       : { accounts: [], unavailable: true };
   } catch {
     capacityHistory = { accounts: [], unavailable: true };

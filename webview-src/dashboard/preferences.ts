@@ -1,3 +1,5 @@
+import type { CapacityInterval } from '../../src/domain/dashboard/types';
+
 export type AccountFilter =
   "all" | "healthy" | "attention" | "low" | "active" | "enabled" | "disabled" | "claimed" | "capable" | "incapable";
 export type DashboardView = "cards" | "list";
@@ -61,11 +63,12 @@ export type UsageGraphPreferences = {
   mode: "quota" | "tokens" | "capacity";
   quotaRange: UsageGraphRange;
   tokenRange: "24h" | "7d" | "30d";
+  capacityInterval?: CapacityInterval | "auto";
   windowOffset: number;
 };
 export const USAGE_GRAPH_PREFERENCES_STORAGE_KEY = "codexManager.usageGraphPreferences.v1";
 const DEFAULT_USAGE_GRAPH_PREFERENCES: UsageGraphPreferences = {
-  mode: "quota", quotaRange: "1h", tokenRange: "30d", windowOffset: 0
+  mode: "quota", quotaRange: "1h", tokenRange: "30d", capacityInterval: "auto", windowOffset: 0
 };
 
 export function loadUsageGraphPreferences(): UsageGraphPreferences {
@@ -76,6 +79,7 @@ export function loadUsageGraphPreferences(): UsageGraphPreferences {
       mode: parsed.mode === "tokens" || parsed.mode === "capacity" ? parsed.mode : "quota",
       quotaRange: ["1h", "3h", "6h", "24h", "7d", "30d"].includes(parsed.quotaRange ?? "") ? parsed.quotaRange! : "1h",
       tokenRange: ["24h", "7d", "30d"].includes(parsed.tokenRange ?? "") ? parsed.tokenRange! : "30d",
+      capacityInterval: parsed.capacityInterval === 'minute' || parsed.capacityInterval === 'hour' || parsed.capacityInterval === 'day' ? parsed.capacityInterval : 'auto',
       windowOffset: typeof parsed.windowOffset === "number" && Number.isSafeInteger(parsed.windowOffset) && parsed.windowOffset >= 0 && parsed.windowOffset <= 10_000 ? parsed.windowOffset : 0
     };
   } catch {

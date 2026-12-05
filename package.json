@@ -2,7 +2,7 @@
   "name": "codex-manager",
   "displayName": "Codex Manager",
   "description": "Manage Codex across connected PCs from your browser: remote sessions, files, Git, terminals, accounts, quota, task boards, and Auto Resume.",
-  "version": "3.1.1-pre.1",
+  "version": "3.1.0",
   "publisher": "imskriaz",
   "preview": false,
   "icon": "media/product-icons/codex-openai.png",
@@ -161,6 +161,12 @@
           "default": true,
           "markdownDescription": "Switch accounts when current quota reaches either configured limit."
         },
+        "codexManager.modelCapacityTagsEnabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "markdownDescription": "Add automatic C1, C2 and higher account tags after model-capacity errors, independently of account switching."
+        },
         "codexManager.modelCapacityAutoSwitchEnabled": {
           "type": "boolean",
           "default": true,
@@ -172,7 +178,7 @@
           "maximum": 10,
           "multipleOf": 1,
           "default": 3,
-          "markdownDescription": "Number of affected turns within the capacity tag window before Manager can try an untagged account. Automatic switching waits until the current turn has failed and other sessions are idle."
+          "markdownDescription": "Number of capacity events within the cooldown window before Manager can try an untagged account. Existing account, ownership and lock rules apply."
         },
         "codexManager.modelCapacityCooldownMinutes": {
           "type": "number",

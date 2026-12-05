@@ -3048,7 +3048,7 @@ function App() {
             onUnloadAuth={() => sendAction("unloadAuth")}
             onEnableAllValid={() => sendAction("enableAllValid")}
             onDisableAll={() => sendAction("disableAll")}
-            onSetCapacityEnabled={(enabled) => sendSetting("modelCapacityAutoSwitchEnabled", enabled)}
+            onSetCapacityEnabled={(enabled) => sendSetting("modelCapacityTagsEnabled", enabled)}
             onClearCapacityTags={() => sendAction("clearCapacityTags")}
             clearCapacityPending={isActionPending("clearCapacityTags")}
             showCliSessions={snapshot.settings.cliIntegrationEnabled === true}

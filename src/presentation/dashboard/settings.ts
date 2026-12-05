@@ -87,6 +87,7 @@ export async function handleDashboardSettingUpdate(
     case "teamWorkspaceEnabled":
     case "privacyMode":
     case "modelCapacityAutoSwitchEnabled":
+    case "modelCapacityTagsEnabled":
     case "autoSwitchEnabled":
     case "autoSwitchWaitForSessionsEnabled":
     case "autoResumeEnabled":
@@ -343,6 +344,7 @@ function resolveConfigurationTarget(
     key === "codexModuleEnabled" ||
     key === "claudeModuleEnabled" ||
     key === "modelCapacityAutoSwitchEnabled" ||
+    key === "modelCapacityTagsEnabled" ||
     key === "modelCapacityFailureCount" ||
     key === "modelCapacityCooldownMinutes" ||
     key === "standaloneCapacityRetryDelaySeconds" ||

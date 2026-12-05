@@ -27,6 +27,7 @@ export type DashboardSettingKey =
   | "dailyTokenUsageEnabled"
   | "dailyTokenUsageIntervalMinutes"
   | "modelCapacityAutoSwitchEnabled"
+  | "modelCapacityTagsEnabled"
   | "modelCapacityFailureCount"
   | "modelCapacityCooldownMinutes"
   | "autoSwitchEnabled"
@@ -90,6 +91,7 @@ export interface DashboardSettings {
   dailyTokenUsageEnabled?: boolean;
   dailyTokenUsageIntervalMinutes?: number;
   modelCapacityAutoSwitchEnabled?: boolean;
+  modelCapacityTagsEnabled?: boolean;
   modelCapacityFailureCount?: number;
   modelCapacityCooldownMinutes?: number;
   autoSwitchEnabled: boolean;
@@ -428,11 +430,19 @@ export interface DashboardUsageSummary {
   count: number;
 }
 
+export type CapacityInterval = 'minute' | 'hour' | 'day';
+export interface CapacitySeries {
+  from: number;
+  to: number;
+  buckets: Array<{ slot: number; count: number; overloaded?: number }>;
+}
+
 export interface DashboardCapacityAccountHistory {
   accountId: string;
   count: number;
   overloaded: number;
   errors: Array<{ at: number; message: string }>;
+  recent?: Record<'minute' | 'hour', CapacitySeries>;
   timeline?: {
     fromDay: number;
     toDay: number;

@@ -1184,7 +1184,7 @@ async function runDashboardAction(
       return { tagResult: { successCount: changed.length, failedCount, errors, accounts: changed }, notice: { level: failedCount ? 'warning' : 'info', message } };
     }
     case 'clearCapacityTags': {
-      if (getCodexManagerConfiguration().get<boolean>('modelCapacityAutoSwitchEnabled', true) === false) throw new Error('Enable Caps before clearing capacity tags.');
+      if (!getCodexManagerConfiguration().get<boolean>('modelCapacityTagsEnabled', true)) throw new Error('Enable Caps before clearing capacity tags.');
       const result = await clearModelCapacityTags(ctx.repo);
       ctx.schedulePublishState();
       return { notice: { level: result.failed ? 'warning' : 'info', message: `Capacity tags and counters cleared for ${result.cleared} account${result.cleared === 1 ? '' : 's'}.${result.failed ? ` ${result.failed} failed or unconfirmed. ${result.errors.join(' ')}` : ''} Issue history is kept.` } };
@@ -1796,6 +1796,7 @@ async function applyBackupSettings(settings: Record<string, unknown>): Promise<v
     "standaloneCapacityRetryDelaySeconds",
     "autoSwitchEnabled",
     "modelCapacityAutoSwitchEnabled",
+    "modelCapacityTagsEnabled",
     "modelCapacityFailureCount",
     "modelCapacityCooldownMinutes",
     "autoSwitchWaitForSessionsEnabled",

@@ -1,4 +1,5 @@
-import type { DashboardCapacityAccountHistory } from '../domain/dashboard/types';
+import type { CapacitySeries, DashboardCapacityAccountHistory } from '../domain/dashboard/types';
+import { CAPACITY_INTERVAL_MS } from '../domain/dashboard/capacityTimeline';
 import type { SqliteStateStore } from './sqliteState';
 
 const initialized = new WeakSet<SqliteStateStore>();
@@ -30,7 +31,7 @@ export function pruneCapacityHistory(store: SqliteStateStore, days: number, now 
   store.prepare('DELETE FROM capacity_history WHERE at<?').run(now - days * day);
 }
 
-export function readCapacityHistory(store: SqliteStateStore, accountIds: readonly string[], days: number, now = Date.now()): DashboardCapacityAccountHistory[] {
+export function readCapacityHistory(store: SqliteStateStore, accountIds: readonly string[], days: number, now = Date.now(), currentAccountId?: string): DashboardCapacityAccountHistory[] {
   if (!accountIds.length) return [];
   initialize(store);
   const rows = store.prepare(`
@@ -64,6 +65,20 @@ export function readCapacityHistory(store: SqliteStateStore, accountIds: readonl
     };
     history.errors.push({ at: Number(row['at']), message: String(row['message']) });
     accounts.set(accountId, history);
+  }
+  const current = currentAccountId ? accounts.get(currentAccountId) : undefined;
+  if (current) {
+    const readSeries = (size: number, slots: number): CapacitySeries => {
+      const to = Math.floor(now / size);
+      const from = to - slots + 1;
+      const rows = store.prepare(`
+        SELECT CAST(at / ? AS INTEGER) AS slot, COUNT(*) AS total, SUM(message='Server overloaded') AS overloaded
+        FROM capacity_history WHERE account_id=? AND at>=? AND at<=?
+        GROUP BY slot ORDER BY slot
+      `).all(size, current.accountId, Math.max(from * size, now - days * day), now);
+      return { from, to, buckets: rows.map(row => ({ slot: Number(row['slot']), count: Number(row['total']), overloaded: Number(row['overloaded']) })) };
+    };
+    current.recent = { minute: readSeries(CAPACITY_INTERVAL_MS.minute, 60), hour: readSeries(CAPACITY_INTERVAL_MS.hour, 48) };
   }
   return [...accounts.values()];
 }

@@ -59,6 +59,7 @@ export class ExtensionSettingsStore {
       dailyTokenUsageEnabled: config.get<boolean>("dailyTokenUsageEnabled", false),
       autoSwitchEnabled: config.get<boolean>("autoSwitchEnabled", true),
       modelCapacityAutoSwitchEnabled: config.get<boolean>('modelCapacityAutoSwitchEnabled', true),
+      modelCapacityTagsEnabled: config.get<boolean>('modelCapacityTagsEnabled', true),
       modelCapacityFailureCount: normalizeModelCapacityFailures(config.get<number>('modelCapacityFailureCount', 3)),
       modelCapacityCooldownMinutes: normalizeModelCapacityCooldownMinutes(config.get<number>('modelCapacityCooldownMinutes', 60)),
       autoSwitchWaitForSessionsEnabled: config.get<boolean>("autoSwitchWaitForSessionsEnabled", false),

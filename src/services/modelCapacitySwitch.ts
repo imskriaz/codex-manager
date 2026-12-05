@@ -18,6 +18,9 @@ export const CAPACITY_TAG_TTL_MS = 60 * 60_000;
 function capacityCooldownMs(): number {
   return normalizeModelCapacityCooldownMinutes(getCodexManagerConfiguration().get<number>('modelCapacityCooldownMinutes', 60)) * 60_000;
 }
+function capacityTagsEnabled(): boolean {
+  return getCodexManagerConfiguration().get<boolean>('modelCapacityTagsEnabled', true);
+}
 // The retry service can hold this lease for up to 30 seconds while awaiting
 // dispatch confirmation. Give its terminal outcome time to reach the counter.
 const CAPACITY_LEASE_WAIT_MS = 40_000;
@@ -70,10 +73,11 @@ async function expireCapacityTags(repo: AccountsRepository, view: RefreshView, h
     if (!canUseAccount(accountId)) continue;
     const owned = capacityTagEntry(entry);
     const counter = store.get<CapacityFailures>('model-capacity', JSON.stringify([home, accountId]));
-    if (!counter?.failures && !isCapacityTagExpired(owned.taggedAt, now, cooldown)) continue;
-    const count = counter?.count ?? 0;
+    const taggingEnabled = capacityTagsEnabled();
+    if ((!taggingEnabled || !counter?.failures) && !isCapacityTagExpired(owned.taggedAt, now, cooldown)) continue;
+    const count = taggingEnabled ? counter?.count ?? 0 : 0;
     const nextTag = `C${count}`;
-    const result = await setCapacityTag(repo, view, accountId, count, canUseAccount, owned.tags, (_tagged, collision) => {
+    const result = await setCapacityTag(repo, view, accountId, count, id => canUseAccount(id) && (!count || capacityTagsEnabled()), owned.tags, (_tagged, collision) => {
       ledger[accountId] = { taggedAt: owned.taggedAt, tags: collision ? owned.tags : [...new Set([...owned.tags, nextTag])] };
       store.set('model-capacity-tags', key, ledger);
       return true;
@@ -214,6 +218,7 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
     }
     if (!activeAccount || !canUseAccount(accountId)) return;
     const policyEnabled = enabled();
+    const taggingEnabled = capacityTagsEnabled();
     observed.add(observationId); if (observed.size > 512) observed.delete(observed.values().next().value!);
     const epoch = ++revision;
     if (queued >= 128) { observed.delete(observationId); warn('Model-capacity recovery is busy. This failure was not counted; no switch was requested.'); return; }
@@ -229,8 +234,8 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
       const previous = store.get<CapacityFailures>('model-capacity', counterKey) ?? store.get<CapacityFailures>('model-capacity', key);
       if (previous?.clearedAt && state.updatedAt <= previous.clearedAt) return;
       const tagLedger = () => store.get<CapacityTagLedger>('model-capacity-tags', key) ?? {};
-      let outcome: boolean | undefined = capacity
-        ? (policyEnabled && enabled() ? true : undefined)
+      const outcome: boolean | undefined = capacity
+        ? ((policyEnabled && enabled()) || (taggingEnabled && capacityTagsEnabled()) ? true : undefined)
         : state.status === 'completed' || state.status === 'failed' ? false : undefined;
       const next = countModelCapacityOutcome(previous, accountId, eventId, outcome, live, observationId);
       if (next === previous) return;
@@ -245,11 +250,11 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
       store.set('model-capacity', counterKey, next);
       const threshold = normalizeModelCapacityFailures(getCodexManagerConfiguration().get<number>('modelCapacityFailureCount', 3));
       if (outcome !== true || disposed || !canUseAccount(accountId) || !next.count) return;
-      try {
+      if (taggingEnabled && capacityTagsEnabled()) try {
         const tags = tagLedger();
         const owned = tags[accountId] === undefined ? undefined : capacityTagEntry(tags[accountId]);
         const wasManaged = !!owned;
-        const tagged = await setCapacityTag(repo, view, accountId, next.count, id => home === resolveCodexHome() && captureSessionAccount() === accountId && canUseAccount(id), owned?.tags, (alreadyTagged, collision) => {
+        const tagged = await setCapacityTag(repo, view, accountId, next.count, id => capacityTagsEnabled() && home === resolveCodexHome() && captureSessionAccount() === accountId && canUseAccount(id), owned?.tags, (alreadyTagged, collision) => {
           if (alreadyTagged && !wasManaged) {
             // A simultaneous manual tag wins the compare-and-set.
             if (Object.hasOwn(tags, accountId)) {

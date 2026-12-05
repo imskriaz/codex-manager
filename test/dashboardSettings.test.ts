@@ -48,6 +48,9 @@ describe("handleDashboardSettingUpdate", () => {
     for (const value of [NaN, Infinity, '3']) expect(await handleDashboardSettingUpdate('modelCapacityFailureCount', value)).toBe(false);
     expect(await handleDashboardSettingUpdate('modelCapacityAutoSwitchEnabled', false)).toBe(true);
     expect(update).toHaveBeenLastCalledWith('modelCapacityAutoSwitchEnabled', false, vscode.ConfigurationTarget.Global);
+    expect(await handleDashboardSettingUpdate('modelCapacityTagsEnabled', true)).toBe(true);
+    expect(update).toHaveBeenLastCalledWith('modelCapacityTagsEnabled', true, vscode.ConfigurationTarget.Global);
+    expect(await handleDashboardSettingUpdate('modelCapacityTagsEnabled', 'false')).toBe(false);
   });
   it("persists a bounded token history gap and rejects text", async () => {
     const update = vi.fn().mockResolvedValue(undefined);

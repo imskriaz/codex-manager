@@ -131,11 +131,21 @@ it('counts capacity failures even while another session is running', async () =>
   mocks.live.mockReturnValue([snapshot('other', { status: 'running' })]); emit(snapshot('also-ignored')); await flush();
   expect(ledger()?.count).toBe(3); expect(mocks.switch).toHaveBeenCalledOnce();
 });
-it.each(['autoSwitchEnabled', 'modelCapacityAutoSwitchEnabled'])('does not count or switch with %s off', async key => {
+it.each(['autoSwitchEnabled', 'modelCapacityAutoSwitchEnabled'])('tags without switching with %s off', async key => {
   mocks.config[key] = false;
   for (const id of ['one', 'two', 'three']) { emit(snapshot(id)); await flush(); }
-  expect(ledger()?.count).toBe(0); expect(mocks.switch).not.toHaveBeenCalled(); expect(tags).not.toContain('Capacity');
+  expect(ledger()?.count).toBe(3); expect(mocks.switch).not.toHaveBeenCalled(); expect(tags).toEqual(['Work', 'C3']);
   expect(recordCapacityFailure).toHaveBeenCalledTimes(3);
+});
+it.each([true, false])('keeps history and applies the independent switch policy (%s) when tags are off', async switchEnabled => {
+  mocks.config.modelCapacityTagsEnabled = false;
+  mocks.config.modelCapacityAutoSwitchEnabled = switchEnabled;
+  mocks.config.modelCapacityFailureCount = 1;
+  emit(snapshot('without-tags')); await flush();
+  expect(tags).toEqual(['Work']);
+  expect(ledger()?.count).toBe(switchEnabled ? 1 : 0);
+  expect(mocks.switch).toHaveBeenCalledTimes(switchEnabled ? 1 : 0);
+  expect(recordCapacityFailure).toHaveBeenCalledOnce();
 });
 it('retries a busy history write for the original account without changing switch policy', async () => {
   vi.useFakeTimers();

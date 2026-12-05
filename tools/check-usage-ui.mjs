@@ -13,12 +13,16 @@ assert.ok(response.ok, "The read-only local dashboard must be available");
 const snapshot = await response.json();
 assert.ok(snapshot.accounts[0], "The smoke check needs one saved account as a rendering fixture");
 snapshot.onboardingCompleted = true;
-snapshot.settings = { ...snapshot.settings, privacyMode: false, dailyTokenUsageEnabled: false, cliIntegrationEnabled: false, modelCapacityAutoSwitchEnabled: true };
+snapshot.settings = { ...snapshot.settings, privacyMode: false, dailyTokenUsageEnabled: false, cliIntegrationEnabled: false, modelCapacityAutoSwitchEnabled: false, modelCapacityTagsEnabled: true };
 snapshot.accounts = (accountsSmoke ? ["a", "b", "disabled"] : ["a", "b"]).map((id, index) => ({ ...snapshot.accounts[0], id, email: `${id}@example.invalid`, displayName: "Personal", enabled: id !== "disabled", provider: "codex",
   accountName: "Usage fixture", runningDeviceName: undefined, isActive: index === 0, isCurrentWindowAccount: index === 0, switchQueued: false }));
 snapshot.usageSummary = { revision: 1, count: 4 };
 const today = Math.floor(Date.now() / 86_400_000);
-snapshot.capacityHistory = { accounts: [{ accountId: "a", count: 3, overloaded: 1, timeline: {
+const minute = Math.floor(Date.now() / 60_000), hour = Math.floor(Date.now() / 3_600_000);
+snapshot.capacityHistory = { accounts: [{ accountId: "a", count: 3, overloaded: 1, recent: {
+  minute: { from: minute - 59, to: minute, buckets: [{ slot: minute, count: 1, overloaded: 1 }] },
+  hour: { from: hour - 47, to: hour, buckets: [{ slot: hour - 2, count: 1, overloaded: 0 }, { slot: hour, count: 1, overloaded: 1 }] }
+}, timeline: {
   fromDay: today - 30, toDay: today, days: [{ day: today - 7, count: 1, overloaded: 0 }, { day: today, count: 2, overloaded: 1 }]
 }, errors: [
   { at: Date.now() - 1000, message: "Selected model is at capacity" },
@@ -119,6 +123,7 @@ try {
     await capacity.waitFor();
     const issueHeading = issuesChart.locator('.capacity-graph-account');
     assert.equal(await issueHeading.innerText(), 'a@example.invalid');
+    assert.equal(await capacity.getAttribute('data-interval'), 'day', 'Auto preserves older issues');
     assert.equal((await issuesChart.boundingBox()).height, originalChartHeight, 'Issues uses the same chart height');
     const columns = capacity.getByRole('button');
     assert.equal(await columns.count(), 2, 'Only the current account contributes daily bars');
@@ -138,6 +143,17 @@ try {
     await capacityTooltip.waitFor();
     assert.ok(await capacityTooltip.evaluate(node => { const bounds = node.getBoundingClientRect(); return bounds.left >= 0 && bounds.right <= innerWidth; }), 'Tooltip fits the viewport');
     await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Graph settings', exact: true }).click();
+    const interval = page.locator('.usage-graph-settings-popover select').first();
+    await interval.waitFor();
+    await interval.selectOption('minute');
+    assert.equal(await capacity.getAttribute('data-interval'), 'minute');
+    assert.match(await columns.first().getAttribute('aria-label'), /0 capacity · 1 overload/);
+    await interval.selectOption('hour');
+    assert.equal(await capacity.getAttribute('data-interval'), 'hour');
+    assert.equal(await columns.count(), 2);
+    await interval.selectOption('auto');
+    await settings.click();
     const longEmail = 'another-account-with-a-long-address-that-must-fit@example.invalid';
     await page.evaluate(email => window.__switchIssueAccount('b', email), longEmail);
     const replacement = capacity.getByRole('button', { name: /4 capacity · 2 overload/ });
@@ -185,7 +201,7 @@ try {
       await info.waitFor({ state: 'hidden' });
     }
     await page.evaluate(() => window.__capacityEmpty());
-    await capacity.getByText('No capacity errors recorded.', { exact: true }).waitFor();
+    await capacity.getByText('No issues in this period.', { exact: true }).waitFor();
     assert.equal(await columns.count(), 0);
     assert.equal((await page.locator('.usage-graph-card').boundingBox()).height, originalChartHeight, 'Empty history never resizes the chart');
     await page.evaluate(() => window.__capacityUnavailable());

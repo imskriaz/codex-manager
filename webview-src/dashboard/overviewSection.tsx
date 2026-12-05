@@ -19,6 +19,7 @@ import { formatAccountUsageDuration } from "../../src/utils/accountUsage";
 import { ActionButton } from "./primitives";
 import { MetricGauge } from "./accountMetricPrimitives";
 import { CapacityGraph } from "./capacityGraph";
+import { selectCapacitySeries } from "../../src/domain/dashboard/capacityTimeline";
 import { AccountAccessIcon, CodexSessionsIcon, EditTagsIcon, renderRefreshIcon, renderSyncIcon, ResetCreditIcon } from "./icons";
 import { loadUsageGraphPreferences, saveUsageGraphPreferences, type UsageGraphPreferences, type UsageGraphRange } from "./preferences";
 
@@ -511,10 +512,10 @@ export function OverviewSection(props: {
                               {resolveOverviewMenuLabel(account.autoSwitchLockedUntil && account.autoSwitchLockedUntil > props.now ? "unlock" : "lock", props.lang)}
                             </button>
                           ) : null}
-                          <button type="button" role="menuitem" onClick={() => { setMoreOpen(false); props.onSetCapacityEnabled(settings.modelCapacityAutoSwitchEnabled === false); }}>
-                            <span class="overview-menu-icon" aria-hidden="true">◇</span>{settings.modelCapacityAutoSwitchEnabled === false ? "Enable Caps" : "Disable Caps"}
+                          <button type="button" role="menuitem" onClick={() => { setMoreOpen(false); props.onSetCapacityEnabled(settings.modelCapacityTagsEnabled === false); }}>
+                            <span class="overview-menu-icon" aria-hidden="true">◇</span>{settings.modelCapacityTagsEnabled === false ? "Enable Caps" : "Disable Caps"}
                           </button>
-                          {settings.modelCapacityAutoSwitchEnabled !== false ? <button type="button" role="menuitem" disabled={props.clearCapacityPending} onClick={() => { setMoreOpen(false); props.onClearCapacityTags(); }}>
+                          {settings.modelCapacityTagsEnabled !== false ? <button type="button" role="menuitem" disabled={props.clearCapacityPending} onClick={() => { setMoreOpen(false); props.onClearCapacityTags(); }}>
                             <span class="overview-menu-icon" aria-hidden="true">↺</span>Clear Caps
                           </button> : null}
                           {props.showCliSessions ? <>
@@ -803,10 +804,11 @@ function UsageGraph(props: {
   useAnchoredPopover(settingsOpen, menuButtonRef, menuRef);
   useLayoutEffect(() => { if (settingsOpen) menuRef.current?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true }); }, [settingsOpen]);
   const graphStageRef = useRef<HTMLDivElement>(null);
-  const currentAccount = props.accounts.find(account => account.isActive) ?? props.accounts.find(account => account.isCurrentWindowAccount);
-  const capacityAccount = currentAccount?.provider === 'claude' ? undefined : currentAccount;
+  const capacityAccount = props.accounts.find(account => account.provider !== 'claude' && account.isActive) ??
+    props.accounts.find(account => account.provider !== 'claude' && account.isCurrentWindowAccount);
   const capacityAvailable = Boolean(props.capacityHistory && !props.capacityHistory.unavailable);
   const capacityTimeline = capacityAvailable && capacityAccount ? props.capacityHistory?.accounts.find(entry => entry.accountId === capacityAccount.id) : undefined;
+  const { interval: capacityInterval, series: capacitySeries } = selectCapacitySeries(capacityTimeline, preferences.capacityInterval ?? 'auto');
   const capacityTitle = getSensitiveDisplayValue(capacityAccount?.email, props.privacyMode, 'email', 'Issues');
   const loadQueryRef = useRef(props.onLoadUsageGraph);
   loadQueryRef.current = props.onLoadUsageGraph;
@@ -946,7 +948,18 @@ function UsageGraph(props: {
               <button type="button" class={preferences.mode === "quota" ? "active" : ""} aria-pressed={preferences.mode === "quota"} onClick={() => { updatePreferences({ mode: "quota", windowOffset: 0 }); setSettingsOpen(false); }}>Quota changes</button>
               <button type="button" class={graphMode === "tokens" ? "active" : ""} aria-pressed={graphMode === "tokens"} onClick={() => { updatePreferences({ mode: "tokens", windowOffset: 0 }); setSettingsOpen(false); }}>Token usage</button>
               <button type="button" class={capacityMode ? "active" : ""} aria-pressed={capacityMode} onClick={() => { updatePreferences({ mode: "capacity", windowOffset: 0 }); setAccountSummary(undefined); setSettingsOpen(false); }}>Issues</button>
-              {capacityMode ? <p class="usage-graph-details-note">Daily issues for the current account over the last {props.capacityRetentionDays} days · UTC.</p> : <>
+              {capacityMode ? <>
+                <label class="settings-field">
+                  <span>Group issues by</span>
+                  <select value={preferences.capacityInterval ?? 'auto'} onChange={event => updatePreferences({ capacityInterval: event.currentTarget.value as UsageGraphPreferences['capacityInterval'] })}>
+                    <option value="auto">Auto</option>
+                    <option value="minute">Minute · last hour</option>
+                    <option value="hour">Hour · last 48 hours</option>
+                    <option value="day">Day · last {props.capacityRetentionDays} days</option>
+                  </select>
+                </label>
+                <p class="usage-graph-details-note">Current account · by {capacityInterval} · UTC</p>
+              </> : <>
               <p class="usage-graph-details-note">{graphMode === "tokens" ? `Saved VS Code tokens across accounts · UTC. ${props.automaticTokenHistory ? "Checked on account load, at the configured interval. Missing history loads automatically." : "Automatic collection is off. Enable Automatic token history in Settings to collect usage."}` : "Quota used by each account in the selected period. Timing is estimated between quota checks."}</p>
               <div class="usage-graph-cache-head"><span>{graphMode === "tokens" ? "Saved accounts" : "Account usage"}</span>
                 {graphMode === "tokens" ? <button type="button" disabled={props.tokenHistoryRefresh?.busy || !props.accounts.length} onClick={() => props.tokenHistoryRefresh?.refresh(props.accounts.map(account => account.id))}>{renderRefreshIcon()} Refresh all</button> : <small>Used · last checked</small>}
@@ -982,7 +995,7 @@ function UsageGraph(props: {
           </div> : null}
         </div>
       </div>
-      {capacityMode ? <CapacityGraph key={capacityAccount?.id} account={capacityAccount} history={capacityTimeline} available={capacityAvailable} privacyMode={props.privacyMode} lang={props.lang} /> : <>
+      {capacityMode ? <CapacityGraph key={`${capacityAccount?.id ?? ''}:${capacityInterval}`} account={capacityAccount} timeline={capacitySeries} interval={capacityInterval} available={capacityAvailable} privacyMode={props.privacyMode} lang={props.lang} /> : <>
       <div class="usage-graph-stage" ref={graphStageRef} onMouseLeave={dismissBarTooltipLater}>
         <div class="usage-graph-axis" aria-hidden="true">
           {[maximum, maximum / 2, 0].map((value, index) => <span key={index} style={{ top: `${([10, 31, 52][index]! / USAGE_GRAPH_VIEWBOX_HEIGHT) * 100}%` }}>{formatAxis(value)}</span>)}
