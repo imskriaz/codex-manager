@@ -10,7 +10,7 @@ declare global {
   interface Window {
     renderCodexSharedMessages?: (target: HTMLElement, messages: DashboardCliSessionMessage[]) => void;
     renderCodexSharedBoard?: (target: HTMLElement, props: Parameters<typeof TaskBoard>[0]) => void;
-    renderCodexSharedHeader?: (target: HTMLElement, session: DashboardCliSessionSummary, onRefresh: () => void) => void;
+    renderCodexSharedHeader?: (target: HTMLElement, session: DashboardCliSessionSummary) => void;
     clearCodexSharedMessages?: (target: HTMLElement) => void;
   }
 }
@@ -18,7 +18,7 @@ declare global {
 /** Public pages reuse the workspace renderer without starting authenticated dashboard polling. */
 export function initializePublicMessages(): void {
   window.renderCodexSharedBoard = (target, props) => render(<TaskBoard {...props}/>, target);
-  window.renderCodexSharedHeader = (target, session, onRefresh) => render(<ConversationHeader session={session} readOnly onRefresh={onRefresh}/>, target);
+  window.renderCodexSharedHeader = (target, session) => render(<ConversationHeader session={session} readOnly />, target);
   window.clearCodexSharedMessages = target => render(null, target);
   window.renderCodexSharedMessages = (target, messages) => {
     render(<SharedTranscript messages={messages}/>, target);

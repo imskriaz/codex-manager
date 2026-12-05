@@ -14,9 +14,8 @@ export async function checkConnectionBannerUi(page, { origin, parentId, width, o
     assert.equal(await page.locator('.dashboard-connection-banner, .dashboard-notice-stack').count(), 0, 'Connection state creates no floating toast');
     assert.equal(await page.locator('.cli-conversation-actions > button[aria-label="Reload conversation"]').count(), 0);
     await menu.click();
-    assert.equal(await reload.isEnabled(), true);
-    const box = await reload.boundingBox();
-    if (box) assert.ok(box.x >= 0 && box.x + box.width <= width, 'Reload remains inside the viewport');
+    assert.equal(await reload.count(), 0, 'Session actions has no conversation reload');
+    assert.ok(await page.getByRole('menuitem', { name: 'Copy link', exact: true }).isVisible(), 'Other session actions remain available');
     await menu.click();
     await page.screenshot({ path: path.join(output, `connection-${stage}-${width}.png`) });
   }

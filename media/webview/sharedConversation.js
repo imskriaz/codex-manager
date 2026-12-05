@@ -44,7 +44,7 @@
         window.renderCodexSharedMessages(conversation, data.messages); signature = next;
         if (follow) window.requestAnimationFrame?.(() => { conversation.scrollTop = conversation.scrollHeight; });
       }
-      if (header && window.renderCodexSharedHeader) window.renderCodexSharedHeader(header, { id: 'shared-session', title: data.title, status: data.status || 'unknown' }, () => { stopEvents(); void refresh(); });
+      if (header && window.renderCodexSharedHeader) window.renderCodexSharedHeader(header, { id: 'shared-session', title: data.title, status: data.status || 'unknown' });
       else { const title = document.getElementById('conversation-title'); if (title) title.textContent = data.title; }
       state.textContent = data.warning || ''; state.classList.remove('offline');
     } catch {
@@ -57,7 +57,6 @@
       if (queued && !stopped) { queued = false; void refresh(); }
     }
   };
-  const button = document.getElementById('shared-refresh') || document.createElement('button'); button.type = 'button'; button.onclick = () => { stopEvents(); void refresh(); };
   const changed = () => { if (document.hidden || navigator.onLine === false) stopEvents(); else { if (events?.readyState === window.EventSource?.CLOSED) stopEvents(); void refresh(); } };
   window.addEventListener('focus', changed); window.addEventListener('online', changed); window.addEventListener('offline', () => { epoch++; queued = false; stopEvents(); if (!stopped) { state.textContent = 'Offline. Saved conversation retained.'; state.classList.add('offline'); } });
   document.addEventListener('visibilitychange', changed);

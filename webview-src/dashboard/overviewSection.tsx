@@ -794,6 +794,31 @@ function UsageGraph(props: {
   useAnchoredPopover(settingsOpen, menuButtonRef, menuRef);
   useLayoutEffect(() => { if (settingsOpen) menuRef.current?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true }); }, [settingsOpen]);
   const graphStageRef = useRef<HTMLDivElement>(null);
+  const capacityScrollRef = useRef<HTMLDivElement>(null);
+  const [capacityEdges, setCapacityEdges] = useState({ start: true, end: true });
+  const capacityAccounts = useMemo(() => {
+    if (!props.capacityHistory || props.capacityHistory.unavailable) return [];
+    const recorded = new Set(props.capacityHistory.accounts.filter(entry => entry.count > 0).map(entry => entry.accountId));
+    return props.accounts.filter(account => account.enabled && account.provider !== 'claude' && recorded.has(account.id));
+  }, [props.accounts, props.capacityHistory]);
+  useLayoutEffect(() => {
+    const plot = capacityScrollRef.current;
+    if (!capacityMode || !plot) return;
+    const update = () => {
+      const start = plot.scrollLeft < 1;
+      const end = plot.scrollWidth - plot.clientWidth - plot.scrollLeft < 1;
+      setCapacityEdges(previous => previous.start === start && previous.end === end ? previous : { start, end });
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(plot);
+    plot.addEventListener('scroll', update);
+    update();
+    return () => { observer.disconnect(); plot.removeEventListener('scroll', update); };
+  }, [capacityMode, capacityAccounts.length]);
+  const scrollCapacityAccounts = (direction: number) => {
+    const plot = capacityScrollRef.current;
+    if (plot) plot.scrollBy({ left: direction * plot.clientWidth, behavior: 'instant' });
+  };
   const loadQueryRef = useRef(props.onLoadUsageGraph);
   loadQueryRef.current = props.onLoadUsageGraph;
   const data = props.usageGraphData?.mode === graphMode ? props.usageGraphData : undefined;
@@ -897,7 +922,10 @@ function UsageGraph(props: {
       <div class="usage-graph-head">
         <div class="usage-graph-title">
           <strong>{capacityMode ? "Accounts" : graphMode === "tokens" ? "Tokens" : "Quota"}</strong>
-          {!capacityMode ? <button ref={summaryButtonRef} type="button" class="usage-graph-summary-trigger" aria-label="View account usage stats" aria-expanded={Boolean(accountSummary)} aria-describedby={accountSummary ? summaryTooltipId : undefined}
+          {capacityMode ? props.capacityHistory && !props.capacityHistory.unavailable ? <span class="capacity-graph-key">
+            <span title="Model at capacity"><i class="usage-graph-color-chip capacity-graph-model" /><small>Capacity</small></span>
+            <span title="Server overloaded"><i class="usage-graph-color-chip capacity-graph-server" /><small>Overload</small></span>
+          </span> : <small class="usage-graph-summary" role="status">History unavailable</small> : <button ref={summaryButtonRef} type="button" class="usage-graph-summary-trigger" aria-label="View account usage stats" aria-expanded={Boolean(accountSummary)} aria-describedby={accountSummary ? summaryTooltipId : undefined}
             onMouseEnter={event => { keepSummaryOpen(); setHovered(undefined); setSettingsOpen(false); const anchor = event.currentTarget.getBoundingClientRect(); setAccountSummary(current => current?.pinned ? current : { anchor, pinned: false }); }}
             onMouseLeave={dismissSummaryLater}
             onFocus={event => { keepSummaryOpen(); setHovered(undefined); setSettingsOpen(false); const anchor = event.currentTarget.getBoundingClientRect(); setAccountSummary(current => current?.pinned ? current : { anchor, pinned: false }); }}
@@ -913,7 +941,7 @@ function UsageGraph(props: {
             })}
             {legend.length > USAGE_GRAPH_MAX_COLOR_KEYS ? <small>+{legend.length - USAGE_GRAPH_MAX_COLOR_KEYS}</small> : null}
           </span>
-          </button> : null}
+          </button>}
         </div>
         <div class="usage-graph-controls">
           {!capacityMode ? <div class="usage-graph-ranges">
@@ -928,7 +956,7 @@ function UsageGraph(props: {
               <button type="button" class={preferences.mode === "quota" ? "active" : ""} aria-pressed={preferences.mode === "quota"} onClick={() => { updatePreferences({ mode: "quota", windowOffset: 0 }); setSettingsOpen(false); }}>Quota changes</button>
               <button type="button" class={graphMode === "tokens" ? "active" : ""} aria-pressed={graphMode === "tokens"} onClick={() => { updatePreferences({ mode: "tokens", windowOffset: 0 }); setSettingsOpen(false); }}>Token usage</button>
               <button type="button" class={capacityMode ? "active" : ""} aria-pressed={capacityMode} onClick={() => { updatePreferences({ mode: "capacity", windowOffset: 0 }); setAccountSummary(undefined); setSettingsOpen(false); }}>Accounts</button>
-              {capacityMode ? <p class="usage-graph-details-note">Recorded capacity errors by account. Select a column for the latest quota and errors.</p> : <>
+              {capacityMode ? <p class="usage-graph-details-note">Capacity errors recorded over the last {props.capacityRetentionDays} days. Select a bar for current quota and the recent error timeline.</p> : <>
               <p class="usage-graph-details-note">{graphMode === "tokens" ? `Saved VS Code tokens across accounts · UTC. ${props.automaticTokenHistory ? "Checked on account load, at the configured interval. Missing history loads automatically." : "Automatic collection is off. Enable Automatic token history in Settings to collect usage."}` : "Quota used by each account in the selected period. Timing is estimated between quota checks."}</p>
               <div class="usage-graph-cache-head"><span>{graphMode === "tokens" ? "Saved accounts" : "Account usage"}</span>
                 {graphMode === "tokens" ? <button type="button" disabled={props.tokenHistoryRefresh?.busy || !props.accounts.length} onClick={() => props.tokenHistoryRefresh?.refresh(props.accounts.map(account => account.id))}>{renderRefreshIcon()} Refresh all</button> : <small>Used · last checked</small>}
@@ -958,13 +986,16 @@ function UsageGraph(props: {
               {preferenceSaveFailed ? <div class="usage-graph-settings-error" role="alert">Chart choices could not be saved on this device.</div> : null}
             </div>, document.body) : null}
           </div>
-          {!capacityMode ? <div class="usage-graph-navigation">
+          {capacityMode ? <div class="usage-graph-navigation">
+            <button type="button" disabled={capacityEdges.start} title="Previous accounts" aria-label="Previous accounts" onClick={() => scrollCapacityAccounts(-1)}>‹</button>
+            <button type="button" disabled={capacityEdges.end} title="More accounts" aria-label="More accounts" onClick={() => scrollCapacityAccounts(1)}>›</button>
+          </div> : <div class="usage-graph-navigation">
             <button type="button" disabled={windowOffset >= 10_000 || typeof data?.oldestAt !== "number" || !Number.isFinite(data.oldestAt) || data.oldestAt >= graphStartAt} title="Older period" aria-label="Older period" onClick={() => updatePreferences({ windowOffset: windowOffset + 1 })}>‹</button>
             <button type="button" disabled={windowOffset === 0} title="Newer period" aria-label="Newer period" onClick={() => updatePreferences({ windowOffset: Math.max(0, windowOffset - 1) })}>›</button>
-          </div> : null}
+          </div>}
         </div>
       </div>
-      {capacityMode ? <CapacityGraph accounts={props.accounts} history={props.capacityHistory} retentionDays={props.capacityRetentionDays} privacyMode={props.privacyMode} /> : <>
+      {capacityMode ? <CapacityGraph accounts={capacityAccounts} history={props.capacityHistory} privacyMode={props.privacyMode} scrollRef={capacityScrollRef} /> : <>
       <div class="usage-graph-stage" ref={graphStageRef} onMouseLeave={dismissBarTooltipLater}>
         <div class="usage-graph-axis" aria-hidden="true">
           {[maximum, maximum / 2, 0].map((value, index) => <span key={index} style={{ top: `${([10, 31, 52][index]! / USAGE_GRAPH_VIEWBOX_HEIGHT) * 100}%` }}>{formatAxis(value)}</span>)}

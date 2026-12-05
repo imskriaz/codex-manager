@@ -9335,52 +9335,83 @@ html[data-theme="dark"] .cli-terminal-panel {
   background: var(--bg-elevated);
 }
 
-.usage-graph-card[data-mode="capacity"] { justify-content: flex-start; }
 .cli-model-change { display: flex; align-items: center; justify-content: center; gap: 8px; margin-block: 12px; color: var(--text-secondary); font-size: calc(12px * var(--dashboard-text-scale, 1)); }
 .cli-model-change::before, .cli-model-change::after { content: ""; flex: 1; height: 1px; background: var(--border-muted); }
-.capacity-graph-card { position: relative; flex: 1 0 82px; min-width: 0; color: var(--text); }
-.capacity-graph-key { display: flex; align-items: center; gap: 10px; height: 14px; overflow: hidden; white-space: nowrap; color: var(--text-secondary); font-size: calc(9px * var(--dashboard-text-scale, 1)); }
-.capacity-graph-key span { display: inline-flex; align-items: center; gap: 5px; }
-.capacity-graph-key i { width: 8px; height: 8px; border-radius: 2px; }
-.capacity-graph-key small { margin-inline-start: auto; }
+.capacity-graph-key, .capacity-graph-key span { display: inline-flex; min-width: 0; align-items: center; gap: 4px; }
+.capacity-graph-key { gap: 8px; }
+.capacity-graph-key small { overflow: hidden; text-overflow: ellipsis; }
 .capacity-graph-model { background: var(--accent-orange, #d58b31); }
 .capacity-graph-server { background: var(--accent-blue, #4388d7); }
-.capacity-graph-columns { position: absolute; inset: 14px 0 0; display: flex; gap: 4px; overflow-x: auto; }
+.usage-graph-scroll.capacity-graph-backdrop { pointer-events: none; }
+.usage-graph-scroll.capacity-graph-columns {
+  display: flex;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
 .capacity-graph-columns .capacity-graph-column {
   display: grid;
   grid-template-rows: minmax(0, 1fr) 12px;
-  flex: 1 0 74px;
-  max-width: 120px;
+  flex: 1 0 50px;
+  max-width: 76px;
   min-width: 0;
-  gap: 0;
-  padding: 0 6px;
-  border: 1px solid transparent;
-  border-radius: 5px;
+  gap: 4px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 3px;
   background: transparent;
   color: var(--text-secondary);
-  font: inherit;
+  font-size: calc(8px * var(--dashboard-text-scale, 1));
+  line-height: 12px;
   text-align: center;
   cursor: pointer;
 }
-.capacity-graph-column[aria-pressed="true"], .capacity-graph-columns .capacity-graph-column:hover {
-  background: var(--bg-surface);
-  border-color: var(--border-muted);
+.capacity-graph-columns .capacity-graph-column:is(.is-active, :hover) {
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
   color: var(--text);
 }
 .capacity-graph-columns .capacity-graph-column:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: -2px; }
-.capacity-graph-plot { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 2px; border-bottom: 1px solid var(--border-default); font-variant-numeric: tabular-nums; }
-.capacity-graph-segments { display: flex; flex-direction: column; flex-shrink: 0; max-height: 43px; width: min(100%, 36px); overflow: hidden; border-radius: 3px 3px 0 0; }
+.capacity-graph-plot { position: relative; }
+.capacity-graph-segments {
+  position: absolute;
+  inset: auto 0 7.143%;
+  display: flex;
+  flex-direction: column;
+  width: 16px;
+  margin-inline: auto;
+  overflow: hidden;
+  border-radius: 2px 2px 0 0;
+}
 .capacity-graph-segments i { flex-basis: 0; }
 .capacity-graph-column-label, .capacity-graph-account > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .capacity-graph-detail { display: grid; gap: 8px; width: 320px; }
-.capacity-graph-unavailable { position: absolute; inset-inline-end: 0; top: 0; background: var(--bg-elevated); color: var(--text-secondary); font-size: .65em; }
 .capacity-graph-account { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
 .capacity-graph-account .cli-quota-summary { width: min(100%, 205px); }
-.capacity-graph-card small, .capacity-graph-stack time, .capacity-graph-empty { color: var(--text-secondary); }
+.capacity-graph-stack time, .capacity-graph-empty { color: var(--text-secondary); }
 .capacity-graph-empty { margin: 0; }
-.capacity-graph-stack > div { padding-block: 4px; }
-.capacity-graph-stack ul { list-style: none; margin: 0; padding: 0; }
-.capacity-graph-stack li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px 12px; padding-block: 3px; }
+.capacity-graph-empty-plot { position: absolute; inset: 0; display: grid; place-items: center; font-size: calc(10px * var(--dashboard-text-scale, 1)); }
+.capacity-graph-stack > div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding-bottom: 5px; }
+.capacity-graph-stack small { color: var(--text-secondary); }
+.capacity-graph-stack ol { list-style: none; margin: 0; padding: 0; }
+.capacity-graph-stack li {
+  position: relative;
+  display: grid;
+  gap: 1px;
+  margin-inline-start: 3px;
+  padding: 0 0 5px 10px;
+  border-inline-start: 1px solid var(--border-default);
+}
+.capacity-graph-stack li::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-start: -3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text-secondary);
+}
+.capacity-graph-stack li:last-child { padding-bottom: 0; }
 
 .usage-graph-head {
   flex: 0 0 20px;
