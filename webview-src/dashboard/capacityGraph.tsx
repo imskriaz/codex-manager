@@ -3,7 +3,6 @@ import type { RefObject } from 'preact';
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import { useAnchoredPopover } from './anchoredPopover';
-import { AccountQuota } from './accountQuota';
 import { formatTimestamp, formatTokenCount, getSensitiveDisplayValue } from './helpers';
 
 export function CapacityGraph({ accounts, history, privacyMode, scrollRef }: {
@@ -32,15 +31,15 @@ export function CapacityGraph({ accounts, history, privacyMode, scrollRef }: {
   const available = Boolean(history && !history.unavailable);
   const saved = new Map(available ? history?.accounts.map(entry => [entry.accountId, entry]) : []);
   const rows = accounts.map(account => ({
-    account,
+    id: account.id,
     label: getSensitiveDisplayValue(account.displayName || account.email, privacyMode, 'name', 'Account'),
     entry: saved.get(account.id)
   }));
-  const selected = rows.find(row => row.account.id === selectedId);
+  const selected = rows.find(row => row.id === selectedId);
   useEffect(() => {
     if (selectedId && !selected) setSelectedId(undefined);
   }, [selectedId, Boolean(selected)]);
-  useAnchoredPopover(Boolean(selected), anchor, panel, 'center', false, selected?.account.id);
+  useAnchoredPopover(Boolean(selected), anchor, panel, 'center', false, selected?.id);
 
   const largest = rows.reduce((max, row) => Math.max(max, row.entry?.count ?? 0), 1);
   const maximum = Math.ceil(largest / 2) * 2;
@@ -62,18 +61,18 @@ export function CapacityGraph({ accounts, history, privacyMode, scrollRef }: {
       const active = anchor.current?.getBoundingClientRect();
       if (active && (active.right <= bounds.left || active.left >= bounds.right)) setSelectedId(undefined);
     }}>
-      {rows.map(({ account, entry, label }) => {
+      {rows.map(({ id, entry, label }) => {
         const total = entry?.count ?? 0;
         const overloaded = entry?.overloaded ?? 0;
         const detail = `${total} ${total === 1 ? 'error' : 'errors'} · ${total - overloaded} model at capacity · ${overloaded} server overloaded`;
-        return <button key={account.id} type="button" class={account.id === selectedId ? 'capacity-graph-column is-active' : 'capacity-graph-column'}
-          aria-describedby={account.id === selectedId ? tooltipId : undefined}
+        return <button key={id} type="button" class={id === selectedId ? 'capacity-graph-column is-active' : 'capacity-graph-column'}
+          aria-describedby={id === selectedId ? tooltipId : undefined}
           aria-label={`${label} · ${detail}`} onPointerEnter={event => {
-            if (event.pointerType === 'mouse') { keepOpen(); anchor.current = event.currentTarget; setSelectedId(account.id); }
+            if (event.pointerType === 'mouse') { keepOpen(); anchor.current = event.currentTarget; setSelectedId(id); }
           }}
-          onFocus={event => { keepOpen(); anchor.current = event.currentTarget; setSelectedId(account.id); }}
+          onFocus={event => { keepOpen(); anchor.current = event.currentTarget; setSelectedId(id); }}
           onPointerLeave={event => { if (event.pointerType === 'mouse') closeLater(); }} onBlur={closeLater}
-          onClick={event => { keepOpen(); anchor.current = event.currentTarget; setSelectedId(account.id); }}>
+          onClick={event => { keepOpen(); anchor.current = event.currentTarget; setSelectedId(id); }}>
           <span class="capacity-graph-plot" aria-hidden="true">
             <span class="capacity-graph-segments" style={{ height: `${total / maximum * 75}%` }}>
               <i class="capacity-graph-server" style={{ flexGrow: overloaded }} />
@@ -84,11 +83,8 @@ export function CapacityGraph({ accounts, history, privacyMode, scrollRef }: {
         </button>;
       })}
     </div>
-    {selected ? createPortal(<div id={tooltipId} role="tooltip" ref={panel} class="usage-graph-tooltip capacity-graph-detail" key={selected.account.id} onMouseEnter={keepOpen} onMouseLeave={closeLater} onFocus={keepOpen} onBlur={closeLater}>
-      <div class="capacity-graph-account">
-        <strong title={selected.label}>{selected.label}</strong>
-        <AccountQuota account={selected.account} />
-      </div>
+    {selected ? createPortal(<div id={tooltipId} role="tooltip" ref={panel} class="usage-graph-tooltip capacity-graph-detail" key={selected.id} onMouseEnter={keepOpen} onMouseLeave={closeLater} onFocus={keepOpen} onBlur={closeLater}>
+      <strong title={selected.label}>{selected.label}</strong>
       {selected.entry?.errors.length ? <section class="capacity-graph-stack" aria-label="Recent capacity errors">
         <div><strong>Error timeline</strong><small>{selected.entry.errors.length < count ? `Latest ${selected.entry.errors.length} of ${count}` : count}</small></div>
         <ol role="list">{selected.entry.errors.map((error, index) => <li key={`${error.at}:${index}`}>

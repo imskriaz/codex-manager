@@ -107,10 +107,12 @@ try {
     const originalChartHeight = (await page.locator('.usage-graph-card').boundingBox()).height;
     const settings = page.getByRole('button', { name: 'Graph settings', exact: true });
     await settings.click();
-    assert.deepEqual(await page.getByRole('dialog', { name: 'Graph settings' }).locator('button').allTextContents(), ['Quota changes', 'Token usage', 'Accounts']);
-    await page.getByRole('button', { name: 'Accounts', exact: true }).click();
+    assert.deepEqual(await page.getByRole('dialog', { name: 'Graph settings' }).locator('button').allTextContents(), ['Quota changes', 'Token usage', 'Issues']);
+    await page.getByRole('button', { name: 'Issues', exact: true }).click();
     const capacity = page.getByRole('region', { name: 'Capacity by account' });
-    assert.equal((await page.locator('.usage-graph-card').boundingBox()).height, originalChartHeight, 'Accounts uses the same chart height');
+    const issuesChart = page.getByLabel('Issues chart', { exact: true });
+    await issuesChart.getByText('Issues', { exact: true }).waitFor();
+    assert.equal((await issuesChart.boundingBox()).height, originalChartHeight, 'Issues uses the same chart height');
     assert.ok(await page.locator('.capacity-graph-key small').evaluateAll(labels => labels.every(label => label.scrollWidth <= label.clientWidth)), 'Both legend labels fit');
     const columns = capacity.getByRole('group', { name: 'Account capacity errors' }).getByRole('button');
     assert.equal(await columns.count(), 1, 'Only enabled Codex accounts with recorded errors have bars');
@@ -125,7 +127,7 @@ try {
       await page.screenshot({ path: path.join(output, `capacity-failure-${width}.png`) });
       throw error;
     });
-    assert.ok(await capacityTooltip.getByRole('group', { name: 'Account quota', exact: true }).isVisible());
+    assert.equal(await capacityTooltip.getByRole('group', { name: 'Account quota', exact: true }).count(), 0, 'Issues details show errors only');
     const timeline = capacityTooltip.getByRole('region', { name: 'Recent capacity errors', exact: true });
     assert.ok(await timeline.getByText('Latest 2 of 3', { exact: true }).isVisible());
     const times = await timeline.locator('time').evaluateAll(entries => entries.map(entry => Date.parse(entry.dateTime)));
@@ -167,6 +169,7 @@ try {
     await page.waitForFunction(() => document.querySelector('[aria-label="More accounts"]')?.disabled);
     await page.reload();
     await capacity.waitFor();
+    await issuesChart.waitFor();
     await page.evaluate(() => window.__capacityEmpty());
     await capacity.getByText('No capacity errors recorded.', { exact: true }).waitFor();
     assert.equal(await columns.count(), 0);
@@ -181,7 +184,7 @@ try {
     assert.equal(await page.evaluate(() => window.__usageActions.filter(action => ["getWorkspaceEnvironment", "listWorkspaceTerminals"].includes(action.action)).length), 0, "The dashboard does not inspect an inactive workspace");
     const chart = page.locator(".usage-graph-card");
     const quotaHeight = (await chart.boundingBox()).height;
-    assert.equal(quotaHeight, originalChartHeight, 'Accounts and Quota reserve the same footprint');
+    assert.equal(quotaHeight, originalChartHeight, 'Issues and Quota reserve the same footprint');
     if (width <= 760) assert.ok(quotaHeight <= 130, "Stacked charts keep their compact height");
     else if (!accountsSmoke) {
       const left = page.locator(".overview-shell > .overview-account").first();

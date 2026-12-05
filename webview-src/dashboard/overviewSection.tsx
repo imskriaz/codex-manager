@@ -918,10 +918,10 @@ function UsageGraph(props: {
     if (event.at >= hovered.bar.bucketStart && event.at < hovered.bar.bucketEnd) dayUsageByAccount.set(event.accountId, (dayUsageByAccount.get(event.accountId) ?? 0) + event.used);
   }
   return (
-    <div class="usage-graph-card" ref={cardRef} data-mode={preferences.mode} aria-label={capacityMode ? "Accounts capacity chart" : graphMode === "tokens" ? "Token usage chart" : "Quota usage chart"}>
+    <div class="usage-graph-card" ref={cardRef} data-mode={preferences.mode} aria-label={capacityMode ? "Issues chart" : graphMode === "tokens" ? "Token usage chart" : "Quota usage chart"}>
       <div class="usage-graph-head">
         <div class="usage-graph-title">
-          <strong>{capacityMode ? "Accounts" : graphMode === "tokens" ? "Tokens" : "Quota"}</strong>
+          <strong>{capacityMode ? "Issues" : graphMode === "tokens" ? "Tokens" : "Quota"}</strong>
           {capacityMode ? props.capacityHistory && !props.capacityHistory.unavailable ? <span class="capacity-graph-key">
             <span title="Model at capacity"><i class="usage-graph-color-chip capacity-graph-model" /><small>Capacity</small></span>
             <span title="Server overloaded"><i class="usage-graph-color-chip capacity-graph-server" /><small>Overload</small></span>
@@ -955,8 +955,8 @@ function UsageGraph(props: {
               <strong>Chart data</strong>
               <button type="button" class={preferences.mode === "quota" ? "active" : ""} aria-pressed={preferences.mode === "quota"} onClick={() => { updatePreferences({ mode: "quota", windowOffset: 0 }); setSettingsOpen(false); }}>Quota changes</button>
               <button type="button" class={graphMode === "tokens" ? "active" : ""} aria-pressed={graphMode === "tokens"} onClick={() => { updatePreferences({ mode: "tokens", windowOffset: 0 }); setSettingsOpen(false); }}>Token usage</button>
-              <button type="button" class={capacityMode ? "active" : ""} aria-pressed={capacityMode} onClick={() => { updatePreferences({ mode: "capacity", windowOffset: 0 }); setAccountSummary(undefined); setSettingsOpen(false); }}>Accounts</button>
-              {capacityMode ? <p class="usage-graph-details-note">Capacity errors recorded over the last {props.capacityRetentionDays} days. Select a bar for current quota and the recent error timeline.</p> : <>
+              <button type="button" class={capacityMode ? "active" : ""} aria-pressed={capacityMode} onClick={() => { updatePreferences({ mode: "capacity", windowOffset: 0 }); setAccountSummary(undefined); setSettingsOpen(false); }}>Issues</button>
+              {capacityMode ? <p class="usage-graph-details-note">Capacity errors recorded over the last {props.capacityRetentionDays} days. Select a bar to see its recent error timeline.</p> : <>
               <p class="usage-graph-details-note">{graphMode === "tokens" ? `Saved VS Code tokens across accounts · UTC. ${props.automaticTokenHistory ? "Checked on account load, at the configured interval. Missing history loads automatically." : "Automatic collection is off. Enable Automatic token history in Settings to collect usage."}` : "Quota used by each account in the selected period. Timing is estimated between quota checks."}</p>
               <div class="usage-graph-cache-head"><span>{graphMode === "tokens" ? "Saved accounts" : "Account usage"}</span>
                 {graphMode === "tokens" ? <button type="button" disabled={props.tokenHistoryRefresh?.busy || !props.accounts.length} onClick={() => props.tokenHistoryRefresh?.refresh(props.accounts.map(account => account.id))}>{renderRefreshIcon()} Refresh all</button> : <small>Used · last checked</small>}

@@ -1,9 +1,9 @@
 # Changelog
 ## 3.1.0
 - Move Artifact Manager under Tools with session-free uploads and links that stay active until revoked. Show Session queue when idle and Follow-up during a turn. Remove Reload conversation.
-- Match the Accounts chart to the compact Quota view. Show only recorded capacity errors for enabled Codex accounts and add a recent error timeline to each bar’s details.
+- Add a compact Issues chart with stacked capacity errors and recent error timelines for enabled Codex accounts.
 - Make account switch recovery follow the running desktop app and active Codex extension. Remove restart and reload toggles and preserve model change events in session history.
-- Add an Accounts chart with stacked capacity errors, quota, and saved diagnostics. Show automatic C1 and C2 tags during retries and let users set when they clear. Use Agents panel names in session activity and redesign the Session artifacts dialog.
+- Show automatic C1 and C2 tags during retries and let users set when they clear. Use Agents panel names in session activity and redesign the Session artifacts dialog.
 ## 3.0.9
 
 - Preserve desktop chat ownership during Auto Resume and show the writer lock even when the chat is idle. Show when a continuation was queued and report progress from the owner's journal when available.
