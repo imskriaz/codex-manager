@@ -353,12 +353,12 @@ async function connect(home: string): Promise<void> {
 }
 
 /** Send through the verified native owner; a missing owner is safe to fall back before sending. */
-export async function startNativeCodexSessionTurn(home: string, id: string, turn: Record<string, unknown>, signal?: AbortSignal, onStarted?: (turnId: string) => void): Promise<boolean> {
+export async function startNativeCodexSessionTurn(home: string, id: string, turn: Record<string, unknown>, signal?: AbortSignal, onStarted?: (turnId: string, surface?: 'vscode' | 'desktop') => void): Promise<boolean> {
   const bridged = await requestOwnerBridge(home, id, 'turn/start', turn, signal);
   if (bridged) {
     const turnId = (bridged.result as { turn?: { id?: string } } | undefined)?.turn?.id;
     if (!turnId?.trim()) throw new Error('Codex did not confirm starting the owner turn. Check the conversation before retrying.');
-    onStarted?.(turnId);
+    onStarted?.(turnId, bridged.ownerSurface);
     return true;
   }
   const reply = await requestNativeOwner(home, id, "thread-follower-start-turn", { conversationId: id, turnStart: { request: turn, context: { inheritThreadSettings: true } } }, signal);
@@ -401,8 +401,8 @@ export async function steerNativeCodexSessionTurn(home: string, id: string, expe
   if (!expectedTurnId.trim() || expectedTurnId.length > 256) throw new Error('The active turn could not be verified. Refresh before steering.');
   const bridged = await requestOwnerBridge(home, id, 'turn/steer', { threadId: id, expectedTurnId, input }, signal);
   if (bridged) {
-    const acceptedTurnId = (bridged.result as { turnId?: string } | undefined)?.turnId;
-    if (!acceptedTurnId?.trim()) throw new Error('Codex did not confirm the follow-up. Check the conversation before retrying.');
+    const acceptedTurnId = (bridged.result as { turnId?: unknown } | undefined)?.turnId;
+    if (acceptedTurnId !== expectedTurnId) throw new Error('Codex did not confirm the follow-up for the expected turn. Its outcome is unconfirmed; check the conversation before retrying.');
     return true;
   }
   await readNativeCodexSessionRunning(home, id, signal);

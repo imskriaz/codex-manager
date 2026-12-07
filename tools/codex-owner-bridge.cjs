@@ -17,7 +17,19 @@ function run(cli, args, directory) {
   const turns = new Map();
   const startedTurns = new Map();
   const ideStarts = new Map();
-  let nextId = 0, initialized = false;
+  let nextId = 0, initialized = false, listening = false;
+  let initializeRequest;
+  const register = () => {
+    if (initialized && listening) {
+      const launchId = process.env.CODEX_MANAGER_DESKTOP_LAUNCH_ID;
+      try {
+        fs.writeFileSync(record, JSON.stringify({ endpoint, token, home, pid: process.pid, ...(launchId ? { launchId } : {}) }), { mode: 0o600 });
+      } catch (error) {
+        process.stderr.write(`Codex Manager could not register the owner: ${error.message}\n`);
+      }
+    }
+  };
+  const initialize = () => { if (!initialized) { initialized = true; register(); } };
   const send = value => child.stdin.write(JSON.stringify(value) + '\n');
   const rpc = (method, params) => new Promise((resolve, reject) => {
     if (requests.size >= 32) { reject(new Error('Codex owner is busy.')); return; }
@@ -82,7 +94,8 @@ function run(cli, args, directory) {
   server.on('error', error => { process.stderr.write(`Codex Manager owner bridge: ${error.message}\n`); });
   server.listen(endpoint, () => {
     if (process.platform !== 'win32') fs.chmodSync(endpoint, 0o600);
-    fs.writeFileSync(record, JSON.stringify({ endpoint, token, home, pid: process.pid }), { mode: 0o600 });
+    listening = true;
+    register();
   });
   createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', line => {
     let value;
@@ -107,13 +120,20 @@ function run(cli, args, directory) {
     }
     // Never leak bridge RPC replies into the IDE, including replies arriving after timeout.
     if (typeof value.id === 'string' && value.id.startsWith(prefix)) return;
-    if (value.method === 'initialized') initialized = true;
+    // ChatGPT desktop can begin sending requests after the successful reply
+    // without sending a separate initialized notification.
+    if (value.id !== undefined && value.id === initializeRequest) {
+      initializeRequest = undefined;
+      if (value.result && !value.error) initialize();
+    }
+    if (value.method === 'initialized') initialize();
     process.stdout.write(line + '\n');
   });
   createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', line => {
     try {
       const value = JSON.parse(line);
-      if (value.method === 'initialized') initialized = true;
+      if (value.method === 'initialize') initializeRequest = value.id;
+      if (value.method === 'initialized') initialize();
       if (value.method === 'turn/start' && value.id !== undefined && value.params?.threadId) ideStarts.set(value.id, value.params.threadId);
     } catch { /* Forward the original protocol. */ }
     child.stdin.write(line + '\n');
@@ -126,5 +146,11 @@ module.exports = { run };
 if (require.main === module) {
   const [configPath, ...args] = process.argv.slice(2);
   const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-  run(config.cli, args, path.dirname(configPath));
+  if (args.includes('app-server') && !args.some(arg => ['--help', '--version', '--startup-oauth', '--print-startup-config'].includes(arg))) {
+    run(config.cli, args, config.discoveryDirectory ?? path.dirname(configPath));
+  } else {
+    const child = spawn(config.cli, args, { stdio: 'inherit', windowsHide: true });
+    child.on('error', error => { console.error(error.message); process.exitCode = 1; });
+    child.on('exit', code => { process.exitCode = code ?? 1; });
+  }
 }

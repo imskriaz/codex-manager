@@ -86,17 +86,17 @@ export async function handleCodexAppRestartPreference(_options?: { allowManualPr
   }
 }
 
-export async function promptWindowReloadForAccount(
+export function promptWindowReloadForAccount(
   account: Pick<CodexManagerAccountRecord, "id" | "email">,
   _options?: { message?: string }
 ): Promise<boolean> {
   if (!needsWindowReloadForAccount(account.id)) {
     clearQueuedAccountSwitch();
-    return false;
+    return Promise.resolve(false);
   }
   queueAccountChangeForReload(account.id);
   scheduleExtensionHostReload(undefined, 0, "Codex account changed", true, true);
-  return true;
+  return Promise.resolve(true);
 }
 
 export async function autoReloadWindowForAccount(accountId?: string, automatic = true): Promise<boolean> {

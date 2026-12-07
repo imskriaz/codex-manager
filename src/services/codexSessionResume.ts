@@ -18,7 +18,7 @@ import { clearExplicitSessionGoalPause, isExplicitSessionGoalPause, markExplicit
 import { getCodexHomeStateKey } from "../codex/authFile";
 import { CODEX_GOAL_CONTINUE_PROMPT, isCodexCapacityInterruption, isCodexPermissionInterruption, isCodexQuotaInterruption, isCodexSessionInspectionNotice } from "../domain/codexSessionState";
 import { getNativeCodexSessionAccess, updateNativeCodexSessionAccess, getNativeCodexSessionTurnId, getNativeCodexSessionRunning, readNativeCodexSessionRunning, startNativeCodexSessionTurn, cancelNativeCodexSessionTurn, steerNativeCodexSessionTurn, waitForNativeCodexSessionReady } from "./codexNativeSessionStatus";
-import { getOwnerBridgeState } from './codexOwnerBridge';
+import { getOwnerBridgeState, readOwnerBridgeState } from './codexOwnerBridge';
 import * as fs from "fs/promises";
 import * as os from "os";
 import * as path from "path";
@@ -187,8 +187,8 @@ function canStopSessionTurn(home: string, id: string): boolean {
   return ownsSessionTurn(home, id) || getNativeCodexSessionRunning(home, id) === true;
 }
 
-function nativeTurnStarted(home: string, id: string, turnId: string): void {
-  rememberSessionRuntime(home, id, getOwnerBridgeState(home, id) ? 'vscode' : 'desktop');
+function nativeTurnStarted(home: string, id: string, turnId: string, surface: 'vscode' | 'desktop' = 'desktop'): void {
+  rememberSessionRuntime(home, id, surface);
   activeNativeTurns.set(id, { home: path.resolve(home), turnId, streamId: randomUUID() });
   recordPersistentEvent("info", "session-turn", "Official native turn accepted", { sessionRef: toSessionLogRef(id), turnRef: toSessionLogRef(turnId), transport: "official-native" });
   publishNativeTurnState(home, id, "running", turnId);
@@ -631,6 +631,16 @@ async function readCodexCliSessionSummaryNative(
   const transcriptPath = (await findCliSessionTranscripts(codexHome, new Set([sessionId]))).get(sessionId);
   const archiveRelative = transcriptPath ? path.relative(path.join(codexHome, "archived_sessions"), transcriptPath) : undefined;
   const archived = state?.archived ?? Boolean(archiveRelative && !path.isAbsolute(archiveRelative) && archiveRelative !== ".." && !archiveRelative.startsWith(`..${path.sep}`));
+  const surface = readLastSessionRuntime(codexHome, sessionId) ?? resolveCliSessionSurface(state?.originator, state?.source);
+  let desktopStatusError: string | undefined;
+  // The browser needs current owner proof in its first history response.
+  if (requireNativeRuntime === 'display' && surface === 'desktop' && !archived && !ownsSessionTurn(codexHome, sessionId)) {
+    const controller = new AbortController();
+    try {
+      await waitWithin(readOwnerBridgeState(codexHome, sessionId, controller.signal), 2_000, 'ChatGPT desktop did not answer the running-state check.');
+    } catch (error) { desktopStatusError = error instanceof Error ? error.message : String(error); }
+    finally { controller.abort(); }
+  }
   const nativeRunning = requireNativeRuntime === true && !archived ? await readNativeCodexSessionRunning(codexHome, sessionId, undefined, true) : getNativeCodexSessionRunning(codexHome, sessionId);
   let recordedStatus: string | undefined;
   try { recordedStatus = requireNativeRuntime === "display" ? readCachedSessionDisplayStatuses(codexHome).get(sessionId) : undefined; }
@@ -638,13 +648,13 @@ async function readCodexCliSessionSummaryNative(
   const displayStatus = ownsSessionTurn(codexHome, sessionId) ? "running" : nativeRunning !== undefined ? nativeRunning ? "running" : "idle" : recordedStatus === "starting" ? "running" : recordedStatus;
   const runtimeStatus: Pick<DashboardCliSessionSummary, "status" | "statusError"> | undefined = requireNativeRuntime === "display" ? {
     status: displayStatus === "running" || displayStatus === "idle" ? displayStatus : "unknown" as const,
-    statusError: displayStatus !== "running" && displayStatus !== "idle" ? "Running state is being checked. Conversation history remains available." : undefined
+    statusError: desktopStatusError ?? (displayStatus !== "running" && displayStatus !== "idle" ? "Running state is being checked. Conversation history remains available." : undefined)
   } : requireNativeRuntime === true ? {
     status: nativeRunning === true ? "running" as const : nativeRunning === false ? "idle" as const : "unknown" as const,
     statusError: nativeRunning === undefined ? "The official Codex runtime is unavailable. Saved recovery was retained." : undefined
   } : undefined;
   const summary = await toCliSessionSummary(codexHome, entry, archived, transcriptPath, runtimeStatus, requireNativeRuntime !== "display");
-  summary.sessionSurface = readLastSessionRuntime(codexHome, sessionId) ?? resolveCliSessionSurface(state?.originator, state?.source) ?? summary.sessionSurface;
+  summary.sessionSurface = surface ?? summary.sessionSurface;
   const goals = await readCodexSessionGoals(codexHome, [sessionId]);
   const title = reconcileCodexSessionTitles(codexHome, [summary]).get(sessionId) ?? summary.title;
   const stopped = summary.status !== "running" && (summary.stopped || readCodexSessionPreferences(codexHome, [sessionId]).get(sessionId)?.manualStop);
@@ -1518,7 +1528,7 @@ async function sendAppServerSessionMessage(options: {
     return state !== "terminal" || cliTranscriptTurnStateCache.get(transcript!)?.cancelled === true;
   };
   if (!await needsContinuation()) return;
-  const nativeStarted = (turnId: string) => nativeTurnStarted(home, options.sessionId, turnId);
+  const nativeStarted = (turnId: string, surface?: 'vscode' | 'desktop') => nativeTurnStarted(home, options.sessionId, turnId, surface);
   const startNative = async () => {
     onAttempt?.(true);
     try {
@@ -1828,9 +1838,9 @@ export async function resumeCodexSessionGoal(session: DashboardCliSessionSummary
         throw new Error("The session was stopped or its Codex home changed before continuation. Saved recovery was retained.");
       if (claimContinuation && (!afterTurn || !claimContinuation(afterTurn))) return "idle";
       markAttempt(afterTurn ?? previous);
-      if (!await startNativeCodexSessionTurn(home, session.id, { threadId: session.id, input: appServerChatInput(CODEX_GOAL_CONTINUE_PROMPT), cwd }, signal, turnId => {
+      if (!await startNativeCodexSessionTurn(home, session.id, { threadId: session.id, input: appServerChatInput(CODEX_GOAL_CONTINUE_PROMPT), cwd }, signal, (turnId, surface) => {
         accepted = true;
-        nativeTurnStarted(home, session.id, turnId);
+        nativeTurnStarted(home, session.id, turnId, surface);
       })) throw new CodexNativeOwnerUnavailableError("The official Codex goal owner is unavailable. Open the conversation and retry. Saved recovery was retained.");
       if (!accepted) throw new Error("Codex did not confirm starting the goal. Check the conversation before retrying.");
       clearAttempt();
@@ -2897,10 +2907,10 @@ function parseAppServerThreadItem(
   }
   if (["modelChanged", "modelChange", "modelRerouted", "model_changed", "model_change", "model_rerouted"].includes(type)) {
     const previous = item["fromModel"] ?? item["from_model"] ?? item["previousModel"] ?? item["previous_model"];
-    const next = item["toModel"] ?? item["to_model"] ?? item["model"] ?? item["new_model"];
+    const next = item["toModel"] ?? item["to_model"] ?? item["model"] ?? item["newModel"] ?? item["new_model"];
     const text = typeof previous === 'string' && typeof next === 'string'
       ? `Model changed from ${previous} to ${next}.`
-      : readHumanText(item["message"]) ?? 'The session model changed.';
+      : readHumanText(item["message"]) ?? (typeof next === 'string' ? `Continuing with ${next}.` : 'The session model changed.');
     return { id, kind: "model-change", title: "Model changed", text, debug: safeDisplayJson(item), status: "completed", timestamp };
   }
   if (type === "contextCompaction") {
@@ -4673,6 +4683,12 @@ function parseCliSessionMessage(line: string, sequence: number): DashboardCliSes
         return parseAppServerThreadItem({ ...error, type: "error", status: "interrupted" }, `${sequence}-${timestamp ?? "retry"}`, "completed", timestamp);
       }
     }
+    if (["modelChanged", "modelChange", "modelRerouted", "model_changed", "model_change", "model_rerouted"].includes(String(eventType))) {
+      const model = eventPayload && typeof eventPayload["item"] === "object" && eventPayload["item"] !== null
+        ? eventPayload["item"] as Record<string, unknown>
+        : eventPayload ?? value;
+      return parseAppServerThreadItem({ ...model, type: eventType }, `${sequence}-${timestamp ?? "model-change"}`, "completed", timestamp);
+    }
     if (["error", "task_complete", "task_completed", "task_failed", "turn_failed", "turn/completed", "turn.completed"].includes(String(eventType)) && isCodexCapacityInterruption(JSON.stringify(eventPayload ?? value))) {
       return { id: `${sequence}-${typeof value.timestamp === "string" ? value.timestamp : "capacity"}`, kind: "error", title: "Model at capacity", text: readHumanError(eventPayload?.["error"] ?? eventPayload?.["message"] ?? value.payload ?? value.error) ?? "Selected model is at capacity. Please try a different model.", debug: safeDisplayJson(eventPayload ?? value), status: "failed", timestamp };
     }
@@ -4916,6 +4932,12 @@ function normalizePersistedActivity(value: unknown): Record<string, unknown> | u
       ModelChanged: "modelChanged",
       ModelChange: "modelChange",
       ModelRerouted: "modelRerouted",
+      modelChanged: "modelChanged",
+      modelChange: "modelChange",
+      modelRerouted: "modelRerouted",
+      model_changed: "model_changed",
+      model_change: "model_change",
+      model_rerouted: "model_rerouted",
       contextCompaction: "contextCompaction",
       context_compaction: "contextCompaction",
       UserMessage: "userMessage",

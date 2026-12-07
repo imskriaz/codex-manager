@@ -120,7 +120,8 @@ try {
   assert.equal(await page.getByRole('button', { name: 'Board actions', exact: true }).isDisabled(), false, 'Offline boards keep local controls available');
   assert.equal(await page.locator('.dashboard-offline-overlay').count(), 0, 'Offline snapshots remain interactive');
   assert.equal(await page.locator('.dashboard-action-scope').getAttribute('inert'), null);
-  await page.locator('.dashboard-connection-banner').waitFor();
+  await page.waitForFunction(() => window.__offlineEvents.filter(event => event.type === 'dashboard:connection').at(-1)?.connected === false);
+  assert.equal(await page.locator('.dashboard-connection-banner').count(), 0, 'Offline snapshots show no floating connection banner');
   await page.screenshot({ path: path.join(output, 'tasks-cold-offline.png') });
   console.log('Cold offline task board restored');
   const cachePaths = await page.evaluate(async () => (await Promise.all((await caches.keys()).map(async name => (await (await caches.open(name)).keys()).map(request => new URL(request.url).pathname)))).flat());

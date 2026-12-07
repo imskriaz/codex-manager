@@ -28,6 +28,18 @@ import { getDashboardCopy } from "../src/application/dashboard/copy";
 import { canConfigureCodexSessionAutoResume, codexGoalActivityLabel, isCodexSessionRunning, isCodexSessionRunningForDisplay, showsCodexSessionAutoResume } from "../src/domain/codexSessionState";
 
 describe("sessions sidebar layout", () => {
+  it.each([false, true])('keeps model changes outside completed-work disclosures (running %s)', running => {
+    const change = { id: 'model-change', kind: 'model-change' as const, text: 'Model changed from fast to quality.', status: 'completed' as const };
+    const messages = [
+      { id: 'user', role: 'user' as const, text: 'Continue' },
+      { id: 'thinking', kind: 'reasoning' as const, text: 'Working', status: 'completed' as const },
+      change,
+      { id: 'reply', role: 'assistant' as const, text: 'Done' }
+    ];
+    const grouped = groupCompletedTurns(consolidateSessionMessages(messages), running);
+    expect(grouped).toContainEqual(change);
+    expect(grouped.find(item => 'items' in item && item.items.some(activity => activity.id === change.id))).toBeUndefined();
+  });
   it('keeps native capacity errors and retry events in the transcript while ordinary failures use toasts', () => {
     expect(isInlineSessionNotice({ id: 'capacity', kind: 'error', text: 'Selected model is at capacity.', status: 'failed' })).toBe(true);
     expect(isInlineSessionNotice({ id: 'retry', kind: 'error', text: 'Reconnecting... 2/5', status: 'inProgress' })).toBe(true);

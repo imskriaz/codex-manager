@@ -12,6 +12,18 @@ const params = (values: Record<string, unknown>) => ({ threadId: sessionId, turn
 afterEach(() => vi.useRealTimers());
 
 describe("Codex live current turn", () => {
+  it('retains model changes in valid live snapshots through turn completion', () => {
+    const live = reducer(); live.started('turn-1');
+    live.accept('model/rerouted', params({ fromModel: 'fast', toModel: 'quality' }));
+    live.accept('item/completed', params({ item: { id: 'model-change-item', type: 'modelChanged', fromModel: 'quality', toModel: 'fast' } }));
+    live.accept('turn/completed', params({ turn: { id: 'turn-1', status: 'completed' } }));
+    const state = live.snapshot();
+    expect(state.messages.filter(message => message.kind === 'model-change').map(message => message.text)).toEqual([
+      'Model changed from fast to quality.', 'Model changed from quality to fast.'
+    ]);
+    expect(isCodexSessionLiveState(state)).toBe(true);
+    expect(isCodexSessionLiveState({ ...state, messages: [{ id: 'bad', kind: 'unknown-kind', text: 'Invalid' }] })).toBe(false);
+  });
   it('updates one native checklist and keeps it in the transcript after the turn finishes',()=>{
     const live=reducer();live.started('turn-1');
     live.accept('turn/plan/updated',params({plan:[{step:'Read',status:'inProgress'},{step:'Write',status:'pending'}]}));

@@ -28,7 +28,7 @@ import { registerCompletedGoalCleanup } from './services/completedGoalCleanup';
 import { disposeSqliteContext, initializeSqliteContextWithRetry } from "./storage/sqliteContext";
 import { showStorageRecovery } from "./presentation/storageRecovery";
 import { registerCodexManagerMcpSetup, setupCodexManagerMcp } from './services/codexManagerMcpSetup';
-import { setupCodexOwnerBridge } from './services/codexOwnerBridgeSetup';
+import { openConnectedCodexDesktop, setupCodexOwnerBridge } from './services/codexOwnerBridgeSetup';
 
 let workbench: AccountsWorkbench | undefined;
 let transientNotices: vscode.Disposable | undefined;
@@ -46,6 +46,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   }
   registerWorkspaceTerminalMonitoring(context);
   registerCodexManagerMcpSetup(context);
+  context.subscriptions.push(vscode.commands.registerCommand('codexManager.openConnectedDesktop', async () => {
+    try { void vscode.window.showInformationMessage(await openConnectedCodexDesktop(context.extensionPath)); }
+    catch (error) { void vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error)); }
+  }));
   const extensionVersion = resolveExtensionVersion(context);
   transientNotices = enableTransientVscodeNotices();
   try {

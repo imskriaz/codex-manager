@@ -17105,7 +17105,7 @@ button.saved-lock-badge { min-height: 0; padding: 1px 4px; font-size: calc(9px *
 .cli-workspace .cli-session-row-menu-wrap[data-open="true"] { opacity:1; pointer-events:auto; }
 .cli-workspace .cli-session-row:hover .cli-session-row-status > .cli-session-spinner,
 .cli-workspace .cli-session-row:focus-within .cli-session-row-status > .cli-session-spinner,
-.cli-workspace .cli-session-row-status:has(.cli-session-row-menu-wrap[data-open="true"]) > .cli-session-spinner { opacity:0; }
+.cli-workspace .cli-session-row-status:has(.cli-session-row-menu-wrap[data-open="true"]) > .cli-session-spinner { opacity:0 !important; }
 .cli-workspace .cli-session-row-menu-wrap > button { width:24px; min-height:26px; }
 .cli-workspace .cli-session-row-menu-wrap .cli-session-menu { z-index:10060; }
 /* Quota windows keep separate bars; a single available window fills the row. */

@@ -1266,3 +1266,19 @@ it('keeps a model change as its own transcript event', () => {
     kind: 'model-change', text: 'Model changed from gpt-6.2-sol to gpt-6.1-sol.'
   })]));
 });
+
+it.each(['modelChanged', 'modelChange', 'modelRerouted', 'model_changed', 'model_change', 'model_rerouted'])('keeps persisted %s events in saved and paged session history', async type => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'codex-model-change-history-')); roots.push(root);
+  await mkdir(path.join(root, 'sessions'));
+  const transcript = path.join(root, 'sessions', `rollout-${sessionId}.jsonl`);
+  const record = JSON.stringify({ type: 'event_msg', payload: { type, from_model: 'gpt-6.2-sol', to_model: 'gpt-6.1-sol' } });
+  await writeFile(transcript, record.slice(0, 40));
+  expect(await readCodexCliSessionMessages(sessionId, root)).toEqual([]);
+  await writeFile(transcript, record.slice(40) + '\n', { flag: 'a' });
+  const expected = [expect.objectContaining({ kind: 'model-change', text: 'Model changed from gpt-6.2-sol to gpt-6.1-sol.' })];
+  expect(await readCodexCliSessionMessages(sessionId, root)).toEqual(expected);
+  expect(await readCodexCliSessionMessages(sessionId, root)).toEqual(expected);
+  expect((await readCodexCliSessionMessagePage(sessionId, undefined, root)).messages).toEqual(expected);
+  await writeFile(transcript, JSON.stringify({ type: 'event_msg', payload: { type: 'item_completed', item: { type, fromModel: 'gpt-6.1-sol', toModel: 'gpt-6.2-sol' } } }) + '\n', { flag: 'a' });
+  expect(await readCodexCliSessionMessages(sessionId, root)).toHaveLength(2);
+});

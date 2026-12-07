@@ -4,9 +4,9 @@ import * as path from 'node:path';
 import { getCodexManagerStorageRoot } from '../utils/storageRoot';
 import { waitWithin } from '../utils/concurrency';
 
-type Owner = { endpoint: string; token: string; home: string; pid: number };
+type Owner = { endpoint: string; token: string; home: string; pid: number; launchId?: string };
 export type OwnerThread = { id: string; path?: string; cwd?: string; status?: { type?: string }; turns?: Array<{ id: string; status: string }>; latestThreadSettings?: unknown };
-type Reply = { owned?: boolean; thread?: OwnerThread; result?: unknown; error?: string };
+type Reply = { owned?: boolean; thread?: OwnerThread; result?: unknown; error?: string; ownerSurface?: 'vscode' | 'desktop' };
 type Observation = { owner: Owner; thread: OwnerThread; checkedAt: number };
 const observations = new Map<string, Observation>();
 const key = (home: string, id: string) => JSON.stringify([path.resolve(home), id]);
@@ -52,7 +52,10 @@ export function ownerBridgeTurnId(thread: OwnerThread): string | undefined {
 export async function readOwnerBridgeState(home: string, id: string, signal?: AbortSignal): Promise<Observation | undefined> {
   const directory = ownerBridgeDirectory();
   const names = await fs.readdir(directory).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return []; throw error; });
-  if (!names.length) return undefined;
+  if (!names.some(name => /^\d+\.json$/.test(name))) {
+    observations.delete(key(home, id));
+    return undefined;
+  }
   const canonicalHome = await fs.realpath(home);
   const candidates = await Promise.all(names.filter(name => /^\d+\.json$/.test(name)).slice(0, 32).map(async name => {
     try {
@@ -83,5 +86,5 @@ export async function requestOwnerBridge(home: string, id: string, method: strin
   const reply = await call(entry.owner, id, method, params, signal);
   if (!reply.owned) throw new Error('The Codex owner changed before dispatch. Your message was not sent.');
   observations.delete(key(home, id));
-  return reply;
+  return { ...reply, ownerSurface: entry.owner.launchId ? 'desktop' : 'vscode' };
 }

@@ -400,8 +400,9 @@ export async function checkTaskUi(page, { origin, width, height, output, session
   await create.locator('input[type=file]').setInputFiles({name:'task-brief.txt',mimeType:'text/plain',buffer:Buffer.from('Task attachment survives offline save')});
   await create.getByRole('button',{name:'Remove task-brief.txt',exact:true}).waitFor();
   await setConnection(page, false);
-  await page.locator('.dashboard-connection-banner').waitFor();
-  assert.equal(await page.locator('.dashboard-offline-overlay').count(), 0, 'Task boards use only the bottom connection banner');
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  assert.equal(await page.locator('.dashboard-connection-banner').count(), 0, 'Offline state creates no floating banner');
+  assert.equal(await page.locator('.dashboard-offline-overlay').count(), 0, 'Task boards remain interactive offline');
   assert.equal(await page.getByRole('button',{name:'Board actions',exact:true}).isDisabled(),false,'Local board actions remain available offline');
   assert.equal(await create.getByLabel('Title',{exact:true}).inputValue(),'Offline task draft','The offline view preserves the open draft');
   assert.equal(await page.evaluate(() => window.__uiActions.filter(message => message.action === 'saveProjectTask').length),sentBefore,'No task write starts offline');

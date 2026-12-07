@@ -2280,6 +2280,8 @@ async function handleSendCodexCliSessionMessage(payload: DashboardActionPayload 
   if (currentSession.status === "running" && !settling) {
     if (payload.model && currentSession.model && payload.model !== currentSession.model)
       throw new Error('Stop the active turn before changing model or provider. Your message was not sent.');
+    if (!currentSession.steerTurnId && currentSession.sessionSurface === 'desktop')
+      throw new Error('The active ChatGPT desktop turn could not be reached. Your follow-up was not sent. Refresh the conversation, or finish the turn in ChatGPT and reopen it using Codex Manager: Open Connected ChatGPT Desktop on Windows.');
     if (!currentSession.steerTurnId)
       throw new Error(`This session has an active writer${currentSession.runningBy ? ` in ${currentSession.runningBy}` : ""}. The active turn cannot accept a follow-up yet.`);
     return handleSteerCodexCliSessionTurn({ ...payload, expectedTurnId: currentSession.steerTurnId });

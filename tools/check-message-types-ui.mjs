@@ -49,6 +49,7 @@ export async function checkMessageTypesUi(page, { parentId, agentId, width, outp
     { id: 'image-types', kind: 'image', text: 'Viewed reference image', images: [{src:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jwZQAAAAASUVORK5CYII=',alt:'Reference image'}], status:'completed' },
     { id: 'review-types', kind: 'review', text: '**Review complete.** No regressions found.', status: 'completed' },
     { id: 'compact-types', kind: 'compaction', text: 'Earlier context was condensed.', status: 'completed' },
+    { id: 'model-types', kind: 'model-change', text: 'Model changed from fast to quality.', status: 'completed' },
     { id: 'capacity-types', kind: 'tool-call', text: 'Selected model is at capacity.', result: '{"error":"model_overloaded"}', debug: '{"error":"model_overloaded"}', status: 'failed' },
     { id: 'error-types', kind: 'error', text: 'Request failed. Reconnect before retrying.', debug: raw, status: 'failed' },
     { id: 'agent-types', kind: 'collaboration', title: 'Reviewer finished', text: 'Checked the changes.', debug: JSON.stringify({ receiverThreadIds: [agentId], agentsStates: { [agentId]: 'completed' } }), result: '{"status":"completed"}', status: 'completed' },
@@ -71,6 +72,11 @@ export async function checkMessageTypesUi(page, { parentId, agentId, width, outp
     dispatchEvent(new MessageEvent('message', { data: { type: 'dashboard:codex-session-live', state: { sessionId, streamId: '66666666-6666-4666-8666-666666666666', sequence: 1, status: 'completed', updatedAt: Date.now(), messages } } }));
   }, { messages: fixtures, sessionId: parentId });
   await page.locator('.cli-capacity-notice').waitFor();
+  const modelChange = page.locator('.cli-model-change').filter({ hasText: 'Model changed from fast to quality.' });
+  await modelChange.waitFor();
+  assert.equal(await modelChange.evaluate(element => element.closest('.cli-completed-work, .cli-activity-group-details')), null, 'Model changes stay visible outside completed-work disclosures');
+  await modelChange.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(output, `model-change-${width}.png`) });
   await page.waitForFunction(() => { const tools = document.querySelectorAll('.cli-session-messages .cli-activity.is-tool-call'); return tools.length === 3 && tools[0].textContent.includes('Formatted output'); });
   const capacity = page.locator('.cli-capacity-notice');
   assert.equal(await capacity.count(), 1, 'Completed tool output mentioning capacity stays in its original activity');

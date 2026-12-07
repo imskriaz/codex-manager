@@ -82,7 +82,7 @@ export function validMessage(value: unknown, maxText = MAX_TEXT): boolean {
   for (const [key, value] of Object.entries(message)) {
     if (value === undefined) continue;
     if (["id", "turnId", "text", "title", "subtitle", "command", "cwd", "output", "arguments", "result", "debug", "timestamp"].includes(key)) { if (typeof value !== "string" || value.length > (key === "turnId" || key === "id" ? 256 : maxText)) return false; }
-    else if (key === "kind") { if (typeof value !== "string" || !["message", "reasoning", "plan", "command", "file-change", "tool-call", "collaboration", "web-search", "image", "review", "compaction", "error"].includes(value)) return false; }
+    else if (key === "kind") { if (typeof value !== "string" || !["message", "reasoning", "plan", "command", "file-change", "tool-call", "collaboration", "web-search", "image", "review", "compaction", "model-change", "error"].includes(value)) return false; }
     else if (key === "role") { if (value !== "user" && value !== "assistant") return false; }
     else if (key === "status") { if (typeof value !== "string" || !["inProgress", "completed", "failed", "declined", "interrupted", "unknown"].includes(value)) return false; }
     else if (key === "exitCode" || key === "durationMs") { if (typeof value !== "number" || !Number.isFinite(value) || (key === "durationMs" && value < 0)) return false; }
@@ -187,7 +187,7 @@ export class CodexSessionLiveReducer {
     } else if (method === 'model/rerouted') {
       if (params['threadId'] !== this.state.sessionId || typeof params['toModel'] !== 'string') return false;
       const id = `model-route-${this.state.sequence}`;
-      this.putItem(id, { id, type: 'dynamicToolCall', tool: 'Model routing', progress: `Continuing with ${string(params['toModel'], 128)}.`, result: string(params['reason']), status: 'completed' });
+      this.putItem(id, { id, type: 'modelRerouted', fromModel: string(params['fromModel'], 128), toModel: string(params['toModel'], 128), reason: string(params['reason']), status: 'completed' });
     } else if (method === 'model/safetyBuffering/updated') {
       if (params['threadId'] !== this.state.sessionId || typeof params['showBufferingUi'] !== 'boolean') return false;
       const id = `response-check-${this.state.turnId ?? this.state.streamId}`;

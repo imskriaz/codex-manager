@@ -29,7 +29,7 @@ createInterface({input:process.stdin}).on('line',line=>{const q=JSON.parse(line)
 if(q.method==='thread/loaded/list')result={data:['${id}']};
 else if(q.method==='thread/read')result={thread:thread()};
 else if(q.method==='turn/start'){starts++;require('node:fs').writeFileSync(require('node:path').join(process.env.CODEX_HOME,'starts.txt'),String(starts));if(q.params.input?.[0]?.text==='Disconnect after dispatch')process.exit(0);turn='turn-'+starts;running=true;result={turn:{id:turn}};setTimeout(()=>process.stdout.write(JSON.stringify({method:'turn/started',params:{threadId:'${id}',turn:{id:turn,status:'inProgress'}}})+'\\n'),100);}
-else if(q.method==='turn/steer')result={turnId:turn};
+else if(q.method==='turn/steer')result={turnId:q.params.input[0]?.text==='Wrong acknowledgement'?'another-turn':turn};
 else if(q.method==='turn/interrupt'){setTimeout(()=>{running=false;process.stdout.write(JSON.stringify({method:'turn/completed',params:{threadId:'${id}',turn:{id:turn,status:'interrupted'}}})+'\\n');},60);}
 else if(q.method==='fixture/stats')result={starts,running};
 if(q.id!==undefined)process.stdout.write(JSON.stringify({id:q.id,result})+'\\n');
@@ -37,12 +37,13 @@ if(q.id!==undefined)process.stdout.write(JSON.stringify({id:q.id,result})+'\\n')
 `);
   messages = []; stderr = '';
   child = spawn(process.execPath, ['-e', `require(${JSON.stringify(path.resolve('tools/codex-owner-bridge.cjs'))}).run(process.execPath,[${JSON.stringify(fixture)}],${JSON.stringify(directory)})`], {
-    env: { ...process.env, CODEX_HOME: root }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true
+    env: { ...process.env, CODEX_HOME: root, CODEX_MANAGER_DESKTOP_LAUNCH_ID: '' }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true
   });
   createInterface({ input: child.stdout }).on('line', line => messages.push(JSON.parse(line)));
   child.stderr.on('data', data => { stderr += data.toString(); });
-  send({ id: 1, method: 'initialize', params: {} }); send({ method: 'initialized', params: {} });
-  await until(async () => (await fs.readdir(directory)).some(name => name.endsWith('.json')) && messages.some(message => message.id === 1));
+  // Desktop uses a string request ID and can omit the initialized notification.
+  send({ id: 'desktop-initialize', method: 'initialize', params: {} });
+  await until(async () => (await fs.readdir(directory)).some(name => name.endsWith('.json')) && messages.some(message => message.id === 'desktop-initialize'));
 });
 afterEach(async () => {
   clearOwnerBridgeState(); child.stdin.end();
@@ -55,7 +56,7 @@ it('sends, steers and confirms Stop on the same owner while preserving the offic
   expect(await waitForNativeCodexSessionReady(root, id, undefined, 500)).toBe(true);
   const started = vi.fn(), stopped = vi.fn();
   expect(await startNativeCodexSessionTurn(root, id, { threadId: id, input: [{ type: 'text', text: 'Continue বাংলা' }] }, undefined, started)).toBe(true);
-  expect(started).toHaveBeenCalledWith('turn-1');
+  expect(started).toHaveBeenCalledWith('turn-1', 'vscode');
   expect(await readNativeCodexSessionRunning(root, id, undefined, true)).toBe(true);
   expect(getNativeCodexSessionTurnId(root, id)).toBe('turn-1');
   await readNativeCodexSessionRunning(root, '01a04882-d037-7a42-ad24-9afb61901199');
@@ -73,10 +74,22 @@ it('refuses changed turns, duplicate starts, unknown methods and a different hom
   await requestOwnerBridge(root, id, 'turn/start', { threadId: id, input: [] });
   await expect(requestOwnerBridge(root, id, 'turn/start', { threadId: id, input: [] })).rejects.toThrow('already running');
   await expect(requestOwnerBridge(root, id, 'turn/interrupt', { threadId: id, turnId: 'newer' })).rejects.toThrow('changed');
+  await expect(steerNativeCodexSessionTurn(root, id, 'newer', [], root)).rejects.toThrow('changed');
+  await expect(steerNativeCodexSessionTurn(root, id, 'turn-1', [{ type: 'text', text: 'Wrong acknowledgement' }], root)).rejects.toThrow('outcome is unconfirmed');
   await expect(requestOwnerBridge(root, id, 'thread/delete', { threadId: id })).rejects.toThrow('Unsupported');
   const otherHome = path.join(root, 'other'); await fs.mkdir(otherHome);
   expect(await readOwnerBridgeState(otherHome, id)).toBeUndefined();
   expect(await readOwnerBridgeState(root, '01a04882-d037-7a42-ad24-9afb61901199')).toBeUndefined();
+});
+
+it('retains desktop owner identity after clearing the discovery cache on dispatch', async () => {
+  const entry = await readOwnerBridgeState(root, id);
+  expect(entry).toBeDefined();
+  await fs.writeFile(path.join(directory, `${entry!.owner.pid}.json`), JSON.stringify({ ...entry!.owner, launchId: 'desktop-launch' }));
+  const started = vi.fn();
+  expect(await startNativeCodexSessionTurn(root, id, { threadId: id, input: [] }, undefined, started)).toBe(true);
+  expect(getOwnerBridgeState(root, id)).toBeUndefined();
+  expect(started).toHaveBeenCalledWith('turn-1', 'desktop');
 });
 
 it('requires its private capability before exposing a conversation', async () => {

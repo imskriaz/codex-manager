@@ -1,5 +1,7 @@
 # Changelog
-## 3.1.0
+## 3.0.9
+- Restore model-switch notices in saved and live session history, keeping them visible after turn completion.
+- Open ChatGPT desktop with a local owner connection on Windows so the browser dashboard can steer its running Codex turns.
 - Control capacity tags and capacity switching independently. View current-account issues by minute, hour, day, or automatic grouping.
 - Recover previously delivered desktop continuations without repeating prompts. Give the original runtime five seconds before standalone fallback.
 - Auto Resume saves the original runtime and confirms desktop continuations from history. Manual runtime choices cancel background verification, and notification checks stop retrying missing transcripts until the file changes.
@@ -7,7 +9,6 @@
 - Move Artifact Manager under Tools with session-free uploads and links that stay active until revoked. Show Session queue when idle and Follow-up during a turn. Remove Reload conversation.
 - Show the current account’s email and daily Capacity and Overload in the compact Issues chart. Show recent errors in account card tooltips and Account Info.
 - Make account switch recovery follow the running desktop app and active Codex extension. Remove restart and reload toggles, preserve model changes in session history, use Agents panel names in session activity, and redesign the Session artifacts dialog.
-## 3.0.9
 - Preserve desktop chat ownership during Auto Resume and show the writer lock even when the chat is idle. Show when a continuation was queued and report progress from the owner's journal when available.
 - Use readable agent names in activity and group the Agents panel by current status.
 ## 3.0.8
@@ -20,9 +21,7 @@
 - Use consistent compact activity spacing and show agent names in activity rows.
 
 ## 3.0.7
-
 - Keep runtime module controls on one row. Show numbered capacity tags with a one-hour failure window, preserve capacity ordering and switch guards, and limit the switch threshold slider to 1–10.
-
 - Use compact icon controls for file downloads, editing, and saving.
 - Simplify session headers by removing the app-install shortcut and hiding the workspace-tools toggle in VS Code.
 - Rename right-panel tabs to Info and Accounts and remove the duplicate Information heading.

@@ -2994,7 +2994,7 @@ export function groupCompletedTurns(items: ConsolidatedSessionItem[], running: b
     turn = [];
   };
   for (const item of items) {
-    if (!("messages" in item) && (item.kind === "error" || item.kind === "compaction" || isCapacityMessage(item))) {
+    if (!("messages" in item) && (item.kind === "error" || item.kind === "compaction" || item.kind === "model-change" || isCapacityMessage(item))) {
       flush(false);
       result.push(item);
       continue;

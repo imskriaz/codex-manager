@@ -11,7 +11,18 @@ if (args.includes('--version')) {
   return;
 }
 if (args.includes('--help')) {
-  console.log('Codex Manager\n\nUsage: codex-manager [--background] [--config <file>]\n       codex-manager --restart [--config <file>]\n       codex-manager --version\n       codex-manager-mcp\n\nRequires Node.js 22.13 or newer. OpenAI Codex CLI or the Codex desktop app supplies chat execution.');
+  console.log('Codex Manager\n\nUsage: codex-manager [--background] [--config <file>]\n       codex-manager --restart [--config <file>]\n       codex-manager open-desktop\n       codex-manager --version\n       codex-manager-mcp\n\nRequires Node.js 22.13 or newer. OpenAI Codex CLI or the Codex desktop app supplies chat execution.');
+  return;
+}
+
+if (args[0] === 'open-desktop') {
+  process.env.NODE_PATH = [path.join(__dirname, 'node-vscode-shim'), process.env.NODE_PATH].filter(Boolean).join(path.delimiter);
+  Module._initPaths();
+  const { openConnectedCodexDesktop } = require('../out/services/codexOwnerBridgeSetup.js');
+  void openConnectedCodexDesktop(path.join(__dirname, '..')).then(console.log, error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
   return;
 }
 
