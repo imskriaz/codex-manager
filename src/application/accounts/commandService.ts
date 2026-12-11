@@ -241,11 +241,14 @@ export class AccountsCommandService {
       return { status: "cancelled" };
     }
 
-    if (account.isActive) await this.repo.lockAutoSwitchForManualSelection?.(account.id);
-    if (account.isActive && isAutoSwitchLocked(account.id)) {
+    const generation = await this.repo.beginManualAccountSelection?.();
+    const alreadyActive = account.isActive && (generation === undefined
+      ? await this.repo.lockAutoSwitchForManualSelection?.(account.id)
+      : await this.repo.lockAutoSwitchForManualSelection(account.id, generation)) !== false;
+    if (alreadyActive && isAutoSwitchLocked(account.id)) {
       void vscode.window.showWarningMessage("Auto Switch is locked for 15 minutes. Unlock it from More to resume earlier.");
     }
-    if (account.isActive && !needsWindowReloadForAccount(account.id)) {
+    if (alreadyActive && !needsWindowReloadForAccount(account.id)) {
       void vscode.window.showInformationMessage(copy.alreadyActive(formatAccountToastLabel(account)));
       clearApiAccountSelection('openai');
       this.view.refresh();
@@ -268,14 +271,20 @@ export class AccountsCommandService {
       }
     }
 
-    if (!account.isActive) {
-      await this.withProgress(copy.progressSwitch(account.email), async () => {
-        await this.repo.switchAccount(account.id, {
-          forceTokenRefresh: account.tokenRefreshEnabled === true
+    if (!alreadyActive) {
+      try {
+        await this.withProgress(copy.progressSwitch(account.email), async () => {
+          await this.repo.switchAccount(account.id, {
+            forceTokenRefresh: account.tokenRefreshEnabled === true,
+            ...(generation !== undefined ? { manualSelectionGeneration: generation } : {})
+          });
         });
-      });
+      } catch (error) {
+        this.view.refresh();
+        throw error;
+      }
     }
-    if (!account.isActive && isAutoSwitchLocked(account.id)) {
+    if (!alreadyActive && isAutoSwitchLocked(account.id)) {
       void vscode.window.showWarningMessage("Auto Switch is locked for 15 minutes. Unlock it from More to resume earlier.");
     }
     this.view.markObservedAuthIdentity?.(account.id);

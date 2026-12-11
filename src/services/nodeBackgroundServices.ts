@@ -12,12 +12,12 @@ import { registerStorageMaintenance } from './storageMaintenance';
 import { registerStandaloneCapacityRetry } from './standaloneCapacityRetry';
 import { registerWorkspaceTerminalMonitoring } from "./workspaceTools";
 import { registerModelCapacitySwitch } from "./modelCapacitySwitch";
-import { registerQuotaRecoveryAutoResume } from "./quotaRecoveryAutoResume";
+import { registerStandaloneQuotaRecovery } from "./standaloneQuotaRecovery";
 import { registerCodexSessionAutoResumeTracking, resumePersistedCodexSessions, scheduleCodexSessionAutoResume } from "./codexSessionAutoResume";
 import { AccountsCommandService } from "../application/accounts/commandService";
 import { waitWithin } from '../utils/concurrency';
 import { resolveCodexHome } from './codexSessionResume';
-import { maybeAutoSwitchForActiveQuota, prepareAccountForAutoResume } from '../application/accounts/quota';
+import { prepareAccountForAutoResume, refreshSingleQuota } from '../application/accounts/quota';
 import { setupCodexManagerMcp } from './codexManagerMcpSetup';
 
 /** Start only after this host owns the port, so a rejected competing host cannot automate accounts. */
@@ -47,8 +47,9 @@ export function registerNodeBackgroundServices(context: vscode.ExtensionContext,
   context.subscriptions.push(
     registerCodexSessionAutoResumeTracking(context),
     registerModelCapacitySwitch(repo, view, canUseAccount),
-    registerQuotaRecoveryAutoResume(context, repo, canUseAccount, accountId =>
-      maybeAutoSwitchForActiveQuota(repo, view, { quotaRejectedAccountId: accountId, canUseAccount })),
+    registerStandaloneQuotaRecovery(repo, canUseAccount, account => refreshSingleQuota(repo, view, account.id, {
+      announce: false, warnQuota: false, forceRefresh: true, skipDisabled: true, allowTokenRefresh: false, canUseAccount
+    }), refresh),
     registerAutoRefreshScheduler({ context, repo, onRefresh: refresh, canRefreshAccount: canUseAccount }),
     registerTokenRefreshScheduler({ context, repo, view, checkIntervalMs: 15 * 60_000, skewSeconds: 5 * 60, canRefreshAccount: canUseAccount }),
     scheduleCodexSessionAutoResume(async signal => {

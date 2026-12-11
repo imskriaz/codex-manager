@@ -34,8 +34,8 @@ function launch(script, args = [], env = {}) {
   return { child, done };
 }
 
-async function until(check) {
-  const deadline = Date.now() + 12_000;
+async function until(check, timeout = 12_000) {
+  const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     const value = await check().catch(() => false);
     if (value) return value;
@@ -55,22 +55,38 @@ async function stop() {
 try {
   await mkdir(path.join(fixture, 'tools'), { recursive: true });
   await mkdir(path.join(fixture, 'out'));
+  await mkdir(path.join(fixture, 'media', 'webview', 'dashboard'), { recursive: true });
   await mkdir(storage);
+  await writeFile(path.join(fixture, 'media', 'webview', 'dashboard', 'dashboard.js'), 'original dashboard');
+  await writeFile(path.join(fixture, 'media', 'webview', 'dashboard', 'dashboard-manifest.json'), '{}');
   for (const file of ['update-standalone.cjs', 'start-node.cjs', 'standalone-config.cjs', 'standalone-supervisor.cjs'])
     await copyFile(new URL(file, import.meta.url), path.join(fixture, 'tools', file));
   await writeFile(path.join(fixture, 'out', 'node.js'), `
     const http = require('node:http'), fs = require('node:fs'), path = require('node:path');
     exports.startNodeHost = () => new Promise((resolve, reject) => {
-      if (fs.existsSync(path.join(process.env.CODEX_MANAGER_STORAGE_ROOT, 'fail-start'))) { reject(new Error('Fixture startup failure')); return; }
+      const root = path.join(__dirname, '..');
+      if (fs.existsSync(path.join(process.env.CODEX_MANAGER_STORAGE_ROOT, 'fail-start')) ||
+          !process.env.CODEX_MANAGER_BUILD_PREFLIGHT && fs.existsSync(path.join(__dirname, 'fail-live'))) {
+        reject(new Error('Fixture startup failure')); return;
+      }
       const server = http.createServer((request, response) => {
         if (request.url === '/shutdown') {
           if (request.headers['x-codex-admin'] !== process.env.CODEX_MANAGER_ADMIN_TOKEN) { response.statusCode = 403; response.end(); return; }
+          if (request.headers['x-codex-owner-pid'] && request.headers['x-codex-owner-pid'] !== String(process.pid)) { response.statusCode = 409; response.end(); return; }
           response.end('Stopping');
           process.send?.({ type: 'codex-manager-stopping' });
           fs.writeFileSync(path.join(process.env.CODEX_MANAGER_STORAGE_ROOT, 'stopping'), '1');
           setTimeout(() => server.close(() => process.exit(0)), 1500);
         } else if (request.url === '/crash') { response.end('Exiting'); setTimeout(() => process.exit(0), 10); }
-        else response.end(JSON.stringify({ pid: process.pid, cwd: process.cwd() }));
+        else if (request.url === '/standalone-status') {
+          if (request.headers['x-codex-admin'] !== process.env.CODEX_MANAGER_ADMIN_TOKEN) { response.statusCode = 403; response.end(); return; }
+          response.setHeader('Content-Type', 'application/json');
+          response.end(JSON.stringify({ pid: process.pid, root, launch: process.env.CODEX_MANAGER_BUILD_LAUNCH }));
+        } else if (request.url.startsWith('/assets/')) {
+          const file = path.join(root, 'media', 'webview', 'dashboard', path.basename(request.url));
+          if (!fs.existsSync(file)) { response.statusCode = 404; response.end(); return; }
+          response.end(fs.readFileSync(file));
+        } else response.end(JSON.stringify({ pid: process.pid, cwd: process.cwd(), root }));
       });
       server.once('error', reject);
       server.listen(Number(process.env.CODEX_MANAGER_PORT), '127.0.0.1', () => {
@@ -136,12 +152,14 @@ try {
   await writeFile(loginVbs, oldVbs);
   const restarted = await launch('start-node.cjs', ['--restart', '--data-dir', storage]).done;
   assert.equal(restarted.code, 0, restarted.output);
+  const firstBuild = (await state()).root;
+  assert.equal(path.dirname(firstBuild), path.join(storage, 'standalone-builds'));
   if (process.platform === 'win32') assert.equal(await readFile(launcherPath, 'utf8'),
-    oldLauncher.replace(batchLiteral(path.join(oldTools, 'start-node.cjs')), batchLiteral(path.join(fixture, 'tools', 'start-node.cjs'))),
+    oldLauncher.replace(batchLiteral(path.join(oldTools, 'start-node.cjs')), batchLiteral(path.join(firstBuild, 'tools', 'start-node.cjs'))),
     'Successful standalone updates also move the existing boot launcher to the verified build');
   if (process.platform === 'win32') {
     assert.equal(await readFile(loginBatch, 'utf8'), await readFile(launcherPath, 'utf8'), 'Legacy per-user batch startup moves to the updated build');
-    assert.equal(await readFile(loginVbs, 'utf8'), oldVbs.replace(path.join(oldTools, 'start-node.cjs'), path.join(fixture, 'tools', 'start-node.cjs')),
+    assert.equal(await readFile(loginVbs, 'utf8'), oldVbs.replace(path.join(oldTools, 'start-node.cjs'), path.join(firstBuild, 'tools', 'start-node.cjs')),
       'Per-user hidden startup moves to the updated build while preserving VBScript quoting');
   }
   const secondPid = (await state()).pid;
@@ -149,7 +167,15 @@ try {
 
   await rm(path.join(storage, 'stopping'));
   const interrupted = launch('update-standalone.cjs', ['--restart-only', '--data-dir', storage]);
-  await until(async () => (await readFile(path.join(storage, 'stopping'), 'utf8')) === '1');
+  await Promise.race([
+    until(async () => (await readFile(path.join(storage, 'stopping'), 'utf8')) === '1', 60_000),
+    interrupted.done.then(({ code, output }) => {
+      throw new Error(`The initiating update exited before requesting shutdown (${code}).\n${output}`);
+    })
+  ]).catch(async error => {
+    const worker = await readFile(path.join(storage, 'standalone-update.log'), 'utf8').catch(() => 'Worker log unavailable.');
+    throw new Error(`${error.message}\n${worker}`);
+  });
   if (process.platform === 'win32') {
     execFileSync('taskkill.exe', ['/PID', String(interrupted.child.pid), '/T', '/F'], { windowsHide: true, stdio: 'pipe' });
   } else interrupted.child.kill();
@@ -158,11 +184,12 @@ try {
   assert.notEqual(thirdPid, secondPid, 'Restart survives losing the initiating process tree after shutdown');
 
   const npmFixture = path.join(fixture, 'npm-cli.cjs');
-  await writeFile(npmFixture, `require('node:fs').appendFileSync(${JSON.stringify(path.join(fixture, 'npm-trace'))},process.argv.slice(2).join(' ')+String.fromCharCode(10)); process.exit(process.argv.includes('compile')?7:0);`);
+  await writeFile(npmFixture, `const fs = require('node:fs'); fs.appendFileSync(${JSON.stringify(path.join(fixture, 'npm-trace'))},process.argv.slice(2).join(' ')+String.fromCharCode(10)); if (process.argv.includes('compile')) { fs.writeFileSync('media/webview/dashboard/dashboard.js', 'failed new bundle'); process.exit(7); }`);
   const failedBuild = await launch('update-standalone.cjs', ['--data-dir', storage], { npm_execpath: npmFixture }).done;
   assert.equal(failedBuild.code, 1, failedBuild.output);
-  assert.match(await readFile(path.join(fixture, 'npm-trace'), 'utf8'), /install\nrun compile\n/);
+  assert.match(await readFile(path.join(fixture, 'npm-trace'), 'utf8'), /ci --include=dev\nrun compile\n/);
   assert.equal((await state()).pid, thirdPid, 'Install/build failures leave the old host running');
+  assert.equal(await (await fetch(`http://127.0.0.1:${port}/assets/dashboard.js`)).text(), 'original dashboard', 'Failed builds preserve the active host bundle');
 
   const saved = configModule.readConfig(configPath);
   await writeFile(launcherPath, oldLauncher);
@@ -176,11 +203,14 @@ try {
   assert.match(await readFile(path.join(storage, 'standalone-update.log'), 'utf8'), /Shutdown refused/);
   db.prepare('UPDATE state SET value=? WHERE namespace=? AND key=?')
     .run(JSON.stringify({ text: JSON.stringify(saved) }), 'files', path.basename(configPath));
-  await writeFile(path.join(storage, 'fail-start'), '1');
+  const rollbackRoot = (await state()).root;
+  await writeFile(path.join(fixture, 'out', 'fail-live'), '1');
   const startupFailure = await launch('update-standalone.cjs', ['--restart-only', '--data-dir', storage]).done;
   assert.equal(startupFailure.code, 1, startupFailure.output);
+  assert.match(startupFailure.output, /prior build was restored/);
+  assert.equal((await state()).root, rollbackRoot, 'A candidate boot failure restores the verified build on the same port');
   assert.match(await readFile(path.join(storage, 'standalone-update.log'), 'utf8'), /Fixture startup failure/, 'Background startup preserves its original error');
-  await rm(path.join(storage, 'fail-start'));
+  await rm(path.join(fixture, 'out', 'fail-live'));
   const unrelatedVbs = oldVbs.replace(configPath, path.join(fixture, 'another-storage', 'always-online-relay.json'));
   await writeFile(loginVbs, unrelatedVbs);
   await rm(loginBatch);

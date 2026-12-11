@@ -13,16 +13,27 @@ export function officeActor(user: { id: string; username: string; displayName: s
 export function currentOfficeActor(): OfficeActor | undefined { return context.getStore(); }
 export function withOfficeActor<T>(actor: OfficeActor, work: () => T): T { return context.run(actor, work); }
 
+function appendOfficeAudit(store: NonNullable<ReturnType<typeof getSqliteStateStore>>, action: string, status: string, actor: OfficeActor, sessionId?: string): void {
+  const namespace = actor.id === 'master' ? 'master-office-audit' : 'office-audit';
+  const entries = store.get<OfficeAuditEntry[]>(namespace, "entries") ?? [];
+  store.set(namespace, "entries", [{ id: randomUUID(), at: Date.now(), actor, action, status, ...(sessionId ? { sessionId } : {}) }, ...entries].slice(0, 500));
+}
+
 export function recordOfficeAudit(action: string, status: string, actor = currentOfficeActor(), sessionId?: string): boolean {
   if (!actor) return true;
   const store = getSqliteStateStore();
   if (!store) return true;
   try {
-    store.transaction(() => {
-      const namespace = actor.id === 'master' ? 'master-office-audit' : 'office-audit';
-      const entries = store.get<OfficeAuditEntry[]>(namespace, "entries") ?? [];
-      store.set(namespace, "entries", [{ id: randomUUID(), at: Date.now(), actor, action, status, ...(sessionId ? { sessionId } : {}) }, ...entries].slice(0, 500));
-    });
+    store.transaction(() => appendOfficeAudit(store, action, status, actor, sessionId));
+    return true;
+  } catch (error) { console.warn("[codexManager] user audit could not be saved", error); return false; }
+}
+
+export async function recordDashboardOfficeAudit(action: string, status: string, actor: OfficeActor, sessionId?: string): Promise<boolean> {
+  const store = getSqliteStateStore();
+  if (!store) return true;
+  try {
+    await store.writeTransaction(() => appendOfficeAudit(store, action, status, actor, sessionId), 50);
     return true;
   } catch (error) { console.warn("[codexManager] user audit could not be saved", error); return false; }
 }
@@ -52,7 +63,8 @@ export function recordSessionInitiator(sessionId: string, actor = currentOfficeA
 export function withSessionInitiator(session: DashboardCliSessionSummary): DashboardCliSessionSummary {
   if (session.remote || session.deviceId) return session;
   const store = getSqliteStateStore();
-  let actor = store?.get<{ startedBy: OfficeActor; lastRunBy: OfficeActor }>('master-session-actors', session.id);
+  let actor: { startedBy: OfficeActor; lastRunBy: OfficeActor } | undefined;
+  try { actor = store?.get('master-session-actors', session.id); } catch { /* Read available attribution from the other namespace. */ }
   try { actor ??= store?.get("office-session-actors", session.id); } catch { /* Optional attribution must not block master conversations. */ }
   return actor ? { ...session, startedBy: actor.startedBy, lastRunBy: actor.lastRunBy } : session;
 }

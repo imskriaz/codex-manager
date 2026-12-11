@@ -17,7 +17,7 @@ vi.mock('../src/services/storageMaintenance', () => ({ registerStorageMaintenanc
 vi.mock('../src/services/standaloneCapacityRetry', () => ({ registerStandaloneCapacityRetry: () => disposable('capacity-retry') }));
 vi.mock("../src/services/workspaceTools", () => ({ registerWorkspaceTerminalMonitoring: () => disposable("terminals") }));
 vi.mock("../src/services/modelCapacitySwitch", () => ({ registerModelCapacitySwitch: () => disposable("capacity") }));
-vi.mock("../src/services/quotaRecoveryAutoResume", () => ({ registerQuotaRecoveryAutoResume: () => disposable("quota-recovery") }));
+vi.mock("../src/services/standaloneQuotaRecovery", () => ({ registerStandaloneQuotaRecovery: () => disposable("quota-recovery") }));
 vi.mock('../src/application/accounts/quota', () => ({
   maybeAutoSwitchForActiveQuota: vi.fn().mockResolvedValue(true),
   prepareAccountForAutoResume: vi.fn(async (repo: { listAccounts: () => Promise<any[]> }, _view: unknown, canUse?: (id: string) => boolean) => {

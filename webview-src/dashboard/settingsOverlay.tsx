@@ -107,6 +107,9 @@ export function SettingsOverlay(props: {
   onPickCodexAppPath: () => void;
   onClearCodexAppPath: () => void;
   onClearUsageHistory: () => void;
+  onClearCapacityHistory: (targetDeviceId?: string) => void;
+  clearCapacityHistoryPending: boolean;
+  capacityHistoryNotice?: DashboardNotice;
   onExportBackup: () => void;
   onShowLogs: () => void;
   onImportBackup: () => void;
@@ -225,6 +228,11 @@ export function SettingsOverlay(props: {
   }, [canManageTeam, activeTab, props.settings, teamSection]);
   const [clearQuotaOpen, setClearQuotaOpen] = useState(false);
   useEffect(()=>setClearQuotaOpen(false),[props.open,props.targetDeviceId]);
+  const [clearCapacityTarget, setClearCapacityTarget] = useState<{ deviceId?: string }>();
+  const [capacityRetentionPreview, setCapacityRetentionPreview] = useState<number>();
+  const clearCapacityDisabled = props.clearCapacityHistoryPending || props.targetConnected === false || props.connected === false;
+  useEffect(() => setClearCapacityTarget(undefined), [props.open, props.targetDeviceId]);
+  useEffect(() => setCapacityRetentionPreview(undefined), [props.open, props.targetDeviceId, props.connected, props.targetConnected]);
   const [logRetentionPreview, setLogRetentionPreview] = useState<number>();
   const [userTab, setUserTab] = useState('general');
   useEffect(() => { if (props.open) setUserTab('general'); }, [props.open, props.office?.id]);
@@ -756,6 +764,12 @@ export function SettingsOverlay(props: {
                         <option value="standalone">Standalone</option>
                       </select>
                     </label> : null}
+                    {props.settings.autoResumeEnabled && props.settings.standaloneQuotaFastResume !== undefined ? <SettingsToggleBlock
+                      title="Fast standalone quota recovery"
+                      sub="Continue verified standalone turns after switching to a verified account."
+                      enabled={props.settings.standaloneQuotaFastResume}
+                      onToggle={enabled => patchAndSend('standaloneQuotaFastResume', enabled)}
+                    /> : null}
                   </div>
                   <div class="settings-note">{props.copy.autoSwitchAnyNote}</div>
                 </div>
@@ -859,6 +873,63 @@ export function SettingsOverlay(props: {
                 />
               </div>
 
+
+              <div class="settings-block settings-block-wide settings-history-block">
+                <div class="settings-toggle-head">
+                  <div class="settings-block-head">
+                    <div class="settings-block-title">Capacity log</div>
+                    <div class="settings-block-sub">Manage saved capacity and overload events.</div>
+                  </div>
+                  <button
+                    class="settings-history-clear"
+                    type="button"
+                    disabled={clearCapacityDisabled}
+                    title="Clear capacity log"
+                    aria-label="Clear capacity log"
+                    onClick={() => setClearCapacityTarget({ deviceId: props.targetDeviceId })}
+                  >
+                    {renderRemoveIcon()}
+                  </button>
+                </div>
+                {props.clearCapacityHistoryPending ? <div class="settings-note" role="status">Clearing capacity log…</div> : null}
+                {props.capacityHistoryNotice ? (
+                  <div class={`settings-note${props.capacityHistoryNotice.level === 'info' ? '' : ' settings-notice-warning'}`} role={props.capacityHistoryNotice.level === 'error' ? 'alert' : 'status'}>
+                    {props.capacityHistoryNotice.message}
+                  </div>
+                ) : null}
+                <ModalShell
+                  open={props.open && clearCapacityTarget !== undefined && clearCapacityTarget.deviceId === props.targetDeviceId}
+                  title="Clear capacity log?"
+                  closeLabel="Cancel clearing the capacity log"
+                  className="dashboard-modal-compact dashboard-confirm-modal"
+                  onClose={() => setClearCapacityTarget(undefined)}
+                >
+                  <p>Delete saved capacity and overload events for {props.targetName}. New capacity events will continue recording.</p>
+                  <div class="modal-actions">
+                    <button type="button" onClick={() => setClearCapacityTarget(undefined)}>Cancel</button>
+                    <button type="button" class="danger" disabled={clearCapacityDisabled} onClick={() => {
+                      if (!clearCapacityTarget || clearCapacityTarget.deviceId !== props.targetDeviceId || clearCapacityDisabled) return;
+                      setClearCapacityTarget(undefined);
+                      props.onClearCapacityHistory(clearCapacityTarget.deviceId);
+                    }}>Clear capacity log</button>
+                  </div>
+                </ModalShell>
+                {props.targetDeviceId ? (
+                  <div class="settings-note">Open Settings on {props.targetName} to change its capacity log retention.</div>
+                ) : <SettingsDiscreteSlider
+                  value={capacityRetentionPreview ?? props.settings.capacityHistoryRetentionDays ?? 30}
+                  values={USAGE_HISTORY_RETENTION_VALUES}
+                  accent="sky"
+                  scaleValues={[1, 7, 30, 60, 90]}
+                  valueLabel={value => `${value} days`}
+                  description={value => `Keep ${value} days of capacity log history.`}
+                  onPreview={setCapacityRetentionPreview}
+                  onCommit={value => {
+                    setCapacityRetentionPreview(undefined);
+                    if (value !== (props.settings.capacityHistoryRetentionDays ?? 30)) props.onSendSetting('capacityHistoryRetentionDays', value);
+                  }}
+                />}
+              </div>
 
               <div class="settings-block settings-block-wide">
                 <div class="settings-block-head">
@@ -1021,7 +1092,7 @@ function resolveSettingsNavigationCopy(lang: DashboardState["lang"]): {
         id: "data",
         label: "Data",
         heading: "History & backups",
-        description: "Quota graph retention and manual backup transfer."
+        description: "Quota and capacity history, with manual backup transfer."
       }
     ]
   };

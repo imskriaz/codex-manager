@@ -1,4 +1,10 @@
 # Changelog
+## 3.0.10
+- Prepare a backup account at the quota warning threshold and resume verified standalone conversations after a confirmed quota rejection.
+- Manage capacity and overload history in Settings under History & backups, with independent retention and confirmed clearing.
+- Load recent conversation history and saved task boards sooner, and show confirmed account selections without waiting for a dashboard refresh.
+- Preflight standalone updates before handoff and restore a verified prior build when startup fails and storage is compatible.
+
 ## 3.0.9
 - Restore model-switch notices in saved and live session history, keeping them visible after turn completion.
 - Open ChatGPT desktop with a local owner connection on Windows so the browser dashboard can steer its running Codex turns.

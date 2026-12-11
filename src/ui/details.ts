@@ -7,7 +7,7 @@ import { formatAccountStructure } from "../application/dashboard/copy";
 import { getDashboardCopy } from "../application/dashboard/copy";
 import type { DashboardCapacityAccountHistory, DashboardThemeOption } from "../domain/dashboard/types";
 import { buildCapacityTimeline } from "../domain/dashboard/capacityTimeline";
-import { getCodexManagerConfiguration, normalizeDashboardTheme, normalizeUsageHistoryRetentionDays } from "../infrastructure/config/extensionSettings";
+import { getCapacityHistoryRetentionDays, getCodexManagerConfiguration, normalizeDashboardTheme } from "../infrastructure/config/extensionSettings";
 import type { DashboardLanguage } from "../localization/languages";
 import { getIntlLocale } from "../localization/languages";
 import { detailCopyResources } from "../localization/resources/details";
@@ -561,7 +561,7 @@ function renderAccountIssues(accountId: string, copy: DetailCopy): string {
   try {
     const store = getSqliteStateStore();
     if (store) {
-      const days = normalizeUsageHistoryRetentionDays(getCodexManagerConfiguration().get<number>('usageHistoryRetentionDays', 30));
+      const days = getCapacityHistoryRetentionDays();
       [history] = readCapacityHistory(store, [accountId], days);
       available = true;
     }

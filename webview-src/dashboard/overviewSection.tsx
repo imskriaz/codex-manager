@@ -304,7 +304,7 @@ export function OverviewSection(props: {
               lang={props.lang}
               usageGraphData={props.usageGraphData}
               capacityHistory={props.capacityHistory}
-              capacityRetentionDays={settings.usageHistoryRetentionDays}
+              capacityRetentionDays={settings.capacityHistoryRetentionDays ?? 30}
               usageGraphPending={props.usageGraphPending}
               usageGraphError={props.usageGraphError}
               usageGraphRevision={props.usageGraphRevision}

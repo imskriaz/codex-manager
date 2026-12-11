@@ -71,6 +71,15 @@ it('enforces multiple project scopes on state, session ownership, remote targets
   for (const project of [first, second]) expect((await request(multi.token, '/api/state?projectPath=' + encodeURIComponent(project))).status).toBe(200);
 });
 
+it('keeps capacity log deletion in the dashboard when an API token grants every operation', async () => {
+  const { token } = await createDashboardApiToken(context, { name: 'All project operations', permissions: ['*'] });
+  const schema = await request(token, '/api/schema').then(response => response.json());
+  expect(schema.actions).not.toContain('clearCapacityHistory');
+  const denied = await request(token, '/api/message', action('clearCapacityHistory', { confirmed: true }));
+  expect(denied.status).toBe(403);
+  expect(dispatch).not.toHaveBeenCalled();
+});
+
 it('rejects invalid, revoked and disabled tokens despite a local browser authentication fallback', async () => {
   const { token, record } = await createDashboardApiToken(context, { name: 'Read', permissions: ['state'] });
   expect((await request('cm_' + '0'.repeat(64), '/api/schema')).status).toBe(401);

@@ -248,6 +248,11 @@ export function TaskBoard(props: {
   useEffect(() => {
     if (props.shared || props.active === false) return;
     let disposed = false;
+    if (project && props.connected && !recentBoards.current.has(scope)) {
+      void call('getProjectBoard', { taskSavedOnly: true }).then(result => {
+        if (!disposed && !receivedBoard.current && !recentBoards.current.has(scope)) apply(result.projectBoard);
+      }).catch(() => { /* The live refresh reports a failure if neither read succeeds. */ });
+    }
     const revalidate = async () => {
       if (!document.hidden && !disposed) { await refresh(); if (outboxRef.current.length) await sync(); }
     };

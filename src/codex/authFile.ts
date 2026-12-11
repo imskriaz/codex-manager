@@ -17,6 +17,7 @@ import { runCrossWindowExclusive } from "../utils/crossWindowOperations";
 
 /** macOS 下 Codex 读取凭证的 Keychain service */
 const CODEX_KEYCHAIN_SERVICE = "Codex Auth";
+const CODEX_KEYCHAIN_TIMEOUT_MS = 1_500;
 const AUTH_READ_RETRY_DELAYS_MS = [20, 50, 100];
 
 // Serialize all auth.json mutations. Account switching and background token
@@ -243,14 +244,14 @@ function delay(ms: number): Promise<void> {
  *
  * @param tokens - 认证令牌
  */
-export async function writeAuthFile(tokens: CodexTokens): Promise<void> {
+export async function writeAuthFile(tokens: CodexTokens): Promise<string | undefined> {
   return enqueueAuthFileOperation(async () => {
     assertWritableTokens(tokens);
     const authFile = buildCodexAuthFile(tokens);
     const content = JSON.stringify(authFile, null, 2);
 
     await writeAuthJsonAtomic(getAuthJsonPath(), content);
-    await syncCodexKeychain(content);
+    return syncCodexKeychain(content);
   });
 }
 
@@ -395,7 +396,7 @@ export async function replaceAuthFileWithRetry(
  * 读取凭证。仅写 auth.json 会导致 codex 扩展仍使用旧账号凭证，表现为登出/账号串台。
  * 失败仅记录，不阻断主流程。
  */
-async function syncCodexKeychain(authJsonContent: string): Promise<void> {
+async function syncCodexKeychain(authJsonContent: string): Promise<string | undefined> {
   if (process.platform !== "darwin") {
     return;
   }
@@ -406,9 +407,10 @@ async function syncCodexKeychain(authJsonContent: string): Promise<void> {
       execFile(
         "security",
         ["add-generic-password", "-U", "-s", CODEX_KEYCHAIN_SERVICE, "-a", account, "-w", authJsonContent],
+        { timeout: CODEX_KEYCHAIN_TIMEOUT_MS, killSignal: "SIGKILL" },
         (error) => {
           if (error) {
-            reject(error instanceof Error ? error : new Error("Failed to update the Codex keychain", { cause: error }));
+            reject(new Error("Codex Keychain update could not be confirmed."));
           } else {
             resolve();
           }
@@ -416,8 +418,12 @@ async function syncCodexKeychain(authJsonContent: string): Promise<void> {
       );
     });
   } catch {
-    // Keychain 同步为 best-effort，失败不阻断 auth.json 写入。
+    const warning = "the macOS Keychain update could not be confirmed. Check the active account in Codex and sign in there if needed.";
+    // Child process errors can include the command arguments and credentials.
+    console.warn(`[codexManager] ${warning}`);
+    return warning;
   }
+  return undefined;
 }
 
 async function deleteCodexKeychainCredential(): Promise<void> {
@@ -430,15 +436,14 @@ async function deleteCodexKeychainCredential(): Promise<void> {
     execFile(
       "security",
       ["delete-generic-password", "-s", CODEX_KEYCHAIN_SERVICE, "-a", account],
+      { timeout: CODEX_KEYCHAIN_TIMEOUT_MS, killSignal: "SIGKILL" },
       (error, _stdout, stderr) => {
         const detail = String(stderr ?? "");
         if (!error || detail.toLowerCase().includes("could not be found")) {
           resolve();
           return;
         }
-        reject(
-          error instanceof Error ? error : new Error("Failed to remove the Codex keychain credential", { cause: error })
-        );
+        reject(new Error("The Codex Keychain sign-out could not be confirmed. Verify the active account before retrying."));
       }
     );
   });

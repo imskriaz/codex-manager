@@ -247,6 +247,9 @@ export type CliSessionsPageProps = {
   composerConfig?: DashboardCliComposerConfig;
   loading: boolean;
   messagesLoading: boolean;
+  historyWarnings?: string[];
+  onLoadOlderMessages?: () => void;
+  onLoadHistoryMedia?: () => void;
   sending: boolean;
   stopping: boolean;
   mutating: boolean;
@@ -1069,7 +1072,10 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     if (toolsCollapsed || !props.selectedSession) return;
     const kind = workspaceTabKind(activeContextTab), path = workspaceTabPath(activeContextTab);
     if (kind === 'files') { if (path) props.onReadFile(path, toolProjectPath); else props.onListFiles(toolProjectPath); }
-    else if (toolProjectPath && kind === 'env') props.onRefreshEnvironment(toolProjectPath, undefined, undefined, true);
+    else if (kind === 'env') {
+      if (toolProjectPath) props.onRefreshEnvironment(toolProjectPath, undefined, undefined, true);
+      if (props.composerConfig?.terminalSupported !== false) props.onListTerminals();
+    }
   }, [contextProjectKey, props.dashboardMode, props.taskBoardActive, props.selectedSession?.id, toolsCollapsed, props.connected, props.standalone]);
   const currentWorkspaceData = !props.workspaceScopeKey || props.workspaceScopeKey === contextProjectKey;
   const browserPages = contextProjectState.browserPages ?? [];
@@ -1863,8 +1869,17 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
               /> : <header class="cli-conversation-header"><span id="session-sidebar-toggle-slot" class="content-sidebar-slot" /><strong>{visiblePendingMessages[0]?.message.text.slice(0, 80) || 'New session'}</strong></header>}
               {deleteTarget && !deleteTarget.archived ? <DeleteConfirmation title={deleteTarget.title} onCancel={() => { setDeleteTarget(undefined); reportLocalFeedback({ level: "info", message: "Session deletion cancelled." }); }} onDelete={() => { const target = deleteTarget; setDeleteTarget(undefined); props.onDelete(target); }} /> : null}
               <div class="cli-message-region"><section ref={messageViewportRef} class="cli-message-viewport" aria-live="polite" aria-busy={props.messagesLoading} onScroll={updateMessageScrollState}>
+                {props.selectedSession?.quotaRecovery?.status === 'held'
+                  ? sessionNotice('Standalone quota recovery is on hold. Your work is saved. Review this conversation before retrying.')
+                  : props.selectedSession?.quotaRecovery?.status === 'waiting' || props.selectedSession?.quotaRecovery?.status === 'switching' || props.selectedSession?.quotaRecovery?.status === 'starting'
+                    ? sessionNotice('Standalone is checking quota or starting the continuation.') : null}
                 {props.messagesLoading && props.messages.length === 0 ? <MessageSkeleton /> : null}
                 {props.messagesError ? <InlineError text={props.messagesError} retry={props.onRefreshMessages} /> : null}
+                {!selectedArchived && (props.onLoadOlderMessages || props.onLoadHistoryMedia || props.historyWarnings?.length) ? <div class="cli-history-tools">
+                  {props.onLoadOlderMessages ? <button type="button" disabled={props.connected === false || props.messagesLoading} onClick={() => { followLatestRef.current = false; props.onLoadOlderMessages?.(); }}>Load older messages</button> : null}
+                  {props.onLoadHistoryMedia ? <button type="button" disabled={props.connected === false || props.messagesLoading} onClick={props.onLoadHistoryMedia}>Load recent images</button> : null}
+                  {props.historyWarnings?.map(warning => <p key={warning} role="status">{warning}</p>)}
+                </div> : null}
                 {!pendingNewChat && !props.messagesLoading && !props.messagesError && props.messages.length === 0 ? <ConversationEmpty archived={selectedArchived} logoUri={props.logoUri} /> : null}
                 <div ref={messagesContentRef} class="cli-session-messages" onPointerDownCapture={(event) => { if ((event.target as Element).closest("summary,button,img")) followLatestRef.current = false; }} onClick={(event) => { if ((event.target as Element).closest("summary,button,img")) followLatestRef.current = false; }}>
                   <SessionLinkContext.Provider value={sessionLinkActions}><SessionTranscript hiddenQuestionId={composerQuestion?.id} hiddenPlanId={composerPlan?.message.id} quotaRecoveryMessageId={quotaError?.id} agentSessions={relatedAgents} onOpenAgent={id => {

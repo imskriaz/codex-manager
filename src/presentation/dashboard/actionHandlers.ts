@@ -9,7 +9,7 @@ import { readClaudeAdaptiveEffort, readClaudeProxyContextWindows, readClaudeProx
 import { requestLocalTeamSettings } from '../../services/teamSettingsRequest';
 import { AlwaysOnlineServer } from '../../services/alwaysOnlineServer';
 import { resolveMasterOfficeUsername } from '../../services/officeUsers';
-import { localMasterActor, recordOfficeAudit, recordSessionInitiator, withOfficeActor, withSessionInitiator, type OfficeActor } from '../../services/officeAudit';
+import { localMasterActor, recordDashboardOfficeAudit, recordSessionInitiator, withOfficeActor, withSessionInitiator, type OfficeActor } from '../../services/officeAudit';
 import { readNativeCodexSessionRunning } from "../../services/codexNativeSessionStatus";
 import { chatAttachmentPreviews, prepareChatInput } from '../../domain/chatAttachments';
 import { browseWorkspaceFolders, createWorkspaceFolder, createWorkspaceProject, readWorkspaceProjects, renameWorkspaceProject, removeWorkspaceProject } from '../../services/workspaceProjects';
@@ -56,6 +56,7 @@ import {
   readCodexCliSessions,
   getCodexSessionReadNotice,
   readCodexCliSessionMessages,
+  readCodexCliSessionMessagePage,
   renameCodexCliSession,
   moveCodexCliSession,
   setCodexSessionGoalStatus,
@@ -123,6 +124,10 @@ import { isAutoSwitchLocked, updateAutoSwitchLock } from "../workbench/autoSwitc
 import { getTokenAutomationSnapshot } from "../workbench/tokenAutomationState";
 import { copyDashboardApiToken, createDashboardApiToken, listDashboardApiTokens, revokeDashboardApiToken } from '../../services/dashboardApiToken';
 import { readProjectBoard, readSavedProjectBoard, readProjectTaskDetails } from '../../services/projectBoard';
+import { getSqliteStateStore } from '../../storage/sqliteState';
+import { clearCapacityHistory } from '../../storage/sqliteCapacityHistory';
+import { isConfirmedSessionDeleted } from '../../storage/sqliteSessions';
+import { providerConversation } from '../../services/sessionProviders';
 import { deleteProjectTask, saveProjectTaskWithAttachments, addProjectCommentWithAttachments, readProjectAttachment, createProjectShare, revokeProjectShares, resetProjectTaskStart } from '../../services/projectTasks';
 import { resolveWorkspaceProjectPathAsync } from '../../services/workspaceTools';
 import {
@@ -135,89 +140,6 @@ import { homedir } from "node:os";
 import { manageWorkspaceRuntime } from '../../services/workspaceRuntimes';
 import { readApiProxyHistory, clearApiProxyHistory } from '../../services/aiProxyHistory';
 
-const COMMAND_ROUTED_ACTIONS = new Set<DashboardActionName>([
-  'manageWorkspaceRuntime',
-  "teamSettingsRequest",
-  "checkSystemStartup",
-  "enableSystemStartup",
-  "addAccount",
-  "saveApiAccount",
-  "generateApiToken", "editApiToken", "copyApiToken", "listApiTokens", "clearApiProxyLogs", "saveApiProxyModelMapping", "revokeApiToken", "getProjectBoard", "getProjectTaskDetails", "saveProjectTask", "deleteProjectTask", "addProjectComment", "startProjectTask", "startProjectSubtask", "moveProjectTask", "resetProjectTaskStart", "shareProjectBoard", "revokeProjectShares",
-  "setPrivacyMode",
-  "setCrossPcSyncEnabled",
-  "importCurrent",
-  "inspectCurrentAuth",
-  "reopenCodexUi",
-  "completeOnboarding",
-  "refreshAll",
-  "configureEncryptedSync",
-  "getMasterUsername",
-  "rotateMasterUsername",
-  "syncNow",
-  "setEncryptedSyncRegistryOverride",
-  "openDashboard",
-  "openWebDashboard",
-  "reauthorize",
-  "details",
-  "refresh",
-  "remove",
-  "prepareOAuthSession",
-  // These actions are read-only, window-local, or navigation-only. They must
-  // remain usable while another window owns an account mutation or is already
-  // reloading. Actions that delegate to registered commands rely on the
-  // command's narrower operation lock instead of taking a second one here.
-  "shareTokens",
-  "exportBackup",
-  "downloadLogs",
-  "viewLogs",
-  "openNetworkLogs",
-  "exportAuthFile",
-  "copyText",
-  "openExternalUrl",
-  "downloadJsonFile",
-  "previewImportSharedJson",
-  "cancelOAuthSession",
-  "refreshView",
-  "reloadPrompt",
-  "getResetCredits",
-  "getDailyUsage",
-  "getUsageGraph",
-  "clearUsageHistory",
-  "openNewCodexWebview",
-  "resumeCodexSessions",
-  "setCodexSessionGoalStatus",
-  "setCodexSessionAutoResume",
-  "setCodexSessionQueue",
-  "startCodexCliSession",
-  "getCodexSkills",
-  "listCodexCliSessions",
-  "getCodexCliSessionMessages",
-  "getCodexSubAgentMessages",
-  "sendCodexCliSessionMessage",
-  "steerCodexCliSessionTurn",
-  "cancelCodexCliSessionTurn",
-  "respondCodexServerRequest",
-  "openCodexCliSession",
-  "renameCodexCliSession",
-  "forkCodexCliSession",
-  "archiveCodexCliSession",
-  "unarchiveCodexCliSession",
-  "deleteCodexCliSession",
-  "getWorkspaceEnvironment",
-  "coordinateCodexSessions", "workspacePanel", "workspaceBrowser", "workspaceTerminal", "workspaceGit", "workspaceGitHub", "sessionArtifact",
-  "listWorkspaceFiles",
-  "readWorkspaceFile",
-  "saveWorkspaceFile",
-  "deleteWorkspaceFile",
-  "listWorkspaceTerminals",
-  "createWorkspaceTerminal",
-  "focusWorkspaceTerminal",
-  "runWorkspaceTerminalCommand",
-  "cancelWorkspaceTerminalCommand",
-  "closeWorkspaceTerminal",
-  "commitWorkspaceChanges",
-  "pushWorkspaceBranch"
-]);
 import type { DashboardOAuthCoordinator } from "./oauthCoordinator";
 import { ExtensionSettingsStore } from "../../infrastructure/config/extensionSettings";
 import { handleDashboardSettingUpdate, normalizeCloudflaredDomain } from "./settings";
@@ -276,15 +198,27 @@ const ACCOUNT_REQUIRED_ACTIONS = new Set<DashboardActionName>([
 ]);
 
 type SessionActionResult = Awaited<ReturnType<typeof executeDashboardActionMessageCore>>;
-const sessionActionRequestsByContext = new WeakMap<vscode.ExtensionContext, Map<string, {
-  fingerprint: string; expiresAt: number; pending: boolean; result: Promise<SessionActionResult>;
-}>>();
-const recentSessionActionFingerprintsByContext = new WeakMap<vscode.ExtensionContext, Map<string, {
-  expiresAt: number; result: Promise<SessionActionResult>;
-}>>();
+type SessionActionRequest = { fingerprint: string; expiresAt: number; result: Promise<SessionActionResult> };
+const sessionActionRequestsByContext = new WeakMap<vscode.ExtensionContext, {
+  active: Map<string, SessionActionRequest>;
+  receipts: Map<string, SessionActionRequest>;
+  fingerprints: Map<string, SessionActionRequest>;
+}>();
 const SESSION_REQUEST_TTL_MS = 10 * 60_000;
 const SESSION_DUPLICATE_FENCE_MS = 5_000;
 const MAX_SESSION_REQUESTS = 128;
+const MAX_SESSION_RECEIPTS = 2048;
+const ROUTINE_DASHBOARD_ACTIONS = new Set<DashboardActionName>([
+  'getMasterUsername', 'getDailyUsage', 'getUsageGraph', 'viewLogs', 'downloadLogs', 'clearLogs', 'getMaintenanceStatus',
+  'getMaintenancePage', 'getCodexSkills', 'listCodexCliSessions', 'getCodexCliSessionMessages', 'getCodexSubAgentMessages',
+  'getWorkspaceEnvironment', 'listWorkspaceFiles', 'readWorkspaceFile', 'listWorkspaceTerminals', 'getProjectBoard',
+  'getProjectTaskDetails', 'refreshView'
+]);
+
+function retainSessionReceipt(cache: Map<string, SessionActionRequest>, key: string, receipt: SessionActionRequest): void {
+  if (cache.size >= MAX_SESSION_RECEIPTS) cache.delete(cache.keys().next().value!);
+  cache.set(key, receipt);
+}
 
 export function executeDashboardActionMessage(
   ctx: DashboardActionContext,
@@ -292,17 +226,25 @@ export function executeDashboardActionMessage(
 ): ReturnType<typeof executeDashboardActionMessageInTransport> {
   const actor = ctx.actor ?? (ctx.hostKind !== "browser" ? localMasterActor : { id: "host", name: "Host service" });
   return withOfficeActor(actor, async () => {
-    const audit = message.payload?.automatic !== true && !message.requestId.startsWith("auto-") && !["getMasterUsername", "getDailyUsage", "getUsageGraph", "viewLogs", "listCodexCliSessions"].includes(message.action);
-    if (audit) recordOfficeAudit(message.action, "started", actor, message.payload?.sessionId);
-    const result = await withCodexAppServerTransport(ctx.hostKind === "browser" ? browserCodexAppServerTransport() : "stdio", () => executeDashboardActionMessageInTransport(ctx, message));
+    const audit = message.payload?.automatic !== true && !message.requestId?.startsWith?.("auto-") && !ROUTINE_DASHBOARD_ACTIONS.has(message.action);
+    const recordingStarted = audit ? recordDashboardOfficeAudit(message.action, "started", actor, message.payload?.sessionId) : undefined;
+    const outcome = await withCodexAppServerTransport(ctx.hostKind === "browser" ? browserCodexAppServerTransport() : "stdio", () => executeDashboardActionMessageInTransport(ctx, message));
+    const result = { ...outcome, ...(outcome.payload ? { payload: { ...outcome.payload } } : {}) };
+    const warn = (message: string) => {
+      const notice = result.payload?.notice;
+      result.payload = { ...result.payload, notice: { level: 'warning', message: notice ? `${notice.message} ${message}` : message } };
+    };
     const sessionId = result.payload?.cliSession?.id ?? message.payload?.sessionId;
     if (result.status === "completed" && sessionId && ["startCodexCliSession", "sendCodexCliSessionMessage", "steerCodexCliSessionTurn"].includes(message.action)) {
       try { recordSessionInitiator(sessionId, actor); }
-      catch { result.payload = { ...result.payload, notice: { level: "warning", message: "The session action completed, but its user attribution could not be saved." } }; }
+      catch { warn('The session action completed, but its user attribution could not be saved.'); }
     }
     if (result.payload?.cliSession) result.payload.cliSession = withSessionInitiator(result.payload.cliSession);
     if (result.payload?.cliSessions) result.payload.cliSessions = result.payload.cliSessions.map(withSessionInitiator);
-    if (audit && !recordOfficeAudit(message.action, result.status, actor, sessionId)) result.payload = { ...result.payload, notice: { level: "warning", message: "The action finished, but its audit record could not be saved." } };
+    if (audit) {
+      const [started, finished] = await Promise.all([recordingStarted, recordDashboardOfficeAudit(message.action, result.status, actor, sessionId)]);
+      if (!started || !finished) warn('The action finished, but its audit record could not be saved.');
+    }
     return result;
   });
 }
@@ -342,51 +284,54 @@ async function executeDashboardActionMessageInTransport(
     return { status: "failed", errorMessage: "The session request identifier is invalid. Refresh the session and try again." };
   let sessionActionRequests = sessionActionRequestsByContext.get(ctx.context);
   if (!sessionActionRequests) {
-    sessionActionRequests = new Map();
+    sessionActionRequests = { active: new Map(), receipts: new Map(), fingerprints: new Map() };
     sessionActionRequestsByContext.set(ctx.context, sessionActionRequests);
   }
+  const { active, receipts, fingerprints } = sessionActionRequests;
   const now = Date.now();
-  for (const [id, request] of sessionActionRequests) {
-    if (!request.pending && request.expiresAt <= now) sessionActionRequests.delete(id);
-  }
-  const fingerprint = createHash("sha256").update(JSON.stringify([message.action, message.accountId, message.payload])).digest("hex");
-  let recentFingerprints = recentSessionActionFingerprintsByContext.get(ctx.context);
-  if (!recentFingerprints) {
-    recentFingerprints = new Map();
-    recentSessionActionFingerprintsByContext.set(ctx.context, recentFingerprints);
-  }
-  for (const [key, entry] of recentFingerprints) if (entry.expiresAt <= now) recentFingerprints.delete(key);
-  const recent = recentFingerprints.get(fingerprint);
-  if (recent && recent.expiresAt > now) return recent.result;
-  const existing = sessionActionRequests.get(message.requestId);
+  for (const [key, receipt] of receipts) if (receipt.expiresAt <= now) receipts.delete(key);
+  for (const [key, receipt] of fingerprints) if (receipt.expiresAt <= now) fingerprints.delete(key);
+  const scope = [ctx.actor?.id ?? (ctx.hostKind === 'browser' ? 'host' : localMasterActor.id), ctx.authenticatedMasterAccess === true];
+  const key = JSON.stringify([...scope, message.requestId]);
+  const fingerprint = createHash('sha256').update(JSON.stringify([...scope, message.action, message.accountId, message.payload])).digest('hex');
+  const existing = active.get(key) ?? receipts.get(key);
   if (existing) return existing.fingerprint === fingerprint ? existing.result : {
     status: "failed", errorMessage: "This request identifier was already used for a different session action. Refresh and try again."
   };
-  if (sessionActionRequests.size >= MAX_SESSION_REQUESTS) return {
-    status: "failed", errorMessage: "The session request queue is full. Wait for recent requests to expire before retrying."
-  };
-  const request = { fingerprint, expiresAt: now + SESSION_REQUEST_TTL_MS, pending: true, result: Promise.resolve({ status: "failed" } as SessionActionResult) };
-  sessionActionRequests.set(message.requestId, request);
-  request.result = Promise.resolve().then(execute).then((result) => {
-    request.pending = false;
-    request.expiresAt = Date.now() + SESSION_REQUEST_TTL_MS;
-    // Retain the outcome, without retaining transcripts, attachments or live snapshots.
-    request.result = Promise.resolve(message.action === 'sessionArtifact' ? result : {
-      status: result.status, errorMessage: result.errorMessage,
-      payload: result.payload ? { cliSession: result.payload.cliSession, notice: result.payload.notice } : undefined
+  const recent = fingerprints.get(fingerprint);
+  if (recent) {
+    const alias = { ...recent, expiresAt: now + SESSION_REQUEST_TTL_MS };
+    retainSessionReceipt(receipts, key, alias);
+    void recent.result.then(result => {
+      alias.result = Promise.resolve(compactSessionActionResult(result));
+      alias.expiresAt = Date.now() + SESSION_REQUEST_TTL_MS;
     });
+    return recent.result;
+  }
+  if (active.size >= MAX_SESSION_REQUESTS) return {
+    status: "failed", errorMessage: "The session request queue is full. Wait for active requests to finish before retrying."
+  };
+  const settle = (result: SessionActionResult): SessionActionResult => {
+    active.delete(key);
+    // Retain the outcome, without retaining transcripts, attachments or live snapshots.
+    const receipt = { fingerprint, expiresAt: Date.now() + SESSION_REQUEST_TTL_MS,
+      result: Promise.resolve(message.action === 'sessionArtifact' ? result : compactSessionActionResult(result)) };
+    retainSessionReceipt(receipts, key, receipt);
+    if (fingerprints.get(fingerprint) === request) fingerprints.set(fingerprint, { ...receipt, expiresAt: request.expiresAt });
     return result;
-  }, (error: unknown) => {
-    const result: SessionActionResult = { status: "failed", errorMessage: getErrorMessage(error) };
-    request.pending = false;
-    request.expiresAt = Date.now() + SESSION_REQUEST_TTL_MS;
-    request.result = Promise.resolve(result);
-    return result;
-  });
+  };
+  const request = { fingerprint, expiresAt: now + SESSION_DUPLICATE_FENCE_MS,
+    result: Promise.resolve().then(execute).then(settle, (error: unknown) => settle({ status: 'failed', errorMessage: getErrorMessage(error) })) };
+  active.set(key, request);
   if (["startCodexCliSession", "sendCodexCliSessionMessage", "steerCodexCliSessionTurn"].includes(message.action)) {
-    recentFingerprints.set(fingerprint, { expiresAt: now + SESSION_DUPLICATE_FENCE_MS, result: request.result });
+    retainSessionReceipt(fingerprints, fingerprint, request);
   }
   return request.result;
+}
+
+function compactSessionActionResult(result: SessionActionResult): SessionActionResult {
+  return { status: result.status, errorMessage: result.errorMessage,
+    payload: result.payload ? { cliSession: result.payload.cliSession, notice: result.payload.notice } : undefined };
 }
 
 async function executeDashboardActionMessageCore(
@@ -405,11 +350,15 @@ async function executeDashboardActionMessageCore(
     if (ACCOUNT_REQUIRED_ACTIONS.has(message.action) && !message.accountId) {
       throw new Error("This action requires an account. Refresh the dashboard and try again.");
     }
+    const selectionGeneration = message.action === 'switch' && message.accountId && ctx.hostKind === 'browser' && !isClaudeAccount(message.accountId)
+      ? await ctx.repo.beginManualAccountSelection?.() : undefined;
     if (message.accountId && isApiAccountId(message.accountId)) {
       const account = listApiAccounts().find(item => item.id === message.accountId);
       if (!account) throw new Error('That API account no longer exists. Refresh and retry.');
       let notice: DashboardNotice;
       if (message.action === 'switch') {
+        if (selectionGeneration !== undefined && await ctx.repo.readManualAccountSelectionGeneration() !== selectionGeneration)
+          throw new Error('This switch was cancelled because a newer manual account selection replaced it.');
         selectApiAccount(account.id);
         notice = { level: 'info', message: `Selected ${account.name} for new ${account.provider === 'openai' ? 'OpenAI' : 'Claude'} turns. Running turns keep their credentials.` };
       } else if (message.action === 'toggleAccountEnabled') {
@@ -432,12 +381,12 @@ async function executeDashboardActionMessageCore(
         return { status: 'completed', payload: {} };
       } else throw new Error('This API account supports selection, starring, enable/disable, key verification and removal from the account list.');
       ctx.schedulePublishState();
-      return { status: 'completed', payload: { notice } };
+      return { status: 'completed', payload: { notice, ...(message.action === 'switch' ? { selectedAccountId: account.id } : {}) } };
     }
     if (message.accountId && isClaudeAccount(message.accountId)) {
       if (message.action === 'switch') {
         clearApiAccountSelection('anthropic'); ctx.schedulePublishState();
-        return { status: 'completed', payload: { notice: { level: 'info', message: 'Claude Code native credentials selected for new turns.' } } };
+        return { status: 'completed', payload: { selectedAccountId: message.accountId, notice: { level: 'info', message: 'Claude Code native credentials selected for new turns.' } } };
       }
       if (message.action !== 'refresh') throw new Error('This login is managed by Claude Code. Choose a Claude model to use it.');
       const notice = await refreshClaudeDashboardAccount();
@@ -448,22 +397,7 @@ async function executeDashboardActionMessageCore(
     if (message.accountId && !account) {
       throw new Error("That account no longer exists. Refresh the dashboard and try again.");
     }
-    const execute = () => runDashboardAction(ctx, message.action, message.payload, account, message.requestId);
-    const executeAndFlush = async () => {
-      try {
-        return await execute();
-      } finally {
-        await ctx.repo.flush?.();
-      }
-    };
-    const browserDirectMutation =
-      ctx.hostKind === "browser" &&
-      (message.action === "switch" ||
-        message.action === "remove" ||
-        message.action === "batchRemove" ||
-        message.action === "consumeResetCredit");
-    payload =
-      message.action === 'sessionArtifact' || COMMAND_ROUTED_ACTIONS.has(message.action) && !browserDirectMutation ? await execute() : await executeAndFlush();
+    payload = await runDashboardAction(ctx, message.action, message.payload, account, message.requestId, selectionGeneration);
   } catch (error) {
     status =
       error instanceof CodexCliTurnCancelledError || error instanceof ClaudeTurnCancelledError ||
@@ -491,7 +425,8 @@ async function runDashboardAction(
   action: DashboardActionName,
   payload: DashboardActionPayload | undefined,
   account?: Awaited<ReturnType<AccountsRepository["getAccount"]>>,
-  requestId?: string
+  requestId?: string,
+  selectionGeneration?: number
 ): Promise<Extract<DashboardHostMessage, { type: "dashboard:action-result" }>["payload"] | undefined> {
   const translate = t(ctx.resolveLanguage());
   if (payload?.sessionId && ["workspaceBrowser", "workspaceTerminal", "workspaceGit", "workspaceGitHub", "getWorkspaceEnvironment", "listWorkspaceFiles", "readWorkspaceFile", "saveWorkspaceFile", "deleteWorkspaceFile", "createWorkspaceTerminal", "runWorkspaceTerminalCommand", "commitWorkspaceChanges", "pushWorkspaceBranch"].includes(action)) {
@@ -1010,7 +945,7 @@ async function runDashboardAction(
         await vscode.commands.executeCommand("codexManager.openDetails", account);
       }
       return undefined;
-    case "switch":
+    case "switch": {
       let rescueEnabledForSwitch = false;
       if (payload?.passphrase) {
         const enabled =
@@ -1033,14 +968,19 @@ async function runDashboardAction(
         if (!currentAccount) {
           throw new Error("That account no longer exists. Refresh the dashboard and try again.");
         }
-        if (currentAccount.isActive) {
-          await ctx.repo.lockAutoSwitchForManualSelection?.(currentAccount.id);
+        const alreadyActive = currentAccount.isActive && (selectionGeneration === undefined
+          ? await ctx.repo.lockAutoSwitchForManualSelection?.(currentAccount.id)
+          : await ctx.repo.lockAutoSwitchForManualSelection(currentAccount.id, selectionGeneration)) !== false;
+        if (alreadyActive) {
+          if (selectionGeneration !== undefined && await ctx.repo.readManualAccountSelectionGeneration() !== selectionGeneration)
+            throw new Error('This switch was cancelled because a newer manual account selection replaced it.');
           clearApiAccountSelection('openai');
           const held = isAutoSwitchLocked(currentAccount.id);
           const reloadNeeded = deferWindowReloadForAccount(currentAccount.id);
           const reloadScheduled = reloadNeeded;
           ctx.schedulePublishState();
           return {
+            selectedAccountId: currentAccount.id,
             notice: {
               level: "info" as const,
               message: `${currentAccount.email} is already active.${held ? " Auto Switch is locked for 15 minutes. Unlock it from More to resume earlier." : ""}${reloadNeeded ? reloadScheduled ? " Reloading Codex…" : " Reload VS Code to apply this account." : ""}`
@@ -1048,10 +988,19 @@ async function runDashboardAction(
             reloadScheduled
           };
         }
-        await ctx.repo.switchAccount(currentAccount.id, {
-          forceTokenRefresh:
-            currentAccount.tokenRefreshEnabled === true
-        });
+        try {
+          await ctx.repo.switchAccount(currentAccount.id, {
+            forceTokenRefresh: currentAccount.tokenRefreshEnabled === true,
+            ...(selectionGeneration !== undefined ? { manualSelectionGeneration: selectionGeneration } : {})
+          });
+        } catch (error) {
+          ctx.schedulePublishState();
+          throw error;
+        }
+        if (selectionGeneration !== undefined && await ctx.repo.readManualAccountSelectionGeneration() !== selectionGeneration) {
+          ctx.schedulePublishState();
+          return { notice: { level: 'warning', message: 'This account selection was saved. A newer selection is pending.' } };
+        }
         clearApiAccountSelection('openai');
         const held = isAutoSwitchLocked(currentAccount.id);
         clearTokenAutomationError(currentAccount.id);
@@ -1060,6 +1009,7 @@ async function runDashboardAction(
         const reloadScheduled = reloadRequired;
         ctx.schedulePublishState();
         return {
+          selectedAccountId: currentAccount.id,
           notice: {
             level: "info" as const,
             message: `Switched to ${currentAccount.email}.${held ? " Auto Switch is locked for 15 minutes. Unlock it from More to resume earlier." : ""}${rescueEnabledForSwitch && !held ? " Rescue override is enabled on this PC; automation resumed for enabled accounts." : ""}${reloadRequired ? reloadScheduled ? " Reloading Codex…" : " Reload VS Code to apply this account." : ""}`
@@ -1094,6 +1044,7 @@ async function runDashboardAction(
         }
       }
       return undefined;
+    }
     case "refresh":
       if (account) {
         const result = await vscode.commands.executeCommand<QuotaRefreshResult>("codexManager.refreshQuota", account);
@@ -1219,6 +1170,14 @@ async function runDashboardAction(
       await saveDashboardUsageHistory(ctx.context, []);
       ctx.schedulePublishState();
       return { notice: { level: "info", message: "Quota graph history cleared. New snapshots continue recording." } };
+    case "clearCapacityHistory": {
+      if (payload?.confirmed !== true) throw new Error('Confirm clearing the capacity log before continuing.');
+      const store = getSqliteStateStore();
+      if (!store) throw new Error('Capacity log storage is unavailable. Reconnect or try again.');
+      await clearCapacityHistory(store);
+      ctx.schedulePublishState();
+      return { notice: { level: 'info', message: 'Capacity log cleared. New capacity events will continue recording.' } };
+    }
     case "getUsageGraph":
       return { usageGraph: queryDashboardUsage(ctx.context, payload?.usageGraph) };
     case "openNewCodexWebview":
@@ -1237,7 +1196,7 @@ async function runDashboardAction(
       return { cliSubAgentSession: agent, cliSubAgentMessages: await readCodexCliSessionMessages(agent.id) };
     }
     case "getCodexCliSessionMessages":
-      return handleGetCodexCliSessionMessages(payload?.sessionId, payload?.projectPath);
+      return handleGetCodexCliSessionMessages(payload?.sessionId, payload?.projectPath, payload?.sessionHistory);
     case "sendCodexCliSessionMessage":
       return handleSendCodexCliSessionMessage(payload);
     case "steerCodexCliSessionTurn":
@@ -1788,6 +1747,7 @@ async function applyBackupSettings(settings: Record<string, unknown>): Promise<v
     "autoRefreshMinutes",
     "autoRefreshCurrentMinutes",
     "usageHistoryRetentionDays",
+    "capacityHistoryRetentionDays",
     "tokenHistoryRetentionDays",
     "dailyTokenUsageEnabled",
     "dailyTokenUsageIntervalMinutes",
@@ -2246,11 +2206,18 @@ async function handleStartCodexCliSession(
   };
 }
 
-async function handleGetCodexCliSessionMessages(sessionId: string | undefined, requestedProjectPath?: string) {
+async function handleGetCodexCliSessionMessages(sessionId: string | undefined, requestedProjectPath?: string, history?: DashboardActionPayload['sessionHistory']) {
   ensureCliIntegrationEnabled();
   if (!sessionId) throw new Error("Choose a session first.");
-  const cliSession = await readCodexCliSessionSummary(sessionId, undefined, "display");
-  if (!cliSession) throw new Error("This Codex session was not found. Refresh the session list and try again.");
+  const home = resolveCodexHome();
+  if (providerConversation(sessionId)?.deleted) return { cliSessionDeleted: true as const };
+  const paged = vscode.env.appHost === 'node' && Boolean(history);
+  const cliSession = await readCodexCliSessionSummary(sessionId, home, "display", !paged);
+  if (!cliSession) {
+    const store = getSqliteStateStore();
+    if (store && isConfirmedSessionDeleted(store, home, sessionId)) return { cliSessionDeleted: true as const };
+    throw new Error("Conversation history is temporarily unavailable. Saved messages were kept. Retry when the original storage is available.");
+  }
   if (
     requestedProjectPath?.trim() &&
     cliSession.projectPath?.trim() &&
@@ -2259,9 +2226,11 @@ async function handleGetCodexCliSessionMessages(sessionId: string | undefined, r
     throw new Error("This session belongs to a different project. Open it from that project’s workspace.");
   }
   if (cliSession.archived) throw new Error("Archived sessions cannot be opened. Restore the session first.");
-  if (cliSession.provider !== 'claude') void readNativeCodexSessionRunning(resolveCodexHome(), sessionId).catch(error => console.warn('[codexManager] live session settings are unavailable', error));
-  const cliSessionMessages = await readCodexCliSessionMessages(sessionId);
-  return { cliSession, cliSessionMessages, cliSessionLive: getCodexSessionLiveState(sessionId), notice: getCodexSessionReadNotice([cliSession]) };
+  if (cliSession.provider !== 'claude' && !history?.before) void readNativeCodexSessionRunning(home, sessionId).catch(error => console.warn('[codexManager] live session settings are unavailable', error));
+  const page = paged && history ? await readCodexCliSessionMessagePage(sessionId, history.before, home, { deferMedia: history.includeMedia !== true, stableCursor: true }) : undefined;
+  const cliSessionMessages = page?.messages ?? await readCodexCliSessionMessages(sessionId, home);
+  if (resolveCodexHome() !== home) throw new Error("Conversation storage changed. Saved messages were kept. Refresh to retry.");
+  return { cliSession, cliSessionMessages, cliSessionLive: getCodexSessionLiveState(sessionId), notice: getCodexSessionReadNotice([cliSession]), ...(page ? { cliSessionHistory: { olderThan: page.olderThan, warnings: page.warnings, mediaDeferred: page.mediaDeferred } } : {}) };
 }
 
 async function canonicalProjectPath(projectPath: string): Promise<string> {

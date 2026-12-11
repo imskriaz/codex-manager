@@ -22,6 +22,8 @@ import * as workspaceProjects from "../src/services/workspaceProjects";
 import * as autoResume from "../src/services/codexSessionAutoResume";
 import * as apiTokens from '../src/services/dashboardApiToken';
 import { readApiProxyHistory, startApiProxyLog } from '../src/services/aiProxyHistory';
+import * as capacityHistory from '../src/storage/sqliteCapacityHistory';
+import * as sqliteState from '../src/storage/sqliteState';
 
 const { consumeResetCreditMock, fetchResetCreditsMock, refreshQuotaMock } = vi.hoisted(() => ({
   consumeResetCreditMock: vi.fn().mockResolvedValue(undefined),
@@ -655,19 +657,31 @@ describe("executeDashboardActionMessage", () => {
     expect(result.payload?.cliSessionMessages).toBeUndefined();
     readCodexCliSessionsMock.mockReset();
   });
-  it("bounds the request queue and expires settled requests before admitting another", async () => {
+  it("continues admitting requests after 128 settled failures", async () => {
     const ctx = createContext();
     const request = { type: "dashboard:action" as const, action: "steerCodexCliSessionTurn" as const,
       requestId: "queue-overflow", payload: { sessionId: "invalid", text: "Follow up" } };
     for (let index = 0; index < 128; index++)
       expect((await executeDashboardActionMessage(ctx, { ...request, requestId: `bounded-${index}`, payload: { ...request.payload, text: `Follow up ${index}` } })).status).toBe("failed");
+    expect((await executeDashboardActionMessage(ctx, request)).errorMessage).not.toMatch(/queue is full/i);
+    expect(steerCodexCliSessionTurnMock).not.toHaveBeenCalled();
+  });
+
+  it('bounds active requests and reopens admission when they settle', async () => {
+    vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({ get: (key: string, fallback: unknown) => key === 'cliIntegrationEnabled' ? true : fallback } as never);
+    const ctx = createContext();
+    const sessionId = '01a04882-d037-7a42-ad24-9afb61901188';
+    let finish!: (value: undefined) => void;
+    readCodexCliSessionSummaryMock.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    const request = { type: 'dashboard:action' as const, action: 'steerCodexCliSessionTurn' as const,
+      requestId: 'overflow', payload: { sessionId, expectedTurnId: 'expected-turn', text: 'Follow up' } };
+    const active = Array.from({ length: 128 }, (_, index) => executeDashboardActionMessage(ctx, {
+      ...request, requestId: `active-${index}`, payload: { ...request.payload, text: `Follow up ${index}` }
+    }));
     expect((await executeDashboardActionMessage(ctx, request)).errorMessage).toMatch(/queue is full/i);
-    const now = Date.now();
-    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 600_001);
-    try {
-      expect((await executeDashboardActionMessage(ctx, request)).errorMessage).not.toMatch(/queue is full/i);
-      expect(steerCodexCliSessionTurnMock).not.toHaveBeenCalled();
-    } finally { clock.mockRestore(); }
+    finish(undefined);
+    await Promise.all(active);
+    expect((await executeDashboardActionMessage(ctx, request)).errorMessage).not.toMatch(/queue is full/i);
   });
 
   it("joins duplicate session sends and rejects reusing their request ID with a different payload", async () => {
@@ -685,12 +699,22 @@ describe("executeDashboardActionMessage", () => {
     const duplicate = executeDashboardActionMessage(ctx, request);
     const duplicateRequest = executeDashboardActionMessage(ctx, { ...request, requestId: "duplicate-session-send-second-window" });
     expect((await executeDashboardActionMessage(ctx, { ...request, payload: { ...request.payload, text: "Changed" } })).status).toBe("failed");
+    expect((await executeDashboardActionMessage(ctx, { ...request, requestId: 'duplicate-session-send-second-window', payload: { ...request.payload, text: 'Changed' } })).errorMessage).toMatch(/identifier was already used/);
     finish();
     expect((await first).status).toBe("completed");
     expect((await duplicate).status).toBe("completed");
     expect((await duplicateRequest).status).toBe("completed");
     expect((await executeDashboardActionMessage(ctx, request)).status).toBe("completed");
     expect(sendCodexCliSessionMessageMock).toHaveBeenCalledOnce();
+  });
+
+  it('keeps an unrelated download independent of failed account persistence', async () => {
+    const ctx = { ...createContext(), hostKind: 'browser' as const };
+    const flush = vi.fn().mockRejectedValue(new Error('Account save failed'));
+    ctx.repo = { flush } as never;
+    const result = await executeDashboardActionMessage(ctx, { type: 'dashboard:action', action: 'downloadJsonFile', requestId: 'independent-download', payload: { text: '{}' } });
+    expect(result).toMatchObject({ status: 'completed', payload: { fileDownload: { text: '{}' } } });
+    expect(flush).not.toHaveBeenCalled();
   });
 
   it("requires a turn fence and preserves steering project ownership", async () => {
@@ -2504,6 +2528,24 @@ describe("executeDashboardActionMessage", () => {
     vi.mocked(ctx.schedulePublishState).mockClear();clear.mockRejectedValueOnce(new Error('Quota storage full'));
     await expect(executeDashboardActionMessage(ctx,{...request,requestId:'clear-quota-failed'})).resolves.toMatchObject({status:'failed',errorMessage:expect.stringContaining('Quota storage full')});
     expect(ctx.schedulePublishState).not.toHaveBeenCalled();
+  });
+
+  it.each(['browser', 'webview'] as const)('requires confirmation and reports capacity log storage errors to the initiating %s', async hostKind => {
+    const ctx = { ...createContext(), hostKind };
+    const clear = vi.spyOn(capacityHistory, 'clearCapacityHistory').mockResolvedValue();
+    const storage = vi.spyOn(sqliteState, 'getSqliteStateStore').mockReturnValue(undefined);
+    const run = (requestId: string, confirmed: boolean) => executeDashboardActionMessage(ctx, {
+      type: 'dashboard:action', action: 'clearCapacityHistory', requestId, payload: { confirmed }
+    });
+    await expect(run('capacity-confirmation', false)).resolves.toMatchObject({ status: 'failed', errorMessage: expect.stringContaining('Confirm clearing') });
+    await expect(run('capacity-offline', true)).resolves.toMatchObject({ status: 'failed', errorMessage: expect.stringContaining('storage is unavailable') });
+    expect(clear).not.toHaveBeenCalled();
+    storage.mockReturnValue({} as sqliteState.SqliteStateStore);
+    clear.mockRejectedValueOnce(new Error('Capacity storage full'));
+    await expect(run('capacity-storage-full', true)).resolves.toMatchObject({ status: 'failed', errorMessage: 'Capacity storage full' });
+    expect(ctx.schedulePublishState).not.toHaveBeenCalled();
+    await expect(run('capacity-cleared', true)).resolves.toMatchObject({ status: 'completed', payload: { notice: { message: expect.stringContaining('Capacity log cleared') } } });
+    expect(ctx.schedulePublishState).toHaveBeenCalledOnce();
   });
 
   it("returns a visible failure when daily usage has no access token", async () => {

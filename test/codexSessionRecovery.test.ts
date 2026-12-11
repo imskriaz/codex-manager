@@ -3,9 +3,9 @@ import { readNativeCodexSessionRunning } from '../src/services/codexNativeSessio
 import { reconcileDesktopRecoveryDispatch, resumeDesktopConversation } from '../src/services/codexDesktopRecovery';
 import * as vscode from "vscode";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ summary: vi.fn(), stopped: vi.fn(), send: vi.fn(), goal: vi.fn(), observe: vi.fn(), files: vi.fn(), log: vi.fn() }));
+const mocks = vi.hoisted(() => ({ summary: vi.fn(), stopped: vi.fn(), quotaInterrupted: vi.fn(), send: vi.fn(), goal: vi.fn(), observe: vi.fn(), files: vi.fn(), log: vi.fn() }));
 vi.mock('../src/services/codexDesktopRecovery', () => ({ reconcileDesktopRecoveryDispatch: vi.fn(), resumeDesktopConversation: vi.fn(async () => { throw new Error('Another Codex writer is unavailable.'); }) }));
-vi.mock("../src/services/codexSessionResume", () => ({ CodexNativeOwnerUnavailableError: class extends Error {}, observeRunningCodexSession: mocks.observe, readManuallyStoppedCodexSessionIds: mocks.stopped, readCodexCliSessionSummary: mocks.summary, sendCodexCliSessionMessage: mocks.send, resumeCodexSessionGoal: mocks.goal, resolveCodexHome: () => "recovery-test", toSessionLogRef: () => "session-ref" }));
+vi.mock("../src/services/codexSessionResume", () => ({ CodexNativeOwnerUnavailableError: class extends Error {}, observeRunningCodexSession: mocks.observe, readManuallyStoppedCodexSessionIds: mocks.stopped, readQuotaInterruptedCodexSessionIds: mocks.quotaInterrupted, readCodexCliSessionSummary: mocks.summary, sendCodexCliSessionMessage: mocks.send, resumeCodexSessionGoal: mocks.goal, resolveCodexHome: () => "recovery-test", toSessionLogRef: () => "session-ref" }));
 vi.mock("node:fs/promises", () => ({ readdir: mocks.files }));
 vi.mock("../src/utils/persistentLog", () => ({ recordPersistentEvent: mocks.log }));
 import { resumeCodexSessionWork } from "../src/services/codexSessionRecovery";
@@ -16,6 +16,7 @@ beforeEach(() => {
   mocks.summary.mockResolvedValue({ id: "session", title: "Pending task", status: "idle", interrupted: true, goal: null, projectPath: "project" });
   mocks.files.mockResolvedValue([]);
   mocks.stopped.mockResolvedValue([]);
+  mocks.quotaInterrupted.mockResolvedValue([]);
   mocks.goal.mockResolvedValue("started");
   mocks.send.mockImplementation(async options => { options.onStarted(); });
 });

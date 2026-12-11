@@ -28,6 +28,7 @@ import type {
   DashboardAccountViewModel,
   DashboardActionName,
   DashboardActionPayload,
+  DashboardActionResultPayload,
   DashboardCliComposerConfig,
   DashboardCodexSessionLiveState,
   DashboardCliSessionMessage,
@@ -102,7 +103,7 @@ import { DonationDetails } from "./donationDetails";
 import { ModalShell } from "./primitives";
 import { onboardingFailureMessage } from "./onboardingFeedback";
 import { classifyCliSessionListResult } from "./cliSessionListResult";
-import { formatSessionReadError, isMissingCliSessionError } from "./actionFeedback";
+import { formatSessionReadError, noticeFromActionResult } from "./actionFeedback";
 import { buildCliSessionPath, cliSessionTargetFromLocation, cliSessionTargetKey, sameCliSessionTarget, type CliSessionTarget } from "./cliSessionRoute";
 import { canRunAccountOnThisPc } from "./accountRunPolicy";
 import { loadUiPreferences, saveUiPreferences, type UiPreferences } from "./preferences";
@@ -296,7 +297,7 @@ function App() {
   const tagManagementRequests = useRef(new Map<string, { deviceId?: string }>());
   const [cliSessions, setCliSessionsState] = useState<DashboardCliSessionSummary[]>([]);
   const [agentMessages, setAgentMessages] = useState<Record<string, { messages?: DashboardCliSessionMessage[]; error?: string; loading?: boolean }>>({});
-  const messageRequests = useRef(new Map<string, CliSessionTarget>());
+  const messageRequests = useRef(new Map<string, CliSessionTarget & { owner?: string; before?: string }>());
   const cliListRequestTargets = useRef(new Map<string, string | undefined>());
   const cliListRequestRevisions = useRef(new Map<string, number>());
   const cliListViewTarget = useRef<string>();
@@ -334,6 +335,8 @@ function App() {
   const liveSessionListReceived = useRef(false);
   const agentRequests = useRef(new Map<string, string>());
   const [cliSessionMessages, setCliSessionMessages] = useState<DashboardCliSessionMessage[]>([]);
+  const [cliHistoryPage, setCliHistoryPage] = useState<{ view: string; recent: NonNullable<DashboardActionResultPayload['cliSessionHistory']>; olderThan?: string; older: DashboardCliSessionMessage[]; warnings: string[] }>();
+  const recentCliHistory = useRef(new Map<string, NonNullable<DashboardActionResultPayload['cliSessionHistory']>>());
   const [cliLiveStates, setCliLiveStates] = useState<Record<string, DashboardCodexSessionLiveState>>({});
   const cliLiveStatesRef = useRef<Record<string, DashboardCodexSessionLiveState>>({});
   const liveAuthority = useRef(new Set<string>());
@@ -400,8 +403,7 @@ function App() {
   const currentSessionTarget = (): CliSessionTarget | undefined => {
     if (!isBrowserDashboard) return selectedCliSessionRef.current;
     const route = cliSessionTargetFromLocation(window.location.pathname, window.location.search);
-    if (!route) return undefined;
-    return route.deviceId ? route : { ...route, deviceId: selectedCliSessionRef.current?.id === route.id ? selectedCliSessionRef.current.deviceId : undefined };
+    return route;
   };
   const [notice, setNotice] = useState<DashboardToast>();
   const recentBrowserPushes = useRef(new Map<string, number>());
@@ -479,6 +481,8 @@ function App() {
   const [logConsoleError, setLogConsoleError] = useState<string>();
   const [logClearNotice, setLogClearNotice] = useState<string>();
   const [logConsoleLimited, setLogConsoleLimited] = useState(false);
+  const capacityHistoryClearRequest = useRef<{ requestId: string; deviceId?: string }>();
+  const [capacityHistoryClearNotice, setCapacityHistoryClearNotice] = useState<{ deviceId?: string; notice: DashboardNotice }>();
 
   const [browserHostStage, setBrowserHostStage] = useState<Extract<DashboardHostMessage, { type: "dashboard:host-status" }>["stage"]>("connecting");
   const [browserHostStatus, setBrowserHostStatus] = useState<Extract<DashboardHostMessage, { type: "dashboard:host-status" }>>({ type: "dashboard:host-status", stage: "connecting" });
@@ -536,11 +540,17 @@ function App() {
         setLogConsoleError("Logs timed out. Saved records are still shown; retrying automatically.");
       }
       if (action === "clearLogs") setLogConsoleError("Log clearing timed out. Refresh to check the result before retrying.");
+      if (action === 'clearCapacityHistory' && capacityHistoryClearRequest.current?.requestId === requestId) {
+        setCapacityHistoryClearNotice({ deviceId: capacityHistoryClearRequest.current.deviceId, notice: {
+          level: 'warning', message: 'The system did not confirm that the capacity log was cleared. Check the selected system before retrying.'
+        } });
+      }
       if (action === "getDailyUsage") tokenHistoryRefresh.finish(requestId, false, "Token refresh timed out. Saved history was kept; verify before retrying.");
       if (action === "getCodexCliSessionMessages") {
         const target = messageRequests.current.get(requestId);
         messageRequests.current.delete(requestId);
-        if (sameCliSessionTarget(target, currentSessionTarget())) setCliSessionMessagesError("Messages did not refresh in time. Try Refresh conversation.");
+        messageRequestStreams.current.delete(requestId);
+        if (sameCliSessionTarget(target, currentSessionTarget())) setCliSessionMessagesError(target?.before ? "Older history timed out. Retry loading older messages." : "Messages did not refresh in time. Try Refresh conversation.");
       }
       if (action === "getCodexSubAgentMessages") {
         const id = agentRequests.current.get(requestId);
@@ -734,8 +744,10 @@ function App() {
   const cliCatalogTarget = useRef<string>();
   const cliCatalogHost = useRef<string>();
   const cliListConnection = useRef(false);
+  const openHistoryView = useRef<string>();
+  const historyConnection = useRef(false);
   const lastCliRealtimeRevisionRef = useRef(new Map<string, number>());
-  const lastCliMessageRequestRef = useRef<{ target: CliSessionTarget; at: number }>();
+  const lastCliMessageRequestRef = useRef<{ target: CliSessionTarget; owner?: string; at: number }>();
   const cliSessionsRef = useRef(cliSessions);
   cliSessionsRef.current = cliSessions;
   const connectedPeers = mergeDashboardPeers(snapshot?.connectedPeers ?? [], cliSessions);
@@ -792,26 +804,44 @@ function App() {
     [sendAction, selectedPeer?.id, selectedPeer?.local, localCacheSystemId]
   );
   const requestCliSessionMessages = useCallback(
-    (sessionId: string, targetDeviceId?: string, force = false, automatic = true): void => {
+    (sessionId: string, targetDeviceId?: string, force = false, automatic = true, page?: DashboardActionPayload['sessionHistory']): void => {
       const target = { id: sessionId, deviceId: targetDeviceId };
       const session = cliSessionsRef.current.find(row => sameCliSessionTarget(row, target));
       if (!force && session && session.status !== 'running' &&
         confirmedHistoryVersions.current.get(cliSessionTargetKey(target)) === JSON.stringify([session.updatedAt, session.projectPath]) &&
         peekCliSessionMessagesCache(sessionId, targetDeviceId) !== undefined) return;
-      if ([...messageRequests.current.values()].some((pending) => sameCliSessionTarget(pending, target))) return;
+      const owner = targetDeviceId ?? localCacheSystemId;
+      if ([...messageRequests.current.values()].some((pending) => sameCliSessionTarget(pending, target) && pending.owner === owner)) return;
       const now = Date.now();
       const previous = lastCliMessageRequestRef.current;
-      if (!force && sameCliSessionTarget(previous?.target, target) && previous && now - previous.at < 2_000) return;
-      lastCliMessageRequestRef.current = { target, at: now };
+      if (!force && previous?.owner === owner && sameCliSessionTarget(previous?.target, target) && previous && now - previous.at < 2_000) return;
+      lastCliMessageRequestRef.current = { target, owner, at: now };
       const projectPath = cliSessionsRef.current.find((session) => sameCliSessionTarget(session, target))?.projectPath;
-      const requestId = sendAction("getCodexCliSessionMessages", undefined, { sessionId, targetDeviceId, projectPath, automatic });
+      const requestId = sendAction("getCodexCliSessionMessages", undefined, { sessionId, targetDeviceId, projectPath, automatic, ...(isBrowserDashboard ? { sessionHistory: page ?? {} } : {}) });
       if (requestId) {
-        messageRequests.current.set(requestId, target);
+        messageRequests.current.set(requestId, { ...target, owner, before: page?.before });
         messageRequestStreams.current.set(requestId, cliLiveStatesRef.current[cliSessionTargetKey(target)]?.streamId);
       }
     },
-    [sendAction]
+    [sendAction, localCacheSystemId, isBrowserDashboard]
   );
+  const showCliSession = useCallback((target: CliSessionTarget, session?: DashboardCliSessionSummary, initialMessages?: DashboardCliSessionMessage[]): void => {
+    const view = JSON.stringify([target.deviceId ?? localCacheSystemId, target.id]);
+    if (view === openHistoryView.current && initialMessages === undefined && sameCliSessionTarget(selectedCliSessionRef.current, target)) return;
+    openHistoryView.current = view;
+    const selected = session ?? { ...target, title: 'Conversation', status: 'unknown' as const, statusError: 'Conversation details are still being checked.', remote: Boolean(target.deviceId) };
+    selectedCliSessionRef.current = selected;
+    setSelectedCliSession(reconcileCliSessionStatus(selected, cliLiveStatesRef.current));
+    setCliSessionMessages(initialMessages ?? peekCliSessionMessagesCache(target.id, target.deviceId) ?? []);
+    const recent = recentCliHistory.current.get(view);
+    setCliHistoryPage(recent ? { view, recent, olderThan: recent.olderThan, older: [], warnings: recent.warnings } : undefined);
+    setCliSessionMessagesError(undefined);
+    const revision = ++messageViewRevision.current;
+    if (initialMessages?.length) return;
+    void readCliSessionMessagesCache(target.id, target.deviceId).then(cached => {
+      if (cached && revision === messageViewRevision.current && sameCliSessionTarget(target, currentSessionTarget())) setCliSessionMessages(cached);
+    });
+  }, [localCacheSystemId, setSelectedCliSession, isBrowserDashboard]);
   const sendWorkspaceAction: typeof sendAction = useCallback((action, accountId, payload) => {
     if (action === 'listWorkspaceFiles' || action === 'readWorkspaceFile') {
       const family = action === 'readWorkspaceFile' ? `file:${payload?.filePath ?? ''}` : 'listWorkspaceFiles:';
@@ -857,7 +887,6 @@ function App() {
     if (snapshot?.office?.role === "user" && !snapshot.office.features.includes("terminal")) return;
     sendWorkspaceAction("listWorkspaceTerminals", undefined, { targetDeviceId: workspaceTargetDeviceId });
   }, [sendWorkspaceAction, workspaceTargetDeviceId, snapshot?.office]);
-  const lastAutomaticWorkspaceLoadRef = useRef<string>();
   const modals = useDashboardModals({
     dispatch,
     sendAction,
@@ -1110,6 +1139,12 @@ function App() {
         if (message.status === "completed") { logConsoleRequestRef.current = undefined; setLogConsoleRecords([]); setLogConsoleError(undefined); setLogClearNotice("System log cleared."); refreshLogConsole(); }
         else setLogConsoleError(message.error ?? "System log could not be cleared. Retry when storage is available.");
       }
+      if (message.type === 'dashboard:action-result' && message.action === 'clearCapacityHistory' && capacityHistoryClearRequest.current?.requestId === message.requestId) {
+        const { deviceId } = capacityHistoryClearRequest.current;
+        capacityHistoryClearRequest.current = undefined;
+        const notice = noticeFromActionResult(message);
+        if (notice) setCapacityHistoryClearNotice({ deviceId, notice });
+      }
       if (message.type === "dashboard:action-result" && message.action === "downloadJsonFile" && message.status === "completed" && message.payload?.fileDownload && isBrowserDashboard) {
         if (browserDownloadsRef.current.has(message.requestId)) return;
         browserDownloadsRef.current.add(message.requestId);
@@ -1222,8 +1257,8 @@ function App() {
                 // incomplete; a complete current stream already supplies it.
                 const liveKey = cliSessionTargetKey(routeSession);
                 const liveHistory = previousRouteSession?.projectPath === routeSession.projectPath && hasCurrentCliLiveHistory(routeSession, cliLiveStatesRef.current[liveKey], cliSessionMessages.length > 0, liveAuthority.current.has(liveKey));
-                if (typeof realtimeRevision !== "number" || !liveHistory && (sessionChanged || routeSession.status === "running")) {
-                  requestCliSessionMessages(routeId, routeSession.deviceId, typeof realtimeRevision !== "number");
+                if (explicitRefresh || !liveHistory && (sessionChanged || routeSession.status === "running")) {
+                  requestCliSessionMessages(routeId, routeSession.deviceId, explicitRefresh);
                 }
               }
             }
@@ -1258,11 +1293,42 @@ function App() {
         const requestedStream = messageRequestStreams.current.get(message.requestId);
         messageRequestStreams.current.delete(message.requestId);
         messageRequests.current.delete(message.requestId);
-        if (!sameCliSessionTarget(requestedTarget, currentSessionTarget())) return;
-        messageViewRevision.current++;
+        if (!requestedTarget || !sameCliSessionTarget(requestedTarget, currentSessionTarget()) ||
+            requestedTarget.owner !== (requestedTarget.deviceId ?? localCacheSystemId)) return;
+        const view = JSON.stringify([requestedTarget.owner, requestedTarget.id]);
+        if (message.payload?.cliSessionDeleted && requestedTarget) {
+          messageViewRevision.current++;
+          confirmedHistoryVersions.current.delete(cliSessionTargetKey(requestedTarget));
+          recentCliHistory.current.delete(view);
+          const remaining = cliSessionsRef.current.filter(session => !sameCliSessionTarget(session, requestedTarget));
+          setCliSessions(remaining);
+          void invalidateCliSessionCache(requestedTarget.id, requestedTarget.deviceId);
+          void writeCliSessionListCache({ sessions: remaining, composerConfig: cliComposerConfig }, requestedTarget.deviceId);
+          selectedCliSessionRef.current = undefined;
+          setSelectedCliSession(undefined); setCliSessionMessages([]); setCliSessionMessagesError(undefined); setCliHistoryPage(undefined);
+          navigateDashboardPath('/workspace', setBrowserPath);
+          return;
+        }
         if (message.status === "completed") {
           if (!Array.isArray(message.payload?.cliSessionMessages)) {
             setCliSessionMessagesError('History refresh was incomplete. Confirmed messages were kept; refresh to retry.');
+            return;
+          }
+          const history = message.payload.cliSessionHistory;
+          if (requestedTarget.before !== undefined) {
+            if (!history) { setCliSessionMessagesError('Older history is unavailable from this system. Saved messages were kept.'); return; }
+            const incoming = message.payload.cliSessionMessages;
+            setCliHistoryPage(current => current?.view === view && current.olderThan === requestedTarget.before
+              ? { ...current, olderThan: history.olderThan, older: [...incoming, ...current.older], warnings: [...new Set([...current.warnings, ...history.warnings])] }
+              : current);
+            setCliSessionMessagesError(undefined);
+            return;
+          }
+          messageViewRevision.current++;
+          if (message.payload?.cliSession?.archived) {
+            setSelectedCliSession(message.payload.cliSession);
+            setCliSessionMessages([]);
+            setCliSessionMessagesError(undefined);
             return;
           }
           if (message.payload?.cliSessionLive) {
@@ -1291,6 +1357,17 @@ function App() {
               }
             }
           }
+          if (history) {
+            recentCliHistory.current.delete(view);
+            recentCliHistory.current.set(view, history);
+            if (recentCliHistory.current.size > 64) recentCliHistory.current.delete(recentCliHistory.current.keys().next().value!);
+            setCliHistoryPage(current => current?.view === view && current.recent.olderThan === history.olderThan
+              ? { ...current, recent: history, warnings: [...new Set([...current.warnings, ...history.warnings])] }
+              : { view, recent: history, olderThan: history.olderThan, older: [], warnings: history.warnings });
+          } else {
+            recentCliHistory.current.delete(view);
+            setCliHistoryPage(undefined);
+          }
           setCliSessionMessages(current => retainConfirmedValue(current, message.payload!.cliSessionMessages!));
           if (requestedTarget && message.payload?.cliSession) {
             confirmedHistoryVersions.current.set(cliSessionTargetKey(requestedTarget), JSON.stringify([message.payload.cliSession.updatedAt, message.payload.cliSession.projectPath]));
@@ -1307,24 +1384,17 @@ function App() {
         } else {
           const error = message.error ?? "Session messages could not be loaded.";
           if (/archived sessions cannot be opened/i.test(error)) {
-            const routeId = getCliSessionIdFromPath(window.location.pathname);
-            const routeSession = routeId ? cliSessions.find((session) => session.id === routeId) : undefined;
+            messageViewRevision.current++;
+            const routeSession = cliSessions.find(session => sameCliSessionTarget(session, requestedTarget));
             if (routeSession) setSelectedCliSession(reconcileCliSessionStatus(routeSession, cliLiveStatesRef.current));
             setCliSessionMessages([]);
             setCliSessionMessagesError(undefined);
+            setCliHistoryPage(undefined);
             showCliSessionFeedback({
               key: Date.now(),
               level: "warning",
               message: "This session is archived. Restore it below to continue the conversation."
             });
-          } else if (requestedTarget && isMissingCliSessionError(error)) {
-            const remaining = cliSessionsRef.current.filter(session => !sameCliSessionTarget(session, requestedTarget));
-            setCliSessions(remaining);
-            void invalidateCliSessionCache(requestedTarget.id, requestedTarget.deviceId);
-            void writeCliSessionListCache({ sessions: remaining, composerConfig: cliComposerConfig }, selectedPeer?.local ? undefined : selectedPeer?.id);
-            selectedCliSessionRef.current = undefined;
-            setSelectedCliSession(undefined); setCliSessionMessages([]); setCliSessionMessagesError(undefined);
-            navigateDashboardPath('/workspace', setBrowserPath);
           } else {
             setCliSessionMessagesError(formatSessionReadError(message.action, error));
           }
@@ -1353,9 +1423,9 @@ function App() {
         if (message.status === "completed") {
           const sessions = mergeCachedCliSessions(message.payload?.cliSessions ?? cliSessions, cliSessions, message.payload?.cliSessionsDeviceId);
           setCliSessions(reconcileCliSessionStatuses(sessions, cliLiveStatesRef.current));
-          setCliSessionMessages(message.payload?.cliSessionMessages ?? cliSessionMessages);
+          if (message.payload?.cliSessionMessages && !cliHistoryPage) setCliSessionMessages(message.payload.cliSessionMessages);
           if (message.payload?.cliSession?.id) {
-            if (message.payload.cliSessionMessages) void writeCliSessionMessagesCache(message.payload.cliSession.id, message.payload.cliSessionMessages, target.deviceId);
+            if (message.payload.cliSessionMessages && !cliHistoryPage) void writeCliSessionMessagesCache(message.payload.cliSession.id, message.payload.cliSessionMessages, target.deviceId);
             void writeCliSessionListCache({
               sessions,
               composerConfig: cliComposerConfig
@@ -1683,39 +1753,6 @@ function App() {
     },
     handleEscape: () => modals.handleEscape(isActionPending("completeOAuthSession"))
   });
-  const workspaceRootsKey = cliComposerConfig?.projects?.map((project) => project.path).join("\n") ?? "";
-  const viewingBrowserWorkspace = isWorkspaceHost && isCliSessionsPath(browserPath) && snapshot?.settings.cliIntegrationEnabled === true;
-  useEffect(() => {
-    if (viewingBrowserWorkspace && !connectionUnavailable && cliComposerConfig?.terminalSupported !== false) requestWorkspaceTerminals();
-  }, [viewingBrowserWorkspace, connectionUnavailable, requestWorkspaceTerminals, cliComposerConfig?.terminalSupported]);
-  useEffect(() => {
-    if (!viewingBrowserWorkspace || connectionUnavailable) return;
-    const projectPath = selectedCliSession ? selectedCliSession.projectPath : cliComposerConfig?.projects?.[0]?.path;
-    const loadKey = `${selectedPeerId}:${browserPath}\n${projectPath ?? ""}:${workspaceRootsKey}`;
-    // Object-valued composer/session state can be replaced by every realtime
-    // response. Key the automatic load by the actual route and path so those
-    // renders cannot create a request -> result -> render feedback loop.
-    if (lastAutomaticWorkspaceLoadRef.current === loadKey) return;
-    lastAutomaticWorkspaceLoadRef.current = loadKey;
-    if (!projectPath) {
-      setWorkspaceEnvironment(undefined);
-      return;
-    }
-    requestWorkspaceEnvironment(projectPath, undefined, true);
-    requestWorkspaceTerminals();
-  }, [
-    browserPath,
-    cliComposerConfig?.projects?.[0]?.path,
-    viewingBrowserWorkspace,
-    connectionUnavailable,
-    requestWorkspaceEnvironment,
-    requestWorkspaceTerminals,
-    selectedCliSession?.projectPath,
-    selectedCliSession?.remote,
-    selectedPeerId,
-    workspaceRootsKey
-  ]);
-
   useEffect(() => {
     if (!isBrowserDashboard || connectionUnavailable) return;
     const announce = (viewing: boolean): void => {
@@ -1733,11 +1770,32 @@ function App() {
     };
   }, [isBrowserDashboard, connectionUnavailable, browserPresenceTargetDeviceId]);
 
-  useEffect(() => {
-    if (!isWorkspaceHost || connectionUnavailable) return;
-    const route = cliSessionTargetFromLocation(browserPath, isBrowserDashboard ? window.location.search : "");
-    if (route) requestCliSessionMessages(route.id, route.deviceId, true);
-  }, [browserPath, isWorkspaceHost, isBrowserDashboard, connectionUnavailable, requestCliSessionMessages]);
+  useLayoutEffect(() => {
+    if (!isBrowserDashboard) return;
+    const connected = !connectionUnavailable && selectedPeer?.connected !== false;
+    const reconnected = connected && !historyConnection.current;
+    historyConnection.current = connected;
+    const route = cliSessionTargetFromLocation(window.location.pathname, window.location.search);
+    if (!route) {
+      if (selectedCliSessionRef.current) {
+        messageViewRevision.current++;
+        selectedCliSessionRef.current = undefined;
+        setSelectedCliSession(undefined);
+        setCliSessionMessages([]);
+        setCliSessionMessagesError(undefined);
+      }
+      openHistoryView.current = undefined;
+      return;
+    }
+    const ownerMatches = route.deviceId === (selectedPeer?.local ? undefined : selectedPeer?.id);
+    if (!ownerMatches) return;
+    const view = JSON.stringify([route.deviceId ?? localCacheSystemId, route.id]);
+    const session = (openHistoryView.current === view && sameCliSessionTarget(selectedCliSessionRef.current, route) ? selectedCliSessionRef.current : undefined) ??
+      (cliCatalogTarget.current === (route.deviceId ?? localCacheSystemId ?? 'local') ? cliSessionsRef.current.find(row => sameCliSessionTarget(row, route)) : undefined) ??
+      peekCliSessionListCache(route.deviceId)?.sessions.find(row => sameCliSessionTarget(row, route));
+    showCliSession(route, session);
+    if (connected && !session?.archived) requestCliSessionMessages(route.id, route.deviceId, reconnected);
+  }, [browserPath, isBrowserDashboard, localCacheSystemId, selectedPeer?.id, selectedPeer?.local, selectedPeer?.connected, connectionUnavailable, requestCliSessionMessages, showCliSession, setSelectedCliSession]);
 
   useEffect(() => {
     const session = selectedCliSession;
@@ -1753,7 +1811,6 @@ function App() {
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("online", onVisibilityChange);
     window.addEventListener("focus", onVisibilityChange);
-    refresh();
     return () => {
       window.removeEventListener("online", onVisibilityChange);
       window.removeEventListener("focus", onVisibilityChange);
@@ -1768,17 +1825,10 @@ function App() {
       const deviceId = new URLSearchParams(window.location.search).get("device") || "local";
       setSelectedPeerId(deviceId);
       setBrowserPath(path);
-      const sessionId = getCliSessionIdFromPath(path);
-      messageViewRevision.current++;
-      selectedCliSessionRef.current = undefined;
-      setSelectedCliSession(undefined);
-      setCliSessionMessages([]);
-      setCliSessionMessagesError(undefined);
-      if ((deviceId === "local" ? selectedPeer?.local : deviceId === selectedPeer?.id) && (sessionId || hasBrowserWorkspaceShell(path))) requestCliSessions(true);
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [isBrowserDashboard, requestCliSessions, selectedPeer?.id, selectedPeer?.local]);
+  }, [isBrowserDashboard]);
 
   useEffect(() => {
     if (!isBrowserDashboard || getCliSessionIdFromPath(browserPath)) return;
@@ -1789,19 +1839,21 @@ function App() {
   }, [isBrowserDashboard, browserPath, selectedPeerId, selectedPeer?.local]);
 
 
+  const workspaceShellVisible = !isBrowserDashboard || hasBrowserWorkspaceShell(browserPath);
   useLayoutEffect(() => {
     if (!snapshot?.settings.cliIntegrationEnabled) return;
-    if (isBrowserDashboard && !hasBrowserWorkspaceShell(browserPath)) return;
+    if (!workspaceShellVisible) { cliListConnection.current = false; return; }
     const targetDeviceId = selectedPeer?.local ? undefined : selectedPeer?.id;
     const key = targetDeviceId ?? localCacheSystemId ?? "local";
     const changedHost = !!cliCatalogHost.current && !!localCacheSystemId && cliCatalogHost.current !== localCacheSystemId;
     if (localCacheSystemId) cliCatalogHost.current = localCacheSystemId;
     const changedSystem = changedHost || cliCatalogTarget.current !== key;
-    const connected = !connectionUnavailable;
+    const connected = !connectionUnavailable && (!isBrowserDashboard || selectedPeer?.connected !== false);
     const reconnected = connected && !cliListConnection.current;
     cliListConnection.current = connected;
     if (changedSystem) {
       cliCatalogTarget.current = key;
+      if (changedHost) confirmedHistoryVersions.current.clear();
       const cached = peekCliSessionListCache(targetDeviceId);
       setCliComposerConfig(cached?.composerConfig);
       setCliSessionsError(undefined);
@@ -1812,7 +1864,8 @@ function App() {
       setAgentMessages({});
       agentRequests.current.clear();
       const selected = selectedCliSessionRef.current;
-      if (selected && (changedHost || (selected.remote ? selected.deviceId : undefined) !== targetDeviceId)) {
+      const expectedView = selected && JSON.stringify([selected.deviceId ?? localCacheSystemId, selected.id]);
+      if (selected && ((changedHost && openHistoryView.current !== expectedView) || (selected.remote ? selected.deviceId : undefined) !== targetDeviceId)) {
         messageViewRevision.current++;
         selectedCliSessionRef.current = undefined;
         setSelectedCliSession(undefined);
@@ -1823,8 +1876,10 @@ function App() {
     let disposed = false;
     const cachedRevision = lastCliRealtimeRevisionRef.current.get(key) ?? 0;
     // Start discovery immediately; the optional cache must not delay a manual switch.
-    if (!isBrowserDashboard || !connectionUnavailable) requestCliSessions(changedSystem || reconnected);
-    if (isBrowserDashboard) void readCliSessionListCache(targetDeviceId).then((cached) => {
+    if (changedSystem || reconnected) {
+      if (!isBrowserDashboard || !connectionUnavailable && selectedPeer?.connected !== false) requestCliSessions(true);
+    }
+    if (isBrowserDashboard && (changedSystem || reconnected)) void readCliSessionListCache(targetDeviceId).then((cached) => {
       if (!disposed && cached && !liveSessionListReceived.current) {
         setCliSessions(current => {
           const restored = mergeCachedCliSessions(cached.sessions, current, targetDeviceId);
@@ -1832,10 +1887,14 @@ function App() {
             ? mergeCachedCliSessions(current, restored, targetDeviceId, true) : restored;
         });
         setCliComposerConfig(current => current ?? cached.composerConfig);
+        const target = currentSessionTarget();
+        const session = target && target.deviceId === targetDeviceId ? cached.sessions.find(item => sameCliSessionTarget(item, target)) : undefined;
+        if (session && sameCliSessionTarget(selectedCliSessionRef.current, session) && selectedCliSessionRef.current?.title === 'Conversation')
+          setSelectedCliSession(reconcileCliSessionStatus(session, cliLiveStatesRef.current));
       }
     });
     return () => { disposed = true; };
-  }, [browserPath, isBrowserDashboard, requestCliSessions, selectedPeer?.id, selectedPeer?.local, localCacheSystemId, snapshot?.settings.cliIntegrationEnabled, connectionUnavailable]);
+  }, [workspaceShellVisible, isBrowserDashboard, requestCliSessions, selectedPeer?.id, selectedPeer?.local, selectedPeer?.connected, localCacheSystemId, snapshot?.settings.cliIntegrationEnabled, connectionUnavailable]);
 
   useEffect(() => {
     if (!isBrowserDashboard || !snapshot) return;
@@ -2036,15 +2095,9 @@ function App() {
     }
     setSelectedPeerId(session.deviceId ?? "local");
     navigateDashboardPath(buildCliSessionPath(session), setBrowserPath);
-    selectedCliSessionRef.current = session;
-    setSelectedCliSession(reconcileCliSessionStatus(session, cliLiveStatesRef.current));
-    setCliSessionMessages(initialMessages ?? peekCliSessionMessagesCache(session.id, session.deviceId) ?? []);
-    setCliSessionMessagesError(undefined);
-    const revision = ++messageViewRevision.current;
-    void readCliSessionMessagesCache(session.id, session.deviceId).then((cached) => {
-      if (!initialMessages?.length && cached && revision === messageViewRevision.current && sameCliSessionTarget(session, currentSessionTarget())) setCliSessionMessages(cached);
-    });
-    requestCliSessionMessages(session.id, session.deviceId, false, false);
+    showCliSession(session, session, initialMessages);
+    if (!connectionUnavailable && (session.deviceId ? pcOptions.some(peer => peer.id === session.deviceId && peer.connected) : true))
+      requestCliSessionMessages(session.id, session.deviceId, false, false);
   };
   const sortedAccounts = useMemo(
     () =>
@@ -3188,6 +3241,13 @@ function App() {
         onPickCodexAppPath={() => postMessageToHost({ type: "dashboard:pickCodexAppPath" })}
         onClearCodexAppPath={() => postMessageToHost({ type: "dashboard:clearCodexAppPath" })}
         onClearUsageHistory={() => { sendAction('clearUsageHistory',undefined,{targetDeviceId:selectedPeerId}); }}
+        onClearCapacityHistory={deviceId => {
+          setCapacityHistoryClearNotice(undefined);
+          const requestId = sendAction('clearCapacityHistory', undefined, { targetDeviceId: deviceId, confirmed: true });
+          capacityHistoryClearRequest.current = { requestId, deviceId };
+        }}
+        clearCapacityHistoryPending={isActionPending('clearCapacityHistory')}
+        capacityHistoryNotice={capacityHistoryClearNotice?.deviceId === browserPresenceTargetDeviceId ? capacityHistoryClearNotice?.notice : undefined}
         onExportBackup={handleExportBackup}
         onShowLogs={() => setLogConsoleOpen(true)}
         sendAction={sendAction}
@@ -3339,7 +3399,10 @@ function App() {
               openQuestionId={questionToOpen && sameCliSessionTarget(questionToOpen.target, selectedCliSession) ? questionToOpen.id : undefined}
               onQuestionOpened={() => setQuestionToOpen(undefined)}
               requestPanel={codexRequestView}
-              messages={combineCliLiveMessages(cliSessionMessages, selectedCliSession && !historicalStreams.current.has(cliLiveStates[cliSessionTargetKey(selectedCliSession)]?.streamId ?? "") ? cliLiveStates[cliSessionTargetKey(selectedCliSession)] : undefined)}
+              messages={combineCliLiveMessages(cliHistoryPage?.view === openHistoryView.current && cliHistoryPage?.older.length ? [...cliHistoryPage.older, ...cliSessionMessages] : cliSessionMessages, selectedCliSession && !historicalStreams.current.has(cliLiveStates[cliSessionTargetKey(selectedCliSession)]?.streamId ?? "") ? cliLiveStates[cliSessionTargetKey(selectedCliSession)] : undefined)}
+              historyWarnings={cliHistoryPage?.view === openHistoryView.current ? cliHistoryPage?.warnings : undefined}
+              onLoadOlderMessages={selectedCliSession && cliHistoryPage?.view === openHistoryView.current && cliHistoryPage?.olderThan ? () => requestCliSessionMessages(selectedCliSession.id, selectedCliSession.deviceId, true, false, { before: cliHistoryPage.olderThan, includeMedia: true }) : undefined}
+              onLoadHistoryMedia={selectedCliSession && cliHistoryPage?.view === openHistoryView.current && cliHistoryPage?.recent.mediaDeferred ? () => requestCliSessionMessages(selectedCliSession.id, selectedCliSession.deviceId, true, false, { includeMedia: true }) : undefined}
               liveState={selectedCliSession ? cliLiveStates[cliSessionTargetKey(selectedCliSession)] : undefined}
               liveStates={cliLiveStates}
               connected={!connectionUnavailable && !reloadInProgress && selectedPeer?.connected !== false && (!selectedCliSession?.deviceId || pcOptions.some((peer) => peer.id === selectedCliSession.deviceId && peer.connected))}
@@ -3347,7 +3410,7 @@ function App() {
               steering={Boolean(selectedCliSession && [...steerRequests.current].some(requestId => sameCliSessionTarget(turnRequests.current.get(requestId), selectedCliSession)))}
               composerConfig={cliComposerConfig}
               loading={cliListLoading}
-              messagesLoading={isActionPending("getCodexCliSessionMessages")}
+              messagesLoading={state.pendingActions.some(request => request.action === "getCodexCliSessionMessages" && sameCliSessionTarget(messageRequests.current.get(request.requestId), selectedCliSession))}
               sending={isActionPending("sendCodexCliSessionMessage") && [...turnRequests.current.values()].some((target) => sameCliSessionTarget(target, selectedCliSession))}
               stopping={isActionPending("cancelCodexCliSessionTurn")}
               isSessionPending={session => state.pendingActions.some(request => sameCliSessionTarget(sessionActionRequests.current.get(request.requestId), session))}
@@ -3435,7 +3498,6 @@ function App() {
               }
               onRefreshEnvironment={(projectPath, includeBranchDiff, gitHistory, automatic = false) => {
                 if (includeBranchDiff) setWorkspaceEnvironment((current) => current ? { ...current, branchDiff: undefined, branchDiffBase: undefined, branchDiffTruncated: undefined } : current);
-                lastAutomaticWorkspaceLoadRef.current = undefined;
                 requestWorkspaceEnvironment(projectPath, includeBranchDiff, automatic, gitHistory);
               }}
               onRunTerminal={(command, projectPath, terminalId) =>

@@ -17,6 +17,8 @@ import { EncryptedSyncManager } from "./services/encryptedSync";
 import { getCodexManagerConfiguration } from "./infrastructure/config/extensionSettings";
 import { initializeCodexProxyEnvironment, disposeCodexProxyEnvironment } from "./infrastructure/config/proxyEnvironment";
 import { startHostLifecycle, recordHostLifecycle } from './services/hostLifecycle';
+import { observeSavedDesktopRecovery } from './services/codexDesktopRecovery';
+import { getCodexHome } from './codex/authFile';
 
 function createMemento(): vscode.Memento {
   const values = new Map<string, unknown>();
@@ -44,11 +46,12 @@ function createContext(): vscode.ExtensionContext {
 }
 
 export async function startNodeHost(): Promise<void> {
+  const preflight = process.env['CODEX_MANAGER_BUILD_PREFLIGHT'] === '1';
   const context = await initializeSqliteContextWithRetry(createContext());
   const repo = new AccountsRepository(context);
   const sync = new EncryptedSyncManager(context, repo);
   repo.setAccountSwitchCoordinator(sync);
-  const dashboard = new WebDashboardServer(context, repo, sync, { failOnAddressInUse: true });
+  const dashboard = new WebDashboardServer(context, repo, sync, { failOnAddressInUse: true, preflight });
   const pidFile = process.env["CODEX_MANAGER_PID_FILE"];
   let ownsDashboard = false;
   let closing: Promise<void> | undefined;
@@ -57,7 +60,7 @@ export async function startNodeHost(): Promise<void> {
     void recordHostLifecycle(context, 'closing').catch(error => console.warn('[codexManager] standalone shutdown start could not be recorded', error));
     dashboard.prepareForShutdown();
     cancelCodexSessionAutoResume("Standalone is shutting down.");
-    if (ownsDashboard) {
+    if (ownsDashboard && !preflight) {
       const controller = new AbortController();
       try {
         await waitWithin(prepareCodexSessionsForExtensionHostRestart(context, true, undefined, undefined, controller.signal),
@@ -73,6 +76,10 @@ export async function startNodeHost(): Promise<void> {
     disposeCodexProxyEnvironment();
     for (const subscription of context.subscriptions) subscription.dispose();
     disposeSessionRecording();
+    if (ownsDashboard) {
+      await waitWithin(repo.flush(), 1_500, "Final account save did not finish before shutdown.")
+        .catch(error => recordPersistentEvent("warning", "node-host", "Standalone shutdown could not confirm the final account save", undefined, error));
+    }
     repo.dispose();
     if (pidFile) {
       try { if (readSqliteStateFile(pidFile) === String(process.pid)) deleteSqliteStateFile(pidFile); }
@@ -119,11 +126,15 @@ export async function startNodeHost(): Promise<void> {
         await new Promise(resolve => setTimeout(resolve, 150));
       }
     }
-    let syncReady = false;
-    void sync.start().then(() => { if (!closing) { syncReady = true; dashboard.publishLocalStateChange(); } })
-      .catch(error => console.warn("[codexManager] standalone account claims could not initialize:", error));
-    registerNodeBackgroundServices(context, repo, dashboard, id =>
-      !getCodexManagerConfiguration().get<boolean>("encryptedSyncEnabled", false) || syncReady && sync.canAutomateAccount(id));
+    if (!preflight) {
+      let syncReady = false;
+      void sync.start().then(() => { if (!closing) { syncReady = true; dashboard.publishLocalStateChange(); } })
+        .catch(error => console.warn("[codexManager] standalone account claims could not initialize:", error));
+      registerNodeBackgroundServices(context, repo, dashboard, id =>
+        !getCodexManagerConfiguration().get<boolean>("encryptedSyncEnabled", false) || syncReady && sync.canAutomateAccount(id));
+      try { observeSavedDesktopRecovery(getCodexHome()); }
+      catch (error) { recordPersistentEvent("warning", "desktop-recovery", "Saved desktop monitoring could not restart", undefined, error); }
+    }
     if (pidFile) writeSqliteStateFile(pidFile, String(process.pid));
     recordPersistentEvent("info", "node-host", "Standalone ready", { pid: process.pid, url: dashboard.getUrl(), version: (context.extension.packageJSON as { version: string }).version });
     appendStartupTrace("Standalone host ready", { pid: process.pid, url: dashboard.getUrl() });

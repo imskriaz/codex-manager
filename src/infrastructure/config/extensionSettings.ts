@@ -54,6 +54,7 @@ export class ExtensionSettingsStore {
         normalizeAutoRefreshMinutes(config.get<number>("autoRefreshMinutes", 10))
       ),
       usageHistoryRetentionDays: normalizeUsageHistoryRetentionDays(config.get<number>("usageHistoryRetentionDays", 30)),
+      capacityHistoryRetentionDays: getCapacityHistoryRetentionDays(config),
       tokenHistoryRetentionDays: normalizeTokenHistoryRetentionDays(config.get<number>("tokenHistoryRetentionDays", 30)),
       dailyTokenUsageIntervalMinutes: normalizeDailyTokenUsageIntervalMinutes(config.get<number>("dailyTokenUsageIntervalMinutes", 60)),
       dailyTokenUsageEnabled: config.get<boolean>("dailyTokenUsageEnabled", false),
@@ -69,6 +70,8 @@ export class ExtensionSettingsStore {
       hourlyQuotaControlEnabled: true,
       autoResumeEnabled: isAutoResumeEnabled(config),
       autoResumeRuntime: config.get<string>('autoResumeRuntime', 'original-first') === 'standalone' ? 'standalone' : 'original-first',
+      ...(vscode.env.appHost === 'node' && process.env['CODEX_MANAGER_STANDALONE_QUOTA_HOME']
+        ? { standaloneQuotaFastResume: config.get<boolean>('standaloneQuotaFastResume', false) } : {}),
       crossWindowAccountModeEnabled: config.get<boolean>("crossWindowAccountModeEnabled", false),
       autoSwitchHourlyThreshold: normalizeAutoSwitchThreshold(config.get<number>("autoSwitchHourlyThreshold", 0)),
       autoSwitchWeeklyThreshold: normalizeAutoSwitchThreshold(config.get<number>("autoSwitchWeeklyThreshold", 0), 0),
@@ -169,6 +172,10 @@ export function normalizeUsageHistoryRetentionDays(value: number): number {
 
 export function getCodexManagerConfiguration(): vscode.WorkspaceConfiguration {
   return sqliteConfiguration(vscode.workspace.getConfiguration(CODEX_ACCOUNTS_SECTION));
+}
+
+export function getCapacityHistoryRetentionDays(config = getCodexManagerConfiguration()): number {
+  return normalizeUsageHistoryRetentionDays(config.get<number>('capacityHistoryRetentionDays', 30));
 }
 
 export function isAutoResumeEnabled(config = getCodexManagerConfiguration()): boolean {

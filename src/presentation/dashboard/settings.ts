@@ -40,6 +40,11 @@ export async function handleDashboardSettingUpdate(
   let updated = false;
 
   switch (key) {
+    case 'standaloneQuotaFastResume':
+      if (typeof value !== 'boolean' || vscode.env.appHost !== 'node' || !process.env['CODEX_MANAGER_STANDALONE_QUOTA_HOME'])
+        throw new Error('Fast quota recovery requires a dedicated standalone host.');
+      await updateDashboardConfiguration(config, key, value, vscode.ConfigurationTarget.Global);
+      return config.get<boolean>(key, !value) === value;
     case 'autoResumeRuntime':
       if (value !== 'original-first' && value !== 'standalone') throw new Error('Choose a supported Auto Resume runtime.');
       await updateDashboardConfiguration(config, key, value, target);
@@ -251,6 +256,7 @@ export async function handleDashboardSettingUpdate(
         updated = true;
       }
       break;
+    case "capacityHistoryRetentionDays":
     case "usageHistoryRetentionDays":
       if (typeof value === "number") {
         await updateDashboardConfiguration(config, key, normalizeUsageHistoryRetentionDays(value), target);
@@ -348,6 +354,7 @@ function resolveConfigurationTarget(
     key === "modelCapacityFailureCount" ||
     key === "modelCapacityCooldownMinutes" ||
     key === "standaloneCapacityRetryDelaySeconds" ||
+    key === "capacityHistoryRetentionDays" ||
     key === "autoResumeEnabled" ||
     key === "autoResumeRuntime" ||
     key === "privacyMode" ||

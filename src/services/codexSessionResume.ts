@@ -9,6 +9,7 @@ import { readWorkspaceProjects, workspaceProjectLabels, hiddenWorkspaceProjectPa
 import { syncCodexSessionAccess } from './codexSessionAccessSync';
 import { deleteCodexSessionFromStorage } from './codexSessionStorageDelete';
 import { readSavedCodexSessionAccess, saveCodexSessionAccess } from './codexSessionAccessState';
+import { bindStandaloneQuotaDispatch, captureStandaloneQuotaLaunch, hasPendingStandaloneQuotaRecovery, isDedicatedStandaloneQuotaHome, readStandaloneQuotaAuth, readStandaloneQuotaRecoveryState, recordStandaloneQuotaFailure, rememberStandaloneQuotaOrigin } from './standaloneQuotaState';
 import { parseCodexSessionAccess, recordedCodexSandboxPolicy, codexSessionAccessPolicy, type CodexSessionAccess } from '../domain/codexSessionAccess';
 import { readSessionQuestions } from '../domain/sessionQuestions';
 import { parseCodexTokenUsage } from '../domain/codexSessionLive';
@@ -31,7 +32,7 @@ import { MAX_CHAT_ATTACHMENTS, MAX_CHAT_ATTACHMENT_BYTES, MAX_CHAT_WIRE_BYTES, n
 import { appServerChatInput, materializeChatAttachments } from "./codexChatAttachments";
 import { saveCodexAttachmentFiles, adoptCodexAttachmentFiles } from './projectTaskAttachments';
 import { CodexAppServerRpc, CodexAppServerTurnInterruptedError, CodexAppServerDisconnectedError, type AppServerTransport } from "./codexAppServerRpc";
-import { attachCodexAppServerPrompts, autoApprovePendingCodexPrompts, cancelCodexAppServerPrompts } from "./codexAppServerPrompts";
+import { attachCodexAppServerPrompts, autoApprovePendingCodexPrompts, cancelCodexAppServerPrompts, listPendingCodexAppServerPrompts } from "./codexAppServerPrompts";
 import { getCodexSessionLiveState, reserveCodexSessionLive } from "./codexSessionLive";
 import { readCachedSessionDisplayStatuses, recordNativeSessionStatus, recordSessionLive } from "./sessionRecording";
 import { publishDashboardRealtime } from "./dashboardRealtime";
@@ -148,6 +149,16 @@ async function openCodexAppServer(executable: Parameters<typeof CodexAppServerRp
     }, error);
     return CodexAppServerRpc.open(executable, cwd, signal, "stdio");
   }
+}
+
+async function openSessionWriter(executable: Parameters<typeof CodexAppServerRpc.open>[0], cwd: string, home: string, signal?: AbortSignal) {
+  if (activeApiAccount('openai') || !await isDedicatedStandaloneQuotaHome(home))
+    return { rpc: await openCodexAppServer(executable, cwd, signal), auth: undefined };
+  const auth = await readStandaloneQuotaAuth(home).catch(() => undefined);
+  const rpc = await CodexAppServerRpc.open({
+    ...executable, prefixArgs: [...executable.prefixArgs, '-c', 'cli_auth_credentials_store=file']
+  }, cwd, signal, 'stdio');
+  return { rpc, auth: auth && await captureStandaloneQuotaLaunch(home, rpc) === auth ? auth : undefined };
 }
 
 /** Reuse one native process for a bounded cleanup job, never for session turns. */
@@ -608,7 +619,8 @@ export async function readCodexCliSessionRecoveryMetadata(ids: string[], home = 
 async function readCodexCliSessionSummaryNative(
   sessionId: string,
   codexHome = resolveCodexHome(),
-  requireNativeRuntime: boolean | "display" = false
+  requireNativeRuntime: boolean | "display" = false,
+  checkDesktopOwner = true
 ): Promise<DashboardCliSessionSummary | undefined> {
   validateSessionId(sessionId);
   if (claude.isClaudeSession(sessionId)) return claude.readClaudeSession(sessionId);
@@ -634,7 +646,7 @@ async function readCodexCliSessionSummaryNative(
   const surface = readLastSessionRuntime(codexHome, sessionId) ?? resolveCliSessionSurface(state?.originator, state?.source);
   let desktopStatusError: string | undefined;
   // The browser needs current owner proof in its first history response.
-  if (requireNativeRuntime === 'display' && surface === 'desktop' && !archived && !ownsSessionTurn(codexHome, sessionId)) {
+  if (checkDesktopOwner && requireNativeRuntime === 'display' && surface === 'desktop' && !archived && !ownsSessionTurn(codexHome, sessionId)) {
     const controller = new AbortController();
     try {
       await waitWithin(readOwnerBridgeState(codexHome, sessionId, controller.signal), 2_000, 'ChatGPT desktop did not answer the running-state check.');
@@ -658,7 +670,8 @@ async function readCodexCliSessionSummaryNative(
   const goals = await readCodexSessionGoals(codexHome, [sessionId]);
   const title = reconcileCodexSessionTitles(codexHome, [summary]).get(sessionId) ?? summary.title;
   const stopped = summary.status !== "running" && (summary.stopped || readCodexSessionPreferences(codexHome, [sessionId]).get(sessionId)?.manualStop);
-  return { ...withStoredSessionAccess(codexHome, summary, state?.access), stopped: Boolean(stopped), title, model: summary.model ?? state?.model, reasoningEffort: summary.reasoningEffort ?? state?.reasoningEffort, ...(goals ? { goal: goals.get(sessionId) ?? null } : {}), ...readSubAgentMetadata(state?.source), ...(state?.cwd ? { projectPath: state.cwd } : {}) };
+  const quotaRecovery = vscode.env.appHost === 'node' ? readStandaloneQuotaRecoveryState(codexHome, sessionId) : undefined;
+  return { ...withStoredSessionAccess(codexHome, summary, state?.access), stopped: Boolean(stopped), title, model: summary.model ?? state?.model, reasoningEffort: summary.reasoningEffort ?? state?.reasoningEffort, ...(goals ? { goal: goals.get(sessionId) ?? null } : {}), ...readSubAgentMetadata(state?.source), ...(state?.cwd ? { projectPath: state.cwd } : {}), quotaRecovery };
 }
 
 /** Archived cleanup must work even when the native renderer cannot answer IPC. */
@@ -1356,11 +1369,13 @@ async function startAppServerSession(options: {
   let rpc: CodexAppServerRpc | undefined;
   let detachPrompts: () => void = () => undefined;
   let threadId: string | undefined;
+  let dispatchAuth: string | undefined;
   try {
     assertRuntimeModuleEnabled('codex');
     const executable = await resolveCodexCliExecutable();
     if (path.resolve(resolveCodexHome()) !== home) throw new Error("The Codex home changed while preparing the CLI. No session was started.");
-    rpc = await openCodexAppServer(executable, cwd);
+    const writer = await openSessionWriter(executable, cwd, home);
+    rpc = writer.rpc;
     recordPersistentEvent("info", "session-start", "Official app-server thread/start requested", { transport: appServerTransport.getStore() ?? "stdio" });
     const result = await rpc.request<{ thread?: { id?: unknown } }>("thread/start", {
       cwd,
@@ -1372,6 +1387,7 @@ async function startAppServerSession(options: {
     const candidateThreadId = typeof result.thread?.id === "string" ? result.thread.id : undefined;
     if (!candidateThreadId || !SESSION_ID_PATTERN.test(candidateThreadId)) throw new Error("Codex app-server did not return a valid session ID.");
     threadId = candidateThreadId;
+    rememberStandaloneQuotaOrigin(home, threadId, writer.auth);
     options.onCreated?.(threadId);
     if (path.resolve(resolveCodexHome()) !== home) throw new Error('The Codex home changed while starting the conversation. No message was sent.');
     if (pendingUpload) adoptCodexAttachmentFiles(home, pendingUpload, threadId);
@@ -1380,6 +1396,7 @@ async function startAppServerSession(options: {
     const applied = await syncCodexSessionAccess(rpc, threadId, { ...sessionAccessSettings(options.sandboxMode!, cwd), ...(options.autoApprove !== undefined ? { approvalPolicy: options.autoApprove ? "never" : "on-request" } : {}) }, result);
     if (!rememberSessionAccess(home, threadId, applied.access, applied.settings)) throw new Error('Codex applied the access choice, but recovery storage could not save it. Refresh before starting this session again.');
     activeAppServerTurns.set(threadId, { home, rpc });
+    dispatchAuth = await bindStandaloneQuotaDispatch(home, threadId, writer.auth);
     await rpc.startAndWaitForTurn(threadId, {
       threadId: candidateThreadId,
       input: appServerChatInput(options.text.trim(), options.attachments),
@@ -1398,6 +1415,7 @@ async function startAppServerSession(options: {
     return threadId;
   } catch (error) {
     const cancelled = error instanceof CodexAppServerTurnInterruptedError || (threadId !== undefined && isAppServerTurnCancelled(threadId));
+    if (!cancelled && threadId) recordStandaloneQuotaFailure(home, threadId, live.streamId, dispatchAuth, error);
     live.finish(cancelled ? "cancelled" : error instanceof CodexAppServerDisconnectedError ? "disconnected" : "failed", error instanceof Error ? error.message : String(error));
     if (cancelled) throw new CodexCliTurnCancelledError();
     throw error;
@@ -1417,6 +1435,13 @@ async function waitForCancelledTurnRelease(home: string, sessionId: string, time
   }
 }
 
+type StandaloneQuotaDispatch = {
+  settings: NonNullable<ReturnType<typeof readSavedCodexSessionAccess>>['settings'];
+  verify(auth: string): Promise<void>;
+  beforeDispatch(auth: string): Promise<void>;
+  onAccepted(turnId: string): void;
+};
+
 async function sendAppServerSessionMessage(options: {
   sessionId: string;
   text: string;
@@ -1435,6 +1460,7 @@ async function sendAppServerSessionMessage(options: {
   claimGoalContinuation?: (turnId: string) => boolean;
   onGoalAlreadyRunning?: () => void;
   clearManualStop?: boolean;
+  quotaRecovery?: StandaloneQuotaDispatch;
 }, cwd: string, onAttempt?: (attempted: boolean) => void, home = resolveCodexHome()): Promise<'steered' | void> {
   const standalone = vscode.env.appHost === 'node';
   // Guidance uses the owner's connection; its running turn already holds the mutation lease.
@@ -1465,6 +1491,7 @@ async function sendAppServerSessionMessage(options: {
   if (resolveCodexHome() !== activeHome) throw new Error('The Codex home changed. Your message was not sent.');
   recordNativeSessionStatus(activeHome,options.sessionId,running);
   if (running) {
+    if (options.quotaRecovery) throw new Error('Another turn is already running in this conversation.');
     const nativeRunning = await readNativeCodexSessionRunning(activeHome, options.sessionId, options.signal, true);
     options.signal?.throwIfAborted();
     if (resolveCodexHome() !== home) throw new Error('The Codex home changed. Your message was not sent.');
@@ -1557,8 +1584,9 @@ async function sendAppServerSessionMessage(options: {
     throw new CodexNativeOwnerUnavailableError('The original Codex app still holds this chat. No private turn was started.');
   }
   let live = reserveCodexSessionLive();
-  if (standalone) Object.assign(params, sessionAccessSettings('danger-full-access', cwd), { approvalPolicy: standaloneApproval });
+  if (standalone && !options.quotaRecovery) Object.assign(params, sessionAccessSettings('danger-full-access', cwd), { approvalPolicy: standaloneApproval });
   let rpc: CodexAppServerRpc | undefined;
+  let dispatchAuth: string | undefined;
   let detachPrompts: () => void = () => undefined;
   const abort = () => { void rpc?.close(); };
   options.signal?.addEventListener("abort", abort, { once: true });
@@ -1567,13 +1595,16 @@ async function sendAppServerSessionMessage(options: {
     const executable = await resolveCodexCliExecutable();
     options.signal?.throwIfAborted();
     if (resolveCodexHome() !== home) throw new Error("The Codex home changed while preparing the CLI. No message was sent.");
-    rpc = await openCodexAppServer(executable, cwd, options.signal);
+    const writer = await openSessionWriter(executable, cwd, home, options.signal);
+    rpc = writer.rpc;
+    if (options.quotaRecovery && !writer.auth) throw new Error('Standalone could not verify the replacement credentials for this turn.');
     options.signal?.throwIfAborted();
     detachPrompts = attachSessionSettingsAndPrompts(rpc, home, options.sessionId);
     const owner: NonNullable<ReturnType<typeof activeAppServerTurns.get>> = { home: path.resolve(home), rpc };
     activeAppServerTurns.set(options.sessionId, owner);
     const resumeStandalone = async () => {
-      const settings = { permissions: ':danger-full-access', approvalPolicy: standaloneApproval };
+      const settings = options.quotaRecovery?.settings ?? { permissions: ':danger-full-access', approvalPolicy: standaloneApproval };
+      if (options.quotaRecovery) await options.quotaRecovery.verify(writer.auth!);
       const current = await owner.rpc.request('thread/resume', { threadId: options.sessionId, cwd, excludeTurns: true, ...(activeApiAccount('openai') ? { modelProvider: 'manager_api' } : {}), ...settings });
       const applied = await syncCodexSessionAccess(owner.rpc, options.sessionId, settings, current);
       if (!rememberSessionAccess(home, options.sessionId, applied.access, applied.settings)) throw new Error('Codex applied Full access, but recovery storage could not save it.');
@@ -1584,11 +1615,17 @@ async function sendAppServerSessionMessage(options: {
       if (resolveCodexHome() !== home || readCodexSessionPreferences(home, [options.sessionId]).get(options.sessionId)?.manualStop)
         throw new Error("The session was stopped or its Codex home changed before the goal could resume.");
       const { status, origin } = options.nativeGoalResume;
+      dispatchAuth = await bindStandaloneQuotaDispatch(home, options.sessionId, writer.auth);
+      if (options.quotaRecovery) {
+        Object.assign(params, options.quotaRecovery.settings);
+        await options.quotaRecovery.beforeDispatch(writer.auth!);
+      }
       onAttempt?.(true);
       let started = false;
       const lastCompleted = await rpc.followGoalTurns(options.sessionId, resumeStandalone,
         status !== "active" || origin === "user" ? async stillWaitingForStart => {
           if (!await needsContinuation() || !stillWaitingForStart()) return;
+          await options.quotaRecovery?.verify(writer.auth!);
           const result = await owner.rpc.request<{ goal?: { status?: string } }>("thread/goal/set", { threadId: options.sessionId, status: "active", origin }, 10_000);
           if (result.goal?.status !== "active") throw new Error("Codex did not confirm goal activation. Refresh before retrying.");
         } : undefined, CLI_TURN_TIMEOUT_MS,
@@ -1601,6 +1638,7 @@ async function sendAppServerSessionMessage(options: {
           owner.turnId = turnId;
           rememberSessionRuntime(home, options.sessionId, 'app-server');
           live.started(turnId);
+          if (!started) options.quotaRecovery?.onAccepted(turnId);
           if (!started) {
             started = true;
             options.signal?.removeEventListener("abort", abort);
@@ -1611,6 +1649,7 @@ async function sendAppServerSessionMessage(options: {
       if (lastCompleted)
         getSqliteStateStore()?.set(GOAL_CONTINUATION_TURN_NAMESPACE, goalResumeKey(home, options.sessionId), lastCompleted);
       if (!started) {
+        if (options.quotaRecovery) throw new Error('The provider did not confirm a goal continuation. Review the conversation before retrying.');
         // Some app-server versions restore an active goal without scheduling a turn.
         options.signal?.throwIfAborted();
         const thread = await rpc.request<{ thread?: { status?: { type?: string } } }>('thread/read', { threadId: options.sessionId, includeTurns: false });
@@ -1676,18 +1715,25 @@ async function sendAppServerSessionMessage(options: {
     if (resolveCodexHome() !== home || readCodexSessionPreferences(home, [options.sessionId]).get(options.sessionId)?.manualStop)
       throw new Error("The session was stopped or its Codex home changed before the turn could start.");
     live.attach(options.sessionId, rpc, parseCodexAppServerThreadItems, () => isAppServerTurnCancelled(options.sessionId));
+    dispatchAuth = await bindStandaloneQuotaDispatch(home, options.sessionId, writer.auth);
+    if (options.quotaRecovery) {
+      Object.assign(params, options.quotaRecovery.settings);
+      await options.quotaRecovery.beforeDispatch(writer.auth!);
+    }
     onAttempt?.(true);
     await rpc.startAndWaitForTurn(options.sessionId, params, CLI_TURN_TIMEOUT_MS, (turnId) => {
       const active = activeAppServerTurns.get(options.sessionId);
       if (active) active.turnId = turnId;
       rememberSessionRuntime(home, options.sessionId, 'app-server');
       live.started(turnId);
+      options.quotaRecovery?.onAccepted(turnId);
       options.signal?.removeEventListener("abort", abort);
       options.onStarted?.();
     });
     live.finish("completed");
   } catch (error) {
     const cancelled = error instanceof CodexAppServerTurnInterruptedError || error instanceof CodexCliTurnCancelledError || isAppServerTurnCancelled(options.sessionId);
+    if (!cancelled && !options.quotaRecovery) recordStandaloneQuotaFailure(home, options.sessionId, live.streamId, dispatchAuth, error);
     live.finish(cancelled ? "cancelled" : error instanceof CodexAppServerDisconnectedError ? "disconnected" : "failed", error instanceof Error ? error.message : String(error));
     if (cancelled) throw new CodexCliTurnCancelledError();
     throw error;
@@ -1696,7 +1742,79 @@ async function sendAppServerSessionMessage(options: {
     detachPrompts();
     try { await rpc?.close(); } finally { activeAppServerTurns.delete(options.sessionId); live.dispose(); }
   }
-  }, Boolean(options.claimGoalContinuation));
+  }, Boolean(options.claimGoalContinuation || options.quotaRecovery));
+}
+
+export async function readStandaloneQuotaTurnEvidence(home: string, id: string, signal?: AbortSignal) {
+  const transcript = await findCliSessionTranscript(home, id, signal);
+  const status = await readRecentTranscriptTurnState(transcript);
+  return { status, turnId: transcript ? cliTranscriptTurnStateCache.get(transcript)?.turnId : undefined };
+}
+
+/** Check shared writers directly; historical conversations cannot hold this lease. */
+export async function hasStandaloneQuotaWriters(home: string, signal: AbortSignal): Promise<boolean> {
+  signal.throwIfAborted();
+  if (activeAppServerTurns.size || activeNativeTurns.size) return true;
+  const directory = path.join(home, SESSION_LOCK_DIRECTORY);
+  const entries = await fs.readdir(directory, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  });
+  if (entries.length > MAX_SESSION_SCAN_ENTRIES) throw new Error('Standalone could not verify every writer lock.');
+  writerLockProbes.delete(directory);
+  for (const entry of entries) {
+    signal.throwIfAborted();
+    if (entry.name.toLowerCase().endsWith('.lock') && (!entry.isFile() || await isWriterLockHeld(path.join(directory, entry.name)))) return true;
+  }
+  return activeAppServerTurns.size > 0 || activeNativeTurns.size > 0;
+}
+
+/** Start only through the private writer and return on the provider's accepted turn. */
+export async function dispatchStandaloneQuotaContinuation(
+  home: string, session: DashboardCliSessionSummary, failedTurnId: string | undefined,
+  dispatch: Omit<StandaloneQuotaDispatch, 'settings'>, signal: AbortSignal
+): Promise<string | undefined> {
+  assertRuntimeModuleEnabled('codex');
+  const id = session.id;
+  const access = readSavedCodexSessionAccess(home, id);
+  if (!access || access.access.mode !== 'danger-full-access' || access.settings.permissions !== ':danger-full-access' ||
+    !access.settings.approvalPolicy) throw new Error('The saved permissions could not be verified for standalone recovery.');
+  const goal = session.goal?.status;
+  if (session.goal === undefined) throw new Error('Goal storage could not be verified for standalone recovery.');
+  if (goal && !['active', 'usage_limited', 'paused'].includes(goal)) return;
+  if (goal === 'paused' && isExplicitSessionGoalPause(home, id)) return;
+  const cwd = await resolveRecordedSessionProject(id, session.projectPath);
+  const verify = async (auth: string) => {
+    signal.throwIfAborted();
+    const preference = readCodexSessionPreferences(home, [id]).get(id);
+    if (resolveCodexHome() !== home || preference?.manualStop || preference?.autoResume === false ||
+      preference?.queue || preference?.queueClaimId || preference?.queueClaimedAt || preference?.queueError ||
+      isExplicitSessionGoalPause(home, id) || listPendingCodexAppServerPrompts().some(prompt => prompt.threadId === id))
+      throw new Error('This conversation was stopped, queued, paused, or is awaiting an answer.');
+    const currentAccess = readSavedCodexSessionAccess(home, id);
+    if (!currentAccess || currentAccess.access.mode !== access.access.mode ||
+      currentAccess.access.profile !== access.access.profile ||
+      currentAccess.access.approvalPolicy !== access.access.approvalPolicy ||
+      JSON.stringify(currentAccess.settings) !== JSON.stringify(access.settings))
+      throw new Error('Conversation permissions changed during recovery.');
+    const latest = await readStandaloneQuotaTurnEvidence(home, id, signal);
+    if (!failedTurnId || latest.turnId !== failedTurnId || !['failed', 'quota-paused'].includes(latest.status))
+      throw new Error('The original failed turn could not be verified as the latest turn.');
+    await dispatch.verify(auth);
+  };
+  let accept!: (id: string) => void;
+  const accepted = new Promise<string>(resolve => { accept = resolve; });
+  const work = sendAppServerSessionMessage({
+    sessionId: id, text: 'Continue if not completed', signal, preferPrivate: true, interruptedOnly: !goal,
+    ...(goal ? { goalContinuation: true, nativeGoalResume: { status: goal, origin: 'automatic' as const } } : {}),
+    quotaRecovery: {
+      settings: access.settings, verify,
+      beforeDispatch: async auth => { await verify(auth); await dispatch.beforeDispatch(auth); },
+      onAccepted: turnId => { dispatch.onAccepted(turnId); accept(turnId); }
+    }
+  }, cwd, undefined, home);
+  const finished = work.then(() => undefined);
+  return Promise.race([accepted, finished]);
 }
 
 export class CodexNativeOwnerUnavailableError extends Error {}
@@ -1713,6 +1831,8 @@ export async function resumeCodexSessionGoal(session: DashboardCliSessionSummary
   const timeout = AbortSignal.timeout(25_000);
   signal = signal ? AbortSignal.any([signal, timeout]) : timeout;
   const home = resolveCodexHome();
+  if (origin !== 'user' && hasPendingStandaloneQuotaRecovery(home, session.id))
+    throw new Error('Standalone quota recovery is still pending for this conversation.');
   const store = getSqliteStateStore();
   const key = goalResumeKey(home, session.id);
   const verifyAttempt = async () => {
@@ -2512,16 +2632,26 @@ async function readCodexCliSessionInitialPromptNative(sessionId: string, home = 
   return value ?? undefined;
 }
 
-async function readCodexCliSessionMessagePageNative(sessionId: string, before?: string, home = resolveCodexHome()): Promise<{ messages: DashboardCliSessionMessage[]; olderThan?: string; warnings: string[] }> {
+type CliSessionHistoryPage = { messages: DashboardCliSessionMessage[]; olderThan?: string; warnings: string[]; mediaDeferred?: boolean };
+type CliSessionHistoryOptions = { deferMedia?: boolean; stableCursor?: boolean };
+
+async function readCodexCliSessionMessagePageNative(sessionId: string, before?: string, home = resolveCodexHome(), options: CliSessionHistoryOptions = {}): Promise<CliSessionHistoryPage> {
   if (claude.isClaudeSession(sessionId)) return claude.readClaudeHistory(sessionId, before);
-  if (!SESSION_ID_PATTERN.test(sessionId) || (before !== undefined && !/^\d{1,16}$/.test(before))) throw new Error('The session history cursor is invalid.');
+  const stable = before !== undefined && options.stableCursor ? /^(\d{1,16}):(\d{1,16}):(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(before) : undefined;
+  if (!SESSION_ID_PATTERN.test(sessionId) || (before !== undefined && (options.stableCursor ? !stable : !/^\d{1,16}$/.test(before)))) throw new Error('The session history cursor is invalid.');
   const transcript = await findCliSessionTranscript(home, sessionId);
-  if (!transcript) return { messages: await readCodexCliSessionMessages(sessionId, home), warnings: [] };
+  if (!transcript) {
+    if (before !== undefined) throw new CodexSessionTranscriptMissingError();
+    return { messages: await readCodexCliSessionMessages(sessionId, home), warnings: [] };
+  }
   let end = 0;
+  let birthtimeMs = 0;
   let windowBytes = 256 * 1024;
-  const readPage = () => readSafeFileSnapshot(transcript, { maxBytes: windowBytes, startOffset: stat => {
-    end = before === undefined ? stat.size : Number(before);
-    if (end > stat.size) throw new Error('The transcript changed. Refresh history before loading older activity.');
+  const readPage = () => readSafeFileSnapshot(transcript, { maxBytes: windowBytes + 1, startOffset: stat => {
+    end = before === undefined ? stat.size : Number(stable?.[1] ?? before);
+    birthtimeMs = stat.birthtimeMs;
+    if (end > stat.size || (stable && (Number(stable[2]) !== stat.size || Number(stable[3]) !== stat.mtimeMs || Number(stable[4]) !== birthtimeMs)))
+      throw new Error('The transcript changed. Refresh history before loading older activity.');
     // Read one byte before the nominal window so an oversized JSONL record can
     // be identified instead of being mistaken for a complete suffix.
     return Math.max(0, end - windowBytes - 1);
@@ -2531,24 +2661,32 @@ async function readCodexCliSessionMessagePageNative(sessionId: string, before?: 
   let boundary = page.startOffset;
   const warnings: string[] = [];
   if (page.startOffset > 0) {
-    // If the extra prefix byte is not a newline, the first record began
-    // before this window. Expand until its beginning is included.
-    while (page.startOffset > 0 && page.buffer[0] !== 0x0a && windowBytes < MAX_SESSION_TRANSCRIPT_READ_BYTES) {
-      windowBytes = Math.min(MAX_SESSION_TRANSCRIPT_READ_BYTES, windowBytes * 2);
+    const limit = options.stableCursor ? 1024 * 1024 : MAX_SESSION_TRANSCRIPT_READ_BYTES;
+    // The first newline may end a record that started before this window.
+    // A trailing partial write after that newline is not another complete record.
+    while (page.startOffset > 0 && raw.indexOf(0x0a) === raw.lastIndexOf(0x0a) && windowBytes < limit) {
+      windowBytes = Math.min(limit, windowBytes * 2);
       page = await readPage(); raw = page.buffer.subarray(0, Math.max(0, end - page.startOffset));
     }
     boundary = page.startOffset;
     if (page.startOffset > 0) {
-      if (page.buffer[0] === 0x0a) { boundary += 1; raw = raw.subarray(1); }
-      else { raw = Buffer.alloc(0); warnings.push('A history record exceeds the 25 MB read limit. Open the native conversation to inspect that record.'); }
+      const newline = raw.indexOf(0x0a);
+      if (newline >= 0 && newline < raw.length - 1) { boundary += newline + 1; raw = raw.subarray(newline + 1); }
+      else { raw = Buffer.alloc(0); warnings.push('A history record exceeds this page’s read limit. Open the native conversation to inspect it.'); }
     }
   }
-  const parsed = parseCliTranscriptLines(raw.toString('utf8'), boundary, await readCliTranscriptContextBefore(transcript, boundary));
-  return { messages: await hydrateSessionImages(parsed.messages), olderThan: boundary > 0 ? String(boundary) : undefined, warnings };
+  if (page.endOffset < end) throw new Error('The transcript changed while reading. Saved messages were kept. Refresh to retry.');
+  if (options.stableCursor) raw = splitCompleteJsonlRecords(raw).complete;
+  const parsed = parseCliTranscriptLines(raw.toString('utf8'), boundary, await readCliTranscriptContextBefore(transcript, boundary), options.stableCursor);
+  const localImage = (image: { src: string }) => !/^(?:https?:\/\/|data:image\/)/i.test(image.src);
+  const mediaDeferred = options.deferMedia && parsed.messages.some(message => message.images?.some(localImage));
+  const messages = await hydrateSessionImages(mediaDeferred ? parsed.messages.map(message => message.images?.some(localImage) ? { ...message, images: message.images.filter(image => !localImage(image)) } : message) : parsed.messages);
+  const olderThan = boundary > 0 ? options.stableCursor ? `${boundary}:${page.size}:${page.mtimeMs}:${birthtimeMs}` : String(boundary) : undefined;
+  return { messages, olderThan, warnings, ...(mediaDeferred ? { mediaDeferred: true } : {}) };
 }
 
 export class CodexSessionTranscriptMissingError extends Error {
-  constructor() { super("The session transcript was not found on this PC."); }
+  constructor() { super("Conversation history is temporarily unavailable. Saved messages were kept. Retry when the original storage is available."); }
 }
 
 async function readCodexCliSessionMessagesNative(
@@ -2581,6 +2719,9 @@ async function readCodexCliSessionMessagesNative(
         const result = await rpc.request("thread/read", { threadId: sessionId, includeTurns: true }, APP_SERVER_REQUEST_TIMEOUT_MS);
         const messages = parseCodexAppServerThreadItems(result);
         if (messages.length > 0) return await hydrateSessionImages(messages);
+        if (result && typeof result === 'object' && 'thread' in result && result.thread && typeof result.thread === 'object' &&
+            'id' in result.thread && result.thread.id === sessionId && 'turns' in result.thread &&
+            Array.isArray(result.thread.turns) && result.thread.turns.length === 0) return [];
       } finally {
         await rpc.close();
       }
@@ -4014,7 +4155,7 @@ async function readCliRunningSince(transcriptPath: string | undefined): Promise<
 }
 
 /** Read the owner's journal without opening or creating another writer. */
-export async function readDesktopRecoveryTurn(home: string, id: string, dispatchedAt: number, prompt: string) {
+export async function readDesktopRecoveryTurn(home: string, id: string, dispatchedAt: number, prompt: string, acceptedTurnId?: string) {
   const transcript = await findCliSessionTranscript(home, id);
   if (!transcript) return;
   const state = await readRecentTranscriptTurnState(transcript, true);
@@ -4025,7 +4166,7 @@ export async function readDesktopRecoveryTurn(home: string, id: string, dispatch
   const matches = (message: DashboardCliSessionMessage) => message.role === 'user' &&
     message.text.trim() === expected && Date.parse(message.timestamp ?? '') >= dispatchedAt;
   const messages = (await readCodexCliSessionMessagePageNative(id, undefined, home)).messages.filter(message => message.turnId === turn.turnId);
-  if (!messages.some(matches)) {
+  if (turn.turnId !== acceptedTurnId && !messages.some(matches)) {
     // shortcut: search a bounded history window; retain dispatches whose delivery cannot be proved within it.
     const maxBytes = 16 * 1024 * 1024;
     const snapshot = await readSafeFileSnapshot(transcript, {
@@ -4048,6 +4189,7 @@ export async function readDesktopRecoveryTurn(home: string, id: string, dispatch
     }
     if (!currentDelivery) return earlierDelivery ? { status: 'superseded' } as const : undefined;
   }
+  if (acceptedTurnId && acceptedTurnId !== turn.turnId) return;
   const status = state === 'active' ? 'running' : state === 'stopped' || turn.cancelled ? 'cancelled' : state === 'terminal' ? 'completed' : 'failed';
   const error = status === 'failed' ? [...messages].reverse().find((message: DashboardCliSessionMessage) => message.kind === 'error' && message.status === 'failed')?.text ??
     (turn.capacity ? 'Selected model is at capacity.' : undefined) : undefined;
@@ -4507,13 +4649,20 @@ async function readCliTranscriptContextBefore(transcriptPath: string, boundary: 
   return context;
 }
 
-function parseCliTranscriptLines(raw: string, startingSequence: number, turnContext: CliTranscriptContext): { messages: DashboardCliSessionMessage[]; nextSequence: number } {
+function parseCliTranscriptLines(raw: string, startingSequence: number, turnContext: CliTranscriptContext, stableByteIds = false): { messages: DashboardCliSessionMessage[]; nextSequence: number } {
   const messages: DashboardCliSessionMessage[] = [];
   let sequence = startingSequence;
-  for (const [line] of raw.matchAll(/[^\n]+/g)) {
-    const message = parseTaggedCliSessionMessage(line, sequence, turnContext);
+  let previousIndex = 0;
+  for (const match of raw.matchAll(/[^\n]+/g)) {
+    if (stableByteIds) {
+      const index = match.index ?? 0;
+      sequence += Buffer.byteLength(raw.slice(previousIndex, index));
+      previousIndex = index;
+    }
+    const message = parseTaggedCliSessionMessage(match[0], sequence, turnContext);
     if (!message) continue;
-    if (mergeCliTranscriptMessage(messages, message) || message.kind === "compaction") sequence += 1;
+    const appended = mergeCliTranscriptMessage(messages, message);
+    if (!stableByteIds && (appended || message.kind === "compaction")) sequence += 1;
   }
   return { messages, nextSequence: sequence };
 }
@@ -5011,17 +5160,17 @@ function createLocalCodexConversationUri(sessionId: string): vscode.Uri {
 
 export async function readCodexCliSessionSummary(...args: Parameters<typeof readCodexCliSessionSummaryNative>): Promise<DashboardCliSessionSummary | undefined> {
   if (providerRoutingSuppressed()) return readCodexCliSessionSummaryNative(...args);
-  const [id, home, runtime] = args;
-  const summary = await withNativeSession(() => readCodexCliSessionSummaryNative(nativeSessionId(id), home, runtime));
+  const [id, home, runtime, checkDesktopOwner] = args;
+  const summary = await withNativeSession(() => readCodexCliSessionSummaryNative(nativeSessionId(id), home, runtime, checkDesktopOwner));
   return summary ? presentProviderSummary(summary) : undefined;
 }
 export function readNewCodexCliSessionSummary(id: string): DashboardCliSessionSummary | undefined {
   const summary = readNewCodexCliSessionSummaryNative(routedSessionId(id));
   return summary && !providerRoutingSuppressed() ? presentProviderSummary(summary) : summary;
 }
-export async function readCodexCliSessionMessagePage(id: string, before?: string, home = resolveCodexHome()): Promise<{ messages: DashboardCliSessionMessage[]; olderThan?: string; warnings: string[] }> {
-  if (!providerRoutingSuppressed() && providerConversation(id)) return providerHistoryPage(id, before, (nativeId, cursor) => withNativeSession(() => readCodexCliSessionMessagePageNative(nativeId, cursor, home)));
-  return readCodexCliSessionMessagePageNative(id, before, home);
+export async function readCodexCliSessionMessagePage(id: string, before?: string, home = resolveCodexHome(), options?: CliSessionHistoryOptions): Promise<CliSessionHistoryPage> {
+  if (!providerRoutingSuppressed() && providerConversation(id)) return providerHistoryPage(id, before, (nativeId, cursor) => withNativeSession(() => readCodexCliSessionMessagePageNative(nativeId, cursor, home, options)));
+  return readCodexCliSessionMessagePageNative(id, before, home, options);
 }
 export async function readCodexCliSessionMessages(id: string, home = resolveCodexHome(), localTranscriptOnly = false): Promise<DashboardCliSessionMessage[]> {
   if (localTranscriptOnly) return readCodexCliSessionMessagesNative(id, home, true);

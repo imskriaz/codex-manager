@@ -26,3 +26,9 @@ output
 vs-mobile/
 
 *.tgz
+*.tgz.sha256
+
+/OPERATIONS.md
+/STORAGE.md
+/PROJECT_LOG.md
+/pending_log.md

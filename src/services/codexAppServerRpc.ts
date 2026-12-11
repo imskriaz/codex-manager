@@ -18,9 +18,21 @@ export class CodexAppServerTurnInterruptedError extends Error {
 export class CodexAppServerDisconnectedError extends Error {
   constructor(message: string) { super(message); this.name = "CodexAppServerDisconnectedError"; }
 }
+export class CodexAccountQuotaRejectedError extends Error {
+  constructor(message: string, readonly turnId?: string) { super(message); this.name = "CodexAccountQuotaRejectedError"; }
+}
+
+function turnFailure(raw: unknown, fallback: string, turnId?: string): Error {
+  const details = raw && typeof raw === 'object' ? raw as Record<string, unknown> : undefined;
+  const info = details?.['codexErrorInfo'] ?? details?.['codex_error_info'] ?? details?.['data'];
+  const message = typeof details?.['message'] === 'string' ? details['message'] as string : fallback;
+  const isQuota = (value: unknown) => value === 'usageLimitReached' || value === 'usage_limit_reached';
+  return isQuota(info) || info && typeof info === 'object' && Object.keys(info).some(isQuota)
+    ? new CodexAccountQuotaRejectedError(message, turnId) : new Error(message);
+}
 type RpcResponse = { id?: unknown; method?: unknown; params?: unknown; result?: unknown; error?: { message?: unknown } };
 export type AppServerRequest = { id: string | number; method: string; params: unknown };
-type PendingRequest = { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> };
+type PendingRequest = { method: string; resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> };
 
 function appServerExitError(code: number | null, stderr: string, transport: AppServerTransport): Error {
   const detail = stderr.trim().slice(-512);
@@ -100,6 +112,8 @@ export class CodexAppServerRpc {
       signal?.removeEventListener("abort", abort);
     }
   }
+
+  get ownsPrivateProcess(): boolean { return this.transport !== 'proxy'; }
 
   private static async openWebSocket(executable: AppServerExecutable, cwd: string, signal?: AbortSignal): Promise<CodexAppServerRpc> {
     const port = await new Promise<number>((resolve, reject) => {
@@ -187,7 +201,7 @@ export class CodexAppServerRpc {
         const guidance = method === "initialize" && this.transport === "proxy" ? " The official Codex app-server daemon is unavailable or unresponsive; restart or update official Codex, then retry." : "";
         reject(new CodexAppServerDisconnectedError(`Codex app-server did not answer ${method} within ${Math.ceil(timeoutMs / 1000)} seconds.${guidance} Its outcome is unconfirmed; refresh before retrying.`));
       }, timeoutMs);
-      this.pending.set(id, { resolve: (value) => resolve(value as T), reject, timer });
+      this.pending.set(id, { method, resolve: (value) => resolve(value as T), reject, timer });
       try {
         this.send({ method, id, params });
       } catch (error) {
@@ -237,11 +251,10 @@ export class CodexAppServerRpc {
       settle = (payload) => {
         const turn = payload["turn"] as Record<string, unknown> | undefined;
         const status = turn?.["status"];
-        if (status === "completed") resolve();
+        if (status === "completed" && !turn?.["error"]) resolve();
         else if (status === "interrupted") reject(new CodexAppServerTurnInterruptedError());
         else {
-          const details = turn?.["error"] as { message?: unknown } | undefined;
-          reject(new Error(typeof details?.message === "string" ? details.message : "Codex did not complete the turn."));
+          reject(turnFailure(turn?.["error"], "Codex did not complete the turn.", turnId));
         }
       };
     });
@@ -270,8 +283,8 @@ export class CodexAppServerRpc {
       const started = await this.request<{ turn?: { id?: unknown; status?: unknown; error?: { message?: unknown } } }>("turn/start", params);
       turnId = typeof started.turn?.id === "string" ? started.turn.id : undefined;
       if (!turnId) throw new Error("Codex started a turn without returning its ID. Refresh the session before retrying.");
-      if (started.turn?.status === "failed")
-        throw new Error(typeof started.turn.error?.message === "string" ? started.turn.error.message : "Codex rejected the turn before it could start.");
+      if (started.turn?.status === "failed" || started.turn?.error)
+        throw turnFailure(started.turn.error, "Codex rejected the turn before it could start.", turnId);
       if (started.turn?.status === "interrupted") throw new CodexAppServerTurnInterruptedError();
       onTurnStarted?.(turnId);
       if (started.turn?.status === "completed") return;
@@ -331,7 +344,7 @@ export class CodexAppServerRpc {
     const finish = (turn: { id?: string; status?: string; error?: { message?: string } }) => {
       if (!turnId || turn.id !== turnId) return;
       if (turn.status === "interrupted") return fail(new CodexAppServerTurnInterruptedError());
-      if (turn.status !== "completed") return fail(new Error(turn.error?.message ?? "Codex did not complete the goal turn."));
+      if (turn.status !== "completed" || turn.error) return fail(turnFailure(turn.error, "Codex did not complete the goal turn.", turnId));
       lastCompleted = turnId;
       turnId = undefined;
       onCompleted(lastCompleted);
@@ -434,7 +447,9 @@ export class CodexAppServerRpc {
         if (!Object.prototype.hasOwnProperty.call(message, "result") && !message.error) return;
         this.pending.delete(message.id as number);
         clearTimeout(pending.timer);
-        if (message.error) pending.reject(new Error(typeof message.error.message === "string" ? message.error.message : "Codex rejected the request."));
+        if (message.error) pending.reject(pending.method === 'turn/start'
+          ? turnFailure(message.error, 'Codex rejected the request.')
+          : new Error(typeof message.error.message === "string" ? message.error.message : "Codex rejected the request."));
         else pending.resolve(message.result);
       } else if (typeof message.method === "string") {
         if (this.serverRequests.size === 0) {

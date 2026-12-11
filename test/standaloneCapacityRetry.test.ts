@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as vscode from 'vscode';
+import { getCodexHomeStateKey } from '../src/codex/authFile';
 const m = vi.hoisted(() => ({
   data: new Map<string, unknown>(),
   config: true,
@@ -26,7 +27,13 @@ vi.mock("../src/storage/sqliteState", () => ({
       if (v === undefined) m.data.delete(n + k);
       else m.data.set(n + k, structuredClone(v));
     },
-    keys: (n: string) => [...m.data.keys()].filter((k) => k.startsWith(n)).map((k) => k.slice(n.length))
+    transaction: (work: () => unknown) => work(),
+    prepare: () => ({ all: (namespace: string, lower: string, upper: string, capacityLimit: number, defaultLimit: number, due: number, limit: number) =>
+      [...m.data].flatMap(([id, value]) => {
+        const key = id.slice(namespace.length), retry = value as { attempts: number; kind?: string; due: number };
+        return id.startsWith(namespace) && key >= lower && key < upper && Number.isInteger(retry.attempts) && retry.attempts >= 0 &&
+          retry.attempts < (retry.kind === 'capacity' ? capacityLimit : defaultLimit) && retry.due <= due ? [{ key, due: retry.due }] : [];
+      }).sort((a, b) => a.due - b.due || a.key.localeCompare(b.key)).slice(0, limit) })
   })
 }));
 vi.mock("../src/infrastructure/config/extensionSettings", async original => ({
@@ -251,7 +258,7 @@ it('keeps the retry budget after a failed retry without blocking Stop', async ()
 });
 it('leaves work untouched when the durable queue is full or cannot save', async () => {
   start();
-  for (let i = 0; i < 128; i++) m.data.set('standalone-capacity-retryforeign-' + i, {});
+  for (let i = 0; i < 128; i++) m.data.set(`standalone-capacity-retry${getCodexHomeStateKey(m.home)}:pending-${i}`, { attempts: 0, due: Date.now() + 60000 });
   emit('full', 'failed', 'Sandbox setup failed');
   await vi.advanceTimersByTimeAsync(6000);
   expect(m.resume).not.toHaveBeenCalled();
@@ -263,6 +270,19 @@ it('leaves work untouched when the durable queue is full or cannot save', async 
     await vi.advanceTimersByTimeAsync(6000);
     expect(m.resume).not.toHaveBeenCalled();
   } finally { write.mockRestore(); }
+});
+
+it('admits a local retry after restart while older uncertain, exhausted and other-home records are retained', async () => {
+  const homeKey = getCodexHomeStateKey(m.home), otherKey = getCodexHomeStateKey('/older-home');
+  for (let i = 0; i < 128; i++) {
+    m.data.set(`standalone-capacity-retry${homeKey}:held-${i}`, { sessionId: `held-${i}`, attempts: 1, due: Number.MAX_SAFE_INTEGER });
+    m.data.set(`standalone-capacity-retry${homeKey}:stopped-${i}`, { sessionId: `stopped-${i}`, attempts: 4, due: Date.now() });
+    m.data.set(`standalone-capacity-retry${otherKey}:pending-${i}`, { sessionId: `pending-${i}`, attempts: 0, due: Date.now() });
+  }
+  start(); emit('local', 'failed', 'Sandbox setup failed');
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(m.resume).toHaveBeenCalledExactlyOnceWith('session', expect.any(AbortSignal), 'automatic', 'private');
+  expect(m.data.size).toBe(385);
 });
 
 it('defers capacity retries without consuming the budget while quota is exhausted, then recovers', async () => {

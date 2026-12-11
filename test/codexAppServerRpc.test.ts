@@ -6,7 +6,7 @@ import { WebSocketServer } from "ws";
 import { afterEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("child_process", () => ({ spawn: mocks.spawn }));
-import { CodexAppServerRpc } from "../src/services/codexAppServerRpc";
+import { CodexAccountQuotaRejectedError, CodexAppServerRpc } from "../src/services/codexAppServerRpc";
 import { mkdtemp, rm } from 'fs/promises';
 import * as os from 'os';
 import { configureSqliteStateStore, SqliteStateStore } from '../src/storage/sqliteState';
@@ -21,6 +21,27 @@ function child() {
 afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); vi.unstubAllEnvs(); });
 
 describe("app-server initialization recovery", () => {
+  it.each([
+    { codexErrorInfo: 'usageLimitReached', quota: true },
+    { codexErrorInfo: 'serverOverloaded', quota: false },
+    { codexErrorInfo: undefined, quota: false }
+  ])('classifies only terminal structured account quota: $codexErrorInfo', async ({ codexErrorInfo, quota }) => {
+    const processChild = child();
+    processChild.stdin.resume();
+    const opening = CodexAppServerRpc.open({ command: 'codex', prefixArgs: [] }, process.cwd());
+    const emit = (event: unknown) => processChild.stdout.write(JSON.stringify(event) + '\n');
+    emit({ id: 1, result: {} });
+    const rpc = await opening;
+    const result = rpc.startAndWaitForTurn('thread', { threadId: 'thread' }, 10_000).catch(error => error);
+    emit({ id: 2, result: { turn: { id: 'turn', status: 'inProgress' } } });
+    emit({ method: 'turn/completed', params: { threadId: 'other', turn: { id: 'turn', status: 'failed', error: { codexErrorInfo: 'usageLimitReached' } } } });
+    emit({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'failed', error: { message: 'Quota exceeded', codexErrorInfo } } } });
+    const failure = await result;
+    expect(failure instanceof CodexAccountQuotaRejectedError).toBe(quota);
+    if (quota) expect(failure.turnId).toBe('turn');
+    await rpc.close();
+  });
+
   it("follows an early goal start and its next turn without reactivating or submitting input", async () => {
     vi.useFakeTimers();
     const processChild = child(); processChild.stdin.resume();

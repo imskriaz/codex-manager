@@ -18,6 +18,7 @@ export async function authorizeApiMessage(token: DashboardApiToken, message: Das
     return message;
   }
   if (message.type !== 'dashboard:action' || !hasApiPermission(token, message.action)) throw new ApiPermissionError('This token does not permit that operation.');
+  if (message.action === 'clearCapacityHistory') throw new ApiPermissionError('Clear the capacity log from dashboard Settings.');
   if (message.action === 'coordinateCodexSessions') {
     const operation = message.payload?.coordinationRequest?.operation;
     if (['pause', 'stop', 'handover'].includes(operation ?? '') && !hasApiPermission(token, 'cancelCodexCliSessionTurn')) throw new ApiPermissionError('Session control requires cancelCodexCliSessionTurn permission.');
@@ -64,7 +65,7 @@ export function scopeApiResults(token: DashboardApiToken, messages: DashboardHos
       if (input[key] !== undefined) Object.assign(payload, { [key]: input[key] });
     }
     if (input.cliSessions) payload.cliSessions = input.cliSessions.filter(owns);
-    if (owns(input.cliSession)) payload.cliSession = input.cliSession;
+    if (owns(input.cliSession)) { payload.cliSession = input.cliSession; payload.cliSessionHistory = input.cliSessionHistory; }
     if (owns(input.cliSubAgentSession)) { payload.cliSubAgentSession = input.cliSubAgentSession; payload.cliSubAgentMessages = input.cliSubAgentMessages; }
     if (input.cliComposerConfig) payload.cliComposerConfig = { ...input.cliComposerConfig, projects: input.cliComposerConfig.projects?.filter(project => owns({ projectPath: project.path })), hiddenProjectPaths: input.cliComposerConfig.hiddenProjectPaths?.filter(projectPath => owns({ projectPath })) };
     return { ...message, payload };

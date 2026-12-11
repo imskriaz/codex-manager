@@ -5,8 +5,6 @@
 .tmp-*
 AGENTS.md
 WORKSPACE-GOAL.md
-pending_log.md
-PROJECT_LOG.md
 .git/**
 .github/**
 .vscode/**
@@ -26,7 +24,6 @@ test/**
 **/*.map
 
 docs/**
-!docs/ai-control.md
 coverage/**
 tsconfig.json
 tsconfig.webview.json

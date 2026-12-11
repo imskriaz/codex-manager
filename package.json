@@ -2,7 +2,7 @@
   "name": "codex-manager",
   "displayName": "Codex Manager",
   "description": "Manage Codex across connected PCs from your browser: remote sessions, files, Git, terminals, accounts, quota, task boards, and Auto Resume.",
-  "version": "3.0.9",
+  "version": "3.0.10-pre.1",
   "publisher": "imskriaz",
   "preview": false,
   "icon": "media/product-icons/codex-openai.png",
@@ -109,6 +109,14 @@
           "default": 30,
           "markdownDescription": "Legacy setting retained for compatibility. New quota history is not recorded."
         },
+        "codexManager.capacityHistoryRetentionDays": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 90,
+          "default": 30,
+          "scope": "machine",
+          "markdownDescription": "Days of capacity and overload events to keep in the Issues chart and account details."
+        },
         "codexManager.codexModuleEnabled": {
           "type": "boolean",
           "default": false,
@@ -209,6 +217,13 @@
           "enum": ["original-first", "standalone"],
           "default": "original-first",
           "markdownDescription": "Resume in the original runtime first. Use standalone after 5 seconds when the session is confirmed idle and unlocked, or choose standalone directly."
+        },
+        "codexManager.standaloneQuotaFastResume": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "ignoreSync": true,
+          "markdownDescription": "Pilot immediate quota recovery for verified standalone turns in a dedicated Codex home."
         },
         "codexManager.autoResumeEnabled": {
           "type": "boolean",

@@ -162,7 +162,7 @@ export async function buildDashboardState(
   try {
     const store = getSqliteStateStore();
     capacityHistory = store
-      ? { accounts: readCapacityHistory(store, [...accounts, ...apiAccounts.filter(account => account.provider === 'codex')].map(account => account.id), settings.usageHistoryRetentionDays, Date.now(), capacityAccountId) }
+      ? { accounts: readCapacityHistory(store, [...accounts, ...apiAccounts.filter(account => account.provider === 'codex')].map(account => account.id), settings.capacityHistoryRetentionDays ?? 30, Date.now(), capacityAccountId) }
       : { accounts: [], unavailable: true };
   } catch {
     capacityHistory = { accounts: [], unavailable: true };

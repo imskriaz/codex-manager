@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as vscode from "vscode";
-import { CodexNativeOwnerUnavailableError, observeRunningCodexSession, readCodexCliSessionSummary, readManuallyStoppedCodexSessionIds, resolveCodexHome, resumeCodexSessionGoal, sendCodexCliSessionMessage, toSessionLogRef } from "./codexSessionResume";
+import { CodexNativeOwnerUnavailableError, observeRunningCodexSession, readCodexCliSessionSummary, readManuallyStoppedCodexSessionIds, readQuotaInterruptedCodexSessionIds, resolveCodexHome, resumeCodexSessionGoal, sendCodexCliSessionMessage, toSessionLogRef } from "./codexSessionResume";
 import { waitWithin } from "../utils/concurrency";
 import { recordPersistentEvent } from "../utils/persistentLog";
 import { isExplicitSessionGoalPause } from "./codexSessionGoals";
@@ -12,6 +12,7 @@ import { CODEX_GOAL_CONTINUE_PROMPT } from '../domain/codexSessionState';
 import { pendingCodexAppRestart } from '../utils/codexApp';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { DashboardCliSessionSummary } from '../domain/dashboard/types';
+import { hasPendingStandaloneQuotaRecovery } from './standaloneQuotaState';
 
 const recovering = new Map<string, Promise<"running" | "continued" | "goal" | "idle">>();
 const manualRecovery = new WeakMap<Promise<"running" | "continued" | "goal" | "idle">, (connection: 'native' | 'private') => boolean>();
@@ -21,6 +22,8 @@ export const ORIGINAL_RUNTIME_GRACE_MS = 5_000;
 export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, origin: "user" | "automatic" | "queue" = "automatic", connection: "native" | "private" = vscode.env.appHost === "node" ? "private" : "native", preferredSurface?: DashboardCliSessionSummary['sessionSurface']): Promise<"running" | "continued" | "goal" | "idle"> {
   try { assertRuntimeModuleEnabled('codex'); } catch (error) { return Promise.reject(error instanceof Error ? error : new Error(String(error))); }
   const home = resolveCodexHome();
+  if (origin !== 'user' && hasPendingStandaloneQuotaRecovery(home, sessionId))
+    return Promise.reject(new Error('Standalone quota recovery is still pending for this conversation.'));
   const key = `${home}:${sessionId}`;
   const identity = { sessionId, sessionRef: toSessionLogRef(sessionId) };
   const pending = recovering.get(key);
@@ -49,6 +52,9 @@ export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, 
     let privateFallback = connection === "private";
     let desktopQueue = false;
     let session = await waitWithin(readCodexCliSessionSummary(sessionId, home, !privateFallback && !originalNative), 6_000, "Session state could not be verified after opening.", controller.signal);
+    if (origin !== 'user' && vscode.env.appHost === 'node' && session?.interrupted &&
+      (await readQuotaInterruptedCodexSessionIds(home, [sessionId], controller.signal)).includes(sessionId))
+      throw new Error('Quota interruption must be handled by the conversation’s original runtime. Saved work was retained.');
     if (origin !== 'user' && session && !session.archived && !session.subAgent && !session.parentSessionId && resolveCodexHome() === home) {
       const earlier = await reconcileDesktopRecoveryDispatch(home, sessionId, controller.signal);
       if (earlier === 'superseded') {

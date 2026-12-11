@@ -8,7 +8,7 @@ Auto Resume restores eligible unfinished parent sessions after a VS Code restart
 
 It is an independent, community project. It is not an official OpenAI product.
 
-Use the [AI control and browser guide](docs/ai-control.md) for MCP setup, browser feedback and standalone native terminals.
+Open **+ → Browser** or **+ → Terminal** in the workspace panel for browser feedback and native terminals. Manager configures its local MCP connection when the host starts.
 
 ## Releases
 
@@ -267,6 +267,8 @@ The workspace editor opens and saves text files up to 10 MB by default. Change *
 
 Node also starts the shared queue, session recording, Auto Resume, quota refresh, token refresh, and model-capacity recovery services. Recovery uses a private app-server connection without opening VS Code. Account changes apply to new turns without a VS Code reload. Account automation uses the shared ownership coordinator in both hosts. Authenticated peer synchronization works in standalone; the VS Code Settings Sync transport requires VS Code.
 
+The standalone quota recovery pilot requires a dedicated, existing Codex home. Launch the Node host with both `CODEX_HOME` and `CODEX_MANAGER_STANDALONE_QUOTA_HOME` pointing to that same absolute directory. Reserve it for this host. Keep Desktop, VS Code, and other Codex processes on a different home. Turn on Auto Switch and Auto Resume. The optional machine setting `codexManager.standaloneQuotaFastResume` defaults off. When enabled, Manager checks one backup account in the background at the configured quota warning level, which defaults to 10% for the 5-hour window. The current turn keeps running while its backup is checked. Only conversations created by that standalone host and turns it actually dispatched qualify. Quota recovery waits for confirmed writer release, a verified account and matching saved permissions. It holds an unconfirmed continuation for review.
+
 Use `npm start -- --background` to launch standalone without keeping a terminal window open. It confirms the background PID and URL only after startup succeeds. Use the same `--data-dir` as the extension when overriding the default storage directory. Enabling Always Active in VS Code prepares the shared password and automatic handoff. Activate the updated extension once to migrate legacy VS Code credentials before using standalone.
 
 Standalone discovers Codex in the official extension, desktop installation, npm installation, `CODEX_CLI_PATH`, and the **Codex CLI path** setting. Claude detection checks the native installation, npm installation, `PATH`, and `CLAUDE_CLI_PATH`. Manager's VSIX does not include either provider's executable.
@@ -334,7 +336,7 @@ Important combinations:
 
 ## Troubleshooting
 
-- **Account credentials are missing in standalone after upgrading:** activate 1.7.7 in VS Code once so existing logins can migrate into `~/.codex/manager.sqlite`. Migration keeps the old credentials and retries incomplete copies. Local SQLite logins do not require a vault password. Optional older encrypted recovery still uses its original password. See [storage and migration](STORAGE.md).
+- **Account credentials are missing in standalone after upgrading:** activate the extension in VS Code once so existing logins can migrate into `~/.codex/manager.sqlite`. Migration keeps the old credentials and retries incomplete copies. Local SQLite logins do not require a vault password. Optional older encrypted recovery still uses its original password.
 - **Quota refresh fails:** run **Refresh Quota**, check your network/proxy settings, and inspect **Open Persistent Logs** for the operation ID.
 - **Switch did not affect Codex:** close/restart the Codex desktop app or enable the extension’s app-restart setting. Verify the active `auth.json` in **Open Codex Home**.
 - **Browser dashboard cannot connect:** confirm Web dashboard is enabled, the shared Password is configured in General, and the Cloudflare route points to `http://127.0.0.1:39875`.

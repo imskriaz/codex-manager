@@ -431,6 +431,11 @@
       publishStatus(isRealtimeOpen() ? "live" : "degraded");
       const acceptSnapshot = revision === snapshotRevision;
       payload.messages.forEach(result => { if (result?.type !== "dashboard:snapshot" || acceptSnapshot) dispatch(result); });
+      if (message?.type === 'dashboard:action' && message.action === 'switch' && !isRealtimeOpen() &&
+          !payload.messages.some(result => result?.type === 'dashboard:snapshot')) {
+        // An earlier poll may have started before the switch committed.
+        void Promise.resolve(snapshotInFlight).catch(() => undefined).then(loadSnapshot).catch(() => undefined);
+      }
     } catch (error) {
       if (!reachedHost && awaitingHttpResponse) publishStatus(isRealtimeOpen() ? "live" : "unreachable");
       console.error("[codex-manager] browser dashboard bridge", error);

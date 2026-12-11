@@ -4,7 +4,7 @@ import type { AccountsRepository } from '../storage';
 import type { RefreshView } from '../application/accounts/quota';
 import { maybeAutoSwitchForActiveQuota } from '../application/accounts/quota';
 import { isModelCapacityTag, isCodexCapacityInterruption, isCodexQuotaInterruption } from '../domain/codexSessionState';
-import { getCodexManagerConfiguration, normalizeModelCapacityCooldownMinutes, normalizeModelCapacityFailures, normalizeUsageHistoryRetentionDays } from '../infrastructure/config/extensionSettings';
+import { getCapacityHistoryRetentionDays, getCodexManagerConfiguration, normalizeModelCapacityCooldownMinutes, normalizeModelCapacityFailures } from '../infrastructure/config/extensionSettings';
 import { getSqliteStateStore, isSqliteBusy } from '../storage/sqliteState';
 import { pruneCapacityHistory, recordCapacityFailure } from '../storage/sqliteCapacityHistory';
 import { onDidChangeConfiguration } from '../storage/configurationEvents';
@@ -171,12 +171,14 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
       } else console.warn('[codexManager] Capacity history could not save a failure', error);
     }
   };
-  let historyCleanupAt = 0;
+  let historyCleanupAt = 0, lastRetention: number | undefined;
   const expire = () => {
-    if (Date.now() >= historyCleanupAt) {
+    const days = getCapacityHistoryRetentionDays(getCodexManagerConfiguration());
+    if (days !== lastRetention || Date.now() >= historyCleanupAt) {
       try {
         const store = getSqliteStateStore();
-        if (store) pruneCapacityHistory(store, normalizeUsageHistoryRetentionDays(getCodexManagerConfiguration().get<number>('usageHistoryRetentionDays', 30)));
+        if (store) pruneCapacityHistory(store, days);
+        lastRetention = days;
         historyCleanupAt = Date.now() + 60 * 60_000;
       } catch (error) { console.warn('[codexManager] Capacity history cleanup deferred', error); }
     }

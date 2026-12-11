@@ -65,6 +65,7 @@ import {
   handleCodexAppRestartPreference
 } from "./switchEffects";
 import { accountQuotaAvailability } from "../../utils/quotaWindows";
+import { rememberStandaloneQuotaVerification } from "../../services/standaloneQuotaState";
 
 const AUTO_SWITCH_ENABLED = "autoSwitchEnabled";
 const QUOTA_WARNING_ENABLED = "quotaWarningEnabled";
@@ -228,6 +229,7 @@ async function refreshSingleQuotaInternal(
     effectiveTokens
   );
   recordAccountQuotaCheck(updatedAccount, updatedAccount.lastQuotaAt ?? Date.now());
+  if (!result.error && result.quota) await rememberStandaloneQuotaVerification(updatedAccount, result.updatedTokens ?? effectiveTokens);
   // 后台异步拉取重置次数明细（含最新可用次数与最近到期时间），不阻塞配额刷新
   let resetSnapshotVerified = false;
   if (!result.error && updatedAccount.quotaSummary) {

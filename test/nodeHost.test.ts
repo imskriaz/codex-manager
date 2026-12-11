@@ -6,11 +6,12 @@ import { removeTestDirectory } from './testFilesystem';
 import * as vscode from 'vscode';
 
 const host = vi.hoisted(() => ({
-  start: vi.fn(), listening: vi.fn(), stop: vi.fn(), dispose: vi.fn(), repoInit: vi.fn(), repoDispose: vi.fn(),
+  start: vi.fn(), listening: vi.fn(), stop: vi.fn(), dispose: vi.fn(), repoInit: vi.fn(), repoDispose: vi.fn(), repoFlush: vi.fn(), desktopObserve: vi.fn(),
   readPid: vi.fn(), writePid: vi.fn(), deletePid: vi.fn(), close: vi.fn(), coordinate: vi.fn(), registerLogs: vi.fn(), closeLogs: vi.fn(), log: vi.fn(), background: vi.fn(), cancelRecovery: vi.fn(), captureRecovery: vi.fn(), flushSessions: vi.fn(), syncStart: vi.fn()
 }));
 vi.mock("../src/storage/sqliteContext", () => ({ initializeSqliteContextWithRetry: async (context: unknown) => context, sqliteConfiguration: (configuration: unknown) => configuration }));
-vi.mock("../src/storage", () => ({ AccountsRepository: class { init = host.repoInit; dispose = host.repoDispose; setAccountSwitchCoordinator() {} } }));
+vi.mock("../src/storage", () => ({ AccountsRepository: class { init = host.repoInit; dispose = host.repoDispose; flush = host.repoFlush; setAccountSwitchCoordinator() {} } }));
+vi.mock('../src/services/codexDesktopRecovery', () => ({ observeSavedDesktopRecovery: host.desktopObserve }));
 vi.mock("../src/services/encryptedSync", () => ({ EncryptedSyncManager: class { start = host.syncStart; canAutomateAccount() { return true; } dispose() {} } }));
 vi.mock("../src/infrastructure/config/proxyEnvironment", () => ({ initializeCodexProxyEnvironment: async () => undefined, disposeCodexProxyEnvironment: vi.fn() }));
 vi.mock("../src/services/webDashboardServer", () => ({ WebDashboardServer: class { start = host.start; isListening = host.listening; stop = host.stop; dispose = host.dispose; prepareForShutdown() {} publishLocalStateChange() {} getUrl() { return "http://127.0.0.1:39875"; } } }));
@@ -32,6 +33,7 @@ beforeEach(async () => {
   vi.resetAllMocks();
   host.listening.mockReturnValue(true);
   host.syncStart.mockResolvedValue(undefined);
+  host.repoFlush.mockResolvedValue(undefined);
   storageRoot = await mkdtemp(join(tmpdir(), 'manager-node-host-'));
   vi.stubEnv('CODEX_MANAGER_STORAGE_ROOT', storageRoot);
   signals = new Set([...process.listeners("SIGINT"), ...process.listeners("SIGTERM")]);
@@ -86,6 +88,20 @@ it("waits for VS Code's port release, writes the SQLite PID only after bind, and
   expect(host.captureRecovery.mock.invocationCallOrder[0]).toBeLessThan(host.stop.mock.invocationCallOrder[0]!);
   expect(host.captureRecovery.mock.invocationCallOrder[0]).toBeLessThan(host.close.mock.invocationCallOrder[0]!);
   expect(host.flushSessions).toHaveBeenCalledOnce();
+  expect(host.repoFlush).toHaveBeenCalledOnce();
+  expect(host.repoFlush.mock.invocationCallOrder[0]).toBeLessThan(host.repoDispose.mock.invocationCallOrder[0]!);
+  expect(host.desktopObserve).toHaveBeenCalledOnce();
+});
+
+it.each(['storage-full', 'stalled'] as const)('reports an unconfirmed account flush after %s and still closes the host', async failure => {
+  vi.useFakeTimers();
+  if (failure === 'storage-full') host.repoFlush.mockRejectedValue(new Error('Storage full'));
+  else host.repoFlush.mockReturnValue(new Promise(() => undefined));
+  await startNodeHost();
+  process.listeners('SIGTERM').find(listener => !signals.has(listener))!();
+  await vi.advanceTimersByTimeAsync(failure === 'stalled' ? 1_501 : 0);
+  expect(host.log).toHaveBeenCalledWith('warning', 'node-host', 'Standalone shutdown could not confirm the final account save', undefined, expect.any(Error));
+  expect(host.close).toHaveBeenCalledOnce();
 });
 
 it("refuses a competing direct launch and leaves the active owner's PID intact", async () => {

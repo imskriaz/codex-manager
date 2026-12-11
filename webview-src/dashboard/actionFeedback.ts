@@ -16,7 +16,7 @@ export function noticeFromActionResult(
     "readWorkspaceFile", "saveWorkspaceFile", "deleteWorkspaceFile", "listWorkspaceFiles", "commitWorkspaceChanges", "pushWorkspaceBranch",
     "openNewCodexWebview", "resumeCodexSessions", "setCodexSessionGoalStatus", "setCodexSessionAutoResume", "setCodexSessionQueue", "openCodexCliSession",
     "renameCodexCliSession", "forkCodexCliSession", "archiveCodexCliSession", "unarchiveCodexCliSession", "deleteCodexCliSession"].includes(message.action)) return undefined;
-  if (message.action === 'getCodexCliSessionMessages' && message.status === 'failed' && isMissingCliSessionError(message.error ?? '')) return undefined;
+  if (message.action === 'getCodexCliSessionMessages' && (message.status !== 'completed' || message.payload?.cliSessionDeleted)) return undefined;
   if (message.action === "getDailyUsage" || message.action === "getUsageGraph" || message.action === "listCodexCliSessions") return undefined;
   if (["listCodexCliSessions", "getCodexCliSessionMessages", "getCodexSubAgentMessages"].includes(message.action) &&
     message.error?.startsWith("Session Integration is disabled.")) return undefined;
@@ -66,13 +66,9 @@ export function noticeFromActionResult(
   return { level: "info", message: `${formatActionName(message.action)} done.` };
 }
 
-export function isMissingCliSessionError(message: string): boolean {
-  return /(?:session|transcript).*not found/i.test(message) && !/timeout|timed out|offline|unreachable|discovery.*pending/i.test(message);
-}
-
 export function formatSessionReadError(action: DashboardActionName, message: string): string {
   if (action === "getCodexCliSessionMessages" && /(?:session|transcript).*not found/i.test(message))
-    return "This conversation is unavailable. Refresh the session list or choose another conversation.";
+    return "Conversation history is temporarily unavailable. Saved messages were kept. Refresh to retry.";
   return sessionFailureMessage(message);
 }
 

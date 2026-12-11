@@ -23,6 +23,7 @@ export type DashboardSettingKey =
   | "autoRefreshMinutes"
   | "autoRefreshCurrentMinutes"
   | "usageHistoryRetentionDays"
+  | "capacityHistoryRetentionDays"
   | "tokenHistoryRetentionDays"
   | "dailyTokenUsageEnabled"
   | "dailyTokenUsageIntervalMinutes"
@@ -34,6 +35,7 @@ export type DashboardSettingKey =
   | "autoSwitchWaitForSessionsEnabled"
   | "autoResumeEnabled"
   | "autoResumeRuntime"
+  | "standaloneQuotaFastResume"
   | "crossWindowAccountModeEnabled"
   | "autoSwitchHourlyThreshold"
   | "autoSwitchWeeklyThreshold"
@@ -87,6 +89,7 @@ export interface DashboardSettings {
   /** Shared candidate freshness bound in milliseconds. */
   quotaFreshnessMs?: number;
   usageHistoryRetentionDays: number;
+  capacityHistoryRetentionDays?: number;
   tokenHistoryRetentionDays?: number;
   dailyTokenUsageEnabled?: boolean;
   dailyTokenUsageIntervalMinutes?: number;
@@ -100,6 +103,7 @@ export interface DashboardSettings {
   /** Restore local parent Codex conversation tabs after VS Code restarts. */
   autoResumeEnabled?: boolean;
   autoResumeRuntime?: 'original-first' | 'standalone';
+  standaloneQuotaFastResume?: boolean;
   /** Assign independent accounts and CODEX_HOME values to VS Code windows. */
   crossWindowAccountModeEnabled?: boolean;
   autoSwitchHourlyThreshold: number;
@@ -692,6 +696,7 @@ export type DashboardActionName =
   | "getDailyUsage"
   | "getUsageGraph"
   | "clearUsageHistory"
+  | "clearCapacityHistory"
   | "openNewCodexWebview"
   | "resumeCodexSessions"
   | "setCodexSessionGoalStatus"
@@ -770,6 +775,7 @@ export interface DashboardActionPayload {
   taskToBoard?: boolean;
   taskSavedOnly?: boolean;
   taskBefore?: string;
+  sessionHistory?: { before?: string; includeMedia?: boolean };
   sharePermissions?: import('../projectTasks').ProjectSharePermission[];
   shareDays?: number;
   shareBoardConfig?: import('../projectTasks').ProjectBoardConfig;
@@ -906,6 +912,7 @@ export interface DashboardCliSessionSummary {
   sessionSurface?: "cli" | "vscode" | "desktop" | "app-server" | "other";
   /** An idle conversation still has a verified writer in another process. */
   writerLocked?: boolean;
+  quotaRecovery?: { status: 'waiting' | 'switching' | 'starting' | 'accepted' | 'held' | 'done' };
   /** Human-readable owner shown while another surface holds the session lock. */
   runningBy?: string;
   /** A Codex writer lock exists, even when no active turn can be confirmed. */
@@ -1273,6 +1280,8 @@ export interface DashboardWorkspaceTerminalInfo {
 export type WorkspaceRuntime = { provider: 'codex' | 'claude'; available: boolean; enabled?: boolean; executable?: string; version?: string; latestVersion?: string; updateAvailable?: boolean; loginCommand?: string; message: string };
 
 export interface DashboardActionResultPayload {
+  /** Account whose new-turn selection was committed by this switch. */
+  selectedAccountId?: string;
   systemStartupCheck?: import('../systemStartup').SystemStartupCheck;
   workspaceRuntime?: WorkspaceRuntime;
   codexModels?: { ids?: string; message: string };
@@ -1332,6 +1341,8 @@ export interface DashboardActionResultPayload {
   cliSessions?: DashboardCliSessionSummary[];
   cliSession?: DashboardCliSessionSummary;
   cliSessionMessages?: DashboardCliSessionMessage[];
+  cliSessionDeleted?: true;
+  cliSessionHistory?: { olderThan?: string; warnings: string[]; mediaDeferred?: boolean };
   cliSessionLive?: DashboardCodexSessionLiveState;
   cliSubAgentSession?: DashboardCliSessionSummary;
   cliSubAgentMessages?: DashboardCliSessionMessage[];

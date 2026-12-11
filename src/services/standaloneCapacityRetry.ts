@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import type { DashboardCodexSessionLiveState } from '../domain/dashboard/types';
 import type { AccountsRepository } from "../storage";
-import { getSqliteStateStore } from "../storage/sqliteState";
+import { getSqliteStateStore, type SqliteStateStore } from "../storage/sqliteState";
 import { getCodexHomeStateKey } from "../codex/authFile";
 import { getCodexManagerConfiguration, isAutoResumeEnabled, isRuntimeModuleEnabled, normalizeModelCapacityFailures, normalizeStandaloneCapacityRetryDelaySeconds } from "../infrastructure/config/extensionSettings";
 import { isCodexCapacityInterruption, isCodexPermissionInterruption, isCodexQuotaInterruption } from "../domain/codexSessionState";
@@ -21,12 +21,25 @@ type RetryKind = 'capacity' | 'execution';
 type Retry = { sessionId: string; streamId: string; attempts: number; due: number; kind?: RetryKind; automaticStreamId?: string };
 const NAMESPACE = "standalone-capacity-retry";
 const DEFAULT_RETRY_LIMIT = 4;
+const MAX_RUNNABLE_RETRIES = 128;
+const HELD = Number.MAX_SAFE_INTEGER;
 const retryLimit = (kind: RetryKind | undefined) => kind === 'capacity'
   ? Math.max(DEFAULT_RETRY_LIMIT, normalizeModelCapacityFailures(getCodexManagerConfiguration().get<number>('modelCapacityFailureCount', 3)))
   : DEFAULT_RETRY_LIMIT;
 const retryDelayMs = (attempts: number) => normalizeStandaloneCapacityRetryDelaySeconds(
   getCodexManagerConfiguration().get<number>('standaloneCapacityRetryDelaySeconds', 5)
 ) * 1000 * 2 ** Math.min(attempts, DEFAULT_RETRY_LIMIT - 1);
+
+function runnableRetryKeys(store: SqliteStateStore, home: string, due: number): string[] {
+  const homeKey = getCodexHomeStateKey(home);
+  return store.prepare(`SELECT key FROM state WHERE namespace=? AND key>=? AND key<?
+    AND json_type(value, '$.attempts')='integer' AND json_extract(value, '$.attempts')>=0
+    AND json_extract(value, '$.attempts') < CASE WHEN json_extract(value, '$.kind')='capacity' THEN ? ELSE ? END
+    AND json_type(value, '$.due') IN ('integer', 'real') AND json_extract(value, '$.due')<=?
+    ORDER BY json_extract(value, '$.due'), key LIMIT ?`)
+    .all(NAMESPACE, `${homeKey}:`, `${homeKey};`, retryLimit('capacity'), DEFAULT_RETRY_LIMIT, due, MAX_RUNNABLE_RETRIES)
+    .map(row => String(row['key']));
+}
 
 /** Continue verified interrupted work without requiring a reload. */
 export function registerStandaloneCapacityRetry(
@@ -65,7 +78,7 @@ export function registerStandaloneCapacityRetry(
     const state = message.state,
       store = getSqliteStateStore();
     if (!store) return;
-    const recordKey = key(resolveCodexHome(), state.sessionId);
+    const home = resolveCodexHome(), recordKey = key(home, state.sessionId);
     try {
       let previous = store.get<Retry>(NAMESPACE, recordKey);
       if (state.status === "running" && active.has(state.sessionId)) {
@@ -80,7 +93,7 @@ export function registerStandaloneCapacityRetry(
         state.status === "completed" ||
         state.status === "cancelled" ||
         (state.status === "running" && !active.has(state.sessionId) && !ownedStreams.has(state.streamId) &&
-          previous?.automaticStreamId !== state.streamId && !(previous?.due === Number.MAX_SAFE_INTEGER && !previous.automaticStreamId))
+          previous?.automaticStreamId !== state.streamId && !(previous?.due === HELD && !previous.automaticStreamId))
       ) {
         store.set(NAMESPACE, recordKey, undefined);
         return;
@@ -94,18 +107,23 @@ export function registerStandaloneCapacityRetry(
         notice("warning", "Standalone recovery retry limit reached. Review the session before resuming manually.");
         return;
       }
-      if (!previous && store.keys(NAMESPACE).length >= 128) {
+      const delay = retryDelayMs(attempts);
+      const saved = store.transaction(() => {
+        const runnable = runnableRetryKeys(store, home, HELD - 1);
+        if (runnable.length >= MAX_RUNNABLE_RETRIES && !runnable.includes(recordKey)) return false;
+        store.set(NAMESPACE, recordKey, {
+          sessionId: state.sessionId,
+          streamId: state.streamId,
+          attempts,
+          kind,
+          due: Date.now() + delay
+        });
+        return true;
+      });
+      if (!saved) {
         notice("warning", "Standalone recovery queue is full. Resume this session manually.");
         return;
       }
-      const delay = retryDelayMs(attempts);
-      store.set(NAMESPACE, recordKey, {
-        sessionId: state.sessionId,
-        streamId: state.streamId,
-        attempts,
-        kind,
-        due: Date.now() + delay
-      });
       notice(
         "info",
         `Execution interrupted the turn. Recovery will retry in ${delay / 1000}s (${attempts + 1}/${limit}).`
@@ -123,12 +141,8 @@ export function registerStandaloneCapacityRetry(
     try {
       const store = getSqliteStateStore();
       if (!store) return;
-      const home = resolveCodexHome(),
-        prefix = `${getCodexHomeStateKey(home)}:`;
-      for (const recordKey of store
-        .keys(NAMESPACE)
-        .filter((value) => value.startsWith(prefix))
-        .slice(0, 128)) {
+      const home = resolveCodexHome();
+      for (const recordKey of runnableRetryKeys(store, home, Date.now())) {
         const retry = store.get<Retry>(NAMESPACE, recordKey);
         if (
           !retry ||
@@ -213,7 +227,7 @@ export function registerStandaloneCapacityRetry(
               ...retry,
               attempts: retry.attempts + 1,
               // Dispatch may succeed before a crash or timeout; only new failure evidence can re-arm it.
-              due: Number.MAX_SAFE_INTEGER
+              due: HELD
             });
             active.add(retry.sessionId);
             try {
@@ -229,7 +243,7 @@ export function registerStandaloneCapacityRetry(
               }
               else {
                 const latest = store.get<Retry>(NAMESPACE, recordKey);
-                if (latest?.streamId === retry.streamId) store.set(NAMESPACE, recordKey, { ...latest, due: Number.MAX_SAFE_INTEGER });
+                if (latest?.streamId === retry.streamId) store.set(NAMESPACE, recordKey, { ...latest, due: HELD });
                 notice("info", "Standalone recovery started.");
               }
             } catch (error) {

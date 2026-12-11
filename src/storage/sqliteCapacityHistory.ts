@@ -22,8 +22,20 @@ function initialize(store: SqliteStateStore): void {
 
 export function recordCapacityFailure(store: SqliteStateStore, accountId: string, eventId: string, at: number, message: string): void {
   initialize(store);
-  store.prepare('INSERT INTO capacity_history(account_id,event_id,at,message) VALUES(?,?,?,?) ON CONFLICT(event_id) DO NOTHING')
-    .run(accountId, eventId, at, message);
+  store.transaction(() => {
+    if (at <= (store.get<number>('capacity-history', 'cleared-at') ?? 0)) return;
+    store.prepare('INSERT INTO capacity_history(account_id,event_id,at,message) VALUES(?,?,?,?) ON CONFLICT(event_id) DO NOTHING')
+      .run(accountId, eventId, at, message);
+  });
+}
+
+export async function clearCapacityHistory(store: SqliteStateStore): Promise<void> {
+  initialize(store);
+  await store.writeTransaction(() => {
+    const cutoff = Math.max(Date.now(), store.get<number>('capacity-history', 'cleared-at') ?? 0);
+    store.set('capacity-history', 'cleared-at', cutoff);
+    store.prepare('DELETE FROM capacity_history').run();
+  });
 }
 
 export function pruneCapacityHistory(store: SqliteStateStore, days: number, now = Date.now()): void {

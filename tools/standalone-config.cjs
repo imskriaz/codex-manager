@@ -45,4 +45,30 @@ function createConfig(configPath, overrides = {}) {
   return config;
 }
 
-module.exports = { readConfig, createConfig };
+function saveConfigPort(configPath, previous, port) {
+  const databasePath = path.join(path.dirname(configPath), 'manager.sqlite');
+  const verified = current => current && current.adminToken === previous.adminToken && current.port === previous.port && current.mode === 'node';
+  if (fs.existsSync(databasePath)) {
+    const { DatabaseSync } = require('node:sqlite');
+    const store = new DatabaseSync(databasePath);
+    try {
+      store.exec('PRAGMA busy_timeout=1000; BEGIN IMMEDIATE');
+      const record = store.prepare('SELECT value FROM state WHERE namespace=? AND key=?').get('files', path.basename(configPath));
+      const current = record ? JSON.parse(JSON.parse(record.value).text) : readConfig(configPath);
+      if (!verified(current)) throw new Error('Standalone configuration changed during restart.');
+      store.prepare('INSERT INTO state(namespace,key,value) VALUES(?,?,?) ON CONFLICT(namespace,key) DO UPDATE SET value=excluded.value')
+        .run('files', path.basename(configPath), JSON.stringify({ text: JSON.stringify({ ...current, port }) }));
+      store.exec('COMMIT');
+    } finally { store.close(); }
+    return;
+  }
+  const current = readConfig(configPath);
+  if (!verified(current)) throw new Error('Standalone configuration changed during restart.');
+  const temporary = `${configPath}.${require('node:crypto').randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(temporary, JSON.stringify({ ...current, port }), { mode: 0o600, flag: 'wx' });
+    fs.renameSync(temporary, configPath);
+  } finally { fs.rmSync(temporary, { force: true }); }
+}
+
+module.exports = { readConfig, createConfig, saveConfigPort };

@@ -6,7 +6,7 @@ import { appendDashboardUsageSnapshot, initializeDashboardUsageStorage, queryDas
 import { configureSqliteStateStore, SqliteStateStore } from "../src/storage/sqliteState";
 import { initializeUsageStorage, queryUsageRows, readDailyUsageRow } from "../src/storage/sqliteUsage";
 import { removeTestDirectory } from "./testFilesystem";
-import { pruneCapacityHistory, readCapacityHistory, recordCapacityFailure } from "../src/storage/sqliteCapacityHistory";
+import { clearCapacityHistory, pruneCapacityHistory, readCapacityHistory, recordCapacityFailure } from "../src/storage/sqliteCapacityHistory";
 
 let store: SqliteStateStore;
 let root: string;
@@ -25,6 +25,23 @@ afterEach(async () => {
 });
 
 describe("database-driven usage graphs", () => {
+  it('clears capacity history across restart without clearing automation or accepting a delayed old event', async () => {
+    const now = Date.now();
+    await saveDashboardUsageHistory(ctx(), [{ accountId: 'a', at: now, hourly: 80 }]);
+    store.set('model-capacity', 'counter', { count: 3 });
+    recordCapacityFailure(store, 'a', 'old', now, 'Server overloaded');
+    await clearCapacityHistory(store);
+    store.close();
+    store = await SqliteStateStore.open(path.join(root, 'manager.sqlite'));
+    configureSqliteStateStore(store);
+    recordCapacityFailure(store, 'a', 'late-old', now, 'Server overloaded');
+    recordCapacityFailure(store, 'a', 'new', now + 1000, 'Selected model is at capacity');
+    expect(readCapacityHistory(store, ['a'], 30, now + 1000)[0]?.errors)
+      .toEqual([{ at: now + 1000, message: 'Selected model is at capacity' }]);
+    expect(readDashboardUsageSummary(ctx()).count).toBe(1);
+    expect(store.get('model-capacity', 'counter')).toEqual({ count: 3 });
+  });
+
   it('retains a deduplicated account capacity stack across reopen without clearing or changing quota history', async () => {
     const now = Math.floor(Date.now() / day) * day + 1000, message = 'Selected model is at capacity';
     await saveDashboardUsageHistory(ctx(), [{ accountId: 'a', at: now, hourly: 80 }]);

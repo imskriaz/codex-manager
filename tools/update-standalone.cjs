@@ -6,44 +6,73 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
-const { readConfig, createConfig } = require('./standalone-config.cjs');
+const { readConfig, createConfig, saveConfigPort } = require('./standalone-config.cjs');
 
 const root = path.resolve(__dirname, '..');
 const args = process.argv.slice(2);
 let dataDir = path.resolve(process.env.CODEX_MANAGER_STORAGE_ROOT || path.join(os.homedir(), '.codex'));
 let configPath;
 let restartId;
+let candidate;
 let selectedPort = process.env.CODEX_MANAGER_PORT;
 for (let index = 0; index < args.length; index++) {
   const value = args[index];
-  if (['--data-dir', '--config', '--port', '--restart-id'].includes(value)) {
+  if (['--data-dir', '--config', '--port', '--restart-id', '--candidate'].includes(value)) {
     if (!args[index + 1] || args[index + 1].startsWith('--')) throw new Error(`Missing value for ${value}.`);
     const next = args[++index];
     if (value === '--data-dir') dataDir = path.resolve(next);
     else if (value === '--config') configPath = path.resolve(next);
     else if (value === '--restart-id') restartId = next;
+    else if (value === '--candidate') candidate = path.resolve(next);
     else selectedPort = next;
   } else if (!['--restart-only', '--worker', '--help'].includes(value)) throw new Error(`Unknown option: ${value}`);
 }
 configPath ??= path.join(dataDir, 'always-online-relay.json');
 dataDir = path.dirname(configPath);
 const logPath = path.join(dataDir, 'standalone-update.log');
+const buildDir = path.join(dataDir, 'standalone-builds');
 if (restartId && (!args.includes('--worker') || !/^[a-f0-9-]{36}$/.test(restartId))) throw new Error('Invalid restart worker ID.');
+if (candidate && (!args.includes('--worker') || path.dirname(candidate) !== buildDir || !/^build-[a-f0-9-]{36}$/.test(path.basename(candidate)))) throw new Error('Invalid staged standalone build.');
 const resultPath = restartId && path.join(dataDir, `standalone-restart-${restartId}.json`);
+const workerTimeout = 210_000;
 
-function run(command, commandArgs) {
-  const result = spawnSync(command, commandArgs, { cwd: root, stdio: resultPath ? 'pipe' : 'inherit', encoding: 'utf8', windowsHide: true });
+function run(command, commandArgs, { cwd = root, env = process.env, timeout } = {}) {
+  const result = spawnSync(command, commandArgs, { cwd, env, timeout, stdio: resultPath ? 'pipe' : 'inherit', encoding: 'utf8', windowsHide: true });
   if (resultPath) fs.appendFileSync(logPath, (result.stdout || '') + (result.stderr || ''));
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`Command failed with exit code ${result.status ?? 'unknown'}: ${path.basename(command)}`);
 }
 
-function runNpm(commandArgs) {
+function runNpm(commandArgs, cwd) {
   // Invoke npm's JavaScript entry directly; spawnSync cannot execute npm.cmd on Windows.
   const npmCli = process.env.npm_execpath || path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
-  if (fs.existsSync(npmCli)) run(process.execPath, [npmCli, ...commandArgs]);
-  else if (process.platform !== 'win32') run('npm', commandArgs);
+  if (fs.existsSync(npmCli)) run(process.execPath, [npmCli, ...commandArgs], { cwd });
+  else if (process.platform !== 'win32') run('npm', commandArgs, { cwd });
   else throw new Error('Run this command with npm run standalone:update so the npm CLI path is available.');
+}
+
+function stageBuild(source, compile) {
+  fs.mkdirSync(buildDir, { recursive: true, mode: 0o700 });
+  const staged = path.join(buildDir, `build-${randomUUID()}`);
+  fs.mkdirSync(staged, { mode: 0o700 });
+  const paths = compile
+    ? ['src', 'webview-src', 'tsconfig.json', 'tsconfig.webview.json', 'vite.webview.config.mts', 'package-lock.json', 'package.json', 'media', 'tools', 'skills', 'docs']
+    : ['package.json', 'out', 'media', 'tools', 'skills', 'docs', 'node_modules'];
+  try {
+    for (const name of paths) {
+      const from = path.join(source, name);
+      if (fs.existsSync(from)) fs.cpSync(from, path.join(staged, name), { recursive: true, verbatimSymlinks: true, mode: fs.constants.COPYFILE_FICLONE });
+    }
+    if (compile) {
+      runNpm(['ci', '--include=dev'], staged);
+      runNpm(['run', 'compile'], staged);
+    }
+    fs.accessSync(path.join(staged, 'out', 'node.js'));
+    return staged;
+  } catch (error) {
+    fs.rmSync(staged, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 function portIsOpen(port) {
@@ -55,7 +84,7 @@ function portIsOpen(port) {
   });
 }
 
-function refreshStartupLauncher(launcherPath, vbs = false) {
+function refreshStartupLauncher(launcherPath, build, vbs = false) {
   const temporaryPath = launcherPath + '.' + randomUUID() + '.tmp';
   let launcher;
   try {
@@ -70,7 +99,7 @@ function refreshStartupLauncher(launcherPath, vbs = false) {
     const quote = vbs ? '""' : '"';
     const quotedConfig = quote + (vbs ? configPath : configPath.replaceAll('%', '%%')) + quote;
     if (!launcher.toLowerCase().includes(quotedConfig.toLowerCase())) return '';
-    const scriptPath = path.join(root, 'tools', 'start-node.cjs');
+    const scriptPath = path.join(build, 'tools', 'start-node.cjs');
     if (/["\r\n]/.test(scriptPath)) throw new Error('The build path cannot be represented in the startup launcher.');
     const quotedScript = quote + (vbs ? scriptPath : scriptPath.replaceAll('%', '%%')) + quote;
     const scriptPattern = vbs ? /""[^"\r\n]+[\\/]tools[\\/]start-node\.cjs""/i : /"[^"\r\n]+[\\/]tools[\\/]start-node\.cjs"/i;
@@ -87,43 +116,199 @@ function refreshStartupLauncher(launcherPath, vbs = false) {
   }
 }
 
-function refreshStartupLaunchers() {
+function refreshStartupLaunchers(build) {
+  if (process.platform === 'darwin') {
+    const plist = path.join(os.homedir(), 'Library', 'LaunchAgents', 'com.codex-manager.always-online.plist');
+    const temporary = `${plist}.${randomUUID()}.tmp`;
+    const xml = value => value.replace(/[<>&"']/g, char => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' })[char]);
+    try {
+      const current = fs.readFileSync(plist, 'utf8');
+      const args = /(<key>ProgramArguments<\/key>\s*<array>\s*<string>[^<]*<\/string>\s*<string>)([^<]*\/tools\/start-node\.cjs)(<\/string>\s*<string>--config<\/string>\s*<string>)([^<]+)(<\/string>\s*<\/array>)/;
+      const list = args.exec(current);
+      if (!list) throw new Error('The LaunchAgent arguments could not be verified. Re-enable Start with system to update them.');
+      if (list[4] !== xml(configPath)) return '';
+      const script = xml(path.join(build, 'tools', 'start-node.cjs'));
+      if (list[2] === script) return '';
+      fs.writeFileSync(temporary, current.replace(args, (_, head, _old, middle, config, tail) => head + script + middle + config + tail), { mode: 0o600 });
+      run('/usr/bin/plutil', ['-lint', temporary], { timeout: 3_000 });
+      fs.renameSync(temporary, plist);
+      return '';
+    } catch (error) {
+      return error.code === 'ENOENT' && !fs.existsSync(plist) ? '' : ` Startup launcher update could not be confirmed: ${error.message}`;
+    } finally { fs.rmSync(temporary, { force: true }); }
+  }
   if (process.platform !== 'win32') return '';
-  let warning = refreshStartupLauncher(path.join(dataDir, 'always-online-relay-start.cmd'));
+  let warning = refreshStartupLauncher(path.join(dataDir, 'always-online-relay-start.cmd'), build);
   if (process.env.APPDATA) {
     const startup = path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup');
-    warning += refreshStartupLauncher(path.join(startup, 'CodexManagerAlwaysOnline.cmd'));
-    warning += refreshStartupLauncher(path.join(startup, 'CodexManagerAlwaysOnline.vbs'), true);
+    warning += refreshStartupLauncher(path.join(startup, 'CodexManagerAlwaysOnline.cmd'), build);
+    warning += refreshStartupLauncher(path.join(startup, 'CodexManagerAlwaysOnline.vbs'), build, true);
   }
   return warning;
 }
 
 async function restart() {
-  fs.accessSync(path.join(root, 'out', 'node.js'));
-  let config = readConfig(configPath);
-  const port = Number(selectedPort ?? config?.port ?? 39875);
+  const savedConfig = readConfig(configPath);
+  const port = Number(selectedPort ?? savedConfig?.port ?? 39875);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Choose a port between 1 and 65535.');
+  const config = savedConfig ?? createConfig(configPath, { port });
+  if (!config?.adminToken || config.mode !== 'node') throw new Error(`Port ${port} is configured for another host. Its configuration was left untouched.`);
+  const currentPort = config.port ?? port;
+  if (currentPort !== port && await portIsOpen(currentPort)) throw new Error(`The configured host is running on port ${currentPort}. Stop it before changing ports.`);
+  const next = candidate ?? root;
+  fs.accessSync(path.join(next, 'out', 'node.js'));
+  await preflight(next);
+  let previous, storageShape;
   if (await portIsOpen(port)) {
-    if (!config?.adminToken || config.mode !== 'node') throw new Error(`Port ${port} has an unmanaged host. It was left running; stop it manually once, then use npm start -- --background.`);
-    const response = await fetch(`http://127.0.0.1:${port}/shutdown`, {
-      method: 'POST', headers: { 'X-Codex-Admin': config.adminToken, 'X-Codex-Shutdown-Reason': 'standalone-restart' }, signal: AbortSignal.timeout(2_000)
+    const current = await readHostStatus(port, config.adminToken);
+    if (current) {
+      const activeRoot = fs.realpathSync(current.root);
+      previous = path.dirname(activeRoot) === buildDir ? activeRoot : stageBuild(activeRoot, false);
+      // A server running from a checkout can outlive files changed outside this updater.
+      // Verify its snapshot before treating it as a fallback build.
+      if (previous !== activeRoot) await preflight(previous);
+      storageShape = readStorageShape(dataDir);
+    }
+    await stopHost(port, config.adminToken, current?.pid);
+  }
+  try {
+    await launchBuild(next, configPath, port, config);
+  } catch (error) {
+    if (!previous) throw new Error(`Candidate startup failed: ${error.message}. A verified prior build was not available.`);
+    try {
+      if (await portIsOpen(port)) throw new Error('Port ownership is unresolved. No process was stopped.');
+      if (storageShape !== readStorageShape(dataDir)) throw new Error('Storage schema or migrations changed. Saved data was preserved for review.');
+      await launchBuild(previous, configPath, port, config);
+    } catch (rollback) {
+      throw new Error(`Candidate startup failed: ${error.message}. The prior build could not be restored: ${rollback.message}`);
+    }
+    throw new Error(`Candidate startup failed: ${error.message}. The prior build was restored on port ${port}.${refreshStartupLaunchers(previous)}`);
+  }
+  let warning = '';
+  if (config.port !== port) {
+    try { saveConfigPort(configPath, config, port); }
+    catch (error) { warning = ` The runtime switched ports, but could not save the new boot port: ${error.message}`; }
+  }
+  return `Standalone Codex Manager is running at http://127.0.0.1:${port}.${warning}${refreshStartupLaunchers(next)}`;
+}
+
+async function readHostStatus(port, token) {
+  const response = await fetch(`http://127.0.0.1:${port}/standalone-status`, { headers: { 'X-Codex-Admin': token }, signal: AbortSignal.timeout(2_000), redirect: 'error' });
+  if (response.status === 403) { await response.body?.cancel(); throw new Error('Shutdown refused (HTTP 403); the existing host was left running.'); }
+  if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) { await response.body?.cancel(); return; }
+  try {
+    const value = await response.json();
+    if (Number.isSafeInteger(value.pid) && value.pid > 0 && typeof value.root === 'string' && path.isAbsolute(value.root)) return value;
+  } catch { /* Older endpoints do not provide an authenticated build identity. */ }
+}
+
+async function stopHost(port, token, pid) {
+  const response = await fetch(`http://127.0.0.1:${port}/shutdown`, {
+    method: 'POST', headers: { 'X-Codex-Admin': token, 'X-Codex-Shutdown-Reason': 'standalone-restart', ...(pid ? { 'X-Codex-Owner-Pid': String(pid) } : {}) }, signal: AbortSignal.timeout(2_000), redirect: 'error'
+  });
+  await response.body?.cancel();
+  if (!response.ok) throw new Error(`Shutdown refused (HTTP ${response.status}); the existing host was left running.`);
+  const deadline = Date.now() + 15_000;
+  while (await portIsOpen(port)) {
+    if (Date.now() >= deadline) throw new Error(`Host still owns port ${port}; no process was forcibly stopped.`);
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+}
+
+function readStorageShape(directory) {
+  const file = path.join(directory, 'manager.sqlite');
+  if (!fs.existsSync(file)) return '';
+  const { DatabaseSync } = require('node:sqlite');
+  const store = new DatabaseSync(file, { readOnly: true });
+  try {
+    store.exec('PRAGMA busy_timeout=1000; BEGIN');
+    return JSON.stringify([
+      store.prepare('PRAGMA user_version').get(),
+      store.prepare("SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name").all(),
+      store.prepare("SELECT key,value FROM state WHERE namespace='migrations' ORDER BY key").all()
+    ]);
+  } finally { store.close(); }
+}
+
+function buildEnvironment(configuration, port, config, launch) {
+  const storage = path.dirname(configuration);
+  const env = { ...process.env, CODEX_MANAGER_STORAGE_ROOT: storage, CODEX_MANAGER_PORT: String(port), CODEX_MANAGER_ADMIN_TOKEN: config.adminToken,
+    CODEX_MANAGER_PID_FILE: config.pidPath || path.join(storage, 'always-online-relay.pid'), CODEX_MANAGER_BUILD_LAUNCH: launch };
+  delete env.CODEX_MANAGER_BUILD_PREFLIGHT;
+  return env;
+}
+
+async function verifyBuild(build, port, token, launch) {
+  const status = await readHostStatus(port, token);
+  if (!status || status.launch !== launch || fs.realpathSync(status.root) !== fs.realpathSync(build)) throw new Error('The candidate could not confirm ownership of its configured dashboard port.');
+  return status;
+}
+
+async function launchBuild(build, configuration, port, config) {
+  const launch = randomUUID();
+  const env = buildEnvironment(configuration, port, config, launch);
+  run(process.execPath, [path.join(build, 'tools', 'start-node.cjs'), '--background', '--config', configuration], { cwd: build, env, timeout: 47_000 });
+  return verifyBuild(build, port, config.adminToken, launch);
+}
+
+async function preflight(build) {
+  const temporary = fs.realpathSync(os.tmpdir());
+  const scratch = fs.mkdtempSync(path.join(temporary, 'manager-preflight-'));
+  const storage = path.join(scratch, 'storage');
+  const configuration = path.join(storage, 'always-online-relay.json');
+  const port = await reserveLocalPort();
+  const config = createConfig(configuration, { port }), launch = randomUUID();
+  const env = { ...buildEnvironment(configuration, port, config, launch), CODEX_MANAGER_BUILD_PREFLIGHT: '1', CODEX_HOME: storage,
+    CODEX_MANAGER_WORKSPACE_STORAGE: storage, CODEX_MANAGER_ADMIN_USERNAME: 'preflight', APPDATA: scratch };
+  // Own the disposable process directly so its SQLite handles and cwd are released before scratch cleanup on Windows.
+  const host = spawn(process.execPath, [path.join(build, 'tools', 'start-node.cjs'), '--host-worker', '--config', configuration], {
+    cwd: storage, env, windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc']
+  });
+  const closed = new Promise(resolve => host.once('close', resolve));
+  let status;
+  try {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Candidate preflight startup timed out.')), 30_000);
+      host.once('error', error => { clearTimeout(timer); reject(error); });
+      host.once('close', code => { clearTimeout(timer); reject(new Error(`Candidate preflight exited before readiness (${code}).`)); });
+      host.on('message', message => {
+        if (message?.type === 'codex-manager-ready') { clearTimeout(timer); resolve(); }
+        else if (message?.type === 'codex-manager-startup-error') { clearTimeout(timer); reject(new Error(message.error)); }
+      });
     });
-    await response.text();
-    if (!response.ok) throw new Error(`Shutdown refused (HTTP ${response.status}); the existing host was left running.`);
-    const deadline = Date.now() + 15_000;
-    while (await portIsOpen(port)) {
-      if (Date.now() >= deadline) throw new Error(`Host still owns port ${port}; no process was forcibly stopped.`);
-      await new Promise(resolve => setTimeout(resolve, 100));
+    status = await verifyBuild(build, port, config.adminToken, launch);
+    if (status.pid !== host.pid) throw new Error('Candidate preflight port changed ownership.');
+    for (const asset of ['/assets/dashboard.js', '/assets/dashboard-manifest.json']) {
+      const response = await fetch(`http://127.0.0.1:${port}${asset}`, { signal: AbortSignal.timeout(3_000), redirect: 'error' });
+      const bytes = await response.arrayBuffer();
+      if (!response.ok || !bytes.byteLength) throw new Error(`Preflight could not read ${asset}.`);
+    }
+  } finally {
+    try {
+      if (status?.pid === host.pid) await stopHost(port, config.adminToken, status.pid);
+    } finally {
+      const kill = setTimeout(() => host.kill('SIGKILL'), status ? 3_000 : 0);
+      const deadline = setTimeout(() => { if (host.connected) host.disconnect(); }, 5_000);
+      await closed;
+      clearTimeout(kill);
+      clearTimeout(deadline);
+      if (path.dirname(scratch) === temporary && path.basename(scratch).startsWith('manager-preflight-')) {
+        try { fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }); }
+        catch (error) { console.warn(`Could not remove disposable preflight storage: ${error.message}`); }
+      }
     }
   }
-  config ??= createConfig(configPath, { port });
-  // Replace inherited host credentials with this storage directory's configuration.
-  process.env.CODEX_MANAGER_STORAGE_ROOT = dataDir;
-  process.env.CODEX_MANAGER_PORT = String(port);
-  process.env.CODEX_MANAGER_ADMIN_TOKEN = config.adminToken;
-  process.env.CODEX_MANAGER_PID_FILE = config.pidPath || path.join(dataDir, 'always-online-relay.pid');
-  run(process.execPath, [path.join(root, 'tools', 'start-node.cjs'), '--background', '--config', configPath]);
-  return `Standalone Codex Manager is running at http://127.0.0.1:${port}.${refreshStartupLaunchers()}`;
+}
+
+function reserveLocalPort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(error => error ? reject(error) : resolve(port));
+    });
+  });
 }
 
 function launchRestartWorker() {
@@ -131,7 +316,7 @@ function launchRestartWorker() {
   const log = fs.openSync(logPath, 'a', 0o600);
   let child;
   try {
-    child = spawn(process.execPath, [__filename, '--worker', '--restart-only', '--config', configPath, ...(selectedPort ? ['--port', String(selectedPort)] : [])], {
+    child = spawn(process.execPath, [__filename, '--worker', '--restart-only', '--config', configPath, '--candidate', candidate, ...(selectedPort ? ['--port', String(selectedPort)] : [])], {
       detached: true, windowsHide: true, stdio: ['ignore', log, log, 'ipc'], env: process.env
     });
   } finally { fs.closeSync(log); }
@@ -141,7 +326,7 @@ function launchRestartWorker() {
       if (child.connected) child.disconnect();
       child.unref();
       reject(new Error(`Restart confirmation timed out; the independent worker is still running. Check ${logPath}.`));
-    }, 40_000);
+    }, workerTimeout);
     child.once('error', error => { clearTimeout(timer); reject(error); });
     child.once('exit', code => { clearTimeout(timer); reject(new Error(`Restart worker exited without confirmation (${code}). Check ${logPath}.`)); });
     child.once('message', result => {
@@ -158,7 +343,7 @@ async function launchWindowsRestartWorker() {
   const id = randomUUID();
   const file = path.join(dataDir, `standalone-restart-${id}.json`);
   const commandArgs = [process.execPath, __filename, '--worker', '--restart-only', '--config', configPath,
-    '--restart-id', id, ...(selectedPort ? ['--port', selectedPort] : [])];
+    '--candidate', candidate, '--restart-id', id, ...(selectedPort ? ['--port', selectedPort] : [])];
   if (commandArgs.some(value => value.includes('"'))) throw new Error('Restart paths cannot contain quotes.');
   // WMI owns the worker so Windows terminal tree cleanup cannot kill the replacement.
   const launch = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', `
@@ -180,7 +365,7 @@ async function launchWindowsRestartWorker() {
   });
   if (launch.error || launch.status !== 0) throw new Error(`Independent restart launch failed or was not confirmed. Check ${logPath}. ${launch.error?.message || launch.stderr.trim()}`);
   console.log(`Independent restart worker started (PID ${launch.stdout.trim()}); log: ${logPath}`);
-  const deadline = Date.now() + 40_000;
+  const deadline = Date.now() + workerTimeout;
   while (Date.now() < deadline) {
     let result;
     try { result = JSON.parse(fs.readFileSync(file, 'utf8')); }
@@ -195,14 +380,38 @@ async function launchWindowsRestartWorker() {
   throw new Error(`Restart confirmation timed out; check ${logPath} and ${file}.`);
 }
 
+async function restartWithLock() {
+  const lock = path.join(dataDir, 'standalone-restart.lock');
+  const token = `${process.pid}:${randomUUID()}`;
+  for (;;) {
+    try { fs.writeFileSync(lock, token, { mode: 0o600, flag: 'wx' }); break; }
+    catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      const saved = fs.readFileSync(lock, 'utf8');
+      const pid = /^(\d+):[a-f0-9-]{36}$/.exec(saved)?.[1];
+      if (!pid) throw new Error('An update is starting or its lock could not be verified. Check the standalone update log before retrying.');
+      try { process.kill(Number(pid), 0); }
+      catch (probeError) {
+        if (probeError.code !== 'ESRCH') throw probeError;
+        try { if (fs.readFileSync(lock, 'utf8') === saved) fs.unlinkSync(lock); }
+        catch (readError) { if (readError.code !== 'ENOENT') throw readError; }
+        continue;
+      }
+      throw new Error('Another standalone update is still running. Its host and files were left alone.');
+    }
+  }
+  try { return await restart(); }
+  finally { if (fs.readFileSync(lock, 'utf8') === token) fs.unlinkSync(lock); }
+}
+
 async function main() {
   if (args.includes('--help')) {
     console.log('Usage: npm run standalone:update -- [--data-dir <path>] [--config <path>] [--port <port>]');
-    console.log('Install and compile, then restart independently. npm run standalone:restart skips install/build.');
+    console.log('Stage and verify a build, then restart independently. npm run standalone:restart uses the compiled build.');
     return;
   }
   if (args.includes('--worker')) {
-    const result = await restart().then(message => ({ message }), error => ({ error: error.message }));
+    const result = await restartWithLock().then(message => ({ message }), error => ({ error: error.message }));
     const message = `${new Date().toISOString()} ${result.message || result.error}`;
     if (resultPath) {
       fs.appendFileSync(logPath, message + '\n');
@@ -213,10 +422,7 @@ async function main() {
     if (result.error) process.exitCode = 1;
     return;
   }
-  if (!args.includes('--restart-only')) {
-    runNpm(['install']);
-    runNpm(['run', 'compile']);
-  }
+  candidate = path.dirname(root) === buildDir ? root : stageBuild(root, !args.includes('--restart-only'));
   console.log(await (process.platform === 'win32' ? launchWindowsRestartWorker() : launchRestartWorker()));
 }
 

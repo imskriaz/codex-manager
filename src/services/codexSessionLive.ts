@@ -108,6 +108,7 @@ export function reserveCodexSessionLive(provider: 'codex' | 'claude' = 'codex') 
     finally { capacityChecking = false; }
   };
   return {
+    streamId,
     attach(id: string, rpc: Pick<CodexAppServerRpc, 'onNotification' | 'onDisconnect'>, parseItems: (value: unknown) => DashboardCliSessionMessage[], isCancelled = () => false) {
       if (entry) throw new Error("The live Codex stream is already attached.");
       if (disposed) throw new Error("The live Codex stream reservation has expired.");

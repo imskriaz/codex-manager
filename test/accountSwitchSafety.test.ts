@@ -263,6 +263,54 @@ it("does not let delayed renewal replace a newer manual selection", async () => 
   expect(writeAuth).toHaveBeenCalledOnce();
 });
 
+it('treats A → B → A as three intents even while the first A is renewing', async () => {
+  const first = await repo.upsertFromTokens(tokens(true));
+  const token = `header.${Buffer.from(JSON.stringify({ email: 'intermediate@example.test', exp: Date.now() / 1000 + 3600 })).toString('base64url')}.signature`;
+  const middle = await repo.upsertFromTokens({ idToken: token, accessToken: token, refreshToken: 'middle-refresh' });
+  let finish!: (value: ReturnType<typeof tokens>) => void;
+  refresh.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+  const outdated = expect(repo.switchAccount(first.id)).rejects.toThrow('newer manual account selection');
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  await repo.switchAccount(middle.id);
+  const latest = repo.switchAccount(first.id);
+  finish(tokens());
+  await outdated;
+  await expect(latest).resolves.toMatchObject({ id: first.id, isActive: true });
+  expect(writeAuth).toHaveBeenCalledTimes(2);
+});
+
+it('cancels an older switch when the user reselects the currently active account', async () => {
+  const old = await repo.upsertFromTokens(tokens(true));
+  const token = `header.${Buffer.from(JSON.stringify({ email: 'current@example.test', exp: Date.now() / 1000 + 3600 })).toString('base64url')}.signature`;
+  const current = await repo.upsertFromTokens({ idToken: token, accessToken: token, refreshToken: 'current-refresh' });
+  await repo.switchAccount(current.id);
+  writeAuth.mockClear();
+  let finish!: (value: ReturnType<typeof tokens>) => void;
+  refresh.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+  const outdated = expect(repo.switchAccount(old.id)).rejects.toThrow('newer manual account selection');
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  await expect(repo.lockAutoSwitchForManualSelection(current.id)).resolves.toBe(true);
+  finish(tokens());
+  await outdated;
+  expect(writeAuth).not.toHaveBeenCalled();
+  expect(await repo.getAccount(current.id)).toMatchObject({ isActive: true });
+});
+
+it('rechecks guarded account switching after a newer manual selection during ownership preparation', async () => {
+  const next = await repo.upsertFromTokens(tokens());
+  const guard = vi.fn(async () => { await repo.beginManualAccountSelection(); });
+  await expect(repo.switchAccount(next.id, { expectedActiveAccountId: null, verifyBeforeCommit: guard })).rejects.toThrow('newer manual account selection');
+  expect(guard).toHaveBeenCalledOnce();
+  expect(writeAuth).not.toHaveBeenCalled();
+});
+
+it('reports an unconfirmed Keychain update while keeping the durable active selection', async () => {
+  const saved = await repo.upsertFromTokens(tokens());
+  writeAuth.mockResolvedValueOnce('the macOS Keychain update could not be confirmed.');
+  await expect(repo.switchAccount(saved.id)).rejects.toThrow('the macOS Keychain update could not be confirmed');
+  expect(JSON.parse(await readFile(repo.accountsIndexPath, 'utf8')).accounts[0].isActive).toBe(true);
+});
+
 it("switches with newer valid credentials when an older renewal loses its credential comparison", async () => {
   const saved = await repo.upsertFromTokens(tokens(true));
   let finish!: (value: ReturnType<typeof tokens>) => void;

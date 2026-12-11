@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatSessionReadError, isMissingCliSessionError, noticeFromActionResult, noticeFromActionTimeout } from "../webview-src/dashboard/actionFeedback";
+import { formatSessionReadError, noticeFromActionResult, noticeFromActionTimeout } from "../webview-src/dashboard/actionFeedback";
 
 describe("dashboard action feedback", () => {
   it.each(['completed', 'failed', 'cancelled'] as const)('delegates %s send, steer, stop and request feedback exactly once', status => {
@@ -54,9 +54,9 @@ describe("dashboard action feedback", () => {
     expect(formatSessionReadError("getCodexCliSessionMessages", "Permission denied.")).toBe("Permission denied.");
     expect(formatSessionReadError("sendCodexCliSessionMessage", "The first response failed: private app-server process stopped.")).toContain("Stop could not be confirmed");
   });
-  it('evicts only confirmed missing conversations while preserving transient read failures', () => {
-    expect(isMissingCliSessionError('This session was not found.')).toBe(true);
-    for (const error of ['Permission denied.', 'Session discovery is still pending.', 'Session transcript not found while offline.', 'Session read timed out.']) expect(isMissingCliSessionError(error)).toBe(false);
+  it('preserves saved history on unconfirmed absence, including older remote errors', () => {
+    for (const error of ['This session was not found.', 'Session transcript not found while offline.'])
+      expect(formatSessionReadError('getCodexCliSessionMessages', error)).toContain('Saved messages were kept');
     expect(noticeFromActionResult({ type: 'dashboard:action-result', requestId: 'rename', action: 'renameCodexCliSession', status: 'completed', payload: { notice: { level: 'warning', message: 'The session action completed, but the session list could not refresh: Session discovery is still pending.' } } })).toBeUndefined();
   });
   it.each(['renameCodexCliSession','archiveCodexCliSession','unarchiveCodexCliSession','deleteCodexCliSession','forkCodexCliSession'] as const)('keeps a confirmed %s refresh warning toast-only and quiet for automatic results', action => {

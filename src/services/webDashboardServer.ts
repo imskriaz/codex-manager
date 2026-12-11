@@ -614,7 +614,7 @@ export class WebDashboardServer implements vscode.Disposable {
     private readonly context: vscode.ExtensionContext,
     private readonly repo: AccountsRepository,
     private readonly encryptedSync?: EncryptedSyncManager,
-    private readonly options: { failOnAddressInUse?: boolean } = {}
+    private readonly options: { failOnAddressInUse?: boolean; preflight?: boolean } = {}
   ) {
     this.auth = new DashboardAuth(context.secrets, encryptedSync);
     this.authSubscription = context.secrets?.onDidChange?.(event => {
@@ -744,9 +744,11 @@ export class WebDashboardServer implements vscode.Disposable {
   }
 
   async start(): Promise<void> {
-    this.localMcp ??= new LocalMcpServer();
-    void this.localMcp.start((request, response) => this.handle(request, response, true))
-      .catch(error => console.warn('[codexManager] local MCP transport unavailable:', error));
+    if (!this.options.preflight) {
+      this.localMcp ??= new LocalMcpServer();
+      void this.localMcp.start((request, response) => this.handle(request, response, true))
+        .catch(error => console.warn('[codexManager] local MCP transport unavailable:', error));
+    }
     if (!this.isEnabled()) return;
     if (this.settingsStore.getDashboardSettings().teamWorkspaceEnabled) { this.teamSessions().start(); this.teamSchedules().start(); }
     if (this.serverStart) return this.serverStart;
@@ -1021,7 +1023,7 @@ export class WebDashboardServer implements vscode.Disposable {
 
   private isEnabled(): boolean {
     const config = getCodexManagerConfiguration();
-    return config.get<boolean>("webDashboardEnabled", false);
+    return this.options.preflight === true || config.get<boolean>("webDashboardEnabled", false);
   }
 
   /** Verify that the public tunnel reaches this server without exposing a device identifier. */
@@ -1077,9 +1079,22 @@ export class WebDashboardServer implements vscode.Disposable {
       }, async candidate => !this.shuttingDown && this.settingsStore.getDashboardSettings().teamWorkspaceEnabled === true ? readOfficeProxyAccess(candidate) : undefined);
       await this.aiProxy.handle(request, response, requestUrl); return;
     }
+    if (request.method === 'GET' && path === '/standalone-status' && !localMcp) {
+      const adminToken = process.env['CODEX_MANAGER_ADMIN_TOKEN'];
+      if (vscode.env.appHost !== 'node' || !isLocalWebDashboardRequest(request) || !adminToken || request.headers['x-codex-admin'] !== adminToken) {
+        response.statusCode = 403;
+        response.end('Forbidden');
+        return;
+      }
+      response.setHeader('Cache-Control', 'no-store');
+      this.sendJson(response, { pid: process.pid, root: this.context.extensionPath, launch: process.env['CODEX_MANAGER_BUILD_LAUNCH'] });
+      return;
+    }
     if (request.method === "POST" && path === "/shutdown") {
       const adminToken = process.env["CODEX_MANAGER_ADMIN_TOKEN"];
       if (!adminToken || request.headers["x-codex-admin"] !== adminToken) { response.statusCode = 403; response.end("Forbidden"); return; }
+      const expectedPid = request.headers['x-codex-owner-pid'];
+      if (expectedPid !== undefined && expectedPid !== String(process.pid)) { response.statusCode = 409; response.end('Standalone port owner changed'); return; }
       const requestedReason = request.headers['x-codex-shutdown-reason'];
       const reason = typeof requestedReason === 'string' && ['standalone-restart', 'extension-uninstall', 'vscode-host-control'].includes(requestedReason) ? requestedReason : 'external-admin';
       recordPersistentEvent('info', 'node-host', 'Authenticated standalone shutdown requested', { pid: process.pid, reason });
@@ -2657,7 +2672,8 @@ export class WebDashboardServer implements vscode.Disposable {
       const parsed = JSON.parse(await readDashboardRequestBody(request, MAX_DASHBOARD_MESSAGE_BYTES)) as unknown;
       if (!isDashboardClientMessage(parsed)) throw new Error("Invalid message");
       message = parsed;
-      if (message.type === 'dashboard:action' && !DASHBOARD_API_ACTIONS.includes(message.action) && message.action !== 'sessionArtifact') throw new Error('Unknown action.');
+      if (message.type === 'dashboard:action' && !DASHBOARD_API_ACTIONS.includes(message.action) &&
+          message.action !== 'sessionArtifact' && message.action !== 'clearCapacityHistory') throw new Error('Unknown action.');
     } catch (error) {
       if (error instanceof RequestBodyTooLargeError) {
         response.statusCode = 413;
@@ -2950,6 +2966,16 @@ export class WebDashboardServer implements vscode.Disposable {
   }
 
   private async appendClientSnapshot(messages: DashboardHostMessage[], request: DashboardClientMessage): Promise<void> {
+    if (vscode.env.appHost === 'node' && request.type === 'dashboard:action' && request.action === 'switch' &&
+        (!request.payload?.targetDeviceId || request.payload.targetDeviceId === 'local' || request.payload.targetDeviceId === this.deviceId)) {
+      if (messages.some(message => message.type === 'dashboard:action-result' && message.status === 'completed')) {
+        setImmediate(() => {
+          try { this.publishLocalPeerState(); }
+          catch (error) { console.warn('[codexManager] account switch peer publication delayed', error); }
+        }).unref();
+      }
+      return;
+    }
     if (request.type === 'dashboard:action' && request.action === 'sessionArtifact') return;
     if (request.type === "dashboard:action" && ["workspacePanel", "workspaceBrowser", "workspaceTerminal", "workspaceGit", "workspaceGitHub", "runWorkspaceTerminalCommand", "cancelWorkspaceTerminalCommand", "createWorkspaceTerminal", "focusWorkspaceTerminal", "closeWorkspaceTerminal", "saveWorkspaceFile", "deleteWorkspaceFile", "commitWorkspaceChanges", "pushWorkspaceBranch", "respondCodexServerRequest", "resetProjectTaskStart", "listApiTokens", "clearApiProxyLogs", "saveApiProxyModelMapping", "generateApiToken", "editApiToken", "copyApiToken", "revokeApiToken", "getProjectBoard", "getProjectTaskDetails", "saveProjectTask", "addProjectComment", "startProjectTask", "startProjectSubtask", "moveProjectTask", "shareProjectBoard", "revokeProjectShares", "viewLogs", "downloadLogs", "clearLogs", "previewMaintenance", "runMaintenance", "getMaintenanceStatus", "getMaintenancePage", "cancelMaintenance", "inspectMaintenanceStorage", "getUsageGraph", "getCodexSkills", "listCodexCliSessions", "getCodexCliSessionMessages", "getCodexSubAgentMessages", "startCodexCliSession", "sendCodexCliSessionMessage", "steerCodexCliSessionTurn", "cancelCodexCliSessionTurn", "resumeCodexSessions", "setCodexSessionGoalStatus", "setCodexSessionAutoResume", "setCodexSessionQueue", "setCodexSessionAccess", "listWorkspaceFiles", "readWorkspaceFile", "getWorkspaceEnvironment", "listWorkspaceTerminals"].includes(request.action)) return;
     const snapshot = this.buildState();

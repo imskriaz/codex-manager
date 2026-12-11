@@ -182,6 +182,7 @@ export class AccountsRepository {
   private readonly indexBases = new WeakMap<CodexManagerIndex, CodexManagerIndex>();
   /** 按账号串行化切号/刷新，避免并发刷新同一账号 token */
   private readonly switchInFlight = new Map<string, Promise<CodexManagerAccountRecord>>();
+  private latestManualSwitch?: { key: string; generation: Promise<number>; operation: Promise<CodexManagerAccountRecord> };
   /** getTokens 内存缓存，减少 SecretStore/Keychain 重复读取 */
   private readonly tokenCache = new Map<string, TokenCacheEntry>();
   private readonly tokenReads = new Map<string, Promise<CodexTokens | undefined>>();
@@ -1106,24 +1107,51 @@ export class AccountsRepository {
    * @param accountId - 目标账号 ID
    * @returns 切换后的账号记录
    */
+  beginManualAccountSelection(): Promise<number> {
+    this.latestManualSwitch = undefined;
+    return sharedReadGeneration(`account:manual-selection:${this.codexHomeStateKey}`, true);
+  }
+
+  readManualAccountSelectionGeneration(): Promise<number> {
+    return sharedReadGeneration(`account:manual-selection:${this.codexHomeStateKey}`);
+  }
+
   async switchAccount(
     accountId: string,
-    options: { forceTokenRefresh?: boolean; expectedActiveAccountId?: string | null; manual?: boolean } = {}
+    options: {
+      forceTokenRefresh?: boolean;
+      expectedActiveAccountId?: string | null;
+      manual?: boolean;
+      manualSelectionGeneration?: number;
+      verifyBeforeCommit?: () => Promise<void>;
+    } = {}
   ): Promise<CodexManagerAccountRecord> {
     const manual = options.manual ?? options.expectedActiveAccountId === undefined;
-    const key = JSON.stringify([accountId, options.expectedActiveAccountId, manual]);
-    const existing = this.switchInFlight.get(key);
+    const implicitManual = manual && options.manualSelectionGeneration === undefined;
+    const share = !options.verifyBeforeCommit && !implicitManual;
+    const key = JSON.stringify([accountId, options.expectedActiveAccountId, manual, options.manualSelectionGeneration]);
+    const latest = this.latestManualSwitch;
+    if (implicitManual && !options.verifyBeforeCommit && latest?.key === key) {
+      if (await this.readManualAccountSelectionGeneration() === await latest.generation) return latest.operation;
+      const generation = await this.beginManualAccountSelection();
+      return this.switchAccount(accountId, { ...options, manualSelectionGeneration: generation });
+    }
+    const existing = share ? this.switchInFlight.get(key) : undefined;
     if (existing) return existing;
     cancelCodexSessionAutoResume();
-    // 按账号串行化，避免切号与后台续期并发刷新同一账号 token
-    const selectionKey = `account:manual-selection:${this.codexHomeStateKey}`;
-    const operation = sharedReadGeneration(selectionKey, manual).then(async generation => {
+    const selection = options.manualSelectionGeneration !== undefined ? Promise.resolve(options.manualSelectionGeneration)
+      : manual ? this.beginManualAccountSelection() : this.readManualAccountSelectionGeneration();
+    const operation = selection.then(async generation => {
+      const verifySelection = async () => {
+        if (await this.readManualAccountSelectionGeneration() !== generation) {
+          throw new Error("This switch was cancelled because a newer manual account selection replaced it.");
+        }
+      };
+      await verifySelection();
       await this.prepareSwitchTokens(accountId, manual);
       return runCrossWindowExclusive(`account:switch:${this.codexHomeStateKey}`, "Account switch", () =>
         this.withAccountCredentials(accountId, async () => {
-          if (await sharedReadGeneration(selectionKey) !== generation) {
-            throw new Error("This switch was cancelled because a newer manual account selection replaced it.");
-          }
+          await verifySelection();
           this.state.cache = null;
           this.invalidateTokenCache();
           if (options.expectedActiveAccountId !== undefined) {
@@ -1140,17 +1168,20 @@ export class AccountsRepository {
             previousAccountId = current?.id;
             await claimCrossWindowAccount(accountId);
           }
-          let account: CodexManagerAccountRecord;
+          let switched: Awaited<ReturnType<AccountsRepository['switchAccountLocked']>>;
           let authChanged = false;
           let selectionSaved = false;
           try {
             await this.switchCoordinator?.prepareAccountSwitch(accountId);
-            account = await this.switchAccountLocked(accountId, options.forceTokenRefresh === true, () => {
+            switched = await this.switchAccountLocked(accountId, options.forceTokenRefresh === true, () => {
               authChanged = true;
+            }, async () => {
+              await options.verifyBeforeCommit?.();
+              await verifySelection();
             });
             await this.flush();
             selectionSaved = true;
-            if (manual) await lockAutoSwitchForManualSelection(account);
+            if (manual) await lockAutoSwitchForManualSelection(switched.account);
           } catch (error) {
             if (authChanged) {
               throw new Error(
@@ -1165,33 +1196,51 @@ export class AccountsRepository {
               );
             }
             if (parallelMode && previousAccountId !== accountId) {
-              if (previousAccountId) await claimCrossWindowAccount(previousAccountId);
-              else await releaseCrossWindowAccount(accountId);
+              try {
+                if (previousAccountId) await claimCrossWindowAccount(previousAccountId);
+                else await releaseCrossWindowAccount(accountId);
+              } catch (claimError) {
+                throw new Error(`${error instanceof Error ? error.message : String(error)}. The previous account claim could not be restored: ${claimError instanceof Error ? claimError.message : String(claimError)}`);
+              }
             }
             throw error;
           }
-          await this.switchCoordinator?.completeAccountSwitch(accountId);
-          if (parallelMode && previousAccountId && previousAccountId !== accountId) {
-            await releaseCrossWindowAccount(previousAccountId);
+          try {
+            await this.switchCoordinator?.completeAccountSwitch(accountId);
+            if (parallelMode && previousAccountId && previousAccountId !== accountId) {
+              await releaseCrossWindowAccount(previousAccountId);
+            }
+          } catch (error) {
+            throw new Error(`Switched to ${switched.account.email}, but account ownership could not be confirmed: ${error instanceof Error ? error.message : String(error)}. Check the active account before retrying.`);
           }
-          return account;
-        }),
+          if (switched.keychainWarning) throw new Error(`Switched to ${switched.account.email} in Manager, but ${switched.keychainWarning}`);
+          if (switched.rotate) void switched.rotate();
+          return switched.account;
+        }, false),
         { waitMs: manual ? 2_000 : 0 }
       );
     });
-    this.switchInFlight.set(key, operation);
+    if (implicitManual && !options.verifyBeforeCommit) this.latestManualSwitch = { key, generation: selection, operation };
+    if (share) this.switchInFlight.set(key, operation);
     return operation.finally(() => {
+      if (this.latestManualSwitch?.operation === operation) this.latestManualSwitch = undefined;
       if (this.switchInFlight.get(key) === operation) this.switchInFlight.delete(key);
     });
   }
 
-  async lockAutoSwitchForManualSelection(accountId: string): Promise<void> {
-    await runCrossWindowExclusive(`account:switch:${this.codexHomeStateKey}`, 'Manual account selection', () => this.withAccountCredentials(accountId, async () => {
+  async lockAutoSwitchForManualSelection(accountId: string, generation?: number): Promise<boolean> {
+    generation ??= await this.beginManualAccountSelection();
+    return runCrossWindowExclusive(`account:switch:${this.codexHomeStateKey}`, 'Manual account selection', () => this.withAccountCredentials(accountId, async () => {
+      if (await this.readManualAccountSelectionGeneration() !== generation) {
+        throw new Error("This switch was cancelled because a newer manual account selection replaced it.");
+      }
       this.invalidateCachedIndex();
       const index = await this.readIndex(), account = index.accounts.find(item => item.id === accountId);
-      if (!account?.isActive) throw new Error('The active account changed. Refresh and select it again.');
+      if (!account) throw createError.accountNotFound(accountId);
+      if (!account.isActive) return false;
       await lockAutoSwitchForManualSelection(account);
-    }));
+      return true;
+    }, false), { waitMs: 2_000 });
   }
 
   private async prepareSwitchTokens(accountId: string, manual: boolean): Promise<void> {
@@ -1199,6 +1248,11 @@ export class AccountsRepository {
     if (!tokens || !needsTokenRefresh(tokens, 0)) return;
     if (!tokens.refreshToken)
       throw new Error("The saved credentials have expired. Reauthorize the account before switching.");
+    if (manual) {
+      const message = "The selected account's credentials expired. Renewing them before switching.";
+      publishDashboardRealtime({ type: "dashboard:notice", level: "info", message });
+      if (!shouldSuppressDashboardNotifications()) void vscode.window.showInformationMessage(message);
+    }
     const renewal = this.refreshAccountTokens(accountId, { force: true });
     try {
       await waitWithin(
@@ -1221,8 +1275,9 @@ export class AccountsRepository {
   private async switchAccountLocked(
     accountId: string,
     forceTokenRefresh: boolean,
-    onAuthWritten: () => void
-  ): Promise<CodexManagerAccountRecord> {
+    onAuthWritten: () => void,
+    verifyBeforeCommit: () => Promise<void>
+  ): Promise<{ account: CodexManagerAccountRecord; keychainWarning?: string; rotate?: () => Promise<void> }> {
     let index = await this.readIndex();
     assertWriteAllowed(this.state);
     const account = index.accounts.find((item) => item.id === accountId);
@@ -1266,7 +1321,8 @@ export class AccountsRepository {
       };
     }
 
-    await writeAuthFile(effectiveTokens);
+    await verifyBeforeCommit();
+    const keychainWarning = await writeAuthFile(effectiveTokens);
     onAuthWritten();
     index = await this.readIndex();
 
@@ -1276,11 +1332,7 @@ export class AccountsRepository {
     }
 
     this.writeIndex(index);
-    if (backgroundRotation) {
-      void backgroundRotation();
-    }
-
-    return nextAccount;
+    return { account: nextAccount, keychainWarning, rotate: backgroundRotation };
   }
 
   /** Persist before redemption so crash/reconnect cannot blindly consume another credit. */

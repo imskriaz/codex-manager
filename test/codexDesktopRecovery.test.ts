@@ -9,6 +9,7 @@ vi.mock('node:child_process', () => {
 vi.mock('../src/storage/sqliteState', () => ({ getSqliteStateStore: () => mocks.storage ? { get: mocks.get, set: mocks.set, transaction: (run: () => void) => run() } : undefined }));
 vi.mock('../src/services/codexSessionResume', () => ({ readDesktopRecoveryTurn: mocks.readTurn, resolveCodexHome: () => 'C:\\home', toSessionLogRef: () => 'session-ref' }));
 vi.mock('../src/services/dashboardRealtime', () => ({ publishDashboardRealtime: mocks.publish }));
+vi.mock('node:timers/promises', () => ({ setTimeout: (ms: number) => new Promise(resolve => setTimeout(resolve, ms)) }));
 vi.mock('../src/utils/persistentLog', () => ({ recordPersistentEvent: vi.fn() }));
 vi.mock('../src/utils/crossWindowOperations', () => ({ runCrossWindowExclusive: (_key: string, _label: string, run: (signal: AbortSignal) => Promise<void>) => run(new AbortController().signal) }));
 import { reconcileDesktopRecoveryDispatch, resumeDesktopConversation } from '../src/services/codexDesktopRecovery';
@@ -65,6 +66,24 @@ it('clears a delivered dispatch superseded by a later turn and allows recovery t
   expect(await reconcileDesktopRecoveryDispatch('C:\\home', 'previous')).toBe('superseded');
   expect(mocks.set).toHaveBeenCalledWith('desktop-resume-dispatch', expect.any(String), undefined);
   expect(mocks.execute).not.toHaveBeenCalled();
+});
+
+it('observes a verified desktop turn beyond the first confirmation deadline', async () => {
+  vi.useFakeTimers();
+  try {
+    const identity = JSON.stringify([(await import('node:path')).resolve('C:\\home'), 'long-running']);
+    mocks.set('desktop-resume-dispatch', identity, { dispatchedAt: 123, prompt: 'Continue' });
+    mocks.readTurn.mockResolvedValue({ turnId: 'accepted', status: 'running', messages: [] });
+    expect(await reconcileDesktopRecoveryDispatch('C:\\home', 'long-running')).toBe('running');
+    expect(mocks.get('desktop-resume-dispatch', identity)).toMatchObject({ turnId: 'accepted' });
+    await vi.advanceTimersByTimeAsync(121_000);
+    const statuses = () => mocks.publish.mock.calls.map(([message]) => message.state?.status ?? message.type);
+    expect(statuses()).toEqual(['running']);
+    mocks.readTurn.mockResolvedValue({ turnId: 'accepted', status: 'completed', messages: [] });
+    await vi.advanceTimersByTimeAsync(1_001);
+    expect(statuses()).toEqual(['running', 'completed']);
+    expect(mocks.get('desktop-resume-dispatch', identity)).toBeUndefined();
+  } finally { vi.useRealTimers(); }
 });
 
 it.skipIf(process.platform !== 'win32')('retains an acknowledged queue request when the desktop turn has not started', async () => {

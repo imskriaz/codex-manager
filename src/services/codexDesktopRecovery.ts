@@ -13,9 +13,10 @@ const execute = promisify(execFile);
 const namespace = 'desktop-resume-dispatch';
 const key = (home: string, id: string) => JSON.stringify([path.resolve(home), id]);
 const monitorLimitMs = 120_000;
+const maxMonitors = 30;
 const monitoring = new Set<string>();
 const warn = (message: string) => publishDashboardRealtime({ type: 'dashboard:notice', level: 'warning', message });
-type DesktopDispatch = { dispatchedAt: number; prompt?: string };
+type DesktopDispatch = { dispatchedAt: number; prompt?: string; turnId?: string };
 
 function clearObservedDispatch(identity: string, dispatchedAt: number): void {
   const store = getSqliteStateStore();
@@ -25,26 +26,42 @@ function clearObservedDispatch(identity: string, dispatchedAt: number): void {
   });
 }
 
-async function inspectDispatch(home: string, id: string, prompt: string, dispatchedAt: number, signal?: AbortSignal) {
+function saveObservedTurn(identity: string, dispatchedAt: number, turnId: string): void {
+  const store = getSqliteStateStore();
+  store?.transaction(() => {
+    const current = store.get<DesktopDispatch>(namespace, identity);
+    if (current?.dispatchedAt === dispatchedAt && !current.turnId)
+      store.set(namespace, identity, { ...current, turnId });
+  });
+}
+
+async function inspectDispatch(home: string, id: string, prompt: string, dispatchedAt: number, signal?: AbortSignal, turnId?: string) {
   const { readDesktopRecoveryTurn } = await import('./codexSessionResume');
-  return waitWithin(readDesktopRecoveryTurn(home, id, dispatchedAt, prompt), 3_000, 'Desktop history is busy.', signal)
+  return waitWithin(turnId ? readDesktopRecoveryTurn(home, id, dispatchedAt, prompt, turnId) : readDesktopRecoveryTurn(home, id, dispatchedAt, prompt), 3_000, 'Desktop history is busy.', signal)
     .catch(error => { signal?.throwIfAborted(); recordPersistentEvent('debug', 'desktop-recovery', 'Dispatch history is unavailable', undefined, error); return undefined; });
 }
 
 /** The desktop app can own a chat without exposing its native IPC socket to Manager. Keep the standalone view live from its transcript. */
-async function monitorDesktopConversation(home: string, id: string, text: string, dispatchedAt: number): Promise<void> {
+async function monitorDesktopConversation(home: string, id: string, text: string, dispatchedAt: number, turnId?: string): Promise<void> {
   const identity = key(home, id);
   if (monitoring.has(identity)) return;
+  if (monitoring.size >= maxMonitors) {
+    warn('Desktop recovery monitoring is full. The saved dispatch was kept. Check the original chat for progress.');
+    return;
+  }
   monitoring.add(identity);
   const streamId = randomUUID();
   const deadline = Date.now() + monitorLimitMs;
   let sequence = 0;
-  let turnId: string | undefined;
   let lastSignature = '';
+  let lastVerified = Date.now();
+  let warnedUnavailable = false;
   try {
     const { resolveCodexHome } = await import('./codexSessionResume');
-    while (Date.now() < deadline && path.resolve(resolveCodexHome()) === path.resolve(home)) {
-      const turn = await inspectDispatch(home, id, text, dispatchedAt);
+    while ((turnId || Date.now() < deadline) && path.resolve(resolveCodexHome()) === path.resolve(home)) {
+      const saved = getSqliteStateStore()?.get<DesktopDispatch>(namespace, identity);
+      if (!saved || saved.dispatchedAt !== dispatchedAt) return;
+      const turn = await inspectDispatch(home, id, text, dispatchedAt, undefined, turnId);
       if (path.resolve(resolveCodexHome()) !== path.resolve(home)) return;
       if (turn?.status === 'superseded') {
         clearObservedDispatch(identity, dispatchedAt);
@@ -52,6 +69,12 @@ async function monitorDesktopConversation(home: string, id: string, text: string
       }
       if (turn && (!turnId || turn.turnId === turnId)) {
         turnId = turn.turnId;
+        lastVerified = Date.now();
+        warnedUnavailable = false;
+        if (!saved.turnId && turn.status === 'running') {
+          try { saveObservedTurn(identity, dispatchedAt, turnId); }
+          catch (error) { recordPersistentEvent('warning', 'desktop-recovery', 'Accepted desktop turn bookkeeping is still pending', undefined, error); }
+        }
         const state = { ...turn, messages: turn.messages.slice(-20) };
         const signature = JSON.stringify(state);
         if (signature !== lastSignature) {
@@ -67,18 +90,29 @@ async function monitorDesktopConversation(home: string, id: string, text: string
           if (turn.status !== 'running') return;
         }
       }
-      await delay(1_000, undefined, { ref: false });
+      if (turnId && !warnedUnavailable && Date.now() - lastVerified >= monitorLimitMs) {
+        warnedUnavailable = true;
+        warn('Manager confirmed the desktop turn started. Its history is temporarily unavailable. Check the original chat for progress.');
+      }
+      await delay(warnedUnavailable ? 5_000 : 1_000, undefined, { ref: false });
     }
     if (path.resolve(resolveCodexHome()) !== path.resolve(home)) return;
-    if (turnId) publishDashboardRealtime({
-      type: 'dashboard:codex-session-live',
-      state: { sessionId: id, streamId, turnId, sequence: ++sequence, status: 'disconnected', updatedAt: Date.now(), messages: [] }
-    });
     warn('Manager could not verify desktop Auto Resume. Check the original chat in ChatGPT. The saved dispatch prevents a duplicate prompt.');
   } catch {
     warn('Manager could not monitor desktop Auto Resume. Check the original chat in ChatGPT.');
   } finally {
     monitoring.delete(identity);
+  }
+}
+
+export function observeSavedDesktopRecovery(home: string): void {
+  const store = getSqliteStateStore();
+  if (!store) return;
+  for (const [identity, pending] of store.entries<DesktopDispatch>(namespace)) {
+    if (!pending?.turnId || !Number.isFinite(pending.dispatchedAt) || monitoring.size >= maxMonitors) continue;
+    const ids: unknown = JSON.parse(identity);
+    if (!Array.isArray(ids) || ids[0] !== path.resolve(home) || typeof ids[1] !== 'string') continue;
+    void monitorDesktopConversation(home, ids[1], pending.prompt ?? 'Continue if not completed', pending.dispatchedAt, pending.turnId);
   }
 }
 
@@ -91,15 +125,17 @@ export async function reconcileDesktopRecoveryDispatch(home: string, id: string,
   const details = { sessionRef: toSessionLogRef(id), dispatchedAt: pending.dispatchedAt };
   if (!Number.isFinite(pending.dispatchedAt)) throw new Error('The saved desktop continuation cannot be verified. Check the original ChatGPT chat before retrying.');
   const prompt = pending.prompt ?? 'Continue if not completed';
-  const turn = await inspectDispatch(home, id, prompt, pending.dispatchedAt, signal);
+  const turn = await inspectDispatch(home, id, prompt, pending.dispatchedAt, signal, pending.turnId);
   signal?.throwIfAborted();
   if (!turn) {
-    void monitorDesktopConversation(home, id, prompt, pending.dispatchedAt);
+    void monitorDesktopConversation(home, id, prompt, pending.dispatchedAt, pending.turnId);
     throw new Error('A desktop continuation was already dispatched, but its start is unconfirmed. Check the original ChatGPT chat. Recovery was kept to avoid sending a second prompt.');
   }
   recordPersistentEvent('info', 'desktop-recovery', 'Desktop continuation verified in history', { ...details, status: turn.status });
   if (turn.status === 'running') {
-    void monitorDesktopConversation(home, id, prompt, pending.dispatchedAt);
+    try { saveObservedTurn(identity, pending.dispatchedAt, turn.turnId); }
+    catch (error) { recordPersistentEvent('warning', 'desktop-recovery', 'Accepted desktop turn bookkeeping is still pending', undefined, error); }
+    void monitorDesktopConversation(home, id, prompt, pending.dispatchedAt, turn.turnId);
     return 'running';
   }
   clearObservedDispatch(identity, pending.dispatchedAt);
