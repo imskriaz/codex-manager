@@ -7,14 +7,13 @@ type Hook = {
   command?: string; server?: string; tool?: string;
 };
 
-/** Hook trust always requires a human decision, including with Auto approval enabled. */
-export async function reviewCodexHookTrust(rpc: CodexAppServerRpc, threadId: string, signal?: AbortSignal): Promise<void> {
+export async function reviewCodexHookTrust(rpc: CodexAppServerRpc, threadId: string, signal?: AbortSignal, autoApprove?: () => boolean, cwd?: string): Promise<void> {
   // The official owner reviews its own hooks; only private writers need this bridge.
   if (!rpc.ownsPrivateProcess) return;
   signal?.throwIfAborted();
   type HookList = { data?: Array<{ hooks?: Hook[]; errors?: unknown[] }> };
   const readHooks = async (): Promise<Hook[]> => {
-    const result = await rpc.request<HookList>('hooks/list', { threadId }, 3_000);
+    const result = await rpc.request<HookList>('hooks/list', cwd ? { cwds: [cwd] } : { threadId }, 3_000);
     if (!Array.isArray(result?.data) || result.data.some(entry => !Array.isArray(entry.hooks) || entry.errors?.length))
       throw new Error('Codex could not list hooks safely. Review hook configuration before retrying.');
     return result.data.flatMap(entry => entry.hooks!);
@@ -25,8 +24,36 @@ export async function reviewCodexHookTrust(rpc: CodexAppServerRpc, threadId: str
     if (/method not found|unknown (?:request|method)|unsupported method/i.test(String(error))) return;
     throw error;
   }
+  const byKey = new Map<string, Hook>();
   for (const hook of hooks.filter(item => item.enabled && ['untrusted', 'modified'].includes(item.trustStatus))) {
-    if (!hook.key || !hook.currentHash || !hook.sourcePath) throw new Error('Hook trust details are incomplete. Review hooks in Codex before continuing.');
+    if ([hook.key, hook.currentHash, hook.sourcePath].some(value => typeof value !== 'string' || !value))
+      throw new Error('Hook trust details are incomplete. Review hooks in Codex before continuing.');
+    const previous = byKey.get(hook.key);
+    if (previous && (previous.currentHash !== hook.currentHash || previous.sourcePath !== hook.sourcePath))
+      throw new Error('Codex returned conflicting hook identities. Review hook configuration before retrying.');
+    byKey.set(hook.key, hook);
+  }
+  const pending = [...byKey.values()];
+  const sameHook = (expected: Hook, actual: Hook) => actual.key === expected.key && actual.enabled &&
+    actual.currentHash === expected.currentHash && actual.sourcePath === expected.sourcePath;
+  const saveTrust = async (selected: Hook[], canSave: () => boolean): Promise<boolean> => {
+    signal?.throwIfAborted();
+    const latest = await readHooks();
+    if (!selected.every(hook => latest.some(current => sameHook(hook, current))))
+      throw new Error('The hook changed during review. Refresh before approving it.');
+    signal?.throwIfAborted();
+    if (!canSave()) return false;
+    await rpc.request('config/batchWrite', {
+      edits: selected.map(hook => ({ keyPath: `hooks.state.${JSON.stringify(hook.key)}.trusted_hash`, value: hook.currentHash, mergeStrategy: 'upsert' })),
+      reloadUserConfig: true
+    }, 10_000);
+    const confirmed = await readHooks();
+    if (!selected.every(hook => confirmed.some(current => sameHook(hook, current) && current.trustStatus === 'trusted')))
+      throw new Error('Hook trust was saved but activation could not be confirmed. Refresh before continuing.');
+    return true;
+  };
+  if (pending.length && autoApprove?.() && await saveTrust(pending, autoApprove)) return;
+  for (const hook of pending) {
     if (JSON.stringify(hook).length > 6_000) throw new Error('Hook details are too large to review safely. Review hooks in Codex before continuing.');
     signal?.throwIfAborted();
     const source = {};
@@ -54,19 +81,8 @@ export async function reviewCodexHookTrust(rpc: CodexAppServerRpc, threadId: str
       }], async (_request, result) => {
         try {
           if ((result as { decision?: string }).decision === 'accept') {
-            signal?.throwIfAborted();
-            const current = (await readHooks()).find(item => item.key === hook.key);
-            if (!current || !current.enabled || current.currentHash !== hook.currentHash || current.sourcePath !== hook.sourcePath)
-              throw new Error('The hook changed during review. Refresh before approving it.');
-            signal?.throwIfAborted();
-            if (settled) throw new Error('Hook review ended before approval could be saved. Retry the review.');
-            await rpc.request('config/batchWrite', {
-              edits: [{ keyPath: `hooks.state.${JSON.stringify(hook.key)}.trusted_hash`, value: hook.currentHash, mergeStrategy: 'upsert' }],
-              reloadUserConfig: true
-            }, 10_000);
-            const confirmed = await readHooks();
-            if (!confirmed.some(item => item.key === hook.key && item.currentHash === hook.currentHash && item.trustStatus === 'trusted'))
-              throw new Error('Hook trust was saved but activation could not be confirmed. Refresh before continuing.');
+            if (!await saveTrust([hook], () => !settled))
+              throw new Error('Hook review ended before approval could be saved. Retry the review.');
           }
           finish();
         } catch (error) { fail(error); throw error; }

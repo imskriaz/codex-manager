@@ -13,6 +13,7 @@ vi.mock("child_process", async (original) => ({ ...await original<typeof import(
 vi.mock("../src/services/codexAppServerRpc", () => ({ CodexAppServerRpc: { open: mocks.open }, CodexAppServerTurnInterruptedError: class extends Error {}, CodexAppServerDisconnectedError: class extends Error {} }));
 import { readCodexCliComposerConfig, setCodexSessionAccess, observeRunningCodexSession, readCodexCliSessionSummary, startCodexCliSession, sendCodexCliSessionMessage, cancelCodexCliSessionTurn, readNewCodexCliSessionSummary, steerCodexCliSessionTurn, resumeCodexSessionGoal, setCodexSessionGoalStatus, renameCodexCliSession, archiveCodexCliSession, unarchiveCodexCliSession, deleteCodexCliSession, clearCodexSessionGoal, withCodexSessionMaintenance } from "../src/services/codexSessionResume";
 import { getCodexSessionLiveState } from "../src/services/codexSessionLive";
+import { listPendingCodexAppServerPrompts, respondCodexAppServerPrompt } from '../src/services/codexAppServerPrompts';
 import { resumeCodexSessionWork } from '../src/services/codexSessionRecovery';
 import { updateNativeCodexSessionAccess, cancelNativeCodexSessionTurn, getNativeCodexSessionTurnId, getNativeCodexSessionRunning, readNativeCodexSessionRunning, startNativeCodexSessionTurn, steerNativeCodexSessionTurn } from "../src/services/codexNativeSessionStatus";
 import { subscribeDashboardRealtime } from "../src/services/dashboardRealtime";
@@ -60,6 +61,35 @@ afterEach(async () => {
 });
 
 describe("native App Server new sessions", () => {
+  it.each([true, false])('honors confirmed Auto approve = %s before a private turn with a new hook', async autoApprove => {
+    const hook = { key: 'project.hook', currentHash: 'hash', sourcePath: path.join(root, 'hooks.json'), enabled: true, eventName: 'PreToolUse', handlerType: 'command', command: 'echo review' };
+    let trusted = false;
+    const rpc = {
+      ownsPrivateProcess: true,
+      request: vi.fn(async (method: string) => {
+        if (method === 'hooks/list') return { data: [{ hooks: [{ ...hook, trustStatus: trusted ? 'trusted' : 'untrusted' }] }] };
+        if (method === 'config/batchWrite') { trusted = true; return {}; }
+        return { thread: { id }, permissions: ':danger-full-access', approvalPolicy: autoApprove ? 'never' : 'on-request' };
+      }),
+      onNotification: () => () => undefined,
+      onServerRequest: () => () => undefined,
+      close: vi.fn(),
+      startAndWaitForTurn: vi.fn(async (_id: string, _params: unknown, _timeout: number, started: (turn: string) => void) => {
+        expect(trusted).toBe(autoApprove);
+        started('hook-turn');
+      })
+    };
+    mocks.open.mockResolvedValue(rpc);
+    const started = startCodexCliSession({ text: 'Start', projectPath: root, autoApprove });
+    if (!autoApprove) {
+      await vi.waitFor(() => expect(listPendingCodexAppServerPrompts().some(prompt => prompt.threadId === id)).toBe(true));
+      expect(rpc.startAndWaitForTurn).not.toHaveBeenCalled();
+      await respondCodexAppServerPrompt(listPendingCodexAppServerPrompts().find(prompt => prompt.threadId === id)!.id, 'decline');
+    }
+    await expect(started).resolves.toBe(id);
+    expect(rpc.startAndWaitForTurn).toHaveBeenCalledOnce();
+    expect(listPendingCodexAppServerPrompts().find(prompt => prompt.threadId === id)).toBeUndefined();
+  });
   it.each(['confirmed', 'unconfirmed', 'running', 'unknown', 'queued', 'stale'] as const)('changes the native working folder only after an idle verified move (%s)', async scenario => {
     const destination = path.join(root, 'destination');
     await mkdir(destination);

@@ -28,6 +28,46 @@ it.each(['approve', 'decline'] as const)('requires explicit %s for an untrusted 
 
 const untrustedHook = { key: 'pending', currentHash: 'hash', sourcePath: 'hooks.json', enabled: true, trustStatus: 'untrusted', eventName: 'PreToolUse', handlerType: 'command', command: 'echo review' };
 
+it('approves exact enabled hooks together for an unloaded project when Auto approve is on', async () => {
+  let trusted = false;
+  const request = vi.fn(async (method: string, _params: unknown) => {
+    if (method === 'config/batchWrite') { trusted = true; return {}; }
+    return { data: [{ hooks: [untrustedHook, { ...untrustedHook, key: 'second', currentHash: 'other', trustStatus: 'modified' },
+      { ...untrustedHook, key: 'disabled', enabled: false }].map(hook => ({ ...hook, trustStatus: trusted ? 'trusted' : hook.trustStatus })) }] };
+  });
+  await reviewCodexHookTrust({ request, ownsPrivateProcess: true } as unknown as CodexAppServerRpc, 'goal', undefined, () => true, 'D:/project');
+  expect(request.mock.calls.map(([method]) => method)).toEqual(['hooks/list', 'hooks/list', 'config/batchWrite', 'hooks/list']);
+  expect(request).toHaveBeenCalledWith('hooks/list', { cwds: ['D:/project'] }, 3_000);
+  expect(request).toHaveBeenCalledWith('config/batchWrite', { reloadUserConfig: true, edits: [
+    { keyPath: 'hooks.state."pending".trusted_hash', value: 'hash', mergeStrategy: 'upsert' },
+    { keyPath: 'hooks.state."second".trusted_hash', value: 'other', mergeStrategy: 'upsert' }
+  ] }, 10_000);
+  expect(listPendingCodexAppServerPrompts().some(item => item.threadId === 'goal')).toBe(false);
+});
+
+it.each(['disabled', 'changed', 'cancelled'])('preserves the trust boundary when Auto approve is %s during verification', async outcome => {
+  const controller = new AbortController();
+  let autoApprove = true;
+  let reads = 0;
+  const request = vi.fn(async (method: string) => {
+    expect(method).toBe('hooks/list');
+    if (++reads === 2) {
+      if (outcome === 'disabled') autoApprove = false;
+      if (outcome === 'cancelled') controller.abort(new Error('cancelled'));
+    }
+    return { data: [{ hooks: [{ ...untrustedHook, currentHash: reads === 2 && outcome === 'changed' ? 'changed' : 'hash' }] }] };
+  });
+  const work = reviewCodexHookTrust({ request, ownsPrivateProcess: true } as unknown as CodexAppServerRpc, 'policy-change', controller.signal, () => autoApprove);
+  if (outcome !== 'disabled') {
+    await expect(work).rejects.toThrow(outcome);
+  } else {
+    await vi.waitFor(() => expect(listPendingCodexAppServerPrompts().find(item => item.threadId === 'policy-change')).toBeDefined());
+    await respondCodexAppServerPrompt(listPendingCodexAppServerPrompts().find(item => item.threadId === 'policy-change')!.id, 'decline');
+    await work;
+  }
+  expect(request.mock.calls.map(([method]) => method)).toEqual(['hooks/list', 'hooks/list']);
+});
+
 it.each(['abort', 'disconnect', 'timeout'] as const)('cleans up pending hook trust on %s without granting trust', async event => {
   vi.useFakeTimers();
   const controller = new AbortController();

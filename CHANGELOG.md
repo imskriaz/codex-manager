@@ -3,7 +3,7 @@
 Changes prepared for the next release.
 - Prepare a backup account at the quota warning threshold and resume verified standalone conversations after a confirmed quota rejection.
 - Let slow optional account profiles finish in the background without false timeout warnings or delaying local changes.
-- Require human approval for untrusted or modified Codex hooks before private turns, with hash verification and cancellation.
+- Apply the session’s Auto approve setting to untrusted or changed Codex hooks before private turns, with source and hash verification.
 - Manage capacity and overload history in Settings under History & backups, with independent retention and confirmed clearing.
 - Preflight standalone updates, restore a verified compatible prior build after startup failure, and preserve confirmed desktop turns.
 - Keep recent history, saved task boards, account confirmations, and queue admission responsive during background work.

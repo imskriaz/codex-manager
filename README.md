@@ -18,7 +18,7 @@ Codex Manager is an independent community project, not an official OpenAI or Ant
 | Automation | Manual and quota-based account switching, session-aware switching guards, capacity tags and recovery, per-account token renewal, Auto Resume, goal continuation, and session queues. |
 | Codex and Claude | Independently enabled runtimes, runtime installation/update checks, live model discovery, model/effort selection, and access controls. Provider sign-in is required. |
 | Conversations | Start, follow, steer, stop, rename, fork, archive, and delete supported conversations; inspect paged history, tool activity, files, goals, and child agents. Actions follow the session's verified owner. |
-| Approvals | In-session command, file, permission, and question prompts. Untrusted or changed Codex hooks require explicit human approval tied to the reviewed content hash. |
+| Approvals | In-session command, file, permission, and question prompts. Untrusted or changed Codex hooks follow the session’s Auto approve setting before private turns. |
 | Project tasks | Board, List, Gantt, and Calendar views; ideas, tasks, session subtasks, comments, attachments, priorities, activities, recorded running time, and file/change review. |
 | Workspace tools | Project/file browsing, text editing, previews/downloads, Git diffs, Reviews, Agents, system/session/repository information, and project-specific tool state. |
 | Terminals and browser | Host-owned terminals with reconnectable output, control handoff, resize, search, and split views; shared browser pages with screenshots, feedback, and debugging tools. Availability depends on the host/runtime. |
@@ -131,7 +131,7 @@ At the configured quota-warning threshold, Manager checks a backup account witho
 
 ### Approvals and hooks
 
-Review forwarded command, file, or permission requests in the conversation. Questions support suggested choices and custom answers. The session's approval setting controls supported ordinary approvals; hook trust always needs a human decision. Manager verifies the hook's source and hash before saving trust and confirms activation. SessionStart hooks apply when the session next starts. Requests owned by an official runtime that are not forwarded must be answered there.
+Review forwarded command, file, or permission requests in the conversation. Questions support suggested choices and custom answers. With **Auto approve** on, Manager approves eligible hooks for the session automatically. With it off, approve or decline each hook. Manager verifies the source and hash and saves trust for that exact hook in the host’s Codex configuration. SessionStart hooks apply when the session next starts. Requests owned by an official runtime that are not forwarded must be answered there.
 
 ## Projects, files, and sharing
 

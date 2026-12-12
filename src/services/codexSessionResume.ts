@@ -1395,10 +1395,11 @@ async function startAppServerSession(options: {
     live.attach(threadId, rpc, parseCodexAppServerThreadItems, () => isAppServerTurnCancelled(threadId!));
     detachPrompts = attachSessionSettingsAndPrompts(rpc, home, threadId);
     activeAppServerTurns.set(threadId, { home, rpc });
-    await reviewCodexHookTrust(rpc, threadId);
-    if (isAppServerTurnCancelled(threadId)) throw new CodexCliTurnCancelledError();
     const applied = await syncCodexSessionAccess(rpc, threadId, { ...sessionAccessSettings(options.sandboxMode!, cwd), ...(options.autoApprove !== undefined ? { approvalPolicy: options.autoApprove ? "never" : "on-request" } : {}) }, result);
     if (!rememberSessionAccess(home, threadId, applied.access, applied.settings)) throw new Error('Codex applied the access choice, but recovery storage could not save it. Refresh before starting this session again.');
+    await reviewCodexHookTrust(rpc, threadId, undefined, () => isConfirmedSessionAutoApproval(home, candidateThreadId));
+    if (isAppServerTurnCancelled(threadId)) throw new CodexCliTurnCancelledError();
+    if (path.resolve(resolveCodexHome()) !== home) throw new Error('The Codex home changed during hook review. No message was sent.');
     dispatchAuth = await bindStandaloneQuotaDispatch(home, threadId, writer.auth);
     await rpc.startAndWaitForTurn(threadId, {
       threadId: candidateThreadId,
@@ -1611,9 +1612,12 @@ async function sendAppServerSessionMessage(options: {
       const current = await owner.rpc.request('thread/resume', { threadId: options.sessionId, cwd, excludeTurns: true, ...(activeApiAccount('openai') ? { modelProvider: 'manager_api' } : {}), ...settings });
       const applied = await syncCodexSessionAccess(owner.rpc, options.sessionId, settings, current);
       if (!rememberSessionAccess(home, options.sessionId, applied.access, applied.settings)) throw new Error('Codex applied Full access, but recovery storage could not save it.');
-      await reviewCodexHookTrust(owner.rpc, options.sessionId, options.signal);
+      if (!options.nativeGoalResume) await reviewCodexHookTrust(owner.rpc, options.sessionId, options.signal, () => isConfirmedSessionAutoApproval(home, options.sessionId));
     };
     if (options.nativeGoalResume) {
+      if (!await needsContinuation()) return;
+      // Reopening an active goal can dispatch before the thread/resume reply.
+      await reviewCodexHookTrust(owner.rpc, options.sessionId, options.signal, () => isConfirmedSessionAutoApproval(home, options.sessionId), cwd);
       if (!await needsContinuation() || !await claimContinuation()) return;
       options.signal?.throwIfAborted();
       if (resolveCodexHome() !== home || readCodexSessionPreferences(home, [options.sessionId]).get(options.sessionId)?.manualStop)
@@ -1697,7 +1701,7 @@ async function sendAppServerSessionMessage(options: {
       const result = await rpc.request("thread/resume", { threadId: options.sessionId, cwd, excludeTurns: true, ...(activeApiAccount('openai') ? { modelProvider: 'manager_api' } : {}), ...restore });
       if (!options.sandboxMode) Object.assign(params, defaultSandbox ? sessionAccessSettings('danger-full-access', cwd) : preserved ?? (!opaqueProfile ? permissions ? { permissions } : sandboxPolicy ? { sandboxPolicy } : {} : {}));
       if (!preserved && !opaqueProfile) rememberSessionAccess(home, options.sessionId, parseCodexSessionAccess(result), result);
-      await reviewCodexHookTrust(rpc, options.sessionId, options.signal);
+      await reviewCodexHookTrust(rpc, options.sessionId, options.signal, () => approvalPolicy === 'never' && isConfirmedSessionAutoApproval(home, options.sessionId));
       }
     }
     catch (error) {
@@ -2152,8 +2156,13 @@ function rememberSessionAccess(home: string, id: string, access: CodexSessionAcc
   return saved;
 }
 
+function isConfirmedSessionAutoApproval(home: string, id: string): boolean {
+  return path.resolve(resolveCodexHome()) === path.resolve(home) && !isAppServerTurnCancelled(id) &&
+    readSavedCodexSessionAccess(home, id)?.access.approvalPolicy === 'never';
+}
+
 function attachSessionSettingsAndPrompts(rpc: CodexAppServerRpc, home: string, id: string): () => void {
-  const prompts = attachCodexAppServerPrompts(rpc, id, () => path.resolve(resolveCodexHome()) === path.resolve(home) && readSavedCodexSessionAccess(home, id)?.access.approvalPolicy === 'never');
+  const prompts = attachCodexAppServerPrompts(rpc, id, () => isConfirmedSessionAutoApproval(home, id));
   const settings = rpc.onNotification((method, raw) => {
     const value = raw as { threadId?: unknown; threadSettings?: unknown } | undefined;
     if (method === 'thread/settings/updated' && value?.threadId === id) rememberSessionAccess(home, id, parseCodexSessionAccess(value.threadSettings),value.threadSettings);
