@@ -801,6 +801,7 @@ export interface DashboardActionPayload {
   attachments?: import("../chatAttachments").ChatAttachment[];
   url?: string;
   path?: string;
+  copyDashboardLink?: boolean;
   filename?: string;
   oauthSessionId?: string;
   callbackUrl?: string;

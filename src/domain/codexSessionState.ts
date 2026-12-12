@@ -10,6 +10,11 @@ export function isCodexQuotaInterruption(message: string): boolean {
   return /usage[_ -]?limit(?:[_ -]?(?:reached|exceeded)|ed)|usageLimitReached|hit (?:your |the )?usage limit|(?:quota|usage limit) (?:has been )?(?:exceeded|exhausted|reached)|insufficient_quota|quota_exceeded|out of quota/i.test(message);
 }
 
+export function isCodexStreamRateLimit(message: string): boolean {
+  return /(?:responseStreamDisconnected|response_stream_disconnected)[\s\\"':{]+(?:httpStatusCode|http_status_code)[\s\\"':]+429\b|exceeded retry limit,\s*last status:\s*429\b/i.test(message) &&
+    !isCodexQuotaInterruption(message) && !isCodexCapacityInterruption(message);
+}
+
 export function isCodexCapacityInterruption(message: string): boolean {
   // Codex exposes the same rejection as human text (for example, the
   // revised "Selected model is at capacity" message) and as a structured

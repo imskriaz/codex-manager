@@ -123,6 +123,10 @@ Enable **Auto Switch** and **Auto Resume** for eligible interrupted work. Recove
 
 Capacity history counts retry observations as well as terminal failures; it is not a count of failed conversations. Model-capacity recovery, tags, and account selection follow their settings. Provider capacity and zero-interruption switching cannot be guaranteed.
 
+After a confirmed failed turn with a stream HTTP 429, Manager waits at least five seconds before an eligible Auto Resume continuation, up to four attempts. Longer verified provider deadlines take priority; unknown retry advice or an unconfirmed send holds recovery for review. Codex controls its own in-turn “Reconnecting” attempts; Manager does not change those internal delays. Model changes recorded in native turn contexts also appear in the conversation timeline.
+
+Use **Copy link** or **Open in browser** in the conversation menu for a browser URL, including when working in the VS Code webview. A loopback link opens on the same PC; cross-PC access still requires the configured browser connection and permissions.
+
 ### Standalone quota-recovery pilot
 
 The optional `codexManager.standaloneQuotaFastResume` machine setting defaults off. It requires a dedicated existing Codex home different from the default `~/.codex`: set **both** `CODEX_HOME` and `CODEX_MANAGER_STANDALONE_QUOTA_HOME` to that same absolute directory, reserved for this standalone host. Desktop, VS Code, and other Codex processes must use another home. Enable Auto Switch and Auto Resume.

@@ -4,7 +4,7 @@ import type { AccountsRepository } from "../storage";
 import { getSqliteStateStore, type SqliteStateStore } from "../storage/sqliteState";
 import { getCodexHomeStateKey } from "../codex/authFile";
 import { getCodexManagerConfiguration, isAutoResumeEnabled, isRuntimeModuleEnabled, normalizeModelCapacityFailures, normalizeStandaloneCapacityRetryDelaySeconds } from "../infrastructure/config/extensionSettings";
-import { isCodexCapacityInterruption, isCodexPermissionInterruption, isCodexQuotaInterruption } from "../domain/codexSessionState";
+import { isCodexCapacityInterruption, isCodexPermissionInterruption, isCodexQuotaInterruption, isCodexStreamRateLimit } from "../domain/codexSessionState";
 import { getCodexSessionLiveState } from "./codexSessionLive";
 import { readCodexCliSessionSummary, resolveCodexHome } from "./codexSessionResume";
 import { readCodexSessionPreferences } from "./codexSessionPreferences";
@@ -17,7 +17,7 @@ import { accountQuotaAvailability } from '../utils/quotaWindows';
 import { isConfirmedSessionDeleted } from '../storage/sqliteSessions';
 import { isExplicitSessionGoalPause } from './codexSessionGoals';
 
-type RetryKind = 'capacity' | 'execution';
+type RetryKind = 'capacity' | 'execution' | 'rate-limit';
 type Retry = { sessionId: string; streamId: string; attempts: number; due: number; kind?: RetryKind; automaticStreamId?: string };
 const NAMESPACE = "standalone-capacity-retry";
 const DEFAULT_RETRY_LIMIT = 4;
@@ -29,6 +29,13 @@ const retryLimit = (kind: RetryKind | undefined) => kind === 'capacity'
 const retryDelayMs = (attempts: number) => normalizeStandaloneCapacityRetryDelaySeconds(
   getCodexManagerConfiguration().get<number>('standaloneCapacityRetryDelaySeconds', 5)
 ) * 1000 * 2 ** Math.min(attempts, DEFAULT_RETRY_LIMIT - 1);
+
+function rateLimitDue(detail: string, now: number): number {
+  const deadline = /try again at (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC)/i.exec(detail)?.[1];
+  const parsed = deadline ? Date.parse(deadline) : NaN;
+  if (/try again (?:at|in)\b|retry[-_ ]after/i.test(detail) && !Number.isFinite(parsed)) return HELD;
+  return Math.max(now + 5_000, Number.isFinite(parsed) ? parsed : 0);
+}
 
 function runnableRetryKeys(store: SqliteStateStore, home: string, due: number): string[] {
   const homeKey = getCodexHomeStateKey(home);
@@ -62,12 +69,16 @@ export function registerStandaloneCapacityRetry(
   const classifyFailure = (message: string): RetryKind | undefined => {
     if (isCodexQuotaInterruption(message)) return undefined;
     if (isCodexCapacityInterruption(message)) return capacityEnabled() ? 'capacity' : undefined;
+    if (isCodexStreamRateLimit(message)) return 'rate-limit';
     return isCodexPermissionInterruption(message) ? 'execution' : undefined;
   };
+  const failureDetail = (state: DashboardCodexSessionLiveState) =>
+    JSON.stringify([state.error, state.messages?.filter(item => item.kind === 'error' && item.status !== 'inProgress' && item.status !== 'interrupted')]);
   const retryKind = (state: DashboardCodexSessionLiveState): RetryKind | undefined => {
     if (state.status !== 'failed' && state.status !== 'disconnected') return;
-    const detail = JSON.stringify([state.error, state.messages?.filter(item => item.kind === 'error')]);
+    const detail = failureDetail(state);
     if (isCodexQuotaInterruption(detail) || isCodexCapacityInterruption(detail)) return classifyFailure(detail);
+    if (isCodexStreamRateLimit(detail)) return state.status === 'failed' && state.turnId ? 'rate-limit' : undefined;
     return state.status === 'disconnected' ? 'execution' : classifyFailure(detail);
   };
   const notice = (level: "info" | "warning", message: string) =>
@@ -107,7 +118,7 @@ export function registerStandaloneCapacityRetry(
         notice("warning", "Standalone recovery retry limit reached. Review the session before resuming manually.");
         return;
       }
-      const delay = retryDelayMs(attempts);
+      const due = kind === 'rate-limit' ? rateLimitDue(failureDetail(state), Date.now()) : Date.now() + retryDelayMs(attempts);
       const saved = store.transaction(() => {
         const runnable = runnableRetryKeys(store, home, HELD - 1);
         if (runnable.length >= MAX_RUNNABLE_RETRIES && !runnable.includes(recordKey)) return false;
@@ -116,7 +127,7 @@ export function registerStandaloneCapacityRetry(
           streamId: state.streamId,
           attempts,
           kind,
-          due: Date.now() + delay
+          due
         });
         return true;
       });
@@ -126,7 +137,8 @@ export function registerStandaloneCapacityRetry(
       }
       notice(
         "info",
-        `Execution interrupted the turn. Recovery will retry in ${delay / 1000}s (${attempts + 1}/${limit}).`
+        due === HELD ? 'The provider reported a retry delay that could not be verified. Automatic recovery is on hold.' :
+          `The turn was interrupted. Recovery can retry in ${Math.ceil((due - Date.now()) / 1000)}s (${attempts + 1}/${limit}).`
       );
     } catch (error) {
       notice(
@@ -162,13 +174,18 @@ export function registerStandaloneCapacityRetry(
             if (!current || current.streamId !== retry.streamId || current.attempts !== retry.attempts) return;
             const preference = readCodexSessionPreferences(home, [retry.sessionId]).get(retry.sessionId);
             const live = getCodexSessionLiveState(retry.sessionId);
+            if (retry.kind === 'rate-limit' && !live) {
+              store.set(NAMESPACE, recordKey, { ...retry, due: HELD });
+              notice('warning', 'Rate-limit recovery is on hold because the previous turn could not be verified after restart.');
+              return;
+            }
             if (
               (current.kind === 'capacity' || !current.kind && !live) && !capacityEnabled() ||
               preference?.manualStop ||
               preference?.autoResume === false ||
               (!isAutoResumeEnabled() && preference?.autoResume !== true) ||
               (live &&
-                (!retryKind(live) ||
+                (!retryKind(live) || current.kind === 'rate-limit' && retryKind(live) !== 'rate-limit' ||
                   live.streamId !== retry.streamId))
             ) {
               store.set(NAMESPACE, recordKey, undefined);
@@ -221,7 +238,8 @@ export function registerStandaloneCapacityRetry(
             const latestLive = getCodexSessionLiveState(retry.sessionId);
             if (!pending || pending.streamId !== retry.streamId || pending.attempts !== retry.attempts ||
                 current.kind === 'capacity' && !capacityEnabled() ||
-                latestLive && (latestLive.streamId !== retry.streamId || !retryKind(latestLive))) return;
+                latestLive && (latestLive.streamId !== retry.streamId || !retryKind(latestLive) ||
+                  current.kind === 'rate-limit' && retryKind(latestLive) !== 'rate-limit')) return;
             runSignal.throwIfAborted();
             store.set(NAMESPACE, recordKey, {
               ...retry,
@@ -250,7 +268,7 @@ export function registerStandaloneCapacityRetry(
               const latest = store.get<Retry>(NAMESPACE, recordKey);
               if (latest?.streamId !== retry.streamId) return;
               const kind = classifyFailure(String(error));
-              if (kind) {
+              if (kind && kind !== 'rate-limit') {
                 store.set(NAMESPACE, recordKey, { ...latest, kind, due: Date.now() + retryDelayMs(latest.attempts) });
               } else {
                 notice(

@@ -570,6 +570,22 @@ it('bounds required startup identity lookup and reports an explicit browser-open
     expect(internal.server).toBeUndefined();
   } finally { internal.encryptedSync = undefined; await server.stop(); server.dispose(); vi.useRealTimers(); }
 });
+it('copies a canonical session URL and retains device routing without opening another window', async () => {
+  const { server } = createServer(), internal = server as any;
+  vi.spyOn(internal, 'isEnabled').mockReturnValue(true);
+  const start = vi.spyOn(server, 'start').mockResolvedValue(undefined);
+  const copy = vi.spyOn(vscode.env.clipboard, 'writeText').mockResolvedValue(undefined);
+  const open = vi.spyOn(vscode.env, 'openExternal'); open.mockClear();
+  try {
+    expect(await server.openInBrowser('/workspace/01a04882-d037-7a42-ad24-9afb61901199?device=another', true)).toBe('copied');
+    expect(copy).toHaveBeenCalledExactlyOnceWith(server.getUrl('/workspace/01a04882-d037-7a42-ad24-9afb61901199?device=another'));
+    expect(open).not.toHaveBeenCalled();
+    copy.mockRejectedValueOnce(new Error('Clipboard unavailable'));
+    await expect(server.openInBrowser('/', true)).rejects.toThrow('Clipboard unavailable');
+    for (const pathname of ['//external.invalid/', '/api/status', '/workspace#private']) await expect(server.openInBrowser(pathname, true)).rejects.toThrow('path is invalid');
+    expect(start).toHaveBeenCalledTimes(2);
+  } finally { await server.stop(); server.dispose(); }
+});
 
 it('refreshes local account changes after a bounded session check and closes unverified remote sockets first', async () => {
   vi.useFakeTimers();

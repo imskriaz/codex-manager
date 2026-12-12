@@ -241,7 +241,7 @@ function decodeWebSocketMessage(data: RawData): string {
   return Buffer.from(data).toString("utf8");
 }
 
-export type WebDashboardOpenResult = "opened" | "cancelled" | "unavailable";
+export type WebDashboardOpenResult = "opened" | "copied" | "cancelled" | "unavailable";
 
 type LoginAttempt = { count: number; resetAt: number };
 type OfficeSession = { userId: string; role: OfficeRole };
@@ -987,8 +987,9 @@ export class WebDashboardServer implements vscode.Disposable {
     this.connectPeerSocket();
   }
 
-  async openInBrowser(pathname = "/"): Promise<WebDashboardOpenResult> {
-    if (!isWebDashboardPagePath(pathname)) {
+  async openInBrowser(pathname = "/", copy = false): Promise<WebDashboardOpenResult> {
+    const target = new URL(pathname, "http://localhost");
+    if (!pathname.startsWith("/") || target.origin !== "http://localhost" || target.hash || !isWebDashboardPagePath(target.pathname)) {
       throw new Error("The requested Web Dashboard path is invalid.");
     }
     if (!this.isEnabled()) {
@@ -997,7 +998,12 @@ export class WebDashboardServer implements vscode.Disposable {
     }
     try {
       await this.start();
-      const opened = await vscode.env.openExternal(vscode.Uri.parse(this.getUrl(pathname)));
+      const url = this.getUrl(normalizeWebDashboardReturnPath(pathname));
+      if (copy) {
+        await vscode.env.clipboard.writeText(url);
+        return "copied";
+      }
+      const opened = await vscode.env.openExternal(vscode.Uri.parse(url));
       if (!opened) {
         void vscode.window.showWarningMessage("The Web Dashboard link was not opened. Try again from the dashboard.");
         return "unavailable";

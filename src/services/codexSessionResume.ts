@@ -18,7 +18,7 @@ import { readNativeCapacityRetry } from './codexNativeCapacityLog';
 import { sqliteConfiguration } from "../storage/sqliteContext";
 import { clearExplicitSessionGoalPause, isExplicitSessionGoalPause, markExplicitSessionGoalPause, readCodexSessionGoals } from "./codexSessionGoals";
 import { getCodexHomeStateKey } from "../codex/authFile";
-import { CODEX_GOAL_CONTINUE_PROMPT, isCodexCapacityInterruption, isCodexPermissionInterruption, isCodexQuotaInterruption, isCodexSessionInspectionNotice } from "../domain/codexSessionState";
+import { CODEX_GOAL_CONTINUE_PROMPT, isCodexCapacityInterruption, isCodexPermissionInterruption, isCodexQuotaInterruption, isCodexSessionInspectionNotice, isCodexStreamRateLimit } from "../domain/codexSessionState";
 import { getNativeCodexSessionAccess, updateNativeCodexSessionAccess, getNativeCodexSessionTurnId, getNativeCodexSessionRunning, readNativeCodexSessionRunning, startNativeCodexSessionTurn, cancelNativeCodexSessionTurn, steerNativeCodexSessionTurn, waitForNativeCodexSessionReady } from "./codexNativeSessionStatus";
 import { getOwnerBridgeState, readOwnerBridgeState } from './codexOwnerBridge';
 import * as fs from "fs/promises";
@@ -226,7 +226,7 @@ let cliModelListCache:
   { codexHome: string; models: DashboardCliComposerConfig["models"]; fetchedAt: number } | undefined;
 let cliModelListProbe: Promise<DashboardCliComposerConfig["models"]> | undefined;
 let cliModelListProbeHome: string | undefined;
-type CliTranscriptContext = { turnId?: string; sessionMetadataSeen?: boolean; inheritedRecordsRemaining?: number; awaitingChildStart?: boolean };
+type CliTranscriptContext = { turnId?: string; model?: string; sessionMetadataSeen?: boolean; inheritedRecordsRemaining?: number; awaitingChildStart?: boolean };
 type CliTranscriptMessageCache = {
   size: number;
   mtimeMs: number;
@@ -4292,7 +4292,7 @@ async function readRecentTranscriptTurnState(transcriptPath: string | undefined,
             capacityError = true;
             state = "failed";
             turnId = eventTurnId ?? turnId;
-          } else if (isCodexPermissionInterruption(JSON.stringify(record))) {
+          } else if (isCodexPermissionInterruption(JSON.stringify(record)) || isCodexStreamRateLimit(JSON.stringify(record))) {
             state = 'failed';
             turnId = eventTurnId ?? turnId;
           }
@@ -4684,8 +4684,9 @@ function parseCliTranscriptLines(raw: string, startingSequence: number, turnCont
 function parseTaggedCliSessionMessage(line: string, sequence: number, context: CliTranscriptContext): DashboardCliSessionMessage | undefined {
   let endsTurn = false;
   let eventTurnId: string | undefined;
+  let modelChange: DashboardCliSessionMessage | undefined;
   try {
-    const value = JSON.parse(line) as { type?: string; turn_id?: string; turnId?: string; payload?: { type?: string; turn_id?: string; turnId?: string; id?: string; source?: unknown; forked_from_id?: unknown; subagent_history_start_ordinal?: unknown } };
+    const value = JSON.parse(line) as { timestamp?: string; type?: string; turn_id?: string; turnId?: string; payload?: { type?: string; model?: unknown; toModel?: unknown; to_model?: unknown; newModel?: unknown; new_model?: unknown; turn_id?: string; turnId?: string; id?: string; source?: unknown; forked_from_id?: unknown; subagent_history_start_ordinal?: unknown } };
     const payload = value.payload;
     if (!context.sessionMetadataSeen) {
       context.sessionMetadataSeen = true;
@@ -4707,9 +4708,21 @@ function parseTaggedCliSessionMessage(line: string, sequence: number, context: C
     const id = payload?.turn_id ?? payload?.turnId ?? value.turn_id ?? value.turnId;
     if (typeof id === "string" && id.length <= 256) eventTurnId = id;
     if (eventTurnId && (value.type === "turn_context" || payload?.type === "task_started")) context.turnId = eventTurnId;
+    if (value.type === 'turn_context') {
+      const model = typeof payload?.model === 'string' ? payload.model.trim().slice(0, 128) : undefined;
+      if (model) {
+        if (context.model && context.model !== model) modelChange = parseAppServerThreadItem({
+          id: `context-model-${sequence}`, type: 'modelChanged', fromModel: context.model, toModel: model
+        }, `context-model-${sequence}`, 'completed', typeof value.timestamp === 'string' ? normalizeTimestamp(value.timestamp) : undefined);
+        context.model = model;
+      }
+    } else if (['modelChanged', 'modelChange', 'modelRerouted', 'model_changed', 'model_change', 'model_rerouted'].includes(payload?.type ?? value.type ?? '')) {
+      const model = payload?.toModel ?? payload?.to_model ?? payload?.newModel ?? payload?.new_model ?? payload?.model;
+      if (typeof model === 'string' && model.trim()) context.model = model.trim().slice(0, 128);
+    }
     endsTurn = value.type === "event_msg" && ["task_complete", "task_completed", "turn_aborted"].includes(payload?.type ?? "");
   } catch { /* Partial and malformed JSON records do not change turn ownership. */ }
-  const message = parseCliSessionMessage(line, sequence);
+  const message = modelChange ?? parseCliSessionMessage(line, sequence);
   const turnId = eventTurnId ?? context.turnId;
   const tagged = message && turnId ? { ...message, turnId } : message;
   if (tagged?.kind === "error" && tagged.title === "Model at capacity" && tagged.status === "failed" && turnId) tagged.id = `${turnId.slice(0, 250)}-error`;
@@ -4743,12 +4756,20 @@ function mergeCliTranscriptMessage(
     existingIndex = messages.length - 1;
     message = { ...message, id: `compaction-pair-${message.id.replace(/^(?:context-compacted|compacted)-/, '')}` };
   }
+  if (existingIndex < 0 && message.kind === 'model-change') {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const candidate = messages[index]!;
+      if (candidate.kind === 'model-change' && candidate.turnId === message.turnId && candidate.text === message.text &&
+        candidate.id.startsWith('context-model-') !== message.id.startsWith('context-model-')) { existingIndex = index; break; }
+    }
+  }
   if (
     existingIndex < 0 &&
     message.kind &&
     message.kind !== "message" &&
     message.kind !== "reasoning" &&
     message.kind !== "compaction" &&
+    message.kind !== "model-change" &&
     message.kind !== "error" &&
     message.kind !== "tool-call"
   ) {

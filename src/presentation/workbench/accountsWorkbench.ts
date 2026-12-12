@@ -109,10 +109,10 @@ export class AccountsWorkbench {
     this.context.subscriptions.push(
       this.webDashboard,
       this.alwaysOnlineServer,
-      vscode.commands.registerCommand("codexManager.openWebDashboard", (options?: { pathname?: string }) =>
+      vscode.commands.registerCommand("codexManager.openWebDashboard", (options?: { pathname?: string; copy?: boolean }) =>
         runRegisteredCommand(
           "Open web dashboard",
-          () => this.webDashboard.openInBrowser(options?.pathname),
+          () => this.webDashboard.openInBrowser(options?.pathname, options?.copy === true),
           "dashboard:open-web"
         )
       ),

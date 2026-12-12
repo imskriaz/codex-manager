@@ -819,19 +819,20 @@ async function runDashboardAction(
       await vscode.commands.executeCommand("codexManager.showQuotaSummary");
       return undefined;
     case "openWebDashboard": {
-      const openResult = await vscode.commands.executeCommand<"opened" | "cancelled" | "unavailable">(
+      if (payload?.copyDashboardLink === true && ctx.hostKind === 'browser') throw new Error('Copy this link from the browser.');
+      const openResult = await vscode.commands.executeCommand<"opened" | "copied" | "cancelled" | "unavailable">(
         "codexManager.openWebDashboard",
-        { pathname: payload?.path }
+        { pathname: payload?.path, ...(payload?.copyDashboardLink === true ? { copy: true } : {}) }
       );
       return {
         notice:
-          openResult === "opened"
+          openResult === "copied" ? { level: "info" as const, message: "Session browser link copied." } : openResult === "opened"
             ? {
                 level: "info" as const,
                 message:
                   payload?.path === "/workspace"
                     ? "Opened the Codex workspace in the Web Dashboard."
-                    : "Opened the Web Dashboard."
+                    : payload?.path?.startsWith("/workspace/") ? "Opened the session in your browser." : "Opened the Web Dashboard."
               }
             : openResult === "cancelled"
               ? { level: "warning" as const, message: "Opening the Web Dashboard was cancelled." }

@@ -12,6 +12,24 @@ const params = (values: Record<string, unknown>) => ({ threadId: sessionId, turn
 afterEach(() => vi.useRealTimers());
 
 describe("Codex live current turn", () => {
+  it.each([false, true])('retains recorded model changes when live messages replace current-turn history (mirror %s)', mirror => {
+    const change = { id: 'context-model-1', kind: 'model-change' as const, turnId: 'turn-1', text: 'Model changed from fast to quality.', status: 'completed' as const };
+    const reply = { id: 'live-reply', role: 'assistant' as const, turnId: 'turn-1', text: 'Working' };
+    const live = { ...reducer().snapshot(), turnId: 'turn-1', status: 'running' as const, messages: [...(mirror ? [{ ...change, id: 'model-route-1' }] : []), reply] };
+    const combined = combineCliLiveMessages([change], live);
+    expect(combined.filter(item => item.kind === 'model-change')).toEqual([change]);
+    expect(combineCliLiveMessages(combined, live)).toEqual(combined);
+    expect(combined.at(-1)).toEqual(reply);
+  });
+  it('does not relabel stream 429 reconnection as a previous capacity rejection', () => {
+    const live = reducer(); live.started('turn-1');
+    live.accept('error', params({ willRetry: true, error: { message: 'Selected model is at capacity' } }));
+    live.accept('error', params({ willRetry: true, error: { message: 'Reconnecting... 1/5', codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 429 } }, additionalDetails: 'exceeded retry limit, last status: 429 Too Many Requests' } }));
+    const state = live.snapshot();
+    expect(state.status).toBe('running'); expect(state.error).toBeUndefined();
+    expect(state.messages.find(message => message.kind === 'error')).toMatchObject({ text: 'Reconnecting... 1/5', status: 'inProgress' });
+    expect(state.messages.some(message => message.title === 'Model at capacity')).toBe(false);
+  });
   it('retains model changes in valid live snapshots through turn completion', () => {
     const live = reducer(); live.started('turn-1');
     live.accept('model/rerouted', params({ fromModel: 'fast', toModel: 'quality' }));

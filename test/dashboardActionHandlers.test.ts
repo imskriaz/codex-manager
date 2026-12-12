@@ -897,6 +897,23 @@ describe("executeDashboardActionMessage", () => {
     expect(result.status).toBe("completed");
     expect(result.payload?.notice).toEqual({ level: "info", message: "Opened the Web Dashboard." });
   });
+  it('copies a browser session URL through the local webview host and reports success', async () => {
+    vi.mocked(vscode.commands.executeCommand).mockReset().mockResolvedValueOnce('copied');
+    const result = await executeDashboardActionMessage(createContext(), {
+      type: 'dashboard:action', action: 'openWebDashboard', requestId: 'copy-session',
+      payload: { path: '/workspace/01a04882-d037-7a42-ad24-9afb61901199?device=another', copyDashboardLink: true }
+    });
+    expect(vscode.commands.executeCommand).toHaveBeenCalledWith('codexManager.openWebDashboard', { pathname: '/workspace/01a04882-d037-7a42-ad24-9afb61901199?device=another', copy: true });
+    expect(result.status).toBe('completed');
+    expect(result.payload?.notice).toEqual({ level: 'info', message: 'Session browser link copied.' });
+  });
+  it('does not allow a remote browser action to overwrite the host clipboard', async () => {
+    vi.mocked(vscode.commands.executeCommand).mockReset();
+    const result = await executeDashboardActionMessage({ ...createContext(), hostKind: 'browser' }, {
+      type: 'dashboard:action', action: 'openWebDashboard', requestId: 'remote-copy', payload: { path: '/', copyDashboardLink: true }
+    });
+    expect(result.status).toBe('failed'); expect(vscode.commands.executeCommand).not.toHaveBeenCalled();
+  });
 
   it("returns a visible failure and does not open an archived session", async () => {
     vi.mocked(vscode.workspace.getConfiguration).mockReturnValueOnce({

@@ -329,6 +329,7 @@ export type CliSessionsPageProps = {
   onRename: (name: string) => void;
   onFork: () => void;
   onCopyLink: () => void;
+  onOpenInBrowser?: () => void;
   onShare: () => void;
   onArchive: (session: DashboardCliSessionSummary) => void;
   onOpenInCodex: (session: DashboardCliSessionSummary) => void;
@@ -1858,6 +1859,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                 onFork={props.onFork}
                 onOpenInCodex={props.nativeWorkspace || props.standalone || props.selectedSession?.provider === 'claude' ? undefined : () => props.onOpenInCodex(props.selectedSession!)}
                 onCopyLink={props.onCopyLink}
+                onOpenInBrowser={props.onOpenInBrowser}
                 onShare={() => setShareOpen(true)}
                 onArchive={() => props.onArchive(props.selectedSession!)}
                 onRestore={() => props.onUnarchive(props.selectedSession!)}
@@ -2157,7 +2159,7 @@ export function ConversationHeader(props: {
   workWindow?: preact.ComponentChildren;
   session: DashboardCliSessionSummary; readOnly?: boolean; archived?: boolean; busy?: boolean; sending?: boolean;
   onBack?: () => void;
-  onRename?: (name: string) => void; onFork?: () => void; onCopyLink?: () => void; onShare?: () => void;
+  onRename?: (name: string) => void; onFork?: () => void; onCopyLink?: () => void; onShare?: () => void; onOpenInBrowser?: () => void;
   onArchive?: () => void; onRestore?: () => void; onDelete?: () => void; onRenameCancelled?: () => void; onOpenInCodex?: () => void;
   toolsAvailable?:boolean; terminalCollapsed?: boolean; onToggleTerminal?: () => void;
 }) {
@@ -2201,6 +2203,7 @@ export function ConversationHeader(props: {
             <span />
             {!props.privateWorkspace ? <button type="button" role="menuitem" disabled={props.busy || props.sending} onClick={() => { setMenuOpen(false); props.onShare?.(); }}><ShareIcon /> Share</button> : null}
             <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); props.onCopyLink?.(); }}><LinkIcon /> Copy link</button>
+            {props.onOpenInBrowser ? <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); props.onOpenInBrowser?.(); }}><LinkIcon /> Open in browser</button> : null}
             {emailWatch.menuItem}
             <span />
           </> : null}

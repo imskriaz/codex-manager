@@ -2,9 +2,33 @@ import { mkdtemp, mkdir, writeFile, appendFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { readCodexCliSessionMessages, parseCodexAppServerThreadItems } from "../src/services/codexSessionResume";
+import { readCodexCliSessionMessages, readCodexCliSessionMessagePage, parseCodexAppServerThreadItems } from "../src/services/codexSessionResume";
 
 describe("authoritative session turn identifiers", () => {
+  it('recovers model changes from native turn contexts across partial appends, cache and fresh paged reads', async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), 'codex-model-context-'));
+    const id = '01a04882-d037-7a42-ad24-9afb61901199';
+    const file = path.join(home, 'sessions', `rollout-${id}.jsonl`);
+    const context = (model: unknown, turn = 'turn-1') => JSON.stringify({ timestamp: '2026-12-12T16:17:07Z', type: 'turn_context', payload: { model, turn_id: turn } });
+    try {
+      await mkdir(path.dirname(file));
+      await writeFile(file, [context('gpt-6.2-sol'), context(null), context(''), context('gpt-6.2-sol')].join('\n') + '\n');
+      expect(await readCodexCliSessionMessages(id, home)).toEqual([]);
+      const changed = context('gpt-6.1-sol', 'turn-2');
+      await appendFile(file, changed.slice(0, 35));
+      expect(await readCodexCliSessionMessages(id, home)).toEqual([]);
+      await appendFile(file, changed.slice(35) + '\n' + context('gpt-6.1-sol', 'turn-2') + '\n');
+      const expected = [expect.objectContaining({ kind: 'model-change', text: 'Model changed from gpt-6.2-sol to gpt-6.1-sol.', turnId: 'turn-2', timestamp: '2026-12-12T16:17:07.000Z' })];
+      expect(await readCodexCliSessionMessages(id, home)).toEqual(expected);
+      expect(await readCodexCliSessionMessages(id, home)).toEqual(expected);
+      expect((await readCodexCliSessionMessagePage(id, undefined, home)).messages).toEqual(expected);
+      await appendFile(file, JSON.stringify({ type: 'event_msg', payload: { type: 'model_changed', from_model: 'gpt-6.2-sol', to_model: 'gpt-6.1-sol', turn_id: 'turn-2' } }) + '\n');
+      expect(await readCodexCliSessionMessages(id, home)).toHaveLength(1);
+      await appendFile(file, context('gpt-6.2-sol', 'turn-3') + '\n' + context('gpt-6.1-sol', 'turn-4') + '\n');
+      expect(await readCodexCliSessionMessages(id, home)).toHaveLength(3);
+      expect((await readCodexCliSessionMessagePage(id, undefined, home)).messages).toHaveLength(3);
+    } finally { await rm(home, { recursive: true, force: true }); }
+  });
   it('merges a timestamped image mirror across missing turn metadata without merging another turn', async () => {
     const home = await mkdtemp(path.join(os.tmpdir(), 'codex-image-turn-history-'));
     const id = '01a04882-d037-7a42-ad24-9afb61901199';

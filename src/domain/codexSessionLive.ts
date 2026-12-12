@@ -1,6 +1,6 @@
 import {validQuestionPreview} from './sessionQuestions';
 import type { DashboardCliSessionMessage, DashboardCodexSessionLiveState } from "./dashboard/types";
-import { isCodexCapacityInterruption } from "./codexSessionState";
+import { isCodexCapacityInterruption, isCodexStreamRateLimit } from "./codexSessionState";
 import { coalesceSessionQuestionMessages } from './sessionQuestions';
 import { MAX_CHAT_ATTACHMENTS, MAX_CHAT_TEXT_ATTACHMENT_BYTES } from './chatAttachments';
 
@@ -285,6 +285,7 @@ export class CodexSessionLiveReducer {
     let error = record(value);
     const message = errorMessage(value);
     if (!message?.trim()) return false;
+    if (isCodexStreamRateLimit(JSON.stringify(error ?? message))) this.capacityRetry = false;
     if (retrying && this.capacityRetry && !isCodexCapacityInterruption(message))
       error = { ...error, message: "Selected model is at capacity. Codex is retrying. You can stop this turn and choose another model." };
     this.state.error = retrying ? undefined : message;
@@ -350,14 +351,14 @@ export function combineCliLiveMessages(history: DashboardCliSessionMessage[], li
   // Rollout markers and live protocol items can describe the same activity with different IDs.
   const matchedActivities = new Set<string>();
   for (const [index, item] of messages.entries()) {
-    if (saved.has(item.id) || !live.turnId || !["compaction", "image"].includes(item.kind ?? "")) continue;
+    if (saved.has(item.id) || !live.turnId || !["compaction", "image", "model-change"].includes(item.kind ?? "")) continue;
     const before = messages.slice(0, index).reverse().find(candidate => saved.has(candidate.id));
     const after = messages.slice(index + 1).find(candidate => saved.has(candidate.id));
     const start = before ? history.findIndex(candidate => candidate.id === before.id) + 1 : 0;
     const end = after ? history.findIndex(candidate => candidate.id === after.id) : history.length;
     const echo = history.slice(start, end).find(candidate => candidate.kind === item.kind && candidate.turnId === live.turnId &&
       !matchedActivities.has(candidate.id) && !messages.some(other => other.id === candidate.id) &&
-      (item.kind === 'compaction' ? /^(?:context-compacted|compacted|compaction-pair)-/.test(candidate.id) :
+      (item.kind === 'compaction' ? /^(?:context-compacted|compacted|compaction-pair)-/.test(candidate.id) : item.kind === 'model-change' ? candidate.text === item.text :
         /^\d+-/.test(candidate.id) && !!item.images?.length && (JSON.stringify(candidate.images?.map(image => image.src)) === JSON.stringify(item.images.map(image => image.src)) || candidate.text === item.text && candidate.title === item.title)));
     if (echo) { matchedActivities.add(echo.id); messages[index] = { ...echo, ...item, id: echo.id }; }
   }
@@ -385,7 +386,7 @@ export function combineCliLiveMessages(history: DashboardCliSessionMessage[], li
   const ids = new Set(messages.map((item) => item.id));
   const exactItem = history.findIndex((item) => ids.has(item.id));
   // Keep saved events after a live anchor; a truncated snapshot is only a suffix.
-  if (live.truncated || exactItem >= 0) {
+  if (live.truncated || exactItem >= 0 || live.turnId && history.some(item => item.kind === 'model-change' && item.turnId === live.turnId)) {
     const combined = [...history];
     const combinedIds = new Set(history.map(item => item.id));
     let nextId: string | undefined;

@@ -63,7 +63,7 @@ vi.mock("../src/utils/crossWindowOperations", () => ({
 import { registerStandaloneCapacityRetry } from "../src/services/standaloneCapacityRetry";
 import { publishDashboardRealtime } from "../src/services/dashboardRealtime";
 import { subscribeDashboardRealtime } from "../src/services/dashboardRealtime";
-import { isCodexPermissionInterruption } from "../src/domain/codexSessionState";
+import { isCodexPermissionInterruption, isCodexStreamRateLimit } from "../src/domain/codexSessionState";
 const subscriptions: Array<{ dispose(): void }> = [];
 const emit = (streamId: string, status = "failed", error = "Selected model is at capacity") => {
   m.live = { sessionId: "session", streamId, status, error, updatedAt: Date.now() };
@@ -72,6 +72,51 @@ const emit = (streamId: string, status = "failed", error = "Selected model is at
 const repo = { listAccounts: vi.fn(async () => [{ id: "active", isActive: true, enabled: true }]) };
 let allowed = true;
 const start = () => registerStandaloneCapacityRetry({ subscriptions } as never, repo as never, () => allowed);
+const stream429 = 'exceeded retry limit, last status: 429 Too Many Requests';
+const emitRateLimit = (streamId: string, status = 'failed', turnId: string | undefined = 'turn', error = stream429) => {
+  m.live = { sessionId: 'session', streamId, turnId, status, error, updatedAt: Date.now(), messages: [] };
+  publishDashboardRealtime({ type: 'dashboard:codex-session-live', state: m.live });
+};
+it('recognizes only explicit stream rate limits and preserves capacity and quota classifications', () => {
+  const structured = { responseStreamDisconnected: { httpStatusCode: 429 } };
+  for (const value of [stream429, JSON.stringify(structured), JSON.stringify({ debug: JSON.stringify(structured) })]) expect(isCodexStreamRateLimit(value)).toBe(true);
+  for (const value of ['429 Too Many Requests', 'Reconnecting... 1/5', stream429 + ' usage_limit_reached', stream429 + ' serverOverloaded']) expect(isCodexStreamRateLimit(value)).toBe(false);
+});
+it('waits five seconds for each confirmed terminal stream rate limit without changing the model or account', async () => {
+  m.delay = 1; start(); emitRateLimit('first'); emitRateLimit('first');
+  await vi.advanceTimersByTimeAsync(4999); expect(m.resume).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1); expect(m.resume).toHaveBeenCalledOnce();
+  emitRateLimit('second');
+  await vi.advanceTimersByTimeAsync(4999); expect(m.resume).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1); expect(m.resume).toHaveBeenCalledTimes(2);
+});
+it.each(['running', 'starting', 'disconnected'])('never resends an unconfirmed or active stream rate limit (%s)', async status => {
+  start(); emitRateLimit('unsafe', status); await vi.advanceTimersByTimeAsync(12000);
+  expect(m.resume).not.toHaveBeenCalled();
+});
+it('holds recovery without terminal turn proof or after an ambiguous dispatch failure', async () => {
+  start(); emitRateLimit('missing-turn', 'failed', ''); await vi.advanceTimersByTimeAsync(6000);
+  expect(m.resume).not.toHaveBeenCalled();
+  m.resume.mockRejectedValueOnce(new Error(stream429)); emitRateLimit('confirmed');
+  await vi.advanceTimersByTimeAsync(30000); expect(m.resume).toHaveBeenCalledOnce();
+});
+it.each(['Try again at 2026-12-12 17:00:20 UTC', 'Retry-After: unknown'])('honors or holds a provider retry deadline (%s)', async hint => {
+  vi.setSystemTime(new Date('2026-12-12T17:00:00Z')); start(); emitRateLimit('delayed', 'failed', 'turn', stream429 + '. ' + hint);
+  await vi.advanceTimersByTimeAsync(19000); expect(m.resume).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1000); expect(m.resume).toHaveBeenCalledTimes(hint.startsWith('Try') ? 1 : 0);
+});
+it('holds a persisted rate-limit retry if the failed turn is unavailable after reboot', async () => {
+  start(); emitRateLimit('reboot'); subscriptions.pop()!.dispose(); m.live = undefined; start();
+  await vi.advanceTimersByTimeAsync(20000); expect(m.resume).not.toHaveBeenCalled();
+  expect([...m.data.values()][0]).toMatchObject({ due: Number.MAX_SAFE_INTEGER, attempts: 0 });
+});
+it.each(['manual-stop', 'auto-resume-off', 'completed', 'cancelled'])('suppresses stream rate-limit recovery after %s', async guard => {
+  start(); emitRateLimit('guarded');
+  if (guard === 'manual-stop') m.preferences.set('session', { manualStop: true });
+  else if (guard === 'auto-resume-off') m.autoResume = false;
+  else emitRateLimit('guarded', guard);
+  await vi.advanceTimersByTimeAsync(12000); expect(m.resume).not.toHaveBeenCalled();
+});
 it('retries a structured capacity error even when the top-level message is generic', async () => {
   start();
   m.live = { sessionId: 'session', streamId: 'structured', status: 'failed', error: 'Service unavailable', updatedAt: Date.now(), messages: [{ id: 'error', kind: 'error', text: 'Service unavailable', debug: '{"codexErrorInfo":"serverOverloaded"}' }] };

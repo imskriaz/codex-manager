@@ -665,6 +665,35 @@ function App() {
   const openExternalLink = useCallback((url: string, targetDeviceId?: string): void => {
     sendAction("openExternalUrl", undefined, { url, targetDeviceId });
   }, [sendAction]);
+  const handleConversationLink = (session: DashboardCliSessionSummary, action: 'copy' | 'share' | 'open') => {
+    const path = buildCliSessionPath(session);
+    const feedback = (level: 'info' | 'warning' | 'error', message: string) => showCliSessionFeedback({ key: Date.now(), level, message });
+    if (!isBrowserDashboard) {
+      sendAction('openWebDashboard', undefined, { path, targetDeviceId: undefined, ...(action === 'open' ? {} : { copyDashboardLink: true }) });
+      return;
+    }
+    const url = new URL(path, window.location.origin).href;
+    if (action === 'open') {
+      const tab = window.open('', '_blank');
+      if (!tab) { feedback('warning', 'Your browser blocked the new tab. Allow pop-ups or use Copy link.'); return; }
+      tab.opener = null;
+      tab.location.replace(url);
+      feedback('info', 'Session opened in a new tab.');
+      return;
+    }
+    if (action === 'share' && navigator.share) {
+      void navigator.share({ title: session.title, url }).then(
+        () => feedback('info', 'Session link shared.'),
+        error => feedback(error instanceof Error && error.name === 'AbortError' ? 'warning' : 'error',
+          error instanceof Error && error.name === 'AbortError' ? 'Sharing cancelled.' : 'Session link could not be shared.')
+      );
+      return;
+    }
+    void Promise.resolve().then(() => navigator.clipboard.writeText(url)).then(
+      () => feedback('info', 'Session browser link copied.'),
+      () => feedback('error', 'Session link could not be copied. Check browser clipboard permissions.')
+    );
+  };
   const tokenHistoryRefresh = useTokenHistoryRefresh(sendAction, selectedPeerId, state.snapshot?.settings.dailyTokenUsageEnabled === true);
   const snapshot = useMemo(() => visibleDashboardSnapshot(state), [state.snapshot, state.pendingActions]);
   useEffect(() => { setWorkspaceFileLimitMb(snapshot?.settings.workspaceFileLimitMb); }, [snapshot?.settings.workspaceFileLimitMb]);
@@ -3588,50 +3617,9 @@ function App() {
                 selectedCliSession &&
                 requestSessionAction("forkCodexCliSession", selectedCliSession)
               }
-              onCopyLink={() => {
-                void navigator.clipboard.writeText(window.location.href).then(
-                  () => showCliSessionFeedback({ key: Date.now(), level: "info", message: "Session link copied." }),
-                  () =>
-                    showCliSessionFeedback({
-                      key: Date.now(),
-                      level: "error",
-                      message: "Session link could not be copied. Copy it from the address bar."
-                    })
-                );
-              }}
-              onShare={() => {
-                if (navigator.share) {
-                  void navigator
-                    .share({ title: selectedCliSession?.title ?? "Codex session", url: window.location.href })
-                    .then(
-                      () => showCliSessionFeedback({ key: Date.now(), level: "info", message: "Session link shared." }),
-                      (error: unknown) =>
-                        showCliSessionFeedback({
-                          key: Date.now(),
-                          level: "warning",
-                          message:
-                            error instanceof Error && error.name === "AbortError"
-                              ? "Sharing cancelled."
-                              : "Session link could not be shared."
-                        })
-                    );
-                } else {
-                  void navigator.clipboard.writeText(window.location.href).then(
-                    () =>
-                      showCliSessionFeedback({
-                        key: Date.now(),
-                        level: "info",
-                        message: "Sharing is unavailable, so the session link was copied instead."
-                      }),
-                    () =>
-                      showCliSessionFeedback({
-                        key: Date.now(),
-                        level: "error",
-                        message: "Sharing is unavailable and the link could not be copied."
-                      })
-                  );
-                }
-              }}
+              onCopyLink={() => selectedCliSession && handleConversationLink(selectedCliSession, 'copy')}
+              onShare={() => selectedCliSession && handleConversationLink(selectedCliSession, 'share')}
+              onOpenInBrowser={selectedCliSession ? () => handleConversationLink(selectedCliSession, 'open') : undefined}
               onArchive={(session) =>
                 requestSessionAction("archiveCodexCliSession", session)
               }

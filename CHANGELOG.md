@@ -1,6 +1,9 @@
 # Changelog
 ## 3.0.10
 Changes prepared for the next release.
+- Recover model-change notices from native turn context records, including saved and incrementally loaded history.
+- Copy canonical browser conversation links from VS Code and provide an Open in browser action, preserving connected-system routing.
+- Wait at least five seconds between Manager continuations after confirmed terminal stream rate limits; honor longer provider waits and hold uncertain outcomes.
 - Prepare a backup account at the quota warning threshold and resume verified standalone conversations after a confirmed quota rejection.
 - Let slow optional account profiles finish in the background without false timeout warnings or delaying local changes.
 - Apply the session’s Auto approve setting to untrusted or changed Codex hooks before private turns, with source and hash verification.
