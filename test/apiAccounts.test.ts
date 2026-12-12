@@ -121,7 +121,7 @@ it('validates with a bounded request without redirects or leaking upstream error
   const account = saveApiAccount(input), fetch = vi.fn().mockResolvedValue(new Response('echo-secret', { status: 401 }));
   vi.stubGlobal('fetch', fetch);
   await expect(validateApiAccount(account)).rejects.toThrow('HTTP 401');
-  expect(fetch).toHaveBeenCalledWith('https://api.openai.com/v1/models', expect.objectContaining({ redirect: 'error', signal: expect.any(AbortSignal), headers: { Authorization: `Bearer ${input.apiKey}`, 'User-Agent': 'codex-manager' } }));
+  expect(fetch).toHaveBeenCalledWith('https://api.openai.com/v1/models', expect.objectContaining({ redirect: 'error', signal: expect.any(AbortSignal), headers: { Authorization: `Bearer ${input.apiKey}`, 'User-Agent': 'openai.chatgpt' } }));
   fetch.mockRejectedValueOnce(new Error(input.apiKey));
   await expect(validateApiAccount(account)).rejects.toThrow('could not connect or timed out');
   expect(listApiAccounts()).toHaveLength(1);

@@ -601,8 +601,8 @@ it.each([401, 429])(
     expect(vi.mocked(upstream).mock.calls[1]?.[1]?.headers).toMatchObject({
       Authorization: "Bearer next-access",
       "ChatGPT-Account-Id": "workspace-b",
-      "User-Agent": "codex-manager",
-      originator: "codex-manager"
+      "User-Agent": "openai.chatgpt",
+      originator: "openai.chatgpt"
     });
   }
 );

@@ -149,7 +149,7 @@ Share a conversation for read-only access, or share a project with separate perm
 
 ## API, AI proxy, and MCP
 
-Codex workspace turns run through OpenAI's [Codex App Server](https://developers.openai.com/codex/app-server/). Manager's App Server connections identify the client as Codex Manager. OAuth, account and quota lookups, API-key connection checks, and the optional AI proxy use separate HTTPS requests that identify Manager where it sets the client label.
+Codex workspace turns run through OpenAI's [Codex App Server](https://developers.openai.com/codex/app-server/). Private App Server connections use the compatibility client name and title `openai.chatgpt` with version `26.1209.32027`. OAuth, account and quota lookups, API-key connection checks, and the optional AI proxy use separate HTTPS requests with the same client name where a client label is set.
 
 Enable **Dashboard API**, then create a named key with the required operation and project scope. Keys can be edited and revoked. **Explorer** lists permitted actions; **Test** sends a request once. Preserve action confirmations and verify current state before retrying a timed-out write.
 

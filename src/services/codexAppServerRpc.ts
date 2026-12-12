@@ -2,20 +2,14 @@ import { MAX_CHAT_WIRE_BYTES } from "../domain/chatAttachments";
 import { spawn, type ChildProcessWithoutNullStreams } from "child_process";
 import { StringDecoder } from "node:string_decoder";
 import { createServer } from "node:net";
-import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { WebSocket } from "ws";
 import { normalizeNativePath } from "../utils/nativePaths";
 import { activeApiAccount, apiAccountCodexArgs, apiAccountEnvironment } from './apiAccounts';
 import { CODEX_MANAGER_CLIENT_NAME } from '../infrastructure/config/apiEndpoints';
 
-let clientVersion: string | undefined;
 function clientInfo() {
-  if (!clientVersion) {
-    const manifest = JSON.parse(readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8')) as { version?: string };
-    clientVersion = '26.1209.32027' || manifest.version || '0.0.0';
-  }
-  return { name: CODEX_MANAGER_CLIENT_NAME, title: 'openai.chatgpt', version: clientVersion };
+  return { name: CODEX_MANAGER_CLIENT_NAME, title: 'openai.chatgpt', version: '26.1209.32027' };
 }
 
 export type AppServerExecutable = { command: string; prefixArgs: string[]; shell?: boolean };

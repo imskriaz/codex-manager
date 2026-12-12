@@ -1,7 +1,7 @@
 # Changelog
-## 3.0.10
-Changes prepared for the next release.
-- Identify Manager accurately in Codex App Server and in direct OpenAI-facing requests.
+## 3.1.0
+Released December 13, 2026.
+- Use a consistent compatibility client identity in Codex App Server and direct OpenAI-facing requests.
 - Prefer verified standalone recovery accounts, keep live reconnects separate from terminal switch counts, and respect the running-session switch guard.
 - Save account and quota changes before optional profile lookups, and keep a running standalone host in place when its rollback build cannot be verified.
 - Return proxy rate limits and provider retry delays without rotating accounts on ambiguous HTTP 429 responses.

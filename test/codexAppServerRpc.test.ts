@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("child_process", () => ({ spawn: mocks.spawn }));
 import { CodexAccountQuotaRejectedError, CodexAppServerRpc } from "../src/services/codexAppServerRpc";
-import { mkdtemp, readFile, rm } from 'fs/promises';
+import { mkdtemp, rm } from 'fs/promises';
 import * as os from 'os';
 import { configureSqliteStateStore, SqliteStateStore } from '../src/storage/sqliteState';
 import { saveApiAccount, selectApiAccount } from '../src/services/apiAccounts';
@@ -21,7 +21,7 @@ function child() {
 afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); vi.unstubAllEnvs(); });
 
 describe("app-server initialization recovery", () => {
-  it('initializes with the installed Manager version and ignores inherited originator overrides', async () => {
+  it('initializes with the configured compatibility identity and ignores inherited originator overrides', async () => {
     vi.stubEnv('CODEX_INTERNAL_ORIGINATOR_OVERRIDE', 'fixture-other-client');
     const processChild = child();
     const request = vi.fn();
@@ -30,9 +30,8 @@ describe("app-server initialization recovery", () => {
     processChild.stdout.write(JSON.stringify({ id: 1, result: {} }) + '\n');
     const rpc = await opening;
     try {
-      const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
       expect(request).toHaveBeenCalledWith(expect.objectContaining({ method: 'initialize', params: expect.objectContaining({
-        clientInfo: { name: 'codex-manager', title: 'Codex Manager', version }
+        clientInfo: { name: 'openai.chatgpt', title: 'openai.chatgpt', version: '26.1209.32027' }
       }) }));
       expect(mocks.spawn.mock.calls[0]?.[2].env).not.toHaveProperty('CODEX_INTERNAL_ORIGINATOR_OVERRIDE');
       expect(process.env['CODEX_INTERNAL_ORIGINATOR_OVERRIDE']).toBe('fixture-other-client');

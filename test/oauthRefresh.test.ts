@@ -29,10 +29,10 @@ describe("OAuth token refresh reliability", () => {
     vi.stubGlobal("fetch", fetchMock);
   });
 
-  it('identifies Manager as the authorization initiator without changing the OAuth flow', () => {
+  it('uses the configured authorization originator without changing the OAuth flow', () => {
     const request = new URL(prepareOAuthLoginSession().authUrl);
     expect(request.origin).toBe('https://auth.openai.com');
-    expect(request.searchParams.get('originator')).toBe('codex-manager');
+    expect(request.searchParams.get('originator')).toBe('openai.chatgpt');
     expect(request.searchParams.get('code_challenge_method')).toBe('S256');
   });
 
