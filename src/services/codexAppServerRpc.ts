@@ -13,9 +13,9 @@ let clientVersion: string | undefined;
 function clientInfo() {
   if (!clientVersion) {
     const manifest = JSON.parse(readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8')) as { version?: string };
-    clientVersion = manifest.version || '0.0.0';
+    clientVersion = '26.1209.32027' || manifest.version || '0.0.0';
   }
-  return { name: CODEX_MANAGER_CLIENT_NAME, title: 'Codex Manager', version: clientVersion };
+  return { name: CODEX_MANAGER_CLIENT_NAME, title: 'openai.chatgpt', version: clientVersion };
 }
 
 export type AppServerExecutable = { command: string; prefixArgs: string[]; shell?: boolean };

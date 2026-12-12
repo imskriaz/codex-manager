@@ -6,7 +6,7 @@
 
 /** Codex API 基础域名 */
 export const CODEX_API_BASE = "https://chatgpt.com";
-export const CODEX_MANAGER_CLIENT_NAME = "codex-manager";
+export const CODEX_MANAGER_CLIENT_NAME = "openai.chatgpt";
 
 /** 配额使用量 API */
 export const QUOTA_USAGE_URL = `${CODEX_API_BASE}/backend-api/wham/usage`;
