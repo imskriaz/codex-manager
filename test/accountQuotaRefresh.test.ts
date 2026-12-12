@@ -688,16 +688,35 @@ describe("refreshSingleQuota token automation state", () => {
     } finally { clearAutoSwitchLock(active.id); }
   });
 
-  it.each(['switch', 'running', 'disabled', 'no-candidate', 'stale-trigger', 'tagged-candidate', 'newly-tagged-candidate'])('gates model-capacity switching with healthy active quota (%s)', async scenario => {
-    vi.spyOn(vscode.workspace, 'getConfiguration').mockReturnValue({ get: (key: string, fallback: unknown) => key === 'autoSwitchWaitForSessionsEnabled' ? false : key === 'modelCapacityAutoSwitchEnabled' ? scenario !== 'disabled' : fallback } as never);
+  it.each(['switch', 'running', 'running-with-wait-off', 'inspection-failure', 'disabled', 'no-candidate', 'stale-trigger', 'tagged-candidate', 'newly-tagged-candidate'])('gates model-capacity switching with healthy active quota (%s)', async scenario => {
+    vi.spyOn(vscode.workspace, 'getConfiguration').mockReturnValue({ get: (key: string, fallback: unknown) => key === 'autoSwitchWaitForSessionsEnabled' ? scenario !== 'running-with-wait-off' : key === 'modelCapacityAutoSwitchEnabled' ? scenario !== 'disabled' : fallback } as never);
     const active = createAccount('capacity-active', true, 90, 90), next = createAccount('capacity-next', false, 90, 90);
     const repo = { listAccounts: vi.fn(async () => scenario === 'no-candidate' ? [active] : [active, next]), switchAccount: vi.fn(async () => undefined) };
     if (scenario === 'tagged-candidate') next.tags = ['C1'];
     if (scenario === 'newly-tagged-candidate') repo.listAccounts.mockResolvedValueOnce([active, { ...next, tags: [] }]).mockResolvedValue([active, { ...next, tags: ['C3'] }]);
-    vi.spyOn(runningSessions, 'readRunningCodexSessionIds').mockResolvedValue(scenario === 'running' ? ['another-session'] : []);
+    const inspect = vi.spyOn(runningSessions, 'readRunningCodexSessionIds').mockResolvedValue(scenario.startsWith('running') ? ['another-session'] : []);
+    if (scenario === 'inspection-failure') inspect.mockRejectedValue(new Error('Session state unavailable'));
     const switched = await maybeAutoSwitchForActiveQuota(repo as never, { refresh: vi.fn() }, { modelCapacityAccountId: active.id, capacityStillNeeded: () => scenario !== 'stale-trigger' });
-    expect(switched).toBe(['switch', 'running'].includes(scenario)); expect(repo.switchAccount).toHaveBeenCalledTimes(['switch', 'running'].includes(scenario) ? 1 : 0);
+    expect(switched).toBe(['switch', 'running-with-wait-off'].includes(scenario)); expect(repo.switchAccount).toHaveBeenCalledTimes(['switch', 'running-with-wait-off'].includes(scenario) ? 1 : 0);
     if (switched) expect(getAutoSwitchRuntimeSnapshot().lastReason?.trigger).toBe('model_capacity');
+  });
+
+  it('rechecks running sessions inside the capacity switch commit guard', async () => {
+    vi.spyOn(vscode.workspace, 'getConfiguration').mockReturnValue({ get: (key: string, fallback: unknown) => key === 'autoSwitchWaitForSessionsEnabled' ? true : fallback } as never);
+    const active = createAccount('capacity-active', true, 90, 90), next = createAccount('capacity-next', false, 90, 90);
+    const inspect = vi.spyOn(runningSessions, 'readRunningCodexSessionIds').mockResolvedValue([]);
+    const write = vi.fn();
+    const repo = { listAccounts: vi.fn(async () => [active, next]), switchAccount: vi.fn(async (_id, options) => {
+      inspect.mockResolvedValue(['started-during-selection']);
+      await options.verifyBeforeCommit();
+      write();
+    }) };
+    await expect(maybeAutoSwitchForActiveQuota(repo as never, { refresh: vi.fn() }, {
+      modelCapacityAccountId: active.id, capacityStillNeeded: () => true
+    })).resolves.toBe(false);
+    expect(repo.switchAccount).toHaveBeenCalledOnce();
+    expect(inspect).toHaveBeenCalledTimes(3);
+    expect(write).not.toHaveBeenCalled();
   });
 
   it.each(['switch','running','disabled','locked','foreign','no-candidate','identity-changed','missing-quota'])("uses confirmed backend quota rejection while retaining switch guards: %s", async scenario => {
@@ -1412,7 +1431,7 @@ describe("refreshSingleQuota token automation state", () => {
     ).resolves.toBe(true);
 
     expect(repo.getTokens).toHaveBeenCalledWith(candidate.id, { bypassCache: true });
-    expect(repo.switchAccount).toHaveBeenCalledWith(candidate.id, { expectedActiveAccountId: expect.any(String) });
+    expect(repo.switchAccount).toHaveBeenCalledWith(candidate.id, expect.objectContaining({ expectedActiveAccountId: expect.any(String) }));
     expect(getAutoSwitchRuntimeSnapshot().dashboardNotice).toMatchObject({ level: "info" });
   });
 

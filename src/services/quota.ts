@@ -26,7 +26,7 @@ import { APIError } from "../core/errors";
 import { sharedResourceKey, runCrossWindowSharedRead, sharedReadGeneration } from "../utils/crossWindowOperations";
 import { needsTokenRefresh, refreshTokens } from "../auth/oauth";
 import { shouldRetryWithoutWorkspace } from "./workspaceRetry";
-import { QUOTA_USAGE_URL, RESET_CREDITS_CONSUME_URL, RESET_CREDITS_URL } from "../infrastructure/config/apiEndpoints";
+import { CODEX_MANAGER_CLIENT_NAME, QUOTA_USAGE_URL, RESET_CREDITS_CONSUME_URL, RESET_CREDITS_URL } from "../infrastructure/config/apiEndpoints";
 import { extractClaims } from "../utils/jwt";
 import { normalizeUsableResetCount } from "../utils/quotaWindows";
 import { logNetworkEvent } from "../utils/debug";
@@ -198,7 +198,8 @@ async function requestQuotaUsageInternal(
     async () => {
       const headers = new Headers({
         Authorization: `Bearer ${accessToken}`,
-        Accept: "application/json"
+        Accept: "application/json",
+        "User-Agent": CODEX_MANAGER_CLIENT_NAME
       });
       if (accountId) {
         headers.set("ChatGPT-Account-Id", accountId);
@@ -720,7 +721,8 @@ export async function fetchResetCredits(
 async function fetchResetCreditsInternal(accessToken: string, accountId: string | undefined, excludedIds: readonly string[]): Promise<CodexResetCreditsSnapshot> {
   const headers = new Headers({
     Authorization: `Bearer ${accessToken}`,
-    Accept: "application/json"
+    Accept: "application/json",
+    "User-Agent": CODEX_MANAGER_CLIENT_NAME
   });
   if (accountId) {
     headers.set("ChatGPT-Account-Id", accountId);
@@ -785,7 +787,8 @@ export async function consumeResetCredit(accessToken: string, accountId?: string
   const headers = new Headers({
     Authorization: `Bearer ${accessToken}`,
     "Content-Type": "application/json",
-    Accept: "application/json"
+    Accept: "application/json",
+    "User-Agent": CODEX_MANAGER_CLIENT_NAME
   });
   if (accountId) {
     headers.set("ChatGPT-Account-Id", accountId);

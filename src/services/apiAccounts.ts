@@ -7,6 +7,7 @@ import { getSqliteStateStore } from '../storage/sqliteState';
 import { getCodexHome, readAuthFile } from '../codex/authFile';
 import { normalizeApiAccount, type ApiAccount, type ApiAccountInput, type ApiAccountProvider } from '../domain/apiAccounts';
 import { runWithConcurrencyLimit, waitWithin } from '../utils/concurrency';
+import { CODEX_MANAGER_CLIENT_NAME } from '../infrastructure/config/apiEndpoints';
 
 const namespace = 'api-accounts';
 const runtime = new AsyncLocalStorage<{ accounts: Partial<Record<ApiAccountProvider, ApiAccount>>; keys: Map<string, string> }>();
@@ -146,7 +147,7 @@ async function testApiAccount(account: Pick<ApiAccount, 'provider' | 'baseUrl'>,
     ? '/models'
     : account.baseUrl.toLowerCase().endsWith('/v1') ? '/models' : '/v1/models';
   let response: Response;
-  try { response = await fetch(`${account.baseUrl}${modelsPath}`, { signal, redirect: 'error', headers: account.provider === 'openai' ? { Authorization: `Bearer ${key}` } : { 'x-api-key': key, 'anthropic-version': '2023-06-01' } }); }
+  try { response = await fetch(`${account.baseUrl}${modelsPath}`, { signal, redirect: 'error', headers: account.provider === 'openai' ? { Authorization: `Bearer ${key}`, 'User-Agent': CODEX_MANAGER_CLIENT_NAME } : { 'x-api-key': key, 'anthropic-version': '2023-06-01' } }); }
   catch { throw new Error('API validation could not connect or timed out. Check the endpoint and retry.'); }
   await response.body?.cancel();
   if (!response.ok) throw new Error(`API validation failed (HTTP ${response.status}). Check the key, endpoint and provider permissions.`);

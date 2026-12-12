@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("child_process", () => ({ spawn: mocks.spawn }));
 import { CodexAccountQuotaRejectedError, CodexAppServerRpc } from "../src/services/codexAppServerRpc";
-import { mkdtemp, rm } from 'fs/promises';
+import { mkdtemp, readFile, rm } from 'fs/promises';
 import * as os from 'os';
 import { configureSqliteStateStore, SqliteStateStore } from '../src/storage/sqliteState';
 import { saveApiAccount, selectApiAccount } from '../src/services/apiAccounts';
@@ -21,6 +21,23 @@ function child() {
 afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); vi.unstubAllEnvs(); });
 
 describe("app-server initialization recovery", () => {
+  it('initializes with the installed Manager version and ignores inherited originator overrides', async () => {
+    vi.stubEnv('CODEX_INTERNAL_ORIGINATOR_OVERRIDE', 'fixture-other-client');
+    const processChild = child();
+    const request = vi.fn();
+    processChild.stdin.on('data', data => request(JSON.parse(data.toString())));
+    const opening = CodexAppServerRpc.open({ command: 'codex', prefixArgs: [] }, process.cwd());
+    processChild.stdout.write(JSON.stringify({ id: 1, result: {} }) + '\n');
+    const rpc = await opening;
+    try {
+      const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+      expect(request).toHaveBeenCalledWith(expect.objectContaining({ method: 'initialize', params: expect.objectContaining({
+        clientInfo: { name: 'codex-manager', title: 'Codex Manager', version }
+      }) }));
+      expect(mocks.spawn.mock.calls[0]?.[2].env).not.toHaveProperty('CODEX_INTERNAL_ORIGINATOR_OVERRIDE');
+      expect(process.env['CODEX_INTERNAL_ORIGINATOR_OVERRIDE']).toBe('fixture-other-client');
+    } finally { await rpc.close(); }
+  });
   it.each([
     { codexErrorInfo: 'usageLimitReached', quota: true },
     { codexErrorInfo: 'serverOverloaded', quota: false },
@@ -272,6 +289,7 @@ describe("app-server initialization recovery", () => {
     expect(processChild.stderr.destroyed).toBe(true);
   });
   it("initializes the WebSocket transport and rejects pending reads on disconnect", async () => {
+    vi.stubEnv('CODEX_INTERNAL_ORIGINATOR_OVERRIDE', 'fixture-other-client');
     const processChild = child();
     let server: WebSocketServer | undefined;
     mocks.spawn.mockImplementation((_command, args: string[]) => {
@@ -286,6 +304,7 @@ describe("app-server initialization recovery", () => {
     });
     const rpc = await CodexAppServerRpc.open({ command: "codex", prefixArgs: [] }, process.cwd(), undefined, "websocket");
     try {
+      expect(mocks.spawn.mock.calls[0]?.[2].env).not.toHaveProperty('CODEX_INTERNAL_ORIGINATOR_OVERRIDE');
       const pending = rpc.request("thread/read", {});
       server!.clients.forEach((socket) => socket.close());
       await expect(pending).rejects.toThrow(/WebSocket closed/);

@@ -37,14 +37,19 @@ async function repository() {
   return repo;
 }
 
-it("saves an account when optional profile loading stalls", async () => {
+it("saves credentials and the index before making an optional profile request", async () => {
   const repo = await repository();
-  profile.mockReturnValue(new Promise(() => undefined));
+  let savedBeforeRequest: Promise<unknown> | undefined;
+  profile.mockImplementation(() => {
+    savedBeforeRequest = readFile(repo.accountsIndexPath, "utf8").then(raw => JSON.parse(raw).accounts);
+    return new Promise(() => undefined);
+  });
   const saved = await repo.upsertFromTokens(tokens("first@example.test"));
   await repo.flush();
   expect(saved.email).toBe("first@example.test");
   expect(profile.mock.calls[0]?.[1].signal.aborted).toBe(false);
   expect(await repo.getTokens(saved.id)).toMatchObject({ refreshToken: "refresh" });
+  expect(await savedBeforeRequest).toEqual([expect.objectContaining({ id: saved.id })]);
   expect(JSON.parse(await readFile(repo.accountsIndexPath, "utf8")).accounts).toHaveLength(1);
 });
 
@@ -94,7 +99,7 @@ it("rejects a delayed profile result after the account credentials change", asyn
   expect((await repo.getAccount(first.id))?.accountName).not.toBe("Outdated");
 });
 
-it("applies quota updates to current account metadata after optional profile work", async () => {
+it("saves quota before optional profile work and preserves newer quota and account edits", async () => {
   const repo = await repository();
   profile.mockResolvedValue(undefined);
   const first = await repo.upsertFromTokens(tokens("first@example.test"));
@@ -103,13 +108,14 @@ it("applies quota updates to current account metadata after optional profile wor
   profile.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
   const refresh = repo.updateQuota(first.id, { hourlyPercentage: 75, hourlyWindowPresent: true, hourlyWindowMinutes: 300,
     hourlyResetTime: Math.floor(Date.now() / 1000) + 300 });
+  await refresh;
+  expect(await repo.getAccount(first.id)).toMatchObject({ quotaSummary: { hourlyPercentage: 75 } });
   await vi.waitFor(() => expect(profile).toHaveBeenCalledTimes(2));
   await repo.setAccountQueuePriority(first.id, true);
   await repo.upsertFromTokens(tokens("second@example.test"));
   await repo.flush();
-  finish({ accountName: "Workspace", accountId: first.accountId });
-  await refresh;
-  await repo.flush();
+  finish({ accountName: "Workspace", accountId: first.accountId, planType: "free" });
+  await vi.waitFor(async () => expect(await repo.getAccount(first.id)).toMatchObject({ accountName: "Workspace" }));
   expect(await repo.listAccounts()).toHaveLength(2);
   expect(await repo.getAccount(first.id)).toMatchObject({ queuePriority: true, quotaSummary: { hourlyPercentage: 75 } });
 });
@@ -151,14 +157,12 @@ it('bounds stalled optional requests and preserves the saved account on timeout'
   profile.mockReturnValueOnce(new Promise(() => undefined));
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   vi.useFakeTimers();
-  const work = (repo as unknown as { readOptionalAccountProfile(value: ReturnType<typeof tokens>): Promise<{ pending?: Promise<unknown> }> })
-    .readOptionalAccountProfile(tokens(saved.email));
-  await vi.advanceTimersByTimeAsync(501);
-  const result = await work;
-  expect(result.pending).toBeDefined();
+  const work = (repo as unknown as { readOptionalAccountProfile(value: ReturnType<typeof tokens>): Promise<unknown> })
+    .readOptionalAccountProfile({ ...tokens(saved.email), refreshToken: "independent-request" });
+  await vi.advanceTimersByTimeAsync(0);
   expect(profile.mock.calls[1][1].signal.aborted).toBe(false);
   await vi.advanceTimersByTimeAsync(30_000);
-  await expect(result.pending).resolves.toBeUndefined();
+  await expect(work).resolves.toBeUndefined();
   expect(profile.mock.calls[1][1].signal.aborted).toBe(true);
   expect(warn).toHaveBeenCalledOnce();
   vi.useRealTimers();
@@ -176,6 +180,6 @@ it('retains local saves on an optional network failure without a dashboard warni
     const saved = await repo.upsertFromTokens(tokens('offline@example.test'));
     expect(await repo.getTokens(saved.id)).toBeDefined();
     expect(notices).toEqual([]);
-    expect(warn).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledOnce());
   } finally { off(); }
 });

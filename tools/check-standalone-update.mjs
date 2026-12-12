@@ -80,6 +80,7 @@ try {
         } else if (request.url === '/crash') { response.end('Exiting'); setTimeout(() => process.exit(0), 10); }
         else if (request.url === '/standalone-status') {
           if (request.headers['x-codex-admin'] !== process.env.CODEX_MANAGER_ADMIN_TOKEN) { response.statusCode = 403; response.end(); return; }
+          if (fs.existsSync(path.join(process.env.CODEX_MANAGER_STORAGE_ROOT, 'legacy-status'))) { response.statusCode = 404; response.end(); return; }
           response.setHeader('Content-Type', 'application/json');
           response.end(JSON.stringify({ pid: process.pid, root, launch: process.env.CODEX_MANAGER_BUILD_LAUNCH }));
         } else if (request.url.startsWith('/assets/')) {
@@ -164,6 +165,13 @@ try {
   }
   const secondPid = (await state()).pid;
   assert.notEqual(secondPid, firstPid, 'Restart selects the saved custom port and starts a new process');
+
+  await writeFile(path.join(storage, 'legacy-status'), '1');
+  const legacy = await launch('update-standalone.cjs', ['--restart-only', '--data-dir', storage]).done;
+  assert.equal(legacy.code, 1, legacy.output);
+  assert.match(legacy.output, /could not provide a verified rollback build and was left running/);
+  assert.equal((await state()).pid, secondPid, 'An authenticated legacy host stays running when rollback cannot be verified');
+  await rm(path.join(storage, 'legacy-status'));
 
   await rm(path.join(storage, 'stopping'));
   const interrupted = launch('update-standalone.cjs', ['--restart-only', '--data-dir', storage]);

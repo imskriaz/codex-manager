@@ -2,7 +2,7 @@
   "name": "codex-manager",
   "displayName": "Codex Manager",
   "description": "Run standalone or in VS Code. Manage Codex and Claude sessions, accounts, quota, Auto Resume, tasks, files, Git, terminals, browser tools, and connected PCs.",
-  "version": "3.0.10-pre.4",
+  "version": "3.0.10-pre.5",
   "publisher": "imskriaz",
   "preview": false,
   "icon": "media/product-icons/codex-openai.png",
@@ -178,7 +178,7 @@
         "codexManager.modelCapacityAutoSwitchEnabled": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Switch to another verified capable account after consecutive model-capacity failures, only when no other session is running. Standalone retries verified capacity interruptions with bounded backoff when Auto Resume permits. Requires Auto Switch."
+          "markdownDescription": "Switch to another verified account after consecutive terminal model-capacity failures. Respects Wait for running sessions. Standalone retries verified capacity interruptions with bounded backoff when Auto Resume permits. Requires Auto Switch."
         },
         "codexManager.modelCapacityFailureCount": {
           "type": "number",

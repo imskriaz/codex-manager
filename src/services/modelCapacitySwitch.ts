@@ -13,7 +13,7 @@ import { captureSessionAccount, readRecordedSessionAccount } from './sessionReco
 import { onDidInspectRunningCodexSessions, readRecentRunningCodexSessionIds, observeRunningCodexSession, resolveCodexHome } from './codexSessionResume';
 import { publishDashboardRealtime, subscribeDashboardRealtime } from './dashboardRealtime';
 
-type CapacityFailures = { accountId: string; count: number; seen: string[]; failures?: number[]; retrying?: string[]; clearedAt?: number };
+type CapacityFailures = { accountId: string; count: number; seen: string[]; failures?: number[]; retrying?: string[]; terminalOnly?: true; clearedAt?: number };
 export const CAPACITY_TAG_TTL_MS = 60 * 60_000;
 function capacityCooldownMs(): number {
   return normalizeModelCapacityCooldownMinutes(getCodexManagerConfiguration().get<number>('modelCapacityCooldownMinutes', 60)) * 60_000;
@@ -90,7 +90,8 @@ async function expireCapacityTags(repo: AccountsRepository, view: RefreshView, h
   }, { background: true });
 }
 function recentCapacityFailures(counter: CapacityFailures | undefined, now = Date.now(), cooldown = capacityCooldownMs()): number[] {
-  return (Array.isArray(counter?.failures) ? counter.failures : []).filter(time => Number.isFinite(time) && !isCapacityTagExpired(time, now, cooldown));
+  return (counter?.terminalOnly && Array.isArray(counter.failures) ? counter.failures : [])
+    .filter(time => Number.isFinite(time) && !isCapacityTagExpired(time, now, cooldown));
 }
 
 /** Clear restrictions while keeping history and duplicate fences for old failures. */
@@ -113,7 +114,7 @@ export async function clearModelCapacityTags(repo: AccountsRepository): Promise<
         if (next.length !== tags.length) await waitWithin(repo.setAccountTags(account.id, next, tags), 5000, 'A capacity tag update was not confirmed. Refresh before retrying.');
         const counterKey = JSON.stringify([home, account.id]);
         const previous = store.get<CapacityFailures>('model-capacity', counterKey) ?? store.get<CapacityFailures>('model-capacity', key);
-        store.set('model-capacity', counterKey, { accountId: account.id, count: 0, failures: [], seen: previous?.accountId === account.id ? previous.seen : [], clearedAt: Date.now() });
+        store.set('model-capacity', counterKey, { accountId: account.id, count: 0, failures: [], seen: previous?.accountId === account.id ? previous.seen : [], terminalOnly: true, clearedAt: Date.now() });
         const ledger = store.get<CapacityTagLedger>('model-capacity-tags', key) ?? {};
         delete ledger[account.id];
         store.set('model-capacity-tags', key, ledger);
@@ -127,18 +128,22 @@ export async function clearModelCapacityTags(repo: AccountsRepository): Promise<
   });
 }
 
-export function countModelCapacityOutcome(previous: CapacityFailures | undefined, accountId: string, eventId: string, capacity: boolean | undefined, isRetry = false, retryId = eventId): CapacityFailures {
+export function countModelCapacityOutcome(previous: CapacityFailures | undefined, accountId: string, eventId: string, capacity: boolean | undefined): CapacityFailures {
   const state: CapacityFailures = previous?.accountId === accountId && Number.isSafeInteger(previous.count) && previous.count >= 0 && Array.isArray(previous.seen) && previous.seen.every(id => typeof id === 'string') ? previous : { accountId, count: 0, seen: [] };
-  const retrying = Array.isArray(state.retrying) ? state.retrying : [];
-  const seen = state.seen.includes(eventId);
-  if (isRetry ? state.seen.includes(retryId) : seen && capacity !== false && !retrying.includes(eventId)) return state;
+  // Old counters mixed terminal failures and retry notices. Retain the
+  // terminal duplicate fence, but do not authorize switching from old totals.
+  const seen = Array.isArray(state.retrying) ? state.seen.filter(id => !state.retrying?.includes(id)) : state.seen;
+  if (state.terminalOnly && seen.includes(eventId)) return state;
   const now = Date.now();
   const recent = recentCapacityFailures(state, now);
-  const failures = capacity === false ? [] : capacity && (isRetry || !seen) ? [...recent, now].slice(-1000) : recent;
+  let failures = recent;
+  if (!seen.includes(eventId)) {
+    if (capacity === true) failures = [...recent, now].slice(-1000);
+    else if (capacity === false) failures = [];
+  }
   return {
     accountId, count: failures.length, failures, ...(state.clearedAt ? { clearedAt: state.clearedAt } : {}),
-    seen: [...new Set([...state.seen, eventId, ...(isRetry ? [retryId] : [])])].slice(-512),
-    retrying: isRetry ? [...new Set([...retrying, eventId])].slice(-512) : retrying.filter(id => id !== eventId)
+    seen: [...new Set([...seen, eventId])].slice(-512), terminalOnly: true
   };
 }
 
@@ -206,9 +211,9 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
     const eventId = JSON.stringify([state.sessionId, state.turnId ?? state.streamId]);
     const live = state.status === 'running' || state.status === 'starting';
     if (live && activeAccount) revision++;
-    const failure = JSON.stringify([state.error, state.messages.filter(item => item.kind === 'error' && (live ? item.status === 'inProgress' : item.status !== 'inProgress'))]);
+    const failure = JSON.stringify([state.error, state.messages.filter(item => item.kind === 'error' && (live ? item.status === 'inProgress' : item.status !== 'inProgress' && item.status !== 'interrupted'))]);
     const capacity = (live || state.status === 'failed') && !isCodexQuotaInterruption(failure) && isCodexCapacityInterruption(failure);
-    if (live ? !capacity : !['failed', 'completed', 'cancelled', 'disconnected'].includes(state.status)) return;
+    if (live ? !capacity : state.status !== 'failed' && state.status !== 'completed') return;
     const retryMessage = state.messages.find(item => item.kind === 'error' && item.status === 'inProgress' && isCodexCapacityInterruption(JSON.stringify(item)));
     const observationId = live ? JSON.stringify(['retry', eventId, retryMessage?.id]) : eventId;
     if (observed.has(observationId)) return;
@@ -218,7 +223,7 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
         ? 'Server overloaded' : 'Selected model is at capacity';
       saveHistory(accountId, live ? observationId : eventId, state.updatedAt, message);
     }
-    if (!activeAccount || !canUseAccount(accountId)) return;
+    if (live || !activeAccount || !canUseAccount(accountId)) return;
     const policyEnabled = enabled();
     const taggingEnabled = capacityTagsEnabled();
     observed.add(observationId); if (observed.size > 512) observed.delete(observed.values().next().value!);
@@ -239,7 +244,7 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
       const outcome: boolean | undefined = capacity
         ? ((policyEnabled && enabled()) || (taggingEnabled && capacityTagsEnabled()) ? true : undefined)
         : state.status === 'completed' || state.status === 'failed' ? false : undefined;
-      const next = countModelCapacityOutcome(previous, accountId, eventId, outcome, live, observationId);
+      const next = countModelCapacityOutcome(previous, accountId, eventId, outcome);
       if (next === previous) return;
       if (next.count === 0 && outcome !== undefined && canUseAccount(accountId)) {
         const tags = tagLedger();

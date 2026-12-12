@@ -3,7 +3,7 @@ import type { AccountsRepository } from "../storage/accounts";
 import { needsTokenRefresh } from "../auth/oauth";
 import { waitWithin } from "../utils/concurrency";
 import { APIError } from "../core/errors";
-import { DAILY_USAGE_BREAKDOWN_URL } from "../infrastructure/config/apiEndpoints";
+import { DAILY_USAGE_BREAKDOWN_URL, CODEX_MANAGER_CLIENT_NAME } from "../infrastructure/config/apiEndpoints";
 import { extractClaims } from "../utils/jwt";
 import { logNetworkEvent } from "../utils/debug";
 import { fetchWithTimeout, summarizeNetworkBody } from "../utils/network";
@@ -65,7 +65,8 @@ export async function fetchDailyUsageBreakdown(
   const claims = extractClaims(tokens.idToken, tokens.accessToken);
   const headers = new Headers({
     Authorization: `Bearer ${tokens.accessToken}`,
-    Accept: "application/json"
+    Accept: "application/json",
+    "User-Agent": CODEX_MANAGER_CLIENT_NAME
   });
 
   const accountId = tokens.accountId ?? claims.accountId;

@@ -58,9 +58,10 @@ it('reports full storage instead of claiming capacity was cleared', async () => 
   mocks.failStorage = true;
   expect(await clearModelCapacityTags(repo as unknown as AccountsRepository)).toMatchObject({ cleared: 0, failed: 1, errors: ['Storage full'] });
 });
-it('counts Reconnecting attempts while the turn is running', async () => {
+it('records reconnect attempts without allowing them to trigger a switch', async () => {
   for (const attempt of [1, 2, 3]) { emit(snapshot('reconnect', { status: 'running', messages: [{ id: `retry-${attempt}`, kind: 'error', text: `model at capacity · Reconnecting ${attempt}/5`, status: 'inProgress' }] })); await flush(); }
-  expect(tags).toContain('C3'); expect(mocks.switch).toHaveBeenCalledOnce();
+  expect(vi.mocked(recordCapacityFailure)).toHaveBeenCalledTimes(3);
+  expect(tags).toEqual(['Work']); expect(mocks.switch).not.toHaveBeenCalled();
 });
 
 it('counts consecutive failures across sessions once, preserves tags, and switches at the threshold', async () => {
@@ -240,22 +241,36 @@ it('does not count or tag an old account when activation changes before queued w
   expect(ledger()).toBeUndefined(); expect(repo.setAccountTags).not.toHaveBeenCalled(); expect(mocks.switch).not.toHaveBeenCalled();
 });
 
-it('tags each distinct retry and switches at the threshold while running', async () => {
+it('counts a terminal capacity failure once after any number of reconnects', async () => {
   mocks.config.modelCapacityFailureCount = 2;
   const retry = (id: string) => snapshot('turn', { status: 'running', error: undefined, messages: [{ id, kind: 'error', text: 'Model at capacity · Retrying...', status: 'inProgress' }] });
   emit(retry('retry-1')); await flush();
-  expect(tags).toContain('C1'); expect(mocks.switch).not.toHaveBeenCalled();
-  emit(retry('retry-1')); await flush(); expect(ledger()?.count).toBe(1);
+  expect(tags).toEqual(['Work']); expect(mocks.switch).not.toHaveBeenCalled();
+  emit(retry('retry-1')); await flush(); expect(ledger()).toBeUndefined();
   emit(retry('retry-2')); await flush();
-  expect(tags).toContain('C2'); expect(mocks.switch).toHaveBeenCalledOnce();
-  emit(snapshot('turn')); await flush(); expect(ledger()?.count).toBe(2);
+  expect(tags).toEqual(['Work']); expect(mocks.switch).not.toHaveBeenCalled();
+  emit(snapshot('turn', { status: 'disconnected' })); await flush();
+  emit(snapshot('turn')); await flush(); expect(ledger()?.count).toBe(1);
+  emit(snapshot('second')); await flush(); expect(mocks.switch).toHaveBeenCalledOnce();
 });
 
-it('clears live retry tags when the same turn succeeds', async () => {
+it('keeps a recovered reconnect out of terminal capacity tags', async () => {
   emit(snapshot('turn', { status: 'running', error: undefined, messages: [{ id: 'retry', kind: 'error', text: 'Model at capacity', status: 'inProgress' }] })); await flush();
-  expect(tags).toContain('C1');
+  expect(tags).toEqual(['Work']);
   emit(snapshot('turn', { status: 'completed', error: undefined })); await flush();
   expect(tags).toEqual(['Work']); expect(ledger()?.count).toBe(0);
+});
+
+it('does not authorize a switch from older counts that mixed retries with failures', async () => {
+  mocks.config.modelCapacityFailureCount = 2;
+  const key = 'model-capacity' + JSON.stringify([mocks.home, mocks.account]);
+  mocks.records.set(key, { accountId: 'active', count: 3, failures: [Date.now(), Date.now(), Date.now()], seen: ['legacy', JSON.stringify(['turn', 'turn'])], retrying: [JSON.stringify(['turn', 'turn'])] });
+  fireSqliteConfigurationChanges(['modelCapacityFailureCount']); await flush();
+  expect(mocks.switch).not.toHaveBeenCalled();
+  emit(snapshot('turn')); await flush();
+  expect(ledger()?.count).toBe(1); expect(mocks.switch).not.toHaveBeenCalled();
+  emit(snapshot('new-terminal')); await flush();
+  expect(ledger()?.count).toBe(2); expect(mocks.switch).toHaveBeenCalledOnce();
 });
 
 it('applies a shortened cooldown to persisted tags immediately', async () => {

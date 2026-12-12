@@ -121,7 +121,7 @@ Manual switches prioritize your latest selection and preserve required credentia
 
 Enable **Auto Switch** and **Auto Resume** for eligible interrupted work. Recovery rechecks ownership, completion, goals, and saved permissions. Completed work stays completed. Explicit Stop or goal Pause suppresses automatic continuation. An uncertain send stays held for review instead of being sent twice. **Wait for running sessions** can defer automatic switching until all verified local turns finish.
 
-Capacity history counts retry observations as well as terminal failures; it is not a count of failed conversations. Model-capacity recovery, tags, and account selection follow their settings. Provider capacity and zero-interruption switching cannot be guaranteed.
+Capacity history shows reconnect observations and terminal failures. Only confirmed terminal capacity failures count toward automatic Capacity tags and account switches. Capacity switching respects **Wait for running sessions**.
 
 After a confirmed failed turn with a stream HTTP 429, Manager waits at least five seconds before an eligible Auto Resume continuation, up to four attempts. Longer verified provider deadlines take priority; unknown retry advice or an unconfirmed send holds recovery for review. Codex controls its own in-turn “Reconnecting” attempts; Manager does not change those internal delays. Model changes recorded in native turn contexts also appear in the conversation timeline.
 
@@ -131,7 +131,7 @@ Use **Copy link** or **Open in browser** in the conversation menu for a browser 
 
 The optional `codexManager.standaloneQuotaFastResume` machine setting defaults off. It requires a dedicated existing Codex home different from the default `~/.codex`: set **both** `CODEX_HOME` and `CODEX_MANAGER_STANDALONE_QUOTA_HOME` to that same absolute directory, reserved for this standalone host. Desktop, VS Code, and other Codex processes must use another home. Enable Auto Switch and Auto Resume.
 
-At the configured quota-warning threshold, Manager checks a backup account without interrupting the current turn. Only original standalone-created conversations and quota-failed turns dispatched by that host qualify for this path. Switching and continuation require verified replacement credentials, matching permissions, and confirmed writer release. Missing or ambiguous evidence keeps recovery on hold. Imported Desktop/VS Code originals do not enter this fast path.
+At the configured quota-warning threshold, Manager checks a backup account without interrupting the current turn. It prefers a backup with both usable credentials and a matching quota check. Only original standalone-created conversations and quota-failed turns dispatched by that host qualify for this path. Switching and continuation require verified replacement credentials, matching permissions, and confirmed writer release. Missing or ambiguous evidence keeps recovery on hold. Imported Desktop/VS Code originals do not enter this fast path.
 
 ### Approvals and hooks
 
@@ -148,6 +148,8 @@ The workspace tools operate on the selected host/project and preserve file versi
 Share a conversation for read-only access, or share a project with separate permissions for activities, files, changes, comments, and ideas. Embedding is opt-in. Anyone holding a public link can use its granted permissions until it expires or is revoked. Review those permissions before sharing private content.
 
 ## API, AI proxy, and MCP
+
+Codex workspace turns run through OpenAI's [Codex App Server](https://developers.openai.com/codex/app-server/). Manager's App Server connections identify the client as Codex Manager. OAuth, account and quota lookups, API-key connection checks, and the optional AI proxy use separate HTTPS requests that identify Manager where it sets the client label.
 
 Enable **Dashboard API**, then create a named key with the required operation and project scope. Keys can be edited and revoked. **Explorer** lists permitted actions; **Test** sends a request once. Preserve action confirmations and verify current state before retrying a timed-out write.
 

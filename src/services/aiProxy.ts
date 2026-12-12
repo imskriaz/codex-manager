@@ -5,7 +5,7 @@ import type * as vscode from "vscode";
 import { fetch as upstreamFetch } from "undici";
 import type { AccountsRepository } from "../storage";
 import { needsTokenRefresh } from "../auth/oauth";
-import { CODEX_API_BASE } from "../infrastructure/config/apiEndpoints";
+import { CODEX_API_BASE, CODEX_MANAGER_CLIENT_NAME } from "../infrastructure/config/apiEndpoints";
 import { getCodexProxyDispatcher } from "../infrastructure/config/proxyEnvironment";
 import { readDashboardApiToken, hasApiPermission } from "./dashboardApiToken";
 import { apiTokenProjects } from "../domain/dashboard/apiActions";
@@ -53,22 +53,22 @@ function contextLimitError(protocol: AiProtocol): AiProxyError {
   return new AiProxyError(400, message, contextLimitCode);
 }
 
-async function hasContextLimitBody(body: ReadableStream<Uint8Array> | null, signal: AbortSignal): Promise<boolean> {
-  if (!body) return false;
+async function readBackendError(body: ReadableStream<Uint8Array> | null, signal: AbortSignal): Promise<unknown> {
+  if (!body) return undefined;
   const reader = body.getReader(), decoder = new TextDecoder();
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(2_000)]);
   let text = '', bytes = 0;
   try {
     while (true) {
       const part = await waitWithin(reader.read(), 2_000, 'Backend error details timed out.', deadline);
-      if (part.done) return isContextLimit((JSON.parse(text + decoder.decode()) as Json | null)?.['error']);
+      if (part.done) return (JSON.parse(text + decoder.decode()) as Json | null)?.['error'];
       bytes += part.value.byteLength;
-      if (bytes > 16 * 1024) return false;
+      if (bytes > 16 * 1024) return undefined;
       text += decoder.decode(part.value, { stream: true });
     }
   } catch {
     signal.throwIfAborted();
-    return false;
+    return undefined;
   } finally {
     void reader.cancel().catch(() => undefined);
   }
@@ -647,7 +647,8 @@ export class AiProxy {
               : {}),
             "Content-Type": "application/json",
             Accept: body ? "text/event-stream" : "application/json",
-            originator: "codex_cli_rs"
+            "User-Agent": CODEX_MANAGER_CLIENT_NAME,
+            originator: CODEX_MANAGER_CLIENT_NAME
           },
           ...(body ? { body: JSON.stringify(body) } : {}),
           signal,
@@ -657,9 +658,15 @@ export class AiProxy {
         if (result.ok) return result;
         const status = result.status;
         const retryAfter=result.headers.get('retry-after');
-        if (status === 400 && protocol) {
-          if (await hasContextLimitBody(result.body as ReadableStream<Uint8Array> | null, signal)) throw contextLimitError(protocol);
-        } else await result.body?.cancel();
+        let backendError: unknown;
+        if (status === 400 && protocol || status === 429 && retryAfter === null) {
+          backendError = await readBackendError(result.body as ReadableStream<Uint8Array> | null, signal);
+        } else {
+          await result.body?.cancel();
+        }
+        if (status === 400 && protocol && isContextLimit(backendError)) throw contextLimitError(protocol);
+        const quotaRejected = status === 429 && backendError && typeof backendError === 'object' &&
+          [(backendError as Json)['type'], (backendError as Json)['code']].some(code => code === 'usage_limit_reached' || code === 'insufficient_quota');
         if (status === 401 && renewal === 0 && account.tokenRefreshEnabled === true && tokens.refreshToken) {
           tokens = await waitWithin(
             this.repo.refreshAccountTokens(account.id, { force: true }),
@@ -669,7 +676,7 @@ export class AiProxy {
           );
           continue;
         }
-        if ((status === 401 || status === 429) && !tried.has(account.id) && attempt < 2) {
+        if ((status === 401 || quotaRejected) && !tried.has(account.id) && attempt < 2) {
           tried.add(account.id);
           try {
             await waitWithin(
@@ -692,7 +699,7 @@ export class AiProxy {
           }
           const switched = await waitWithin(
             maybeAutoSwitchForActiveQuota(this.repo, view, {
-              ...(status === 429 ? { quotaRejectedAccountId: account.id } : {}),
+              ...(quotaRejected ? { quotaRejectedAccountId: account.id } : {}),
               canUseAccount: (id) => !signal.aborted && (id === account.id || !tried.has(id)) && this.canUseAccount(id)
             }),
             15_000,
@@ -715,7 +722,8 @@ export class AiProxy {
         if (status === 429)
           throw new AiProxyError(
             429,
-            "The active account is rate limited. Account switching was unavailable or blocked by its normal rules.",
+            quotaRejected ? "The active account reached its usage limit. A replacement could not be verified."
+              : "The provider rate limited this request. Wait before retrying.",
             "rate_limit_error",
             undefined,
             retryAfter ?? undefined

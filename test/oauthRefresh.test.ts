@@ -8,7 +8,7 @@ vi.mock("undici", () => ({
   fetch: fetchMock
 }));
 
-import { needsTokenRefresh, refreshTokens } from "../src/auth/oauth";
+import { needsTokenRefresh, prepareOAuthLoginSession, refreshTokens } from "../src/auth/oauth";
 import { APIError } from "../src/core/errors";
 
 function tokenResponse(payload: Record<string, unknown>, status = 200): Response {
@@ -27,6 +27,13 @@ describe("OAuth token refresh reliability", () => {
   beforeEach(() => {
     fetchMock.mockReset();
     vi.stubGlobal("fetch", fetchMock);
+  });
+
+  it('identifies Manager as the authorization initiator without changing the OAuth flow', () => {
+    const request = new URL(prepareOAuthLoginSession().authUrl);
+    expect(request.origin).toBe('https://auth.openai.com');
+    expect(request.searchParams.get('originator')).toBe('codex-manager');
+    expect(request.searchParams.get('code_challenge_method')).toBe('S256');
   });
 
   it("shares concurrent refreshes for the same rotating refresh token", async () => {

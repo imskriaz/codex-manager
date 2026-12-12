@@ -6,6 +6,7 @@
 
 /** Codex API 基础域名 */
 export const CODEX_API_BASE = "https://chatgpt.com";
+export const CODEX_MANAGER_CLIENT_NAME = "codex-manager";
 
 /** 配额使用量 API */
 export const QUOTA_USAGE_URL = `${CODEX_API_BASE}/backend-api/wham/usage`;
@@ -44,7 +45,7 @@ export const OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
 export const OAUTH_SCOPES = "openid profile email offline_access api.connectors.read api.connectors.invoke";
 
 /** OAuth 发起源 */
-export const OAUTH_ORIGINATOR = "codex_vscode";
+export const OAUTH_ORIGINATOR = CODEX_MANAGER_CLIENT_NAME;
 
 /** OAuth 回调端口 */
 export const OAUTH_CALLBACK_PORT = 1455;

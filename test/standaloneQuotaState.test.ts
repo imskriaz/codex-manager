@@ -66,6 +66,64 @@ it('warms a backup at the warning threshold without switching or replaying work'
   } finally { disposable.dispose(); }
 });
 
+it.each(['missing credentials', 'expired credentials', 'stale quota proof', 'unreadable credentials'])(
+  'resumes with a later verified backup when the first account has %s', async reason => {
+    const revision = Date.now();
+    const source = { id: 'active', isActive: true, lastQuotaAt: revision } as CodexManagerAccountRecord;
+    const quotaSummary = { hourlyPercentage: 90, hourlyWindowPresent: true, hourlyWindowMinutes: 300, weeklyPercentage: 90, weeklyWindowPresent: true, weeklyWindowMinutes: 10080 };
+    const first = { id: 'preferred', queuePriority: true, lastQuotaAt: revision, quotaSummary } as CodexManagerAccountRecord;
+    const ready = { id: 'verified', lastQuotaAt: revision, quotaSummary } as CodexManagerAccountRecord;
+    const readyTokens = { ...tokens, accessToken: 'another-access' };
+    const oldTokens = { ...tokens, accessToken: `x.${Buffer.from(JSON.stringify({ exp: 1 })).toString('base64url')}.x` };
+    const binding = standaloneQuotaTokenBinding(tokens)!;
+    rememberStandaloneQuotaOrigin(home, 'private-session', binding);
+    recordStandaloneQuotaFailure(home, 'private-session', 'stream', binding, new CodexAccountQuotaRejectedError('Quota exhausted', 'old-turn'));
+    await rememberStandaloneQuotaVerification(ready, readyTokens);
+    runtime.summary.mockResolvedValue({ status: 'idle', interrupted: true });
+    runtime.evidence.mockResolvedValue({ status: 'quota-paused', turnId: 'old-turn' });
+    runtime.busy.mockResolvedValue(false);
+    runtime.dispatch.mockImplementation(async (_home, _session, _turn, callbacks) => {
+      await callbacks.beforeDispatch(standaloneQuotaTokenBinding(readyTokens));
+      callbacks.onAccepted('new-turn');
+      return 'new-turn';
+    });
+    const accounts = [source, first, ready];
+    const repo = {
+      listAccounts: vi.fn(async () => accounts),
+      getAccount: vi.fn(async id => accounts.find(account => account.id === id)),
+      readManualAccountSelectionGeneration: vi.fn(async () => 0),
+      getTokens: vi.fn(async id => {
+        if (id === source.id) return tokens;
+        if (id === ready.id) return readyTokens;
+        if (reason === 'unreadable credentials') throw new Error('Storage read failed');
+        return reason === 'missing credentials' ? undefined : reason === 'expired credentials' ? oldTokens : tokens;
+      }),
+      switchAccount: vi.fn(async (id, options) => {
+        expect(id).toBe(ready.id);
+        await options.verifyBeforeCommit();
+        await writeFile(path.join(home, 'auth.json'), JSON.stringify({ auth_mode: 'chatgpt', tokens: {
+          access_token: readyTokens.accessToken, id_token: readyTokens.idToken, refresh_token: readyTokens.refreshToken
+        } }));
+        source.isActive = false;
+        ready.isActive = true;
+        return ready;
+      })
+    };
+    const refresh = vi.fn(async () => undefined);
+    const disposable = registerStandaloneQuotaRecovery(repo as never, () => true, refresh, vi.fn());
+    try {
+      await vi.waitFor(() => expect(standaloneQuotaJobs(home)[0]).toMatchObject({ phase: 'accepted', acceptedTurnId: 'new-turn' }));
+      expect(repo.getTokens.mock.calls.findIndex(([id]) => id === first.id)).toBeLessThan(repo.getTokens.mock.calls.findIndex(([id]) => id === ready.id));
+      expect(repo.switchAccount).toHaveBeenCalledOnce();
+      expect(refresh).not.toHaveBeenCalled();
+      expect(runtime.dispatch).toHaveBeenCalledOnce();
+    } finally {
+      disposable.dispose();
+      runtime.dispatch.mockReset();
+    }
+  }
+);
+
 afterEach(async () => {
   configureSqliteStateStore(undefined);
   store.close();

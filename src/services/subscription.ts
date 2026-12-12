@@ -14,6 +14,7 @@ import { APIError } from "../core/errors";
 import { runCrossWindowSharedRead, sharedResourceKey } from "../utils/crossWindowOperations";
 import { isFreePlanType } from "../utils/quotaLabels";
 import {
+  CODEX_MANAGER_CLIENT_NAME,
   SUBSCRIPTION_ACCOUNTS_CHECK_URL,
   SUBSCRIPTION_RETRY_INTERVAL_SECONDS,
   SUBSCRIPTIONS_URL
@@ -136,9 +137,7 @@ function buildSubscriptionHeaders(accessToken: string, targetPath: string, accou
   const headers = new Headers({
     Authorization: `Bearer ${accessToken}`,
     Accept: "application/json",
-    Referer: "https://chatgpt.com/",
-    "User-Agent":
-      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36",
+    "User-Agent": CODEX_MANAGER_CLIENT_NAME,
     "x-openai-target-path": targetPath,
     "x-openai-target-route": targetPath
   });

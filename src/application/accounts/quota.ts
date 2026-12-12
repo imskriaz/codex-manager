@@ -762,7 +762,7 @@ async function evaluateAutoSwitchForActiveQuota(
     return false;
   }
 
-  if (!reauthorization && !modelCapacity && await deferAutoSwitchForSessions(options.userInitiated)) return false;
+  if (!reauthorization && await deferAutoSwitchForSessions(options.userInitiated)) return false;
 
   const candidates = accounts
     .filter(account => isAutoSwitchCandidate(account, options))
@@ -971,7 +971,7 @@ async function evaluateAutoSwitchForActiveQuota(
   // Session inspection can await native process checks. Complete it before
   // reading the state used to authorize the switch, since the user can switch
   // accounts or change automation settings while that inspection is pending.
-  if (!reauthorization && !modelCapacity && await deferAutoSwitchForSessions(options.userInitiated)) return false;
+  if (!reauthorization && await deferAutoSwitchForSessions(options.userInitiated)) return false;
   // Revalidate the active identity immediately before mutating auth state. A
   // manual/dashboard switch may have won a race while candidate selection was
   // running; never switch based on that stale list snapshot.
@@ -1003,7 +1003,14 @@ async function evaluateAutoSwitchForActiveQuota(
     }
     return false;
   }
-  await repo.switchAccount(latestNext.id, { expectedActiveAccountId: active.id });
+  await repo.switchAccount(latestNext.id, {
+    expectedActiveAccountId: active.id,
+    ...(modelCapacity ? { verifyBeforeCommit: async () => {
+      if (await deferAutoSwitchForSessions(options.userInitiated) || !capacityAllowed()) {
+        throw new Error('Model capacity switching was deferred because running sessions or recovery settings changed.');
+      }
+    } } : {})
+  });
   console.info("[codexManager] auto switch completed", {
     trigger: quotaRejected ? 'quota_rejected' : modelCapacity ? "model_capacity" : reauthorization ? "reauthorize" :
       activeHourlyTriggered && activeWeeklyTriggered

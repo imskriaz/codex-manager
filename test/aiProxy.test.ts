@@ -73,6 +73,7 @@ const post = (path: string, value: unknown, credential = key, extra: Record<stri
     body: JSON.stringify(value)
   });
 const chat = (extra = {}) => ({ model: "codex-test", messages: [{ role: "user", content: "Hello" }], ...extra });
+const quotaRejection = (headers?: HeadersInit) => new Response(JSON.stringify({ error: { type: 'usage_limit_reached' } }), { status: 429, headers });
 beforeEach(async () => {
   vi.resetAllMocks();
   root = await mkdtemp(join(tmpdir(), "manager-ai-test-"));
@@ -577,7 +578,7 @@ it.each([401, 429])(
   "checks rejected upstream status %s and retries only after a confirmed account switch",
   async (status) => {
     vi.mocked(upstream)
-      .mockResolvedValueOnce(new Response("", { status }) as never)
+      .mockResolvedValueOnce((status === 429 ? quotaRejection() : new Response("", { status })) as never)
       .mockResolvedValueOnce(generation() as never);
     const replacement = { ...active, id: "account-b", email: "replacement@example.test" };
     vi.mocked(maybeAutoSwitchForActiveQuota).mockImplementationOnce(async (_repo, view, options) => {
@@ -599,14 +600,16 @@ it.each([401, 429])(
     expect(upstream).toHaveBeenCalledTimes(2);
     expect(vi.mocked(upstream).mock.calls[1]?.[1]?.headers).toMatchObject({
       Authorization: "Bearer next-access",
-      "ChatGPT-Account-Id": "workspace-b"
+      "ChatGPT-Account-Id": "workspace-b",
+      "User-Agent": "codex-manager",
+      originator: "codex-manager"
     });
   }
 );
-it("still selects a replacement after a confirmed 429 when quota inspection fails", async () => {
+it("still selects a replacement after an explicit quota rejection when quota inspection fails", async () => {
   const replacement = { ...active, id: "account-b" };
   vi.mocked(upstream)
-    .mockResolvedValueOnce(new Response("", { status: 429 }) as never)
+    .mockResolvedValueOnce(quotaRejection() as never)
     .mockResolvedValueOnce(generation() as never);
   vi.mocked(refreshSingleQuota).mockRejectedValueOnce(new Error("Quota service offline"));
   vi.mocked(maybeAutoSwitchForActiveQuota).mockImplementationOnce(async (_repo, _view, options) => {
@@ -620,7 +623,7 @@ it("still selects a replacement after a confirmed 429 when quota inspection fail
 });
 
 it("does not replay the same rejected account when a switch reports success before active state confirms it", async () => {
-  vi.mocked(upstream).mockResolvedValueOnce(new Response("", { status: 429 }) as never);
+  vi.mocked(upstream).mockResolvedValueOnce(quotaRejection() as never);
   vi.mocked(maybeAutoSwitchForActiveQuota).mockResolvedValueOnce(true);
   const result = await post("/v1/chat/completions", chat());
   expect(result.status).toBe(503);
@@ -630,7 +633,7 @@ it("does not replay the same rejected account when a switch reports success befo
 it("uses a replacement selected by the main runtime while the error quota check was in progress", async () => {
   const replacement = { ...active, id: "account-b" };
   vi.mocked(upstream)
-    .mockResolvedValueOnce(new Response("", { status: 429 }) as never)
+    .mockResolvedValueOnce(quotaRejection() as never)
     .mockResolvedValueOnce(generation() as never);
   vi.mocked(refreshSingleQuota).mockImplementationOnce(async () => {
     repo.listAccounts.mockResolvedValue([replacement]);
@@ -1190,7 +1193,18 @@ it('preserves usage and a distinct failure code when the backend returns an inva
  const response=await post('/v1/chat/completions',chat());expect(response.status).toBe(502);expect(await response.json()).toMatchObject({error:{code:'invalid_tool_call'}});
  expect(readApiProxyHistory().requests.find(row=>row.id===response.headers.get('x-request-id'))).toMatchObject({status:'failed',inputTokens:11,outputTokens:4,errorDetail:expect.stringContaining('invalid tool arguments')});
 });
-it('passes the backend rate-limit retry delay through to the workspace client',async()=>{
- vi.mocked(upstream).mockResolvedValue(new Response('limited',{status:429,headers:{'Retry-After':'120'}}) as never);
- const response=await post('/v1/chat/completions',chat());expect(response.status).toBe(429);expect(response.headers.get('retry-after')).toBe('120');await response.text();
+it.each(['unknown', 'rate-limit', 'quota-with-retry-after'])('does not switch or replay on throttling without verified account exhaustion (%s)', async reason => {
+  const delay = reason === 'quota-with-retry-after' ? '120' : undefined;
+  const upstreamError = delay ? quotaRejection({ 'Retry-After': delay }) : new Response(
+    reason === 'rate-limit' ? JSON.stringify({ error: { code: 'rate_limit_exceeded' } }) : 'unknown',
+    { status: 429 }
+  );
+  vi.mocked(upstream).mockResolvedValueOnce(upstreamError as never);
+  const response = await post('/v1/chat/completions', chat());
+  expect(response.status).toBe(429);
+  expect(response.headers.get('retry-after')).toBe(delay ?? null);
+  await response.text();
+  expect(upstream).toHaveBeenCalledOnce();
+  expect(refreshSingleQuota).not.toHaveBeenCalled();
+  expect(maybeAutoSwitchForActiveQuota).not.toHaveBeenCalled();
 });

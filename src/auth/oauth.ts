@@ -9,6 +9,7 @@ import { logNetworkEvent } from "../utils/debug";
 import { AuthError, ErrorCode, APIError } from "../core/errors";
 import {
   AUTH_ENDPOINT,
+  CODEX_MANAGER_CLIENT_NAME,
   TOKEN_ENDPOINT,
   OAUTH_CLIENT_ID,
   OAUTH_SCOPES,
@@ -89,7 +90,8 @@ async function refreshTokensWithRetry(refreshToken: string, currentIdToken?: str
         {
           method: "POST",
           headers: {
-            "Content-Type": "application/json"
+            "Content-Type": "application/json",
+            "User-Agent": CODEX_MANAGER_CLIENT_NAME
           },
           body: JSON.stringify({
             grant_type: "refresh_token",
@@ -391,7 +393,8 @@ async function exchangeCodeForTokensInternal(code: string, verifier: string, red
     {
       method: "POST",
       headers: {
-        "Content-Type": "application/x-www-form-urlencoded"
+        "Content-Type": "application/x-www-form-urlencoded",
+        "User-Agent": CODEX_MANAGER_CLIENT_NAME
       },
       body: new URLSearchParams({
         grant_type: "authorization_code",

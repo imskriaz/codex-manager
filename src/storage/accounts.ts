@@ -770,10 +770,6 @@ export class AccountsRepository {
       organizationId: claims.organizationId ?? options.identityFallback?.organizationId
     };
 
-    // 异步获取远程配置，不阻塞主要流程
-    const optionalProfile = options.identityFallback || options.fromCurrentAuth ? undefined : await this.readOptionalAccountProfile(tokens);
-    const remoteProfile = optionalProfile?.profile;
-
     const id = buildAccountStorageId(claimsWithEmail.email, claimsWithEmail.accountId, claimsWithEmail.organizationId);
     const saved = await runCodexHomeOperation("Save account credentials", () =>
       this.withAccountCredentials(
@@ -795,7 +791,6 @@ export class AccountsRepository {
             tokens,
             existing,
             existingAccounts: index.accounts,
-            remoteProfile,
             addedVia: options.addedVia ?? "oauth",
             forceActive,
             now
@@ -842,7 +837,9 @@ export class AccountsRepository {
         !options.allowRecoveryWrite || options.persistImmediately === true
       )
     );
-    if (optionalProfile?.pending) this.applyDeferredAccountProfile(saved.id, tokens, optionalProfile.pending);
+    if (!options.identityFallback && !options.fromCurrentAuth && (!options.allowRecoveryWrite || options.persistImmediately)) {
+      this.applyDeferredAccountProfile(saved, { ...tokens, accountId: saved.accountId ?? tokens.accountId });
+    }
     return saved;
   }
 
@@ -1532,11 +1529,7 @@ export class AccountsRepository {
     updatedSubscriptionActiveUntil?: string,
     expectedTokens?: CodexTokens
   ): Promise<CodexManagerAccountRecord> {
-    const storedTokens = updatedTokens ?? (await this.secretStore.getTokens(accountId));
-    const before = await this.getAccount(accountId);
-    const optionalProfile = storedTokens && before && shouldAttemptRemoteProfileRepair(before, updatedPlanType ?? before.planType)
-      ? await this.readOptionalAccountProfile(storedTokens) : undefined;
-    const remoteProfile = optionalProfile?.profile;
+    let profileTokens: CodexTokens | undefined;
     const saved = await runCodexHomeOperation(
       "Update quota credentials",
       () =>
@@ -1550,7 +1543,6 @@ export class AccountsRepository {
           ) {
             throw new Error("Account credentials changed while quota was loading. The outdated result was discarded.");
           }
-          // Apply the quota to the latest index after optional network work finishes.
           const index = await this.readIndex();
           const account = index.accounts.find((item) => item.id === accountId);
 
@@ -1559,7 +1551,7 @@ export class AccountsRepository {
           }
 
           const now = Date.now();
-          const effectivePlanType = applyQuotaUpdate({
+          applyQuotaUpdate({
             account,
             quotaSummary,
             quotaError,
@@ -1567,22 +1559,13 @@ export class AccountsRepository {
             updatedSubscriptionActiveUntil,
             now
           });
-          const previousStoredAccountId = storedTokens?.accountId;
+          const storedTokens = updatedTokens ?? latestTokens;
           if (storedTokens) {
             syncLoginAtFromTokens(account, storedTokens);
           }
 
-          if (storedTokens && remoteProfile) {
-            applyRemoteProfileFromTokens({
-              account,
-              tokens: storedTokens,
-              remoteProfile,
-              planType: effectivePlanType
-            });
-          }
-
           const nextStoredTokens =
-            updatedTokens ?? (account.accountId !== previousStoredAccountId ? storedTokens : undefined);
+            updatedTokens ?? (account.accountId !== storedTokens?.accountId ? storedTokens : undefined);
           if (storedTokens && nextStoredTokens) {
             const effectiveNextTokens = {
               ...nextStoredTokens,
@@ -1596,26 +1579,26 @@ export class AccountsRepository {
           }
 
           this.writeIndex(index);
+          if (storedTokens && shouldAttemptRemoteProfileRepair(account, account.planType)) {
+            profileTokens = { ...storedTokens, accountId: account.accountId ?? storedTokens.accountId };
+          }
 
           return account;
         }),
       500
     );
-    if (optionalProfile?.pending && storedTokens) this.applyDeferredAccountProfile(accountId, storedTokens, optionalProfile.pending);
+    if (profileTokens) this.applyDeferredAccountProfile(saved, profileTokens, true);
     return saved;
   }
 
-  private async readOptionalAccountProfile(tokens: CodexTokens): Promise<{
-    profile?: Awaited<ReturnType<typeof fetchRemoteAccountProfile>>;
-    pending?: Promise<Awaited<ReturnType<typeof fetchRemoteAccountProfile>>>;
-  }> {
+  private readOptionalAccountProfile(tokens: CodexTokens): Promise<Awaited<ReturnType<typeof fetchRemoteAccountProfile>>> | undefined {
     const key = toComparableTokenSnapshot(tokens);
     let entry = this.optionalProfiles.get(key);
     if (!entry) {
-      if (this.disposed || this.optionalProfiles.size >= 8) return {};
+      if (this.disposed || this.optionalProfiles.size >= 8) return undefined;
       const controller = new AbortController();
       const startedAt = Date.now();
-      const result = waitWithin(fetchRemoteAccountProfile(tokens, { signal: controller.signal }),
+      const result = waitWithin(Promise.resolve().then(() => fetchRemoteAccountProfile(tokens, { signal: controller.signal })),
         30_000, 'Account profile refresh timed out.', controller.signal)
         .then(profile => profile ? { ...profile, requestStartedAt: profile.requestStartedAt ?? startedAt } : undefined)
         .catch(error => {
@@ -1628,31 +1611,29 @@ export class AccountsRepository {
       entry = { controller, result };
       this.optionalProfiles.set(key, entry);
     }
-    // Give a cached/fast response a short budget without cancelling slower network work.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const pending = entry.result;
-      return await Promise.race([
-        pending.then(profile => ({ profile })),
-        new Promise<{ pending: typeof pending }>(resolve => {
-          timer = setTimeout(() => resolve({ pending }), 500);
-        })
-      ]);
-    } finally { clearTimeout(timer); }
+    return entry.result;
   }
 
-  private applyDeferredAccountProfile(accountId: string, tokens: CodexTokens,
-    pending: Promise<Awaited<ReturnType<typeof fetchRemoteAccountProfile>>>): void {
-    void pending.then(async remoteProfile => {
+  private applyDeferredAccountProfile(saved: CodexManagerAccountRecord, tokens: CodexTokens, preserveQuota = false): void {
+    const { id: accountId, createdAt, credentialUpdatedAt, lastQuotaAt } = saved;
+    void this.readOptionalAccountProfile(tokens)?.then(async remoteProfile => {
       if (!remoteProfile || this.disposed) return;
       await this.withAccountCredentials(accountId, async () => {
         if (this.disposed) return;
         const index = await this.readIndex();
         const account = index.accounts.find(item => item.id === accountId);
         const current = await this.getTokens(accountId, { bypassCache: true });
-        if (!account || !current || !areTokenCredentialsEqual(tokens, current)) return;
-        if (!applyRemoteProfileFromTokens({ account, tokens, remoteProfile })) return;
-        account.updatedAt = Date.now();
+        if (!account || !current || account.createdAt !== createdAt || account.credentialUpdatedAt !== credentialUpdatedAt ||
+          !areTokenCredentialsEqual(tokens, current)) return;
+        const next = { ...account };
+        if (!applyRemoteProfileFromTokens({ account: next, tokens, remoteProfile })) return;
+        // Optional enrichment cannot alter the credential route or supersede quota proof.
+        next.accountId = account.accountId;
+        if (preserveQuota || account.lastQuotaAt !== lastQuotaAt) {
+          next.planType = account.planType;
+          next.subscriptionActiveUntil = account.subscriptionActiveUntil;
+        }
+        Object.assign(account, next, { updatedAt: Math.max(Date.now(), account.updatedAt + 1) });
         this.writeIndex(index);
       });
     }).catch(error => {

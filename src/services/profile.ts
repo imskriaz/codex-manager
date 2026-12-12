@@ -21,7 +21,7 @@ import {
 } from "../utils/network";
 import { APIError } from "../core/errors";
 import { logNetworkEvent } from "../utils/debug";
-import { ACCOUNT_CHECK_URL } from "../infrastructure/config/apiEndpoints";
+import { ACCOUNT_CHECK_URL, CODEX_MANAGER_CLIENT_NAME } from "../infrastructure/config/apiEndpoints";
 import { runCrossWindowSharedRead, sharedResourceKey } from "../utils/crossWindowOperations";
 
 const PROFILE_CACHE_TTL_MS = 60_000;
@@ -147,7 +147,8 @@ async function requestAccountProfile(
     async () => {
       const headers = new Headers({
         Authorization: `Bearer ${accessToken}`,
-        Accept: "application/json"
+        Accept: "application/json",
+        "User-Agent": CODEX_MANAGER_CLIENT_NAME
       });
 
       if (accountId) {

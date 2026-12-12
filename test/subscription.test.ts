@@ -47,6 +47,8 @@ describe("subscription service", () => {
     });
     const [, init] = fetchWithTimeoutMock.mock.calls[0] as [string, RequestInit];
     expect(new Headers(init.headers).has("ChatGPT-Account-Id")).toBe(false);
+    expect(new Headers(init.headers).get("User-Agent")).toBe("codex-manager");
+    expect(new Headers(init.headers).has("Referer")).toBe(false);
   });
 
   it("allows a forced refresh even when the cached expiry is still valid", () => {

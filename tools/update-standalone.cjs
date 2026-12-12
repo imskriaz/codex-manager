@@ -161,15 +161,12 @@ async function restart() {
   let previous, storageShape;
   if (await portIsOpen(port)) {
     const current = await readHostStatus(port, config.adminToken);
-    if (current) {
-      const activeRoot = fs.realpathSync(current.root);
-      previous = path.dirname(activeRoot) === buildDir ? activeRoot : stageBuild(activeRoot, false);
-      // A server running from a checkout can outlive files changed outside this updater.
-      // Verify its snapshot before treating it as a fallback build.
-      if (previous !== activeRoot) await preflight(previous);
-      storageShape = readStorageShape(dataDir);
-    }
-    await stopHost(port, config.adminToken, current?.pid);
+    if (!current) throw new Error(`The running host on port ${port} could not provide a verified rollback build and was left running. Stop it from its own controls before upgrading.`);
+    const activeRoot = fs.realpathSync(current.root);
+    previous = path.dirname(activeRoot) === buildDir ? activeRoot : stageBuild(activeRoot, false);
+    if (previous !== next) await preflight(previous);
+    storageShape = readStorageShape(dataDir);
+    await stopHost(port, config.adminToken, current.pid);
   }
   try {
     await launchBuild(next, configPath, port, config);

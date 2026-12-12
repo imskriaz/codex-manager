@@ -2,13 +2,37 @@ import { MAX_CHAT_WIRE_BYTES } from "../domain/chatAttachments";
 import { spawn, type ChildProcessWithoutNullStreams } from "child_process";
 import { StringDecoder } from "node:string_decoder";
 import { createServer } from "node:net";
+import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { WebSocket } from "ws";
 import { normalizeNativePath } from "../utils/nativePaths";
 import { activeApiAccount, apiAccountCodexArgs, apiAccountEnvironment } from './apiAccounts';
+import { CODEX_MANAGER_CLIENT_NAME } from '../infrastructure/config/apiEndpoints';
+
+let clientVersion: string | undefined;
+function clientInfo() {
+  if (!clientVersion) {
+    const manifest = JSON.parse(readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8')) as { version?: string };
+    clientVersion = manifest.version || '0.0.0';
+  }
+  return { name: CODEX_MANAGER_CLIENT_NAME, title: 'Codex Manager', version: clientVersion };
+}
 
 export type AppServerExecutable = { command: string; prefixArgs: string[]; shell?: boolean };
 export type AppServerTransport = "stdio" | "proxy" | "websocket";
+
+function appServerEnvironment(executable: AppServerExecutable): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  // An inherited override takes precedence over initialize.clientInfo.
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() === 'CODEX_INTERNAL_ORIGINATOR_OVERRIDE') delete env[key];
+  }
+  const configuredHome = env["CODEX_HOME"]?.trim().replace(/^['"]|['"]$/g, "");
+  if (configuredHome) env["CODEX_HOME"] = path.resolve(normalizeNativePath(configuredHome));
+  if (executable.command === process.execPath) env["ELECTRON_RUN_AS_NODE"] = "1";
+  return env;
+}
+
 export class CodexAppServerTurnInterruptedError extends Error {
   constructor() {
     super("Codex stopped this turn before it completed.");
@@ -81,10 +105,9 @@ export class CodexAppServerRpc {
     }
     if (transport === "websocket") return CodexAppServerRpc.openWebSocket(executable, cwd, signal);
     const args = transport === "proxy" ? ["app-server", "proxy"] : ["app-server", "--stdio"];
-    const configuredHome = process.env["CODEX_HOME"]?.trim().replace(/^['"]|['"]$/g, "");
     const child = spawn(executable.command, [...executable.prefixArgs, ...args], {
       cwd,
-      env: apiAccountEnvironment('openai', { ...process.env, ...(configuredHome ? { CODEX_HOME: path.resolve(normalizeNativePath(configuredHome)) } : {}), ...(executable.command === process.execPath ? { ELECTRON_RUN_AS_NODE: "1" } : {}) }),
+      env: apiAccountEnvironment('openai', appServerEnvironment(executable)),
       windowsHide: true,
       shell: executable.shell,
       detached: process.platform !== "win32",
@@ -99,7 +122,7 @@ export class CodexAppServerRpc {
     try {
       child.stdout.on("data", (chunk: Buffer) => client.receiveChunk(chunk));
       await client.request("initialize", {
-        clientInfo: { name: "codex-manager", title: "Codex Manager", version: "1.4.1" },
+        clientInfo: clientInfo(),
         capabilities: { experimentalApi: true }
       }, 30_000);
       signal?.throwIfAborted();
@@ -125,10 +148,9 @@ export class CodexAppServerRpc {
         server.close((error) => error ? reject(error) : resolve(address.port));
       });
     });
-    const configuredHome = process.env["CODEX_HOME"]?.trim().replace(/^['"]|['"]$/g, "");
     const child = spawn(executable.command, [...executable.prefixArgs, "app-server", "--listen", `ws://127.0.0.1:${port}`, "--analytics-default-enabled"], {
       cwd,
-      env: { ...process.env, ...(configuredHome ? { CODEX_HOME: path.resolve(normalizeNativePath(configuredHome)) } : {}), ...(executable.command === process.execPath ? { ELECTRON_RUN_AS_NODE: "1" } : {}) },
+      env: appServerEnvironment(executable),
       windowsHide: true,
       shell: executable.shell,
       detached: process.platform !== "win32",
@@ -177,7 +199,7 @@ export class CodexAppServerRpc {
         socket.once("close", onClose);
       });
         await client.request("initialize", {
-          clientInfo: { name: "codex-manager", title: "codex-manager browser workspace", version: "1.6.0" },
+          clientInfo: clientInfo(),
           capabilities: { experimentalApi: true }
         }, 30_000);
         signal?.throwIfAborted();

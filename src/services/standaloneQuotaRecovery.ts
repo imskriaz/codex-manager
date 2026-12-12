@@ -52,6 +52,23 @@ export function registerStandaloneQuotaRecovery(
   let lastPreparationAt: number | undefined;
   const optionsEnabled = () => isRuntimeModuleEnabled('codex') && isAutoResumeEnabled() && getCodexManagerConfiguration().get<boolean>('cliIntegrationEnabled', false);
   const available = (item: CodexManagerAccountRecord) => item.enabled !== false && !item.resetCreditAttempt && canUseAccount(item.id);
+  const findBackup = async (home: string, accounts: CodexManagerAccountRecord[], signal: AbortSignal) => {
+    const candidates = accounts.filter(item => !item.isActive && available(item)).sort(compareCodexManagerAccountAutoQueueOrder);
+    let unchecked: CodexManagerAccountRecord | undefined;
+    for (const account of candidates) {
+      const tokens = await waitWithin(repo.getTokens(account.id, { bypassCache: true }), 1_000, 'Backup credentials could not be verified.', signal)
+        .catch(error => {
+          signal.throwIfAborted();
+          recordPersistentEvent('debug', 'auto-resume', 'Standalone backup credentials could not be read', undefined, error);
+          return undefined;
+        });
+      const binding = standaloneQuotaTokenBinding(tokens);
+      if (!tokens || !binding || needsTokenRefresh(tokens, 0)) continue;
+      if (quotaUsable(account) && hasStandaloneQuotaVerification(home, account, binding)) return { verified: { account, binding } };
+      unchecked ??= account;
+    }
+    return { unchecked };
+  };
   const prepareBackup = async () => {
     if (controller.signal.aborted || preparation || !optionsEnabled() || !standaloneQuotaFastPathEnabled() ||
       (lastPreparationAt !== undefined && Date.now() - lastPreparationAt < 60_000)) return;
@@ -68,16 +85,8 @@ export function registerStandaloneQuotaRecovery(
       const warnSoon = windows.some((window, i) => typeof window.percentage === 'number' && window.percentage > 0 &&
         window.percentage <= (i === 0 ? thresholds.hourly : thresholds.weekly));
       if (!warnSoon) return;
-      const candidates = accounts.filter(item => !item.isActive && available(item)).sort(compareCodexManagerAccountAutoQueueOrder);
-      let unchecked: CodexManagerAccountRecord | undefined;
-      for (const candidate of candidates) {
-        const tokens = await repo.getTokens(candidate.id, { bypassCache: true });
-        const binding = standaloneQuotaTokenBinding(tokens);
-        if (!tokens || !binding || needsTokenRefresh(tokens, 0)) continue;
-        if (quotaUsable(candidate) && hasStandaloneQuotaVerification(home, candidate, binding)) return;
-        unchecked ??= candidate;
-      }
-      if (!unchecked || pending.signal.aborted || resolveCodexHome() !== home ||
+      const { verified, unchecked } = await findBackup(home, accounts, AbortSignal.any([pending.signal, AbortSignal.timeout(5_000)]));
+      if (verified || !unchecked || pending.signal.aborted || resolveCodexHome() !== home ||
         !optionsEnabled() || !standaloneQuotaFastPathEnabled()) return;
       lastPreparationAt = Date.now();
       await waitWithin(refreshAccount(unchecked), 5_000, 'Backup quota verification is still pending.', pending.signal);
@@ -145,30 +154,25 @@ export function registerStandaloneQuotaRecovery(
           (await readRunningCodexSessionIds(home, signal)).length > 0;
         if (!available(source) || isAutoSwitchLocked(source.id)) throw new Error('The exhausted account is locked or unavailable for automatic switching.');
         if (await busy()) return;
-        const candidates = accounts.filter(item => !item.isActive && available(item)).sort(compareCodexManagerAccountAutoQueueOrder);
-        const backup = candidates.find(item => quotaUsable(item));
-        if (!backup) {
-          if (candidates[0]) await waitWithin(refreshAccount(candidates[0]), 5_000, 'Backup quota verification is pending.', signal);
-          return;
-        }
-        const tokens = await repo.getTokens(backup.id, { bypassCache: true });
-        const binding = standaloneQuotaTokenBinding(tokens);
-        if (!tokens || !binding || needsTokenRefresh(tokens, 0)) return;
-        if (!hasStandaloneQuotaVerification(home, backup, binding)) {
-          await waitWithin(refreshAccount(backup), 5_000, 'Backup quota verification is pending.', signal);
-          return;
-        }
+        const { verified, unchecked } = await findBackup(home, accounts, signal);
         assertCurrent();
+        if (!verified) {
+          if (unchecked && available(unchecked)) await waitWithin(refreshAccount(unchecked), 5_000, 'Backup quota verification is pending.', signal);
+          return;
+        }
+        const { account: backup, binding } = verified;
         save('switching', { replacement: backup.id, replacementAuth: binding, replacementQuotaAt: backup.lastQuotaAt, replacementQuota: JSON.stringify(backup.quotaSummary) });
         replacement = await repo.switchAccount(backup.id, {
           expectedActiveAccountId: source.id, manualSelectionGeneration: generation,
           verifyBeforeCommit: async () => {
             assertCurrent();
             const candidate = await repo.getAccount(backup.id);
-            if (!candidate || !available(candidate) || !quotaUsable(candidate) || candidate.lastQuotaAt !== backup.lastQuotaAt ||
+            const tokens = await repo.getTokens(backup.id, { bypassCache: true });
+            if (!candidate || !available(candidate) || !tokens || needsTokenRefresh(tokens, 0) ||
+              !quotaUsable(candidate) || candidate.lastQuotaAt !== backup.lastQuotaAt ||
               !hasStandaloneQuotaVerification(home, candidate, binding) ||
               JSON.stringify(candidate.quotaSummary) !== JSON.stringify(backup.quotaSummary) ||
-              standaloneQuotaTokenBinding(await repo.getTokens(backup.id, { bypassCache: true })) !== binding ||
+              standaloneQuotaTokenBinding(tokens) !== binding ||
               await readStandaloneQuotaAuth(home) !== job.auth || isAutoSwitchLocked(source.id) ||
               await busy())
               throw new Error('The backup quota, active credentials, or running sessions changed during the account switch.');
