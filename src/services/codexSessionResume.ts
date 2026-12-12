@@ -9,6 +9,7 @@ import { readWorkspaceProjects, workspaceProjectLabels, hiddenWorkspaceProjectPa
 import { syncCodexSessionAccess } from './codexSessionAccessSync';
 import { deleteCodexSessionFromStorage } from './codexSessionStorageDelete';
 import { readSavedCodexSessionAccess, saveCodexSessionAccess } from './codexSessionAccessState';
+import { reviewCodexHookTrust } from './codexHookTrust';
 import { bindStandaloneQuotaDispatch, captureStandaloneQuotaLaunch, hasPendingStandaloneQuotaRecovery, isDedicatedStandaloneQuotaHome, readStandaloneQuotaAuth, readStandaloneQuotaRecoveryState, recordStandaloneQuotaFailure, rememberStandaloneQuotaOrigin } from './standaloneQuotaState';
 import { parseCodexSessionAccess, recordedCodexSandboxPolicy, codexSessionAccessPolicy, type CodexSessionAccess } from '../domain/codexSessionAccess';
 import { readSessionQuestions } from '../domain/sessionQuestions';
@@ -1393,9 +1394,11 @@ async function startAppServerSession(options: {
     if (pendingUpload) adoptCodexAttachmentFiles(home, pendingUpload, threadId);
     live.attach(threadId, rpc, parseCodexAppServerThreadItems, () => isAppServerTurnCancelled(threadId!));
     detachPrompts = attachSessionSettingsAndPrompts(rpc, home, threadId);
+    activeAppServerTurns.set(threadId, { home, rpc });
+    await reviewCodexHookTrust(rpc, threadId);
+    if (isAppServerTurnCancelled(threadId)) throw new CodexCliTurnCancelledError();
     const applied = await syncCodexSessionAccess(rpc, threadId, { ...sessionAccessSettings(options.sandboxMode!, cwd), ...(options.autoApprove !== undefined ? { approvalPolicy: options.autoApprove ? "never" : "on-request" } : {}) }, result);
     if (!rememberSessionAccess(home, threadId, applied.access, applied.settings)) throw new Error('Codex applied the access choice, but recovery storage could not save it. Refresh before starting this session again.');
-    activeAppServerTurns.set(threadId, { home, rpc });
     dispatchAuth = await bindStandaloneQuotaDispatch(home, threadId, writer.auth);
     await rpc.startAndWaitForTurn(threadId, {
       threadId: candidateThreadId,
@@ -1608,6 +1611,7 @@ async function sendAppServerSessionMessage(options: {
       const current = await owner.rpc.request('thread/resume', { threadId: options.sessionId, cwd, excludeTurns: true, ...(activeApiAccount('openai') ? { modelProvider: 'manager_api' } : {}), ...settings });
       const applied = await syncCodexSessionAccess(owner.rpc, options.sessionId, settings, current);
       if (!rememberSessionAccess(home, options.sessionId, applied.access, applied.settings)) throw new Error('Codex applied Full access, but recovery storage could not save it.');
+      await reviewCodexHookTrust(owner.rpc, options.sessionId, options.signal);
     };
     if (options.nativeGoalResume) {
       if (!await needsContinuation() || !await claimContinuation()) return;
@@ -1693,6 +1697,7 @@ async function sendAppServerSessionMessage(options: {
       const result = await rpc.request("thread/resume", { threadId: options.sessionId, cwd, excludeTurns: true, ...(activeApiAccount('openai') ? { modelProvider: 'manager_api' } : {}), ...restore });
       if (!options.sandboxMode) Object.assign(params, defaultSandbox ? sessionAccessSettings('danger-full-access', cwd) : preserved ?? (!opaqueProfile ? permissions ? { permissions } : sandboxPolicy ? { sandboxPolicy } : {} : {}));
       if (!preserved && !opaqueProfile) rememberSessionAccess(home, options.sessionId, parseCodexSessionAccess(result), result);
+      await reviewCodexHookTrust(rpc, options.sessionId, options.signal);
       }
     }
     catch (error) {

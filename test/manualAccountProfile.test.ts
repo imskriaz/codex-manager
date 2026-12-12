@@ -8,8 +8,11 @@ import { removeTestDirectory } from "./testFilesystem";
 const { profile } = vi.hoisted(() => ({ profile: vi.fn() }));
 vi.mock("../src/services/profile", () => ({ fetchRemoteAccountProfile: profile }));
 const folders: string[] = [];
+const repositories: AccountsRepository[] = [];
 afterEach(async () => {
+  for (const repo of repositories.splice(0)) repo.dispose();
   vi.restoreAllMocks();
+  vi.useRealTimers();
   profile.mockReset();
   for (const folder of folders.splice(0)) await removeTestDirectory(folder);
 });
@@ -30,6 +33,7 @@ async function repository() {
     delete: async (key: string) => { secrets.delete(key); }
   } } as never, join(folder, "accounts-index.json"));
   await writeFile(repo.accountsIndexPath, JSON.stringify({ accounts: [] }));
+  repositories.push(repo);
   return repo;
 }
 
@@ -39,7 +43,7 @@ it("saves an account when optional profile loading stalls", async () => {
   const saved = await repo.upsertFromTokens(tokens("first@example.test"));
   await repo.flush();
   expect(saved.email).toBe("first@example.test");
-  expect(profile.mock.calls[0]?.[1].signal.aborted).toBe(true);
+  expect(profile.mock.calls[0]?.[1].signal.aborted).toBe(false);
   expect(await repo.getTokens(saved.id)).toMatchObject({ refreshToken: "refresh" });
   expect(JSON.parse(await readFile(repo.accountsIndexPath, "utf8")).accounts).toHaveLength(1);
 });
@@ -108,4 +112,70 @@ it("applies quota updates to current account metadata after optional profile wor
   await repo.flush();
   expect(await repo.listAccounts()).toHaveLength(2);
   expect(await repo.getAccount(first.id)).toMatchObject({ queuePriority: true, quotaSummary: { hourlyPercentage: 75 } });
+});
+
+it('finishes a slow optional profile in the background without warning or losing account edits', async () => {
+  const repo = await repository();
+  let finish!: (value: object) => void;
+  profile.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  const saved = await repo.upsertFromTokens(tokens('slow@example.test'));
+  expect(profile.mock.calls[0][1].signal.aborted).toBe(false);
+  await repo.setAccountQueuePriority(saved.id, true);
+  finish({ accountName: 'Late workspace', accountId: saved.accountId });
+  await vi.waitFor(async () => expect(await repo.getAccount(saved.id)).toMatchObject({ accountName: 'Late workspace', queuePriority: true }));
+});
+
+it.each(['credentials', 'removed', 'newer profile', 'disposed'])('discards deferred profile after %s changes', async change => {
+  const repo = await repository();
+  let finish!: (value: object) => void;
+  profile.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  const saved = await repo.upsertFromTokens(tokens('late@example.test'));
+  if (change === 'credentials') await repo.updateTokens(saved.id, { ...tokens(saved.email), refreshToken: 'replacement' });
+  if (change === 'removed') await repo.removeAccount(saved.id);
+  if (change === 'newer profile') {
+    profile.mockResolvedValueOnce({ accountName: 'Newest workspace', accountId: saved.accountId, requestStartedAt: Date.now() + 1000 });
+    await repo.refreshAccountProfileMetadata(saved.id);
+  }
+  if (change === 'disposed') repo.dispose();
+  finish({ accountName: 'Stale workspace', accountId: saved.accountId });
+  await new Promise(resolve => setTimeout(resolve, 50));
+  if (change !== 'disposed') expect((await repo.getAccount(saved.id))?.accountName).not.toBe('Stale workspace');
+  expect(profile.mock.calls[0][1].signal.aborted).toBe(true);
+});
+
+it('bounds stalled optional requests and preserves the saved account on timeout', async () => {
+  const repo = await repository();
+  profile.mockResolvedValueOnce(undefined);
+  const saved = await repo.upsertFromTokens(tokens('timeout@example.test'));
+  await repo.flush();
+  profile.mockReturnValueOnce(new Promise(() => undefined));
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  vi.useFakeTimers();
+  const work = (repo as unknown as { readOptionalAccountProfile(value: ReturnType<typeof tokens>): Promise<{ pending?: Promise<unknown> }> })
+    .readOptionalAccountProfile(tokens(saved.email));
+  await vi.advanceTimersByTimeAsync(501);
+  const result = await work;
+  expect(result.pending).toBeDefined();
+  expect(profile.mock.calls[1][1].signal.aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(30_000);
+  await expect(result.pending).resolves.toBeUndefined();
+  expect(profile.mock.calls[1][1].signal.aborted).toBe(true);
+  expect(warn).toHaveBeenCalledOnce();
+  vi.useRealTimers();
+  expect(await repo.getAccount(saved.id)).toMatchObject({ email: saved.email });
+});
+
+it('retains local saves on an optional network failure without a dashboard warning', async () => {
+  const { subscribeDashboardRealtime } = await import('../src/services/dashboardRealtime');
+  const notices: unknown[] = [];
+  const off = subscribeDashboardRealtime(message => { if (message.type === 'dashboard:notice') notices.push(message); });
+  const repo = await repository();
+  profile.mockRejectedValueOnce(new Error('offline'));
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  try {
+    const saved = await repo.upsertFromTokens(tokens('offline@example.test'));
+    expect(await repo.getTokens(saved.id)).toBeDefined();
+    expect(notices).toEqual([]);
+    expect(warn).toHaveBeenCalledOnce();
+  } finally { off(); }
 });

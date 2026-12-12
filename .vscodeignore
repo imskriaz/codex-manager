@@ -118,4 +118,10 @@ RELEASE-1.4.3-PENDING.md
 vs-mobile/**
 
 *.tgz
+*.tgz.sha256
 .npmignore
+
+pending_log.md
+PROJECT_LOG.md
+OPERATIONS.md
+STORAGE.md

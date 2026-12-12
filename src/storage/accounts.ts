@@ -197,6 +197,10 @@ export class AccountsRepository {
   }
   private cachedAccountRevision: number | undefined;
   private startupSyncTimer: NodeJS.Timeout | undefined;
+  private readonly optionalProfiles = new Map<string, {
+    controller: AbortController;
+    result: Promise<Awaited<ReturnType<typeof fetchRemoteAccountProfile>>>;
+  }>();
 
   /** 任何 token 写入后清空整个缓存，下次 getTokens 重新从 SecretStore 读取 */
   private invalidateTokenCache(): void {
@@ -290,6 +294,8 @@ export class AccountsRepository {
       return;
     }
     this.state.disposed = true;
+    for (const entry of this.optionalProfiles.values()) entry.controller.abort();
+    this.optionalProfiles.clear();
     this.stopStorageSubscription?.();
     this.secretSubscription?.dispose();
     this.invalidateTokenCache();
@@ -765,10 +771,11 @@ export class AccountsRepository {
     };
 
     // 异步获取远程配置，不阻塞主要流程
-    const remoteProfile = options.identityFallback || options.fromCurrentAuth ? undefined : await this.readOptionalAccountProfile(tokens);
+    const optionalProfile = options.identityFallback || options.fromCurrentAuth ? undefined : await this.readOptionalAccountProfile(tokens);
+    const remoteProfile = optionalProfile?.profile;
 
     const id = buildAccountStorageId(claimsWithEmail.email, claimsWithEmail.accountId, claimsWithEmail.organizationId);
-    return runCodexHomeOperation("Save account credentials", () =>
+    const saved = await runCodexHomeOperation("Save account credentials", () =>
       this.withAccountCredentials(
         id,
         async () => {
@@ -835,6 +842,8 @@ export class AccountsRepository {
         !options.allowRecoveryWrite || options.persistImmediately === true
       )
     );
+    if (optionalProfile?.pending) this.applyDeferredAccountProfile(saved.id, tokens, optionalProfile.pending);
+    return saved;
   }
 
   /**
@@ -1525,11 +1534,10 @@ export class AccountsRepository {
   ): Promise<CodexManagerAccountRecord> {
     const storedTokens = updatedTokens ?? (await this.secretStore.getTokens(accountId));
     const before = await this.getAccount(accountId);
-    let remoteProfile: Awaited<ReturnType<typeof fetchRemoteAccountProfile>>;
-    if (storedTokens && before && shouldAttemptRemoteProfileRepair(before, updatedPlanType ?? before.planType)) {
-      remoteProfile = await this.readOptionalAccountProfile(storedTokens);
-    }
-    return runCodexHomeOperation(
+    const optionalProfile = storedTokens && before && shouldAttemptRemoteProfileRepair(before, updatedPlanType ?? before.planType)
+      ? await this.readOptionalAccountProfile(storedTokens) : undefined;
+    const remoteProfile = optionalProfile?.profile;
+    const saved = await runCodexHomeOperation(
       "Update quota credentials",
       () =>
         this.withAccountCredentials(accountId, async () => {
@@ -1593,29 +1601,63 @@ export class AccountsRepository {
         }),
       500
     );
+    if (optionalProfile?.pending && storedTokens) this.applyDeferredAccountProfile(accountId, storedTokens, optionalProfile.pending);
+    return saved;
   }
 
-  private reportProfileRefreshWarning(error: unknown): void {
-    const message = `Local account changes can continue, but profile details could not refresh: ${error instanceof Error ? error.message : String(error)}. Resync the profile later.`;
-    publishDashboardRealtime({ type: "dashboard:notice", level: "warning", message });
-    if (!shouldSuppressDashboardNotifications()) void vscode.window.showWarningMessage(message);
-  }
-
-  private async readOptionalAccountProfile(tokens: CodexTokens) {
-    const controller = new AbortController();
-    try {
-      return await waitWithin(
-        fetchRemoteAccountProfile(tokens, { signal: controller.signal }),
-        500,
-        "Account profile is still loading"
-      );
-    } catch (error) {
-      this.reportProfileRefreshWarning(error);
-      return undefined;
-    } finally {
-      // Optional profile requests must not keep provider slots after their deadline.
-      controller.abort();
+  private async readOptionalAccountProfile(tokens: CodexTokens): Promise<{
+    profile?: Awaited<ReturnType<typeof fetchRemoteAccountProfile>>;
+    pending?: Promise<Awaited<ReturnType<typeof fetchRemoteAccountProfile>>>;
+  }> {
+    const key = toComparableTokenSnapshot(tokens);
+    let entry = this.optionalProfiles.get(key);
+    if (!entry) {
+      if (this.disposed || this.optionalProfiles.size >= 8) return {};
+      const controller = new AbortController();
+      const startedAt = Date.now();
+      const result = waitWithin(fetchRemoteAccountProfile(tokens, { signal: controller.signal }),
+        30_000, 'Account profile refresh timed out.', controller.signal)
+        .then(profile => profile ? { ...profile, requestStartedAt: profile.requestStartedAt ?? startedAt } : undefined)
+        .catch(error => {
+          if (!this.disposed) console.warn('[codexManager] Optional account profile refresh failed; saved account details were retained.', error);
+          return undefined;
+        }).finally(() => {
+          controller.abort();
+          if (this.optionalProfiles.get(key)?.controller === controller) this.optionalProfiles.delete(key);
+        });
+      entry = { controller, result };
+      this.optionalProfiles.set(key, entry);
     }
+    // Give a cached/fast response a short budget without cancelling slower network work.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const pending = entry.result;
+      return await Promise.race([
+        pending.then(profile => ({ profile })),
+        new Promise<{ pending: typeof pending }>(resolve => {
+          timer = setTimeout(() => resolve({ pending }), 500);
+        })
+      ]);
+    } finally { clearTimeout(timer); }
+  }
+
+  private applyDeferredAccountProfile(accountId: string, tokens: CodexTokens,
+    pending: Promise<Awaited<ReturnType<typeof fetchRemoteAccountProfile>>>): void {
+    void pending.then(async remoteProfile => {
+      if (!remoteProfile || this.disposed) return;
+      await this.withAccountCredentials(accountId, async () => {
+        if (this.disposed) return;
+        const index = await this.readIndex();
+        const account = index.accounts.find(item => item.id === accountId);
+        const current = await this.getTokens(accountId, { bypassCache: true });
+        if (!account || !current || !areTokenCredentialsEqual(tokens, current)) return;
+        if (!applyRemoteProfileFromTokens({ account, tokens, remoteProfile })) return;
+        account.updatedAt = Date.now();
+        this.writeIndex(index);
+      });
+    }).catch(error => {
+      if (!this.disposed) console.warn('[codexManager] Deferred profile update failed; local account changes were retained.', error);
+    });
   }
 
   /**

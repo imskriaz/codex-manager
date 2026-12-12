@@ -295,7 +295,7 @@ describe("sessions sidebar layout", () => {
     expect(brand).toContain('aria-label="Dashboard home"');
     expect(brand).toContain('selectNewRequest(); if (mobileLayout) setRailCollapsed(true); props.onDashboard();');
     expect(brand).not.toContain('aria-haspopup');
-    expect(main).toContain('if (route) requestCliSessionMessages(route.id, route.deviceId, true)');
+    expect(main).toContain('if (connected && !session?.archived) requestCliSessionMessages(route.id, route.deviceId, reconnected)');
     const catalogue = main.slice(main.indexOf('const routeId = getCliSessionIdFromPath'), main.indexOf('if (explicitRefresh)', main.indexOf('const routeId = getCliSessionIdFromPath')));
     expect(catalogue).not.toContain('navigateDashboardPath("/workspace"');
   });
@@ -852,8 +852,8 @@ describe("sessions sidebar layout", () => {
 
   it("keys automatic workspace environment loads so realtime renders cannot create a request loop", () => {
     const main = readFileSync("webview-src/dashboard/main.tsx", "utf8");
-    expect(main).toContain("lastAutomaticWorkspaceLoadRef.current === loadKey");
-    expect(main).toContain("lastAutomaticWorkspaceLoadRef.current = loadKey");
+    expect(main).toContain("const changeWorkspaceContext = useCallback");
+    expect(main).toContain("workspaceGeneration.current++");
     expect(main).toContain("cliComposerConfig?.projects?.[0]?.path");
     expect(main).not.toContain("[browserPath, cliComposerConfig?.projects, isBrowserDashboard");
   });
@@ -924,8 +924,8 @@ describe("sessions sidebar layout", () => {
     expect(source).toContain('type: "dashboard:workspace-presence", viewing');
     expect(source).toContain('if (!isBrowserDashboard || connectionUnavailable) return;');
     expect(source).toContain('const dashboardWorkspaceRoute = isWorkspaceHost && (browserPath === "/" || browserPath === "/tasks" || apiViewFromPath(browserPath) !== undefined);');
-    expect(source).toContain("if (isBrowserDashboard && !hasBrowserWorkspaceShell(browserPath)) return;");
-    expect(source).toContain("(sessionId || hasBrowserWorkspaceShell(path))) requestCliSessions(true);");
+    expect(source).toContain("if (!workspaceShellVisible) { cliListConnection.current = false; return; }");
+    expect(source).toContain("if (changedSystem || reconnected)");
     expect(source).toContain('setSelectedPeerId(deviceId);');
     expect(source).toContain("window.setInterval(announceCurrentVisibility, 15_000)");
   });
@@ -1175,7 +1175,7 @@ describe("sessions sidebar layout", () => {
     const source = readFileSync("webview-src/dashboard/cliSessionsModal.tsx", "utf8");
     expect(source).toContain("(JSON.parse(submitted.key) as unknown[])[0] === (selectedDevice ?? 'local')");
     expect(source).toContain("activeNewRequestRef.current === result.requestId");
-    expect(main).toContain("setCliSessionMessages(initialMessages ?? peekCliSessionMessagesCache(session.id, session.deviceId) ?? [])");
+    expect(main).toContain("setCliSessionMessages(initialMessages ?? peekCliSessionMessagesCache(target.id, target.deviceId) ?? [])");
   });
 
 });

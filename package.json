@@ -1,8 +1,8 @@
 {
   "name": "codex-manager",
   "displayName": "Codex Manager",
-  "description": "Manage Codex across connected PCs from your browser: remote sessions, files, Git, terminals, accounts, quota, task boards, and Auto Resume.",
-  "version": "3.0.10-pre.1",
+  "description": "Run standalone or in VS Code. Manage Codex and Claude sessions, accounts, quota, Auto Resume, tasks, files, Git, terminals, browser tools, and connected PCs.",
+  "version": "3.0.10-pre.2",
   "publisher": "imskriaz",
   "preview": false,
   "icon": "media/product-icons/codex-openai.png",
