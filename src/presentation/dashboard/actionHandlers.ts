@@ -2308,7 +2308,7 @@ async function handleSteerCodexCliSessionTurn(payload: DashboardActionPayload | 
   if (typeof payload.expectedTurnId !== "string" || !payload.expectedTurnId.trim() || payload.expectedTurnId.length > 256)
     throw new Error("The active turn changed. Refresh this session before sending a follow-up.");
   const session = await ensureCliSessionIsActive(payload.sessionId);
-  if (payload.model && payload.model !== session.model || payload.reasoningEffort && payload.reasoningEffort !== session.reasoningEffort)
+  if (payload.model && session.model && payload.model !== session.model || payload.reasoningEffort && session.reasoningEffort && payload.reasoningEffort !== session.reasoningEffort)
     throw new Error('Stop the active turn before changing model or provider. Your follow-up was not sent.');
   if (payload.projectPath?.trim() && session.projectPath?.trim() &&
     await canonicalProjectPath(payload.projectPath) !== await canonicalProjectPath(session.projectPath))

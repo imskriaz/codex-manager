@@ -39,8 +39,16 @@ function run(cli, args, directory) {
     send({ id, method, params });
   });
   const status = async id => {
-    const loaded = await rpc('thread/loaded/list', {});
-    if (!Array.isArray(loaded.data) || !loaded.data.includes(id)) return undefined;
+    const cursors = new Set();
+    let cursor;
+    for (;;) {
+      const loaded = await rpc('thread/loaded/list', { limit: 100, ...(cursor ? { cursor } : {}) });
+      if (!Array.isArray(loaded.data)) return undefined;
+      if (loaded.data.includes(id)) break;
+      cursor = loaded.nextCursor;
+      if (typeof cursor !== 'string' || !cursor || cursors.has(cursor) || cursors.size >= 99) return undefined;
+      cursors.add(cursor);
+    }
     // Current paginated-history servers reject includeTurns; live events carry the active turn.
     const { thread } = await rpc('thread/read', { threadId: id, includeTurns: false });
     const relative = typeof thread?.path === 'string' ? path.relative(home, path.resolve(thread.path)) : '..';

@@ -9,8 +9,19 @@ export type CliQueuedMessage = { id: string; draft: CliComposerDraft; state: 'qu
 export const CLI_MESSAGE_QUEUE_LIMIT = 20;
 export const MAX_CLI_MESSAGE_QUEUE_BYTES = MAX_CHAT_WIRE_BYTES * 2;
 const fallbackQueueOwners = new Map<string, symbol>();
-export function isRetryableCliSubmissionFailure(message = ''): boolean {
-  if (/not confirmed|outcome (?:is )?(?:unknown|unconfirmed)|lease could not be released/i.test(message)) return false;
+export function isRetryableCliSubmissionFailure(message = '', steering = false): boolean {
+  if (/not confirmed|awaiting confirmation|may (?:still be queued|have been accepted)|outcome (?:is )?(?:unknown|unconfirmed)|lease could not be released/i.test(message)) return false;
+  // These rejections happen before dispatch. Only retry explicit guidance.
+  if (steering && [
+    'Owner discovery timed out. Your message was not sent.',
+    'The Codex owner changed before dispatch. Your message was not sent.',
+    'The active turn cannot accept a follow-up yet.',
+    'The active ChatGPT desktop turn could not be reached. Your follow-up was not sent.',
+    'Session running state could not be verified. Refresh before retrying.',
+    'The Codex request or owner changed. Refresh before responding.',
+    'The Codex owner request queue is full. Wait before retrying.',
+    'The session request queue is full. Wait for active requests to finish before retrying.'
+  ].some(reason => message.includes(reason))) return true;
   return [
     'The session has a live writer, but its Codex owner could not be reached. Your message was kept;',
     'Codex is running, but its active turn could not be verified. Your message was kept;',
@@ -52,7 +63,7 @@ export async function maintainCliQueues(clear: boolean, onlyScope?: string): Pro
       const value = await readBrowserCache(key, Number.MAX_SAFE_INTEGER);
       const items = normalizeCliMessageQueue(value ?? []);
       // Unconfirmed sends require an echo or explicit resend, never a blind repair replay.
-      const next = items.map(item => item.state === 'failed' && (!item.requestId || isRetryableCliSubmissionFailure(item.error)) ? { ...item, state: 'queued' as const, error: undefined, requestId: undefined, turnId: undefined, retryAt: undefined } : item);
+      const next = items.map(item => item.state === 'failed' && (!item.requestId || isRetryableCliSubmissionFailure(item.error, item.steerRequested)) ? { ...item, state: 'queued' as const, error: undefined, requestId: undefined, turnId: undefined, retryAt: undefined } : item);
       return writeBrowserCache(key, next);
     };
     try {
@@ -72,7 +83,7 @@ export function normalizeCliMessageQueue(value: unknown): CliQueuedMessage[] {
     const draft = normalizeCliComposerDraft(item?.draft);
     if (!draft || !item || typeof item.id !== 'string' || item.id.length > 256 || ids.has(item.id) || typeof item.createdAt !== 'number' || !Number.isFinite(item.createdAt) || item.createdAt < 0 || item.createdAt > 8.64e15 || typeof item.state !== 'string' || !['queued','sending','sent','failed','uncertain'].includes(item.state) || !Array.isArray(item.seenIds) || item.seenIds.length > 3000 || item.seenIds.some((id: unknown) => typeof id !== 'string' || id.length > 256) || (!draft.text.trim() && !draft.attachments.length)) throw new Error('The saved message queue contains unreadable content. It was kept for recovery.');
     ids.add(item.id);
-    return { id: item.id, draft, state: item.state === 'sending' || item.state === 'sent' ? 'uncertain' : item.state, createdAt: item.createdAt, seenIds: item.seenIds, ...(typeof item.requestId === 'string' ? { requestId: item.requestId } : {}), ...(typeof item.turnId === 'string' ? { turnId: item.turnId } : {}), durable: true, ...(isRetryableCliSubmissionFailure(item.error) && Number.isFinite(item.retryAt) && item.retryAt! > 0 ? { retryAt: item.retryAt, retryCount: Math.min(6, Math.max(0, item.retryCount ?? 0)) } : {}), ...(item.waitForIdle === true ? { waitForIdle: true } : item.steerRequested === true ? { steerRequested: true } : {}), ...(typeof item.error === 'string' ? { error: item.error } : {}) };
+    return { id: item.id, draft, state: item.state === 'sending' || item.state === 'sent' ? 'uncertain' : item.state, createdAt: item.createdAt, seenIds: item.seenIds, ...(typeof item.requestId === 'string' ? { requestId: item.requestId } : {}), ...(typeof item.turnId === 'string' ? { turnId: item.turnId } : {}), durable: true, ...(isRetryableCliSubmissionFailure(item.error, item.steerRequested) && Number.isFinite(item.retryAt) && item.retryAt! > 0 ? { retryAt: item.retryAt, retryCount: Math.min(6, Math.max(0, item.retryCount ?? 0)) } : {}), ...(item.waitForIdle === true ? { waitForIdle: true } : item.steerRequested === true ? { steerRequested: true } : {}), ...(typeof item.error === 'string' ? { error: item.error } : {}) };
   });
 }
 export function queuedMessageEchoes(items: CliQueuedMessage[], messages: DashboardCliSessionMessage[]) {
@@ -183,13 +194,13 @@ export function useCliMessageQueue(props: { webview?: boolean; scope?: string; m
       if (!result || !(['sending','uncertain'].includes(item.state) || item.state === 'failed' && result.status === 'completed')) return item;
       if (item.state === 'uncertain' && result.status === 'failed' && item.error === result.message) return item;
       changed = true;
-      const retryable = result.status === 'failed' && isRetryableCliSubmissionFailure(result.message);
+      const retryable = result.status === 'failed' && isRetryableCliSubmissionFailure(result.message, item.steerRequested);
       const waitingToSteer = retryable && item.steerRequested;
       const uncertain = result.status === 'failed' && /(?:not confirmed|outcome (?:is )?(?:unknown|unconfirmed)|awaiting confirmation|may (?:still be queued|have been accepted)|lease could not be released)/i.test(result.message ?? '');
       window.dispatchEvent(new MessageEvent('message', { data: { type: 'dashboard:action-result', action: 'sendCodexCliSessionMessage', ...result, requestId: item.id } }));
       const retryCount = Math.min((item.retryCount ?? 0) + 1, 6);
       return { ...item, state: result.status === 'completed' ? 'sent' as const : waitingToSteer ? 'queued' as const : uncertain && item.steerRequested ? 'uncertain' as const : 'failed' as const,
-        error: result.message, ...(waitingToSteer ? { requestId: undefined, turnId: undefined } : {}),
+        error: result.message, ...(waitingToSteer ? { requestId: undefined } : {}),
         ...(retryable ? { retryAt: Date.now() + Math.min(60_000, 2_000 * 2 ** (retryCount - 1)), retryCount } : { retryAt: undefined }) };
     });
     if (changed) { update(next); void save(next).finally(() => releaseInBackground.current()); }
@@ -201,13 +212,17 @@ export function useCliMessageQueue(props: { webview?: boolean; scope?: string; m
     if (current.current.some(item => item.state === 'sending' || item.state === 'uncertain')) return;
     // A waiting turn needs its answer before ordinary queued follow-ups can run.
     const canDispatchDraft = (item: CliQueuedMessage) => !(item.waitForIdle && props.turnRunning) && options.current.canDispatchDraft?.(item.draft) !== false;
-    const next = steerAnswer ? current.current.find(item => item.state === 'queued' && canDispatchDraft(item) && (item.steerRequested && (props.turnId || !answeredSessionQuestionIds([queuedMessageView(item)]).size) || props.turnId && answeredSessionQuestionIds([queuedMessageView(item)]).size > 0)) : current.current.find(item => item.state === 'queued' && item.steerRequested && canDispatchDraft(item)) ?? current.current.find(item => item.state !== 'sent' && canDispatchDraft(item));
-    if (!next || next.state !== 'queued' || !next.durable || next.retryAt) return;
+    // A newly discovered owner can accept a previously unsent steer immediately.
+    const waiting = (item: CliQueuedMessage) => item.retryAt && !(item.steerRequested && props.turnId && !item.turnId &&
+      item.error?.includes('The session has a live writer, but its Codex owner could not be reached.'));
+    const readyToSteer = (item: CliQueuedMessage) => item.state === 'queued' && !waiting(item) && canDispatchDraft(item);
+    const next = steerAnswer ? current.current.find(item => readyToSteer(item) && (item.steerRequested && (props.turnId || !answeredSessionQuestionIds([queuedMessageView(item)]).size) || props.turnId && answeredSessionQuestionIds([queuedMessageView(item)]).size > 0)) : current.current.find(item => item.steerRequested && readyToSteer(item)) ?? current.current.find(item => item.state !== 'sent' && canDispatchDraft(item));
+    if (!next || next.state !== 'queued' || !next.durable || waiting(next)) return;
     draining.current = true;
     const epoch = generation.current;
-    const fenced = { ...next, state: 'sending' as const, seenIds: props.messages.map(message => message.id).slice(-3000), turnId: props.turnId };
+    const fenced = { ...next, state: 'sending' as const, retryAt: undefined, error: undefined, seenIds: props.messages.map(message => message.id).slice(-3000), turnId: props.turnId };
     const pending = current.current.map(item => item.id === next.id ? fenced : item); update(pending);
-    void save(pending).then(saved => {
+    void save(pending).catch(() => false).then(saved => {
       if (epoch !== generation.current || !owned.current) return;
       if (!current.current.some(item => item.id === next.id && item.state === 'sending')) return;
       if (!saved) throw new Error('Browser storage could not save the send state. Your message was kept and was not sent. Free storage before retrying.');
@@ -277,7 +292,7 @@ export function useCliMessageQueue(props: { webview?: boolean; scope?: string; m
     const runtime: QueueRuntime = { items, ready, error, reload: () => setLoadAttempt(value => value + 1), maintain: async clear => {
       if (!owned.current || draining.current || maintaining.current) return false;
       const before = current.current, epoch = generation.current;
-      const next = clear ? before.filter(item => item.state === 'sending') : before.map(item => item.state === 'failed' && (!item.requestId || isRetryableCliSubmissionFailure(item.error)) ? { ...item, state: 'queued' as const, error: undefined, requestId: undefined, turnId: undefined, retryAt: undefined, durable: false } : item);
+      const next = clear ? before.filter(item => item.state === 'sending') : before.map(item => item.state === 'failed' && (!item.requestId || isRetryableCliSubmissionFailure(item.error, item.steerRequested)) ? { ...item, state: 'queued' as const, error: undefined, requestId: undefined, turnId: undefined, retryAt: undefined, durable: false } : item);
       maintaining.current = true;
       update(next);
       try {
@@ -356,8 +371,11 @@ export function useCliMessageQueue(props: { webview?: boolean; scope?: string; m
       if (options.current.connected === false) {
         options.current.feedback('Reconnecting. Your message stays queued; try Steer after reconnecting.'); return;
       }
+      if (current.current.some(entry => entry.state === 'uncertain')) {
+        options.current.feedback('Steer is waiting for an unconfirmed message. Check its delivery status before continuing.');
+      }
       const epoch = generation.current;
-      update(current.current.map(entry => entry.id === id ? { ...entry, steerRequested: true, waitForIdle: undefined, durable: false } : entry));
+      update(current.current.map(entry => entry.id === id ? { ...entry, steerRequested: true, waitForIdle: undefined, retryAt: undefined, retryCount: undefined, error: undefined, durable: false } : entry));
       void save(current.current).catch(() => false).then(saved => {
         if (epoch !== generation.current) return;
         update(current.current.map(entry => entry.id === id ? { ...entry, durable: saved, ...(!saved ? { state: 'failed' as const, error: 'Steer could not be saved. The message is kept here.' } : {}) } : entry));
@@ -404,7 +422,7 @@ export function useCliMessageQueue(props: { webview?: boolean; scope?: string; m
       const item: CliQueuedMessage = { id: crypto.randomUUID(), draft: structuredClone(normalized), state: 'queued', createdAt: Date.now(), seenIds: [], ...(steer || answers.size ? { steerRequested: true } : {}) };
       const next = [...current.current, item]; update(next);
       const epoch = generation.current;
-      void save(next).then(saved => {
+      void save(next).catch(() => false).then(saved => {
         if (epoch !== generation.current) return;
         const updated = current.current.map(entry => entry.id === item.id ? { ...entry, durable: saved, ...(saved ? {} : { state: 'failed' as const, error: 'Local storage is unavailable. Your message was not sent; copy it from the conversation before closing.' }) } : entry);
         update(updated);

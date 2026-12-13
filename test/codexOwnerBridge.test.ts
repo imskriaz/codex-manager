@@ -5,7 +5,7 @@ import * as os from 'node:os';
 import * as net from 'node:net';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { clearOwnerBridgeState, getOwnerBridgeState, ownerBridgeDirectory, readOwnerBridgeState, requestOwnerBridge } from '../src/services/codexOwnerBridge';
+import { clearOwnerBridgeState, getOwnerBridgeState, ownerBridgeDirectory, readOwnerBridgeState, requestOwnerBridge, shareManagerTurn } from '../src/services/codexOwnerBridge';
 vi.unmock('../src/services/codexNativeSessionStatus');
 import { cancelNativeCodexSessionTurn, getNativeCodexSessionTurnId, readNativeCodexSessionRunning, startNativeCodexSessionTurn, steerNativeCodexSessionTurn, waitForNativeCodexSessionReady } from '../src/services/codexNativeSessionStatus';
 
@@ -26,7 +26,7 @@ const {createInterface}=require('node:readline');
 let turn, running=false, starts=0;
 const thread=()=>({id:'${id}',path:require('node:path').join(process.env.CODEX_HOME,'sessions','rollout.jsonl'),cwd:process.env.CODEX_HOME,status:{type:running?'active':'idle'},turns:turn?[{id:turn,status:running?'inProgress':'interrupted'}]:[]});
 createInterface({input:process.stdin}).on('line',line=>{const q=JSON.parse(line);let result={};
-if(q.method==='thread/loaded/list')result={data:['${id}']};
+if(q.method==='thread/loaded/list')result=q.params.cursor==='second'?{data:['${id}']}:{data:['other'],nextCursor:'second'};
 else if(q.method==='thread/read')result={thread:thread()};
 else if(q.method==='turn/start'){starts++;require('node:fs').writeFileSync(require('node:path').join(process.env.CODEX_HOME,'starts.txt'),String(starts));if(q.params.input?.[0]?.text==='Disconnect after dispatch')process.exit(0);turn='turn-'+starts;running=true;result={turn:{id:turn}};setTimeout(()=>process.stdout.write(JSON.stringify({method:'turn/started',params:{threadId:'${id}',turn:{id:turn,status:'inProgress'}}})+'\\n'),100);}
 else if(q.method==='turn/steer')result={turnId:q.params.input[0]?.text==='Wrong acknowledgement'?'another-turn':turn};
@@ -120,4 +120,39 @@ it('cancels before dispatch without starting any turn', async () => {
   const controller = new AbortController(); controller.abort(new Error('Cancelled before send'));
   await expect(startNativeCodexSessionTurn(root, id, { threadId: id, input: [] }, controller.signal)).rejects.toThrow('Cancelled');
   expect(await fs.stat(path.join(root, 'starts.txt')).then(() => true, () => false)).toBe(false);
+});
+
+it('routes only the matching active turn to another Manager host and fails closed on stale ownership', async () => {
+  const session = '01a04882-d037-7a42-ad24-9afb61901199';
+  const steer = vi.fn(async () => ({ turnId: 'manager-turn' }));
+  let active = true;
+  const close = await shareManagerTurn(root, session, 'manager-turn', () => active, steer);
+  try {
+    expect(await readOwnerBridgeState(root, session)).toBeUndefined();
+    // Simulate a second host reading the record, keeping the actual local socket and token.
+    const filename = (await fs.readdir(directory)).find(name => name.startsWith('manager-'))!;
+    const file = path.join(directory, filename);
+    const owner = JSON.parse(await fs.readFile(file, 'utf8'));
+    await fs.writeFile(file, JSON.stringify({ ...owner, pid: child.pid }));
+    expect(await readNativeCodexSessionRunning(root, session, undefined, true)).toBe(true);
+    expect(getNativeCodexSessionTurnId(root, session)).toBe('manager-turn');
+    await expect(steerNativeCodexSessionTurn(root, session, 'old', [], root)).rejects.toThrow('owner changed');
+    await expect(requestOwnerBridge(root, session, 'turn/start', {})).rejects.toThrow('original Manager');
+    expect(steer).not.toHaveBeenCalled();
+    const input = [{ type: 'text', text: 'Adjust this turn' }];
+    expect(await steerNativeCodexSessionTurn(root, session, 'manager-turn', input, root)).toBe(true);
+    expect(steer).toHaveBeenCalledExactlyOnceWith(input);
+    active = false;
+    expect(await readOwnerBridgeState(root, session)).toBeUndefined();
+    expect(steer).toHaveBeenCalledOnce();
+  } finally { close(); }
+  await until(async () => !(await fs.readdir(directory)).some(name => name.startsWith('manager-')));
+});
+
+it('finds an owner beyond stale registrations and refuses conflicting claims', async () => {
+  const entry = (await readOwnerBridgeState(root, id))!;
+  await Promise.all(Array.from({ length: 35 }, (_, i) => fs.writeFile(path.join(directory, '000' + i + '.json'), '{}')));
+  expect((await readOwnerBridgeState(root, id))?.owner.pid).toBe(child.pid);
+  await fs.writeFile(path.join(directory, '00099.json'), JSON.stringify(entry.owner));
+  await expect(readOwnerBridgeState(root, id)).rejects.toThrow('More than one');
 });

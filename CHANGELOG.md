@@ -1,4 +1,9 @@
 # Changelog
+## 3.1.1
+Unreleased.
+- Steer queued messages across local Manager windows and find active conversations on later pages in connected desktop and VS Code sessions.
+- Retry unsent guidance when the owner reconnects and hold unconfirmed deliveries for review.
+
 ## 3.1.0
 Released December 13, 2026.
 - Use a consistent compatibility client identity in Codex App Server and direct OpenAI-facing requests.

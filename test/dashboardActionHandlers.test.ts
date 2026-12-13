@@ -726,7 +726,7 @@ describe("executeDashboardActionMessage", () => {
     const mismatch = await executeDashboardActionMessage(ctx, { type: "dashboard:action", action: "steerCodexCliSessionTurn", requestId: "wrong-project-steer", payload: { sessionId, text: "Follow up", expectedTurnId: "turn-1", projectPath: "D:/other" } });
     expect(mismatch.errorMessage).toContain("different project");
     expect(steerCodexCliSessionTurnMock).not.toHaveBeenCalled();
-    const valid = await executeDashboardActionMessage(ctx, { type: "dashboard:action", action: "steerCodexCliSessionTurn", requestId: "valid-steer", payload: { sessionId, text: "Follow up", expectedTurnId: "turn-1" } });
+    const valid = await executeDashboardActionMessage(ctx, { type: "dashboard:action", action: "steerCodexCliSessionTurn", requestId: "valid-steer", payload: { sessionId, model: "composer-default", reasoningEffort: "medium", text: "Follow up", expectedTurnId: "turn-1" } });
     expect(valid.status).toBe("completed");
     expect(steerCodexCliSessionTurnMock).toHaveBeenCalledWith({ sessionId, text: "Follow up", expectedTurnId: "turn-1", attachments: undefined, projectPath: "D:/project" });
   });

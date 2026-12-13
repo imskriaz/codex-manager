@@ -45,6 +45,10 @@ describe("durable Codex composer state", () => {
     expect(cliDraftChangesActiveTurnSettings({ text: 'x', attachments: [], model: 'session-model', reasoningEffort: 'medium' }, session)).toBe(false);
     expect(cliDraftChangesActiveTurnSettings({ text: 'x', attachments: [], model: 'claude-code/sonnet', reasoningEffort: 'medium' }, session)).toBe(true);
     expect(cliDraftChangesActiveTurnSettings({ text: 'x', attachments: [], model: 'session-model', reasoningEffort: 'high' }, session)).toBe(true);
+    const defaults = { text: 'x', attachments: [], model: 'session-model', reasoningEffort: 'medium' };
+    expect(cliDraftChangesActiveTurnSettings(defaults, {})).toBe(false);
+    expect(cliDraftChangesActiveTurnSettings(defaults, { model: 'session-model' })).toBe(false);
+    expect(cliDraftChangesActiveTurnSettings(defaults, { reasoningEffort: 'high' })).toBe(true);
     expect(cliDraftChangesActiveTurnSettings({ text: 'x', attachments: [] }, session)).toBe(false);
   });
   it('uses existing-session model and effort until the user overrides them, including before the catalog arrives', () => {

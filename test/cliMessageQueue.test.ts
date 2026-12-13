@@ -90,6 +90,12 @@ it('retries a verified unreachable owner in the background without retrying ambi
 });
 
 it.each([
+  'This session has an active writer in Codex. The active turn cannot accept a follow-up yet.',
+  'The active ChatGPT desktop turn could not be reached. Your follow-up was not sent.',
+  'Session running state could not be verified. Refresh before retrying.',
+  'The Codex request or owner changed. Refresh before responding.',
+  'The Codex owner request queue is full. Wait before retrying.',
+  'The session request queue is full. Wait for active requests to finish before retrying.',
   'This window does not own an active Codex turn to steer. Refresh the session.',
   'The active Codex turn changed or is stopping. Refresh before sending guidance.',
   'The active Codex turn changed. Refresh before sending guidance.',
@@ -697,4 +703,46 @@ it('preserves concurrent work when a maintenance write rejects', async () => {
   expect(await maintenance).toEqual({ updated: 0, skipped: 1 });
   expect(queue.items.map(item => item.draft.text)).toEqual(['First', 'New work']);
   expect((harness.records.get('message-queue:pc:session') as CliQueuedMessage[]).map(item => item.draft.text)).toEqual(['First', 'New work']);
+});
+
+it.each([true, false])('lets a fresh steer pass a retry delay with canDispatch=%s', async canDispatch => {
+  render({ canDispatch: false, canSteer: true, turnId: 'active', steer }); await flush();
+  const first = queue.enqueue(draft())!;
+  const second = queue.enqueue(draft('Immediate'))!;
+  await flush();
+  queue.steerNow(first); await flush();
+  const message = 'The Codex owner request queue is full. Wait before retrying.';
+  render({ results: [{ requestId: 'steer-1', status: 'failed', message }] }); await flush();
+  queue.steerNow(second);
+  render({ canDispatch }); await flush();
+  queue.steerNow(second); await flush();
+  expect(steer).toHaveBeenCalledTimes(2);
+  expect(steer).toHaveBeenLastCalledWith(draft('Immediate'));
+  expect(queue.items[0]?.retryAt).toBeGreaterThan(Date.now());
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('explains an unconfirmed blocker without replaying it or sending past it', async () => {
+  harness.records.set('message-queue:pc:session', [entry({ state: 'sending', requestId: 'pending' })]);
+  render({ canSteer: true, turnId: 'active', steer }); await flush();
+  const id = queue.enqueue(draft('Later'))!; await flush();
+  queue.steerNow(id); await flush();
+  expect(feedback).toHaveBeenCalledWith(expect.stringContaining('unconfirmed'));
+  expect(steer).not.toHaveBeenCalled();
+  render({ results: [{ requestId: 'pending', status: 'completed' }] }); await flush();
+  expect(steer).toHaveBeenCalledExactlyOnceWith(draft('Later'));
+});
+
+it('steers once as soon as the live writer becomes reachable during backoff', async () => {
+  render({ canSteer: true, turnRunning: true, steer }); await flush();
+  queue.enqueue(draft(), true); await flush();
+  const message = 'The session has a live writer, but its Codex owner could not be reached. Your message was kept; open the original Codex window and retry.';
+  render({ results: [{ requestId: 'steer-1', status: 'failed', message }] }); await flush();
+  expect(queue.items[0]?.retryAt).toBeGreaterThan(Date.now());
+  render({ turnId: 'reconnected' }); await flush();
+  expect(steer).toHaveBeenCalledTimes(2);
+  expect(queue.items[0]).toMatchObject({ state: 'sending', turnId: 'reconnected', requestId: 'steer-2' });
+  await vi.advanceTimersByTimeAsync(3000); await flush();
+  expect(steer).toHaveBeenCalledTimes(2);
+  expect(send).not.toHaveBeenCalled();
 });

@@ -970,7 +970,8 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     : props.officeUser?["medium"]:["low", "medium", "high", "xhigh"];
   const selectedArchived = props.selectedSession?.archived === true;
   const ownedLiveTurn = isCliLiveStateCurrent(props.selectedSession, props.liveState) && isCliTurnActive(props.liveState);
-  const steeringTurnId = props.selectedSession?.status === "running" ? props.selectedSession.steerTurnId : undefined;
+  const steeringTurnId = (props.selectedSession?.status === "running" ? props.selectedSession.steerTurnId : undefined)
+    ?? (ownedLiveTurn ? props.liveState?.turnId : undefined);
   const canSteer = Boolean(steeringTurnId && props.connected !== false && !props.stopping && props.onSteer);
   const composerBlockedByOwner = Boolean((isCodexSessionRunning(props.selectedSession)) && !props.sending && !ownedLiveTurn && !canSteer);
   const hasInProgressActivity = props.messages.some((message) => message.status === "inProgress");

@@ -20,7 +20,7 @@ import { clearExplicitSessionGoalPause, isExplicitSessionGoalPause, markExplicit
 import { getCodexHomeStateKey } from "../codex/authFile";
 import { CODEX_GOAL_CONTINUE_PROMPT, isCodexCapacityInterruption, isCodexPermissionInterruption, isCodexQuotaInterruption, isCodexSessionInspectionNotice, isCodexStreamRateLimit } from "../domain/codexSessionState";
 import { getNativeCodexSessionAccess, updateNativeCodexSessionAccess, getNativeCodexSessionTurnId, getNativeCodexSessionRunning, readNativeCodexSessionRunning, startNativeCodexSessionTurn, cancelNativeCodexSessionTurn, steerNativeCodexSessionTurn, waitForNativeCodexSessionReady } from "./codexNativeSessionStatus";
-import { getOwnerBridgeState, readOwnerBridgeState } from './codexOwnerBridge';
+import { getOwnerBridgeState, readOwnerBridgeState, shareManagerTurn } from './codexOwnerBridge';
 import * as fs from "fs/promises";
 import * as os from "os";
 import * as path from "path";
@@ -107,7 +107,7 @@ function getRecentNewSession(id: string, home = resolveCodexHome()) {
   return recent?.home === path.resolve(home) ? recent : undefined;
 }
 const newSessionFailures = new Map<string, Error>();
-const activeAppServerTurns = new Map<string, { home: string; rpc: CodexAppServerRpc; turnId?: string; cancelRequested?: boolean; cancelConfirmed?: boolean; stop?: Promise<boolean> }>();
+const activeAppServerTurns = new Map<string, { home: string; rpc: CodexAppServerRpc; turnId?: string; unshare?: () => void; cancelRequested?: boolean; cancelConfirmed?: boolean; stop?: Promise<boolean> }>();
 function isAppServerTurnCancelled(sessionId: string): boolean {
   const active = activeAppServerTurns.get(sessionId);
   return active?.cancelConfirmed === true || (active?.cancelRequested === true && !active.turnId);
@@ -183,6 +183,28 @@ function ownedNativeTurn(home: string, id: string) {
   return turn?.home === path.resolve(home) ? turn : undefined;
 }
 
+function releaseManagerTurn(id: string): void {
+  activeAppServerTurns.get(id)?.unshare?.();
+  activeAppServerTurns.delete(id);
+}
+
+function publishManagerTurn(id: string, turnId: string): void {
+  const owner = activeAppServerTurns.get(id);
+  if (!owner) return;
+  owner.unshare?.();
+  owner.turnId = turnId;
+  const current = () => activeAppServerTurns.get(id) === owner && owner.turnId === turnId &&
+    !owner.cancelRequested && !isAppServerTurnSettling(owner.home, id) && path.resolve(resolveCodexHome()) === owner.home;
+  void shareManagerTurn(owner.home, id, turnId, current, async input => {
+    if (!current() || readCodexSessionPreferences(owner.home, [id]).get(id)?.manualStop)
+      throw new Error('The active Codex turn changed or is stopping.');
+    return owner.rpc.request('turn/steer', { threadId: id, expectedTurnId: turnId, input });
+  }).then(close => {
+    if (current()) owner.unshare = close;
+    else close();
+  }).catch(error => recordPersistentEvent('warning', 'session-send', 'Other Manager windows cannot steer this turn', { sessionRef: toSessionLogRef(id) }, error));
+}
+
 function ownsSessionTurn(home: string, id: string): boolean {
   return activeAppServerTurns.get(id)?.home === path.resolve(home) || Boolean(ownedNativeTurn(home, id));
 }
@@ -196,7 +218,7 @@ function steerableSessionTurn(home: string, id: string): string | undefined {
 }
 
 function canStopSessionTurn(home: string, id: string): boolean {
-  return ownsSessionTurn(home, id) || getNativeCodexSessionRunning(home, id) === true;
+  return ownsSessionTurn(home, id) || (!getOwnerBridgeState(home, id)?.owner.manager && getNativeCodexSessionRunning(home, id) === true);
 }
 
 function nativeTurnStarted(home: string, id: string, turnId: string, surface: 'vscode' | 'desktop' = 'desktop'): void {
@@ -1409,8 +1431,7 @@ async function startAppServerSession(options: {
       ...(options.reasoningEffort ? { effort: options.reasoningEffort } : {}),
       ...(options.sandboxMode ? sessionAccessSettings(options.sandboxMode, cwd) : {})
     }, CLI_TURN_TIMEOUT_MS, (turnId) => {
-      const active = activeAppServerTurns.get(candidateThreadId);
-      if (active) active.turnId = turnId;
+      publishManagerTurn(candidateThreadId, turnId);
       rememberSessionRuntime(home, candidateThreadId, 'app-server');
       live.started(turnId);
       onStarted(candidateThreadId);
@@ -1425,7 +1446,7 @@ async function startAppServerSession(options: {
     throw error;
   } finally {
     detachPrompts();
-    try { await rpc?.close(); } finally { if (threadId) activeAppServerTurns.delete(threadId); live.dispose(); }
+    try { await rpc?.close(); } finally { if (threadId) releaseManagerTurn(threadId); live.dispose(); }
   }
 }
 
@@ -1517,7 +1538,7 @@ async function sendAppServerSessionMessage(options: {
     }
     if (nativeRunning !== false) throw new Error(nativeRunning === true
       ? "Codex is running, but its active turn could not be verified. Your message was kept; refresh the session and retry or queue it until the turn finishes."
-      : "The session has a live writer, but its Codex owner could not be reached. Your message was kept; open the original Codex window and retry.");
+      : "The session has a live writer, but its Codex owner could not be reached. Your message was kept; queued messages retry when the owner connects or the turn ends. For immediate guidance use the window running this turn.");
   }
   if (wasRunning === true) recordPersistentEvent('info', 'session-send', 'Stale session state cleared before sending', { sessionRef: toSessionLogRef(options.sessionId) });
   const savedAccess = standalone ? readSavedCodexSessionAccess(resolveCodexHome(), options.sessionId)?.access : undefined;
@@ -1643,7 +1664,7 @@ async function sendAppServerSessionMessage(options: {
             live = reserveCodexSessionLive();
           }
           live.attach(options.sessionId, owner.rpc, parseCodexAppServerThreadItems, () => isAppServerTurnCancelled(options.sessionId));
-          owner.turnId = turnId;
+          publishManagerTurn(options.sessionId, turnId);
           rememberSessionRuntime(home, options.sessionId, 'app-server');
           live.started(turnId);
           if (!started) options.quotaRecovery?.onAccepted(turnId);
@@ -1669,7 +1690,7 @@ async function sendAppServerSessionMessage(options: {
         options.signal?.throwIfAborted();
         live.attach(options.sessionId, rpc, parseCodexAppServerThreadItems, () => isAppServerTurnCancelled(options.sessionId));
         await rpc.startAndWaitForTurn(options.sessionId, { ...params, input: appServerChatInput(CODEX_GOAL_CONTINUE_PROMPT) }, CLI_TURN_TIMEOUT_MS, turnId => {
-          owner.turnId = turnId;
+          publishManagerTurn(options.sessionId, turnId);
           rememberSessionRuntime(home, options.sessionId, 'app-server');
           live.started(turnId);
           options.signal?.removeEventListener('abort', abort);
@@ -1710,7 +1731,7 @@ async function sendAppServerSessionMessage(options: {
       if (!await startNative()) throw error;
       options.signal?.removeEventListener("abort", abort);
       live.dispose(true);
-      activeAppServerTurns.delete(options.sessionId); await rpc.close();
+      releaseManagerTurn(options.sessionId); await rpc.close();
       options.onStarted?.();
       await waitForNativeSessionTurn(options.sessionId, transcript, previous, ownedNativeTurn(home, options.sessionId)?.turnId, home);
       live.finish("completed"); return;
@@ -1731,8 +1752,7 @@ async function sendAppServerSessionMessage(options: {
     }
     onAttempt?.(true);
     await rpc.startAndWaitForTurn(options.sessionId, params, CLI_TURN_TIMEOUT_MS, (turnId) => {
-      const active = activeAppServerTurns.get(options.sessionId);
-      if (active) active.turnId = turnId;
+      publishManagerTurn(options.sessionId, turnId);
       rememberSessionRuntime(home, options.sessionId, 'app-server');
       live.started(turnId);
       options.quotaRecovery?.onAccepted(turnId);
@@ -1749,7 +1769,7 @@ async function sendAppServerSessionMessage(options: {
   } finally {
     options.signal?.removeEventListener("abort", abort);
     detachPrompts();
-    try { await rpc?.close(); } finally { activeAppServerTurns.delete(options.sessionId); live.dispose(); }
+    try { await rpc?.close(); } finally { releaseManagerTurn(options.sessionId); live.dispose(); }
   }
   }, Boolean(options.claimGoalContinuation || options.quotaRecovery));
 }
