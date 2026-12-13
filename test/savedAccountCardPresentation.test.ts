@@ -16,11 +16,16 @@ describe("saved account card presentation", () => {
     const source = readFileSync('webview-src/dashboard/savedAccountCard.tsx', 'utf8');
     expect(source.match(/\{dateDetail \? <span[^\n]+ : <>/g)).toHaveLength(2);
     expect(readFileSync('webview-src/dashboard/main.tsx', 'utf8')).toContain('accountSort={accountSort}');
-    const account = { addedAtLabel: '2026/11/24', loginAt: 1795485600000, lastQuotaAt: 1795492800000 };
+    const account = { addedAtLabel: '2026/11/24', loginAt: 1795485600000, lastQuotaAt: 1795492800000, lastSelectedAt: 1795496400000 };
     expect(resolveAccountDateDetail(account, 'date-added', 'en')).toBe('Added: 2026/11/24');
     expect(resolveAccountDateDetail(account, 'login-date', 'en')).toBe(`Login: ${new Date(account.loginAt).toLocaleString()}`);
     expect(resolveAccountDateDetail(account, 'last-refresh', 'en')).toBe(`Refreshed: ${new Date(account.lastQuotaAt).toLocaleString()}`);
-    for (const sort of ['date-added', 'login-date', 'last-refresh']) {
+    expect(resolveAccountDateDetail(account, 'last-used', 'en')).toBe(`Last used: ${new Date(account.lastSelectedAt).toLocaleString()}`);
+    expect(resolveAccountDateDetail({ addedAtLabel: '', sessionStartedAt: account.lastSelectedAt }, 'last-used', 'en')).toBe(`Last used: ${new Date(account.lastSelectedAt).toLocaleString()}`);
+    for (const lastSelectedAt of [NaN, Infinity, -1, 0, 9e15]) {
+      expect(resolveAccountDateDetail({ addedAtLabel: '', lastSelectedAt }, 'last-used', 'en')).toBe('Last used: —');
+    }
+    for (const sort of ['date-added', 'login-date', 'last-refresh', 'last-used']) {
       expect(resolveAccountDateDetail({ addedAtLabel: '' }, sort, 'en')).toMatch(/: —$/);
     }
     for (const sort of ['time-left', 'quota', 'auto-queue', 'email', undefined]) {
@@ -28,6 +33,8 @@ describe("saved account card presentation", () => {
     }
     expect(resolveAccountDateDetail(account, 'date-added', 'zh')).toBe('添加日期: 2026/11/24');
     expect(resolveAccountDateDetail(account, 'login-date', 'zh-hant')).toMatch(/^登入日期: /);
+    expect(resolveAccountDateDetail(account, 'last-used', 'zh')).toMatch(/^最近使用: /);
+    expect(resolveAccountDateDetail(account, 'last-used', 'zh-hant')).toMatch(/^最近使用: /);
   });
   it("keeps unrelated card actions enabled while one action is pending", () => {
     const source = readFileSync("webview-src/dashboard/savedAccountCard.tsx", "utf8");

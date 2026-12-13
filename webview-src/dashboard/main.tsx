@@ -51,6 +51,7 @@ import {
   sortDashboardAutoQueueAccounts,
   compareDashboardQuotaBalance,
   compareDashboardDateAdded,
+  compareDashboardLastUsed,
   filterAccounts,
   hasDashboardQuotaRemaining,
   isDashboardAccountOutOfQuota,
@@ -148,6 +149,7 @@ type AccountSort =
   | "subscription-expiry"
   | "email"
   | "last-refresh"
+  | "last-used"
   | "status";
 type MetricPriority = string;
 
@@ -196,6 +198,7 @@ function isAccountSort(value: string | null): value is AccountSort {
     value === "subscription-expiry" ||
     value === "email" ||
     value === "last-refresh" ||
+    value === "last-used" ||
     value === "status"
   );
 }
@@ -2736,6 +2739,7 @@ function App() {
                 "login-date",
                 "date-added",
                 "last-refresh",
+                "last-used",
                 "subscription-expiry",
                 "account-type",
                 "email",
@@ -3685,6 +3689,7 @@ function sortAccounts(
     return sortDashboardAutoQueueAccounts(accounts, capabilityThresholds, registryOverrideEnabled);
   }
   if (sort === "date-added") return sortWithQueuedAccount(accounts, compareDashboardDateAdded);
+  if (sort === "last-used") return sortWithQueuedAccount(accounts, compareDashboardLastUsed);
 
   const valueFor = (account: DashboardAccountViewModel): number | string | undefined => {
     if (sort === "email") {
@@ -3941,6 +3946,7 @@ function resolveSortOptionLabel(sort: AccountSort, lang: string): string {
   if (sort === "subscription-expiry") return zh ? "订阅即将到期" : hant ? "訂閱即將到期" : "Expiring soon";
   if (sort === "email") return zh ? "电子邮箱地址" : hant ? "電子郵件地址" : "Email Address";
   if (sort === "last-refresh") return zh ? "最近刷新" : hant ? "最近重新整理" : "Last refreshed";
+  if (sort === "last-used") return zh ? "最近使用" : hant ? "最近使用" : "Last used";
   return zh ? "状态" : hant ? "狀態" : "Status";
 }
 

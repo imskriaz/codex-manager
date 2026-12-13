@@ -16,6 +16,16 @@ export type DashboardAutoQueueCapabilityThresholds = AutoQueueCapabilityThreshol
 
 type DashboardMetric = DashboardAccountViewModel["metrics"][number];
 
+/** Older saved sessions may predate the persisted selection timestamp. */
+export function dashboardLastUsedAt(account: Pick<DashboardAccountViewModel, "lastSelectedAt" | "sessionStartedAt">): number | undefined {
+  return [account.lastSelectedAt, account.sessionStartedAt].find(value =>
+    typeof value === "number" && value > 0 && Number.isFinite(new Date(value).getTime()));
+}
+
+export function compareDashboardLastUsed(left: DashboardAccountViewModel, right: DashboardAccountViewModel): number {
+  return (dashboardLastUsedAt(right) ?? 0) - (dashboardLastUsedAt(left) ?? 0) || left.email.localeCompare(right.email);
+}
+
 export function compareDashboardDateAdded(left: DashboardAccountViewModel, right: DashboardAccountViewModel): number {
   const date = (account: DashboardAccountViewModel) => typeof account.addedAt === 'number' && Number.isFinite(account.addedAt) && account.addedAt > 0 ? account.addedAt : 0;
   return date(right) - date(left) || left.email.localeCompare(right.email);

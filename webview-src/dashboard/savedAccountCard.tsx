@@ -26,7 +26,7 @@ import { ActionButton } from "./primitives";
 import { ApiAccountCard } from "./apiAccountCard";
 import { MetricRow, renderHealthPill } from "./accountMetricPrimitives";
 import { canRunAccountOnThisPc } from "./accountRunPolicy";
-import { isDashboardMainQuotaExhausted, isDashboardAccountOutOfQuota } from "./accountSorting";
+import { dashboardLastUsedAt, isDashboardMainQuotaExhausted, isDashboardAccountOutOfQuota } from "./accountSorting";
 import { useAccountIssueTooltip } from "./accountIssueTooltip";
 
 export function resolvePrimaryAccountControl(
@@ -65,7 +65,7 @@ export function resolveCardPlanBadge(planTypeLabel?: string): "Free" | "Plus" | 
 }
 
 export function resolveAccountDateDetail(
-  account: Pick<DashboardAccountViewModel, "addedAtLabel" | "loginAt" | "lastQuotaAt">,
+  account: Pick<DashboardAccountViewModel, "addedAtLabel" | "loginAt" | "lastQuotaAt" | "lastSelectedAt" | "sessionStartedAt">,
   sort: string | undefined,
   lang: DashboardState["lang"]
 ): string | undefined {
@@ -73,6 +73,7 @@ export function resolveAccountDateDetail(
   if (sort === "date-added") return `${zh ? "添加日期" : hant ? "新增日期" : "Added"}: ${account.addedAtLabel || "—"}`;
   if (sort === "login-date") return `${zh ? "登录日期" : hant ? "登入日期" : "Login"}: ${formatTimestamp(account.loginAt, "—")}`;
   if (sort === "last-refresh") return `${zh ? "最近刷新" : hant ? "最近重新整理" : "Refreshed"}: ${formatTimestamp(account.lastQuotaAt, "—")}`;
+  if (sort === "last-used") return `${zh || hant ? "最近使用" : "Last used"}: ${formatTimestamp(dashboardLastUsedAt(account), "—")}`;
   return undefined;
 }
 

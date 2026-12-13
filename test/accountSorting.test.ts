@@ -3,6 +3,8 @@ import {
   compareDashboardAutoQueueAccounts,
   compareDashboardQuotaBalance,
   compareDashboardDateAdded,
+  compareDashboardLastUsed,
+  dashboardLastUsedAt,
   filterAccounts,
   hasDashboardQuotaRemaining,
   hasDashboardAutoQueueCapability,
@@ -36,6 +38,23 @@ describe("Auto queue reset forecast", () => {
 });
 
 describe("sortWithQueuedAccount", () => {
+  it('sorts last used newest first with legacy sessions, missing dates, and stable ties', () => {
+    const account = (email: string, lastSelectedAt?: number, sessionStartedAt?: number) => ({
+      email, lastSelectedAt, sessionStartedAt, isActive: false, switchQueued: false,
+      metrics: [{ key: 'weekly', visible: true, percentage: 50 }]
+    }) as any;
+    const accounts = [account('unknown'), account('old', 10), account('b', 20), account('a', 20), account('legacy', undefined, 15), account('invalid', NaN)];
+    expect(sortWithQueuedAccount(accounts, compareDashboardLastUsed).map(item => item.email)).toEqual(['a', 'b', 'legacy', 'old', 'invalid', 'unknown']);
+    expect(accounts[0].email).toBe('unknown');
+    expect(dashboardLastUsedAt(account('selected', 10, 20))).toBe(10);
+    for (const timestamp of [undefined, NaN, Infinity, -1, 0, 9e15]) {
+      expect(dashboardLastUsedAt(account('invalid', timestamp))).toBeUndefined();
+      expect(dashboardLastUsedAt(account('fallback', timestamp, 15))).toBe(15);
+    }
+    accounts[1].isActive = true;
+    accounts[2].switchQueued = true;
+    expect(sortWithQueuedAccount(accounts, compareDashboardLastUsed).slice(0, 2).map(item => item.email)).toEqual(['old', 'b']);
+  });
   it('sorts by numeric date added newest first, keeps missing dates last, and breaks ties consistently', () => {
     const account = (email: string, addedAt?: number) => ({ email, addedAt }) as any;
     const accounts = [account('unknown'), account('old', 10), account('b', 20), account('a', 20), account('invalid', NaN)];
