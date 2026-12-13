@@ -393,9 +393,8 @@ export class EncryptedSyncManager implements vscode.Disposable {
 
   async start(): Promise<void> {
     this.currentClaimTimer = setInterval(() => {
-      void this.reconcileCurrentAccountClaim().catch((error) => {
-        console.warn("[codexManager] current account ownership could not be renewed", error instanceof Error ? error.message : "claim failed");
-      });
+      // A scheduled retry owns the next attempt, including its failure report.
+      if (!this.currentClaimTask) this.queueCurrentAccountReconciliation(0);
     }, 30_000);
     this.currentClaimTimer.unref?.();
     this.context.globalState.setKeysForSync(this.isEnabled() ? [SYNC_KEY] : []);

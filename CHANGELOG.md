@@ -1,6 +1,7 @@
 # Changelog
 ## 3.1.1
 Unreleased.
+- Check only the selected Windows conversation during manual sends and avoid duplicate background account renewals during outages.
 - Steer queued messages across local Manager windows and find active conversations on later pages in connected desktop and VS Code sessions.
 - Retry unsent guidance when the owner reconnects and hold unconfirmed deliveries for review.
 

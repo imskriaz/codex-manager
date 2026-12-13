@@ -4025,8 +4025,11 @@ async function inspectCliSessionRunning(
   const hasLock = Boolean(stat?.isFile() && !stat.isSymbolicLink());
   // A recent orphaned lock is not a live Windows writer after a host crash.
   if (hasLock && process.platform === "win32") {
-    const held = await isWriterLockHeld(lockPath);
-    const ownerStartedAt = writerLockProbes.get(path.dirname(lockPath))?.owners?.get(path.resolve(lockPath).toLowerCase());
+    // A targeted result must never be reused as a directory-wide snapshot.
+    const targetOwners = refreshNative ? new Map<string, number>() : undefined;
+    const held = await isWriterLockHeld(lockPath, targetOwners);
+    const owners = targetOwners ?? writerLockProbes.get(path.dirname(lockPath))?.owners;
+    const ownerStartedAt = owners?.get(path.resolve(lockPath).toLowerCase());
     const activity = transcript ? cliTranscriptTurnStateCache.get(transcript) : undefined;
     const activityAt = activity?.activityAt ?? activity?.mtimeMs;
     // Restoring history reacquires its writer lock without resuming the old turn.
@@ -4068,18 +4071,19 @@ async function hasWindowsSessionWriter(home: string, id: string): Promise<boolea
   return Boolean(stat?.isFile() && !stat.isSymbolicLink() && await isWriterLockHeld(lock));
 }
 
-async function isWriterLockHeld(lockPath: string): Promise<boolean> {
+async function isWriterLockHeld(lockPath: string, targetOwners?: Map<string, number>): Promise<boolean> {
   if (process.platform === "win32") {
     const directory = path.dirname(lockPath);
-    let cached = writerLockProbes.get(directory);
+    let cached = targetOwners ? undefined : writerLockProbes.get(directory);
     if (!cached || cached.expiresAt <= Date.now()) {
       const probeScript = path.join(__dirname, '..', '..', 'tools', 'inspect-session-writers.ps1');
-      const entry = { expiresAt: Infinity, paths: Promise.resolve(new Set<string>()), owners: new Map<string, number>() };
+      const entry = { expiresAt: Infinity, paths: Promise.resolve(new Set<string>()), owners: targetOwners ?? new Map<string, number>() };
       entry.paths = new Promise<Set<string>>((resolve, reject) => {
         // CREATE_NO_WINDOW can prevent Windows PowerShell's runtime from
         // initializing on some Windows hosts (STATUS_DLL_INIT_FAILED).
         // Let PowerShell hide its own window instead on that specific failure.
         const args = ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", probeScript, "-Directory", directory];
+        if (targetOwners) args.push("-SessionId", path.basename(lockPath, ".lock"));
         const deadline = Date.now() + 15_000;
         const inspect = (windowsHide: boolean): void => {
           const completed = (error: unknown, stdout?: string | Buffer): void => {
@@ -4099,7 +4103,7 @@ async function isWriterLockHeld(lockPath: string): Promise<boolean> {
               reject(new Error(`Windows session writer inspection failed. ${reason} Session ownership is unconfirmed; retry after the PC responds. See persistent logs for diagnostic details.`)); return;
             }
             try {
-              const values: unknown = JSON.parse(String(stdout).replace(/^\uFEFF/, "").trim() || "[]");
+              const values: unknown = JSON.parse(String(stdout ?? "").replace(/^\uFEFF/, "").trim());
               if (!Array.isArray(values)) throw new Error("Invalid lock response");
               const paths = new Set<string>();
               for (const raw of values as unknown[]) {
@@ -4109,6 +4113,7 @@ async function isWriterLockHeld(lockPath: string): Promise<boolean> {
                     value.ownerStartedAt !== null && (typeof value.ownerStartedAt !== 'number' || !Number.isSafeInteger(value.ownerStartedAt) || value.ownerStartedAt <= 0 || value.ownerStartedAt > Date.now() + 1000)) throw new Error('Invalid writer identity');
                 const file = path.resolve(value.path).toLowerCase();
                 if (path.dirname(file) !== path.resolve(directory).toLowerCase() || !SESSION_ID_PATTERN.test(path.basename(file, '.lock'))) throw new Error('Invalid writer path');
+                if (targetOwners && file !== path.resolve(lockPath).toLowerCase()) throw new Error("Unexpected writer identity");
                 paths.add(file);
                 if (value.ownerStartedAt !== null) entry.owners.set(file, value.ownerStartedAt);
               }
@@ -4123,8 +4128,10 @@ async function isWriterLockHeld(lockPath: string): Promise<boolean> {
         inspect(true);
       });
       cached = entry;
-      writerLockProbes.set(directory, cached);
-      if (writerLockProbes.size > 8) writerLockProbes.delete(writerLockProbes.keys().next().value!);
+      if (!targetOwners) {
+        writerLockProbes.set(directory, cached);
+        if (writerLockProbes.size > 8) writerLockProbes.delete(writerLockProbes.keys().next().value!);
+      }
     }
     if ((await cached.paths).has(path.resolve(lockPath).toLowerCase())) return true;
   }

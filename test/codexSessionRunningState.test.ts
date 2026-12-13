@@ -5,7 +5,7 @@ import path from "node:path";
 import * as vscode from "vscode";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ heldLocks: new Set<string>(), nativeHeldLocks: new Set<string>(), ownerStartedAt: undefined as number | undefined, nativeProbeError: false, lockError: undefined as string | undefined, openRpc: vi.fn() }));
+const mocks = vi.hoisted(() => ({ heldLocks: new Set<string>(), nativeHeldLocks: new Set<string>(), ownerStartedAt: undefined as number | undefined, nativeProbeError: false, probes: [] as string[][], lockError: undefined as string | undefined, openRpc: vi.fn() }));
 vi.mock("fs/promises", async (original) => {
   const fs = await original<typeof import("fs/promises")>();
   return { ...fs, open: (...args: Parameters<typeof fs.open>) => {
@@ -19,7 +19,7 @@ vi.mock("fs/promises", async (original) => {
 vi.mock("child_process", async (original) => {
   const child = await original<typeof import("child_process")>();
   return { ...child, execFile: (...args: any[]) => {
-    if (/(?:^|[\\/])powershell\.exe$/i.test(String(args[0]))) { args.at(-1)(mocks.nativeProbeError ? new Error("inspection timeout") : null, JSON.stringify([...mocks.nativeHeldLocks].map(path => ({ path, ownerStartedAt: mocks.ownerStartedAt ?? null })))); return {}; }
+    if (/(?:^|[\\/])powershell\.exe$/i.test(String(args[0]))) { mocks.probes.push(args[1]); args.at(-1)(mocks.nativeProbeError ? new Error("inspection timeout") : null, JSON.stringify([...mocks.nativeHeldLocks].map(path => ({ path, ownerStartedAt: mocks.ownerStartedAt ?? null })))); return {}; }
     if (args[0] === "lsof") { args.at(-1)(null, [...mocks.heldLocks].map((file) => `n${file}`).join("\n")); return {}; }
     return (child.execFile as any)(...args);
   } };
@@ -108,6 +108,7 @@ describe("shared running-session detection and auto resume", () => {
       await expect(send).resolves.toBeUndefined();
       expect(rpc.startAndWaitForTurn).toHaveBeenCalledOnce();
     }
+    expect(mocks.probes.some(args => args.includes(path.dirname(lock)) && args.includes('-SessionId') && args.includes(id))).toBe(true);
     await expect((await import('node:fs/promises')).stat(lock)).resolves.toMatchObject({ size: 0 });
   });
   it.each([false, true])('recognizes terminal sandbox failures while leaving provider retries active (%s)', async willRetry => {

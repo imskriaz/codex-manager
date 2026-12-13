@@ -1,4 +1,7 @@
-param([Parameter(Mandatory = $true)][string]$Directory)
+param(
+    [Parameter(Mandatory = $true)][string]$Directory,
+    [ValidatePattern('^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')][string]$SessionId
+)
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -73,7 +76,8 @@ public static class CodexWriterOwners {
 '@
 
 $held = @()
-foreach ($file in [IO.Directory]::EnumerateFiles($Directory, '*.lock')) {
+$pattern = if ($SessionId) { "$SessionId.lock" } else { '*.lock' }
+foreach ($file in [IO.Directory]::EnumerateFiles($Directory, $pattern)) {
     $stream = $null
     $locked = $false
     try {

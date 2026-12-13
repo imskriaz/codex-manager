@@ -47,6 +47,7 @@ beforeEach(async () => {
   manager = new EncryptedSyncManager(
     {
       globalState: {
+        setKeysForSync: vi.fn(),
         get: (key: string, fallback?: unknown) => state.get(key) ?? fallback,
         update: async (key: string, value: unknown) => {
           state.set(key, value);
@@ -86,6 +87,22 @@ afterEach(async () => {
 });
 
 describe("current account only sync", () => {
+  it("runs one renewal when the periodic timer and an outage retry overlap", async () => {
+    vi.useFakeTimers();
+    try {
+      const internal = manager as unknown as { reconcileCurrentAccountClaim(): Promise<void>; queueCurrentAccountReconciliation(delay: number): void };
+      const renew = vi.spyOn(internal, "reconcileCurrentAccountClaim").mockResolvedValue(undefined);
+      await manager.start();
+      renew.mockClear();
+      internal.queueCurrentAccountReconciliation(31_000);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(renew).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(renew).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(renew).toHaveBeenCalledTimes(2);
+    } finally { manager.dispose(); vi.useRealTimers(); }
+  });
   it("claims all live-window accounts, releases saved accounts, and renews even with no active account here", async () => {
     const windows = vi.spyOn(windowAccounts, "readCrossWindowActiveAccountIds").mockResolvedValue(["other-window"]);
     await reconcile();
