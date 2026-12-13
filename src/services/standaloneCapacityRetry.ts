@@ -4,7 +4,7 @@ import type { AccountsRepository } from "../storage";
 import { getSqliteStateStore, type SqliteStateStore } from "../storage/sqliteState";
 import { getCodexHomeStateKey } from "../codex/authFile";
 import { getCodexManagerConfiguration, isAutoResumeEnabled, isRuntimeModuleEnabled, normalizeModelCapacityFailures, normalizeStandaloneCapacityRetryDelaySeconds } from "../infrastructure/config/extensionSettings";
-import { isCodexCapacityInterruption, isCodexPermissionInterruption, isCodexQuotaInterruption, isCodexStreamRateLimit } from "../domain/codexSessionState";
+import { isCodexCapacityInterruption, isCodexPermissionInterruption, isCodexQuotaInterruption, isCodexStreamRateLimit, isModelCapacityTag } from "../domain/codexSessionState";
 import { getCodexSessionLiveState } from "./codexSessionLive";
 import { readCodexCliSessionSummary, resolveCodexHome } from "./codexSessionResume";
 import { readCodexSessionPreferences } from "./codexSessionPreferences";
@@ -194,7 +194,7 @@ export function registerStandaloneCapacityRetry(
             const account = (
               await waitWithin(repo.listAccounts(), 5000, "Retry account inspection timed out.", runSignal)
             ).find((item) => item.isActive);
-            if (!account || account.enabled === false || !canUseAccount(account.id) || account.resetCreditAttempt || accountQuotaAvailability({ ...account, quotaError: undefined }) === 'exhausted') return;
+            if (!account || account.enabled === false || !canUseAccount(account.id) || account.resetCreditAttempt || account.tags?.some(isModelCapacityTag) || accountQuotaAvailability({ ...account, quotaError: undefined }) === 'exhausted') return;
             const session = await waitWithin(
               readCodexCliSessionSummary(retry.sessionId, home, false),
               5000,

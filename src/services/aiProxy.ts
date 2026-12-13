@@ -659,13 +659,13 @@ export class AiProxy {
         const status = result.status;
         const retryAfter=result.headers.get('retry-after');
         let backendError: unknown;
-        if (status === 400 && protocol || status === 429 && retryAfter === null) {
+        if (status === 400 && protocol || status === 429) {
           backendError = await readBackendError(result.body as ReadableStream<Uint8Array> | null, signal);
         } else {
           await result.body?.cancel();
         }
         if (status === 400 && protocol && isContextLimit(backendError)) throw contextLimitError(protocol);
-        const quotaRejected = status === 429 && backendError && typeof backendError === 'object' &&
+        const quotaRejected = status === 429 && retryAfter === null && backendError && typeof backendError === 'object' &&
           [(backendError as Json)['type'], (backendError as Json)['code']].some(code => code === 'usage_limit_reached' || code === 'insufficient_quota');
         if (status === 401 && renewal === 0 && account.tokenRefreshEnabled === true && tokens.refreshToken) {
           tokens = await waitWithin(
@@ -697,9 +697,11 @@ export class AiProxy {
               "[codexManager] API quota refresh failed after a confirmed rejection; selecting a verified replacement."
             );
           }
+          let switchScheduled = false;
           const switched = await waitWithin(
             maybeAutoSwitchForActiveQuota(this.repo, view, {
               ...(quotaRejected ? { quotaRejectedAccountId: account.id } : {}),
+              onSwitchScheduled: () => { switchScheduled = true; },
               canUseAccount: (id) => !signal.aborted && (id === account.id || !tried.has(id)) && this.canUseAccount(id)
             }),
             15_000,
@@ -718,6 +720,10 @@ export class AiProxy {
             )?.isActive === false
           )
             break;
+          if (switchScheduled)
+            throw new AiProxyError(status === 429 ? 429 : 503,
+              "An automatic account switch is scheduled. Retry after the switch.",
+              status === 429 ? "rate_limit_error" : "authentication_required");
         }
         if (status === 429)
           throw new AiProxyError(

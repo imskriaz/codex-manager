@@ -93,7 +93,7 @@ describe("provider network safety", () => {
     await expect(Promise.all([firstBatch, secondBatch, foreground])).resolves.toHaveLength(3);
   });
 
-  it("times out while queued and never starts an expired request", async () => {
+  it("starts the request timeout after a queued request gets a provider slot", async () => {
     vi.resetModules();
     const pending: Array<(response: Response) => void> = [];
     const fetchMock = vi.fn(() => new Promise<Response>((resolve) => pending.push(resolve)));
@@ -102,13 +102,14 @@ describe("provider network safety", () => {
 
     const first = fetchWithTimeout("https://example.test/one", {}, 2_000);
     const second = fetchWithTimeout("https://example.test/two", {}, 2_000);
-    const expired = fetchWithTimeout("https://example.test/expired", {}, 30, "Queued request");
-    await expect(expired).rejects.toThrow("Queued request timed out");
+    const expired = fetchWithTimeout("https://example.test/expired", {}, 2_000, "Queued request");
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2), { timeout: 1_000 });
     pending[0]!(new Response("ok"));
     pending[1]!(new Response("ok"));
     await Promise.all([first, second]);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3), { timeout: 1_000 });
+    pending[2]!(new Response("ok"));
+    await expect(expired).resolves.toMatchObject({ status: 200 });
   });
 
   it("honors caller cancellation while waiting for a provider slot", async () => {

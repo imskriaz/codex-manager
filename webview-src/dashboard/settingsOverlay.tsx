@@ -50,6 +50,7 @@ const AUTO_SWITCH_VALUES = Array.from({ length: 21 }, (_, index) => index);
 const AUTO_RESET_VALUES = Array.from({ length: 101 }, (_, index) => index);
 const CAPACITY_FAILURE_VALUES = Array.from({ length: 10 }, (_, index) => index + 1);
 const CAPACITY_RETRY_VALUES = Array.from({ length: 60 }, (_, index) => index + 1);
+const AUTO_SWITCH_DELAY_VALUES = Array.from({ length: 61 }, (_, index) => index);
 const CAPACITY_COOLDOWN_VALUES = Array.from({ length: 48 }, (_, index) => (index + 1) * 5);
 const WEBVIEW_ZOOM_VALUES = Array.from({ length: 7 }, (_, index) => 80 + index * 10);
 // Warning thresholds are intentionally available at every percentage point.
@@ -654,6 +655,16 @@ export function SettingsOverlay(props: {
                 onToggle={(enabled) => patchAndSend("autoSwitchEnabled", enabled)}
               >
                 <div class={`settings-stack ${props.settings.autoSwitchEnabled ? "" : "is-hidden"}`}>
+                  <SettingsDiscreteSlider
+                    value={props.settings.autoSwitchDelayMinutes ?? 0}
+                    values={AUTO_SWITCH_DELAY_VALUES}
+                    accent="violet"
+                    scaleValues={[0, 15, 30, 45, 60]}
+                    valueLabel={value => value === 0 ? "0 min" : `${value} min`}
+                    description={() => "Delay before Auto Switch"}
+                    onPreview={value => props.onPatchSettings({ autoSwitchDelayMinutes: value })}
+                    onCommit={value => patchAndSend("autoSwitchDelayMinutes", value)}
+                  />
                   <SettingsDiscreteSlider
                     value={props.settings.autoSwitchHourlyThreshold}
                     values={AUTO_SWITCH_VALUES}

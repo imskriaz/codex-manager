@@ -232,8 +232,8 @@ export class AccountsWorkbench {
     });
     await measureStep("registerAutoRefreshScheduler", () => {
       this.context.subscriptions.push(registerModelCapacitySwitch(this.repo, refreshers, id => this.encryptedSync.canAutomateAccount(id)));
-      this.context.subscriptions.push(registerQuotaRecoveryAutoResume(this.context, this.repo, id => this.encryptedSync.canAutomateAccount(id), accountId =>
-        maybeAutoSwitchForActiveQuota(this.repo, refreshers, { quotaRejectedAccountId: accountId, canUseAccount: id => this.encryptedSync.canAutomateAccount(id) })));
+      this.context.subscriptions.push(registerQuotaRecoveryAutoResume(this.context, this.repo, id => this.encryptedSync.canAutomateAccount(id), (accountId, onSwitchScheduled) =>
+        maybeAutoSwitchForActiveQuota(this.repo, refreshers, { quotaRejectedAccountId: accountId, onSwitchScheduled, canUseAccount: id => this.encryptedSync.canAutomateAccount(id) })));
       registerStandaloneCapacityRetry(this.context, this.repo, id => this.encryptedSync.canAutomateAccount(id));
       registerCodexGoalContinuation(this.context, this.repo, id => this.encryptedSync.canAutomateAccount(id));
       this.context.subscriptions.push(

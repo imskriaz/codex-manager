@@ -1756,6 +1756,7 @@ async function applyBackupSettings(settings: Record<string, unknown>): Promise<v
     "workspaceFileLimitMb",
     "standaloneCapacityRetryDelaySeconds",
     "autoSwitchEnabled",
+    "autoSwitchDelayMinutes",
     "modelCapacityAutoSwitchEnabled",
     "modelCapacityTagsEnabled",
     "modelCapacityFailureCount",

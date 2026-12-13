@@ -6,6 +6,7 @@ import { AccountsCommandService } from '../src/application/accounts/commandServi
 import type { CodexManagerAccountRecord, CodexTokens } from "../src/core/types";
 import type { AccountsRepository } from "../src/storage";
 import { clearQuotaCheckCoordination, recordPeerQuotaChecks } from "../src/services/quotaCheckCoordination";
+import { fireSqliteConfigurationChanges } from "../src/storage/configurationEvents";
 
 const { refreshQuotaMock, fetchResetCreditsMock, consumeResetCreditMock, clearTokenAutomationErrorMock, getTokenAutomationSnapshotMock } = vi.hoisted(
   () => ({
@@ -63,6 +64,65 @@ import {
 } from "../src/application/accounts/quota";
 import { setCurrentWindowRuntimeAccountId } from "../src/presentation/workbench/windowRuntimeAccount";
 import { clearAutoSwitchLock, consumeAutoSwitchNotice, getAutoSwitchRuntimeSnapshot, setAutoSwitchLock } from "../src/presentation/workbench/autoSwitchState";
+
+describe("configured Auto Switch delay", () => {
+  it.each(["switch", "recover", "manual", "manual generation", "disable", "shorten"] as const)(
+    "handles %s while a minute-long switch is pending", async outcome => {
+      vi.useFakeTimers();
+      Object.defineProperty(vscode.env, "appHost", { configurable: true, value: "node" });
+      clearQuotaCheckCoordination();
+      const settings: Record<string, unknown> = { autoSwitchEnabled: true, autoSwitchDelayMinutes: 1, autoSwitchRefreshAllBeforeSwitchEnabled: false };
+      const config = vi.spyOn(vscode.workspace, "getConfiguration").mockReturnValue({
+        get: (key: string, fallback: unknown) => settings[key] ?? fallback
+      } as never);
+      const active = createAccount("delay-source", true, 0, 0);
+      const next = createAccount("delay-target", false, 90, 90);
+      const repo = {
+        listAccounts: vi.fn(async () => [active, next]),
+        readManualAccountSelectionGeneration: vi.fn(async () => 1),
+        switchAccount: vi.fn(async () => { active.isActive = false; next.isActive = true; })
+      } as unknown as AccountsRepository;
+      const view = { refresh: vi.fn() };
+      const scheduled = vi.fn<(completion: Promise<boolean>) => void>();
+      try {
+        expect(await maybeAutoSwitchForActiveQuota(repo, view, { onSwitchScheduled: scheduled })).toBe(false);
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(await maybeAutoSwitchForActiveQuota(repo, view, { onSwitchScheduled: scheduled })).toBe(false);
+        expect(repo.switchAccount).not.toHaveBeenCalled();
+        const completion = scheduled.mock.calls[0]![0];
+        expect(scheduled.mock.calls[1]![0]).toBe(completion);
+        if (outcome === "recover") active.quotaSummary = createQuotaSummary({ hourly: 60, weekly: 70 });
+        if (outcome === "manual") expect(await maybeAutoSwitchForActiveQuota(repo, view, { userInitiated: true })).toBe(true);
+        if (outcome === "manual generation") vi.mocked(repo.readManualAccountSelectionGeneration).mockResolvedValue(2);
+        if (outcome === "disable") {
+          settings.autoSwitchEnabled = false;
+          fireSqliteConfigurationChanges(["autoSwitchEnabled"]);
+        }
+        if (outcome === "shorten") {
+          settings.autoSwitchDelayMinutes = 0;
+          fireSqliteConfigurationChanges(["autoSwitchDelayMinutes"]);
+          await vi.advanceTimersByTimeAsync(1);
+          expect(repo.switchAccount).toHaveBeenCalledOnce();
+        }
+        await vi.advanceTimersByTimeAsync(29_998);
+        if (outcome === "switch") expect(repo.switchAccount).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(2);
+        const automatic = outcome === "switch" || outcome === "shorten";
+        expect(await completion).toBe(automatic);
+        expect(repo.switchAccount).toHaveBeenCalledTimes(automatic || outcome === "manual" ? 1 : 0);
+        if (automatic) expect(repo.switchAccount).toHaveBeenCalledWith(next.id, {
+          expectedActiveAccountId: active.id, manualSelectionGeneration: 1
+        });
+      } finally {
+        settings.autoSwitchEnabled = false;
+        fireSqliteConfigurationChanges(["autoSwitchEnabled"]);
+        config.mockRestore();
+        Reflect.deleteProperty(vscode.env, "appHost");
+        vi.useRealTimers();
+      }
+    }
+  );
+});
 
 describe("Auto Resume account preparation", () => {
   beforeEach(() => {

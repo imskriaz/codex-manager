@@ -102,6 +102,7 @@ export function buildDashboardStateSignature(state: DashboardState): string {
     state.encryptedSyncEnabledSessionCount ?? "",
     state.settings.encryptedSyncRegistryOverrideEnabled ? "1" : "0",
     state.settings.autoSwitchEnabled ? "1" : "0",
+    state.settings.autoSwitchDelayMinutes ?? 0,
     state.settings.modelCapacityAutoSwitchEnabled ? "1" : "0",
     state.settings.modelCapacityTagsEnabled === false ? "0" : "1",
     state.settings.autoResumeRuntime ?? 'original-first',

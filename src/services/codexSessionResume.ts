@@ -2818,12 +2818,14 @@ export function parseCodexAppServerThreadItems(value: unknown): DashboardCliSess
       const parsed = parseAppServerThreadItem(item, `${turnIndex}-${itemIndex}`, status, timestamp);
       if (parsed) output.push({ ...parsed, ...(parsed.kind === 'plan' && parsed.status === 'inProgress' && status !== 'inProgress' ? { status: 'unknown' as const } : {}), ...(typeof turn.id === "string" ? { turnId: turn.id } : {}) });
     }
-    if (turn.error?.message && typeof turn.error.message === "string") {
+    if (turn.error && typeof turn.error === "object") {
       const turnId = typeof turn.id === "string" || typeof turn.id === "number" ? String(turn.id) : String(turnIndex);
+      const errorText = typeof turn.error.message === "string" ? turn.error.message :
+        typeof turn.error.codexErrorInfo === "string" ? turn.error.codexErrorInfo : safeDisplayJson(turn.error) ?? "Turn failed";
       output.push({
         id: `${turnId.slice(0, 250)}-error`,
         kind: "error",
-        text: turn.error.message.slice(0, MAX_SESSION_MESSAGE_CHARS),
+        text: errorText.slice(0, MAX_SESSION_MESSAGE_CHARS),
         title: "Turn failed",
         debug: safeDisplayJson(turn.error),
         status: "failed",
@@ -4311,7 +4313,15 @@ async function readRecentTranscriptTurnState(transcriptPath: string | undefined,
             state = cancelled && !quota && !capacity ? "stopped" : quota || (state === "quota-paused" && !cancelled) ? "quota-paused" : failed && !cancelled ? "failed" : "terminal";
             turnId = eventTurnId ?? turnId;
           }
-        } else if (type === "error" && record.will_retry !== true && record.willRetry !== true && record.payload?.will_retry !== true && record.payload?.willRetry !== true && (!eventTurnId || !turnId || eventTurnId === turnId)) {
+        } else if (type === "error" && (!eventTurnId || !turnId || eventTurnId === turnId)) {
+          const willRetry = record.will_retry === true || record.willRetry === true || record.payload?.will_retry === true || record.payload?.willRetry === true;
+          if (willRetry && isCodexCapacityInterruption(JSON.stringify(record))) {
+            capacityError = true;
+            if (state === "unknown") state = "active";
+            turnId = eventTurnId ?? turnId;
+            continue;
+          }
+          if (willRetry) continue;
           if (isCodexQuotaInterruption(JSON.stringify(record))) {
             state = "quota-paused";
             turnId = eventTurnId ?? turnId;

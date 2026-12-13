@@ -12,6 +12,7 @@ import {
   normalizeStandaloneCapacityRetryDelaySeconds,
   normalizeCurrentAutoRefreshMinutes,
   normalizeAutoSwitchLockMinutes,
+  normalizeAutoSwitchDelayMinutes,
   normalizeAutoSwitchThreshold,
   normalizeAutoResetWeeklyThreshold,
   normalizeDashboardTheme,
@@ -244,6 +245,12 @@ export async function handleDashboardSettingUpdate(
         updated = true;
       }
       break;
+    case "autoSwitchDelayMinutes":
+      if (typeof value === "number" && Number.isFinite(value)) {
+        await updateDashboardConfiguration(config, key, normalizeAutoSwitchDelayMinutes(value), target);
+        updated = true;
+      }
+      break;
     case "workspaceTextFileLimitMb":
       if (typeof value === 'number' && Number.isFinite(value)) {
         await updateDashboardConfiguration(config, key, normalizeWorkspaceTextFileLimitMb(value), target);
@@ -361,6 +368,7 @@ function resolveConfigurationTarget(
     key === "encryptedSyncEnabled" ||
     key === "encryptedSyncClaimAllAccountsEnabled" ||
     key === "autoSwitchWaitForSessionsEnabled" ||
+    key === "autoSwitchDelayMinutes" ||
     key === "fullCrossPcAccountSyncEnabled" ||
     key === "encryptedSyncVsCodeHeartbeatMinutes" ||
     key === "crossWindowAccountModeEnabled" ||

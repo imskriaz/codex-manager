@@ -46,10 +46,7 @@ export async function fetchWithTimeout(
     callerSignal?.addEventListener("abort", onCallerAbort, { once: true });
   }
   let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, timeoutMs);
+  let timer: ReturnType<typeof setTimeout> | undefined;
   let acquired = false;
   const bulk = providerRequestContext.getStore() === true;
 
@@ -57,6 +54,10 @@ export async function fetchWithTimeout(
     await acquireProviderRequestSlot(controller.signal, bulk);
     acquired = true;
     return await runWithSharedProviderSlot(controller.signal, bulk, async () => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
     const dispatcher = getCodexProxyDispatcher();
     if (dispatcher) {
       const response = (await undiciFetch(
@@ -87,7 +88,7 @@ export async function fetchWithTimeout(
     }
     throw error;
   } finally {
-    clearTimeout(timer);
+    if (timer) clearTimeout(timer);
     callerSignal?.removeEventListener("abort", onCallerAbort);
     if (acquired) releaseProviderRequestSlot(bulk);
   }

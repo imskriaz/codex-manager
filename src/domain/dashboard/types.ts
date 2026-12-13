@@ -32,6 +32,7 @@ export type DashboardSettingKey =
   | "modelCapacityFailureCount"
   | "modelCapacityCooldownMinutes"
   | "autoSwitchEnabled"
+  | "autoSwitchDelayMinutes"
   | "autoSwitchWaitForSessionsEnabled"
   | "autoResumeEnabled"
   | "autoResumeRuntime"
@@ -98,6 +99,7 @@ export interface DashboardSettings {
   modelCapacityFailureCount?: number;
   modelCapacityCooldownMinutes?: number;
   autoSwitchEnabled: boolean;
+  autoSwitchDelayMinutes?: number;
   autoSwitchWaitForSessionsEnabled?: boolean;
   hourlyQuotaControlEnabled: boolean;
   /** Restore local parent Codex conversation tabs after VS Code restarts. */

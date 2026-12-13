@@ -120,14 +120,16 @@ it('reports result-storage failure and retains its durable claim without replayi
 const queuedRows = (count: number) => Array.from({length:count},(_,i)=>({id:`bbbbbbbb-bbbb-bbbb-bbbb-${String(i).padStart(12,'0')}`,title:`Task ${i}`,status:'idle' as 'idle' | 'running' | 'unknown',interrupted:true}));
 const queueRows = (rows: ReturnType<typeof queuedRows>, priority=1) => { for(const row of rows) writeCodexSessionPreference(mocks.home,row.id,{queue:true,priority,queueRevision:'batch'}); };
 
-it('dispatches every equal-priority item beyond eight while preserving the startup limit and waiting before a lower priority', async () => {
+it('limits equal-priority queue startup to two sessions before waiting for release', async () => {
   const rows=queuedRows(13), accepted=new Map<string,()=>void>();
   queueRows(rows.slice(0,12));queueRows(rows.slice(12),2);
   mocks.sessions.mockImplementation(async()=>rows.map(row=>({...row})));
   mocks.resume.mockImplementation((id:string)=>new Promise(resolve=>{accepted.set(id,()=>{rows.find(row=>row.id===id)!.status='running';resolve('continued');});}));
-  start();await vi.waitFor(()=>expect(mocks.resume).toHaveBeenCalledTimes(8));
-  for(const accept of [...accepted.values()]) accept();
-  await vi.waitFor(()=>expect(mocks.resume).toHaveBeenCalledTimes(12));
+  start();await vi.waitFor(()=>expect(mocks.resume).toHaveBeenCalledTimes(2));
+  for(let batch=0; batch<5; batch++) {
+    for(const accept of [...accepted.values()]) accept();
+    await vi.waitFor(()=>expect(mocks.resume).toHaveBeenCalledTimes(Math.min(12, 2 * (batch + 2))));
+  }
   for(const [id,accept] of accepted) if(rows.find(row=>row.id===id)?.status!=='running') accept();
   await vi.waitFor(()=>expect([...readCodexSessionPreferences(mocks.home,rows.slice(0,12).map(row=>row.id)).values()].every(value=>value.queue!==true)).toBe(true));
   await drain();expect(mocks.resume).toHaveBeenCalledTimes(12);

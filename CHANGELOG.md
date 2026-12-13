@@ -1,6 +1,7 @@
 # Changelog
 ## 3.1.1
 Unreleased.
+- Add a 0 to 60 minute delay before an automatic account switch.
 - Add Last used account sorting and show the recorded usage date in cards and list rows when selected.
 - Check only the selected Windows conversation during manual sends and avoid duplicate background account renewals during outages.
 - Steer queued messages across local Manager windows and find active conversations on later pages in connected desktop and VS Code sessions.

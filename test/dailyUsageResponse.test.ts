@@ -91,6 +91,7 @@ describe("daily usage response validation", () => {
 
   it("times out a provider whose response body stalls", async () => {
     vi.useFakeTimers();
+    vi.setSystemTime(new Date(Date.now() + 120_000));
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(new ReadableStream())));
     const result = fetchDailyUsageBreakdown(tokens);
     const failed = expect(result).rejects.toThrow(/timed out after 15s/);

@@ -2,7 +2,7 @@
   "name": "codex-manager",
   "displayName": "Codex Manager",
   "description": "Run standalone or in VS Code. Manage Codex and Claude sessions, accounts, quota, Auto Resume, tasks, files, Git, terminals, browser tools, and connected PCs.",
-  "version": "3.1.1-pre.3",
+  "version": "3.1.1-pre.4",
   "publisher": "imskriaz",
   "preview": false,
   "icon": "media/product-icons/codex-openai.png",
@@ -168,6 +168,14 @@
           "type": "boolean",
           "default": true,
           "markdownDescription": "Switch accounts when current quota reaches either configured limit."
+        },
+        "codexManager.autoSwitchDelayMinutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60,
+          "default": 0,
+          "scope": "machine",
+          "markdownDescription": "Minutes to wait after Auto Switch triggers before changing accounts. Zero switches without an added delay. Manual switching is immediate."
         },
         "codexManager.modelCapacityTagsEnabled": {
           "type": "boolean",

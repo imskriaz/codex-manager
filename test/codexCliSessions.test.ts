@@ -551,6 +551,13 @@ describe("Codex session integration", () => {
     ]);
   });
 
+  it("keeps structured turn errors when the provider omits a message", () => {
+    const items = parseCodexAppServerThreadItems({
+      thread: { turns: [{ id: "structured-failure", status: "failed", error: { codexErrorInfo: "server_overloaded" } }] }
+    });
+    expect(items).toMatchObject([{ id: "structured-failure-error", kind: "error", text: "server_overloaded", status: "failed" }]);
+  });
+
   it("maps persisted Codex activities when app-server content is unavailable", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "codex-cli-activity-"));
     roots.push(root);

@@ -12,6 +12,7 @@ import { availableCodexSessionLiveSlots } from "./codexSessionLive";
 import { readCodexSessionPreferences } from "./codexSessionPreferences";
 import { CodexNativeOwnerUnavailableError, GOAL_CONTINUATION_TURN_NAMESPACE, readCodexCliSessionSummary, readCompletedCodexSessionTurns, resolveCodexHome, resumeCodexSessionGoal } from "./codexSessionResume";
 import { publishDashboardRealtime, subscribeDashboardRealtime } from "./dashboardRealtime";
+import { isModelCapacityTag } from "../domain/codexSessionState";
 
 const SCAN_INTERVAL_MS = 15_000;
 const MAX_STARTS_PER_SCAN = 4;
@@ -52,7 +53,7 @@ export function registerCodexGoalContinuation(
         const key = prefix + id;
         if (store.get(GOAL_CONTINUATION_TURN_NAMESPACE, key) === turnId || failed.get(key) === turnId) continue;
         const account = (await waitWithin(repo.listAccounts(), 5_000, "Goal account inspection timed out.", controller.signal)).find(item => item.isActive);
-        if (!account || account.enabled === false || account.resetCreditAttempt || !canUseAccount(account.id) || accountQuotaAvailability(account) === "exhausted") break;
+        if (!account || account.enabled === false || account.resetCreditAttempt || account.tags?.some(isModelCapacityTag) || !canUseAccount(account.id) || accountQuotaAvailability(account) === "exhausted") break;
         const privateHost = vscode.env.appHost === "node";
         const session = await waitWithin(readCodexCliSessionSummary(id, home, false), 5_000, "Goal session inspection timed out.", controller.signal);
         if (!isCurrent()) break;

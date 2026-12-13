@@ -24,6 +24,14 @@ export function normalizeStandaloneCapacityRetryDelaySeconds(value: number): num
   return Number.isFinite(value) ? Math.max(1, Math.min(60, Math.round(value))) : 5;
 }
 
+export function normalizeAutoSwitchDelayMinutes(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, Math.min(60, Math.round(value))) : 0;
+}
+
+export function getAutoSwitchDelayMs(config = getCodexManagerConfiguration()): number {
+  return normalizeAutoSwitchDelayMinutes(config.get<number>("autoSwitchDelayMinutes", 0)) * 60_000;
+}
+
 export class ExtensionSettingsStore {
   getDashboardSettings(): DashboardSettings {
     const config = getCodexManagerConfiguration();
@@ -59,6 +67,7 @@ export class ExtensionSettingsStore {
       dailyTokenUsageIntervalMinutes: normalizeDailyTokenUsageIntervalMinutes(config.get<number>("dailyTokenUsageIntervalMinutes", 60)),
       dailyTokenUsageEnabled: config.get<boolean>("dailyTokenUsageEnabled", false),
       autoSwitchEnabled: config.get<boolean>("autoSwitchEnabled", true),
+      autoSwitchDelayMinutes: getAutoSwitchDelayMs(config) / 60_000,
       modelCapacityAutoSwitchEnabled: config.get<boolean>('modelCapacityAutoSwitchEnabled', true),
       modelCapacityTagsEnabled: config.get<boolean>('modelCapacityTagsEnabled', true),
       modelCapacityFailureCount: normalizeModelCapacityFailures(config.get<number>('modelCapacityFailureCount', 3)),

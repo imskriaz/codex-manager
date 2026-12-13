@@ -4,7 +4,7 @@ import { needsTokenRefresh } from '../auth/oauth';
 import { compareCodexManagerAccountAutoQueueOrder, getAccountAutoQueuePolicy, toAutoQueueOrderValue } from '../application/accounts/autoQueueOrder';
 import type { CodexManagerAccountRecord } from '../core/types';
 import { hasAutoQueueCapability, isAutoQueueCandidateEligible } from '../domain/autoQueuePolicy';
-import { getCodexManagerConfiguration, getQuotaWarningThresholds, isAutoResumeEnabled, isRuntimeModuleEnabled } from '../infrastructure/config/extensionSettings';
+import { getAutoSwitchDelayMs, getCodexManagerConfiguration, getQuotaWarningThresholds, isAutoResumeEnabled, isRuntimeModuleEnabled } from '../infrastructure/config/extensionSettings';
 import { isAutoSwitchLocked } from '../presentation/workbench/autoSwitchState';
 import type { AccountsRepository } from '../storage';
 import { getSqliteStateStore } from '../storage/sqliteState';
@@ -53,7 +53,7 @@ export function registerStandaloneQuotaRecovery(
   const optionsEnabled = () => isRuntimeModuleEnabled('codex') && isAutoResumeEnabled() && getCodexManagerConfiguration().get<boolean>('cliIntegrationEnabled', false);
   const available = (item: CodexManagerAccountRecord) => item.enabled !== false && !item.resetCreditAttempt && canUseAccount(item.id);
   const findBackup = async (home: string, accounts: CodexManagerAccountRecord[], signal: AbortSignal) => {
-    const candidates = accounts.filter(item => !item.isActive && available(item)).sort(compareCodexManagerAccountAutoQueueOrder);
+    const candidates = accounts.filter(item => !item.isActive && available(item) && !item.tags?.some(tag => /^capacity$|^c[1-9][0-9]*$/i.test(tag))).sort(compareCodexManagerAccountAutoQueueOrder);
     let unchecked: CodexManagerAccountRecord | undefined;
     for (const account of candidates) {
       const tokens = await waitWithin(repo.getTokens(account.id, { bypassCache: true }), 1_000, 'Backup credentials could not be verified.', signal)
@@ -149,6 +149,7 @@ export function registerStandaloneQuotaRecovery(
       const generation = await repo.readManualAccountSelectionGeneration();
       let replacement = source;
       if (homeAuth === job.auth) {
+        if (Date.now() < job.createdAt + getAutoSwitchDelayMs()) return;
         const busy = async () => await hasStandaloneQuotaWriters(home, signal) ||
           getCodexManagerConfiguration().get<boolean>('autoSwitchWaitForSessionsEnabled', false) &&
           (await readRunningCodexSessionIds(home, signal)).length > 0;

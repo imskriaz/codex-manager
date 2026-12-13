@@ -30,7 +30,7 @@ export function registerQuotaRecoveryAutoResume(
   context: vscode.ExtensionContext,
   repo: AccountsRepository,
   canUseAccount: (id: string) => boolean,
-  selectAfterRejection?: (accountId: string) => Promise<boolean>
+  selectAfterRejection?: (accountId: string, onSwitchScheduled?: (completion: Promise<boolean>) => void) => Promise<boolean>
 ): vscode.Disposable {
   let disposed = false,
     running = false,
@@ -43,11 +43,30 @@ export function registerQuotaRecoveryAutoResume(
   let quotaRefresh: { accountId?: string } | undefined, lastFailureAt = 0;
   let lastFailureAccountId: string | undefined;
   let selectionAccepted = false;
+  let scheduledSelection: Promise<boolean> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let attempts = 0;
   let verificationAttempts = 0;
   let retryHome: string | undefined;
   const switchEnabled = () => Boolean(selectAfterRejection) && getCodexManagerConfiguration().get<boolean>('autoSwitchEnabled', true);
+  const requestSelection = (accountId: string) => {
+    const home = resolveCodexHome();
+    const onSwitchScheduled = (completion: Promise<boolean>) => {
+      if (scheduledSelection === completion) return;
+      scheduledSelection = completion;
+      void completion.then(switched => {
+        if (scheduledSelection !== completion) return;
+        scheduledSelection = undefined;
+        if (disposed || home !== resolveCodexHome() || lastFailureAccountId !== accountId) return;
+        selectionAccepted = switched;
+        void check();
+      });
+    };
+    const configuredDelay = getCodexManagerConfiguration().get<number>('autoSwitchDelayMinutes', 0);
+    return typeof configuredDelay === 'number' && configuredDelay > 0
+      ? selectAfterRejection!(accountId, onSwitchScheduled)
+      : selectAfterRejection!(accountId);
+  };
   const resetRetry = () => {
     attempts = 0;
     verificationAttempts = 0;
@@ -74,7 +93,7 @@ export function registerQuotaRecoveryAutoResume(
         key = `codexManager.quotaRecovery:${home}`;
       if (retryHome !== home) {
         if (retryHome !== undefined) {
-          interrupted.clear(); lastFailureAt = 0; lastFailureAccountId = undefined; selectionAccepted = false;
+          interrupted.clear(); lastFailureAt = 0; lastFailureAccountId = undefined; selectionAccepted = false; scheduledSelection = undefined;
         }
         retryHome = home; observedAccountId = undefined; resetRetry();
       }
@@ -117,18 +136,18 @@ export function registerQuotaRecoveryAutoResume(
       observedAccountId = active.id;
       // A replacement account must not inherit the failed account's retry delay.
       if (Date.now() < retryAt && !switched) return;
-      if (switched) resetRetry();
+      if (switched) { scheduledSelection = undefined; resetRetry(); }
       if (switched && isAutoResumeAvailable()) {
         await waitWithin(Promise.resolve(context.workspaceState.update(key, true)), 5_000, 'Account switch recovery could not be saved.');
         pending = true;
       }
       // Failure notifications can arrive before the rejected writer releases its turn.
-      if ((pending || !isAutoResumeAvailable()) && lastFailureAt > 0 && lastFailureAccountId === active.id && selectAfterRejection && switchEnabled() && !selectionAccepted && !quotaRefresh) {
+      if (!scheduledSelection && (pending || !isAutoResumeAvailable()) && lastFailureAt > 0 && lastFailureAccountId === active.id && selectAfterRejection && switchEnabled() && !selectionAccepted && !quotaRefresh) {
         if (attempts >= MAX_RECOVERY_ATTEMPTS) return;
         attempts++;
         scheduleRetry();
-        if (await waitWithin(selectAfterRejection(active.id), 30_000, 'Automatic quota selection is still pending. Saved recovery was retained.')) { selectionAccepted = true; dirty = true; }
-        else if (attempts >= MAX_RECOVERY_ATTEMPTS)
+        if (await waitWithin(requestSelection(active.id), 30_000, 'Automatic quota selection is still pending. Saved recovery was retained.')) { selectionAccepted = true; dirty = true; }
+        else if (!scheduledSelection && attempts >= MAX_RECOVERY_ATTEMPTS)
           publishDashboardRealtime({ type: 'dashboard:notice', level: 'warning', message: 'Automatic quota switching paused after 3 attempts. Saved work was kept. Check account availability and resume manually.' });
         return;
       }
@@ -159,6 +178,7 @@ export function registerQuotaRecoveryAutoResume(
       }
       if (
         !pending ||
+        scheduledSelection ||
         attempts >= MAX_RECOVERY_ATTEMPTS ||
         (quotaRefresh && (!quotaRefresh.accountId || quotaRefresh.accountId === active.id)) ||
         (lastFailureAt > 0 && (!lastFailureAccountId || lastFailureAccountId === active.id) && (active.lastQuotaAt ?? 0) < lastFailureAt) ||
@@ -261,7 +281,10 @@ export function registerQuotaRecoveryAutoResume(
         if (!disposed && active && active.enabled !== false && canUseAccount(active.id) && (!refresh.accountId || refresh.accountId === active.id)) {
           refresh.accountId = active.id;
           lastFailureAccountId = active.id;
-          if (selectAfterRejection && switchEnabled() && rejectedAccountId === active.id && await selectAfterRejection(active.id)) { selectionAccepted = true; return; }
+          if (selectAfterRejection && switchEnabled() && rejectedAccountId === active.id) {
+            if (await requestSelection(active.id)) { selectionAccepted = true; return; }
+            if (scheduledSelection) return;
+          }
           if (disposed) return;
           await vscode.commands.executeCommand('codexManager.refreshQuota', active);
         }

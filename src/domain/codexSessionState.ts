@@ -21,8 +21,8 @@ export function isCodexCapacityInterruption(message: string): boolean {
   // `codex_error_info` value such as `server_overloaded` or
   // `model_at_capacity`. Normalize camelCase first so both forms feed the
   // existing Capacity tag and recovery pipeline.
-  const normalized = message.replace(/([a-z])([A-Z])/g, "$1_$2");
-  return /\b(?:model|server|provider)[_ -]+(?:is[_ -]+(?:currently[_ -]+)?)?at[_ -]+capacity\b|\b(?:model|server|provider)[_ -]+(?:is[_ -]+)?(?:server[_ -]+)?overloaded\b|\b(?:provider|model)[_ -]+capacity\b/i.test(normalized);
+  const normalized = message.replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase();
+  return /\b(?:model|server|provider)[_ -]+(?:is[_ -]+(?:currently[_ -]+)?)?at[_ -]+capacity\b|\b(?:model|server|provider)[_ -]+(?:is[_ -]+)?(?:server[_ -]+)?overloaded\b|\b(?:provider|model)[_ -]+capacity\b|\b(?:capacity_exceeded|insufficient_capacity|over_capacity|at_capacity|engine_overloaded|high_demand)\b|\b(?:http|status|status_code|http_status|http_status_code|code)[^0-9]{0,12}503\b/.test(normalized);
 }
 
 /** Only explicit execution-policy failures qualify; cancellation and ordinary file errors do not. */

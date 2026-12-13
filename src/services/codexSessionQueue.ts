@@ -66,7 +66,7 @@ export function registerCodexSessionQueue(context: vscode.ExtensionContext): voi
           fingerprint = nextFingerprint;
           const eligible = new Map([...readQueuedCodexSessionPreferences(home)].filter(([id]) => !isExplicitSessionGoalPause(home, id)));
           const group = nextQueuedSessions(sessions, eligible);
-          await runWithConcurrencyLimit(group.slice(0, capacity), 8, async session => {
+          await runWithConcurrencyLimit(group.slice(0, capacity), Math.min(2, capacity), async session => {
             if (disposed || launchSignal.aborted || resolveCodexHome() !== home || (!getCodexManagerConfiguration().get<boolean>('cliIntegrationEnabled', false) || !isRuntimeModuleEnabled('codex'))) return;
             if (availableCodexSessionLiveSlots() === 0) return;
             const preference = eligible.get(session.id);

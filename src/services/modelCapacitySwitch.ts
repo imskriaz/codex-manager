@@ -156,6 +156,7 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
   const sources = new Map<string, { home: string; accountId: string }>();
   const startedAt = Date.now();
   const observed = new Set<string>();
+  const capacityRetryEvidence = new Set<string>();
   const historyRetries = new Map<string, NodeJS.Timeout>();
   let disposed = false, revision = 0, queued = 0;
   let pending = Promise.resolve();
@@ -209,21 +210,24 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
     if (source.home !== home || source.accountId !== accountId) return;
     const activeAccount = captureSessionAccount() === accountId;
     const eventId = JSON.stringify([state.sessionId, state.turnId ?? state.streamId]);
+    const retryEvidenceKey = `${home}:${state.sessionId}:${state.turnId ?? state.streamId}`;
     const live = state.status === 'running' || state.status === 'starting';
     if (live && activeAccount) revision++;
-    const failure = JSON.stringify([state.error, state.messages.filter(item => item.kind === 'error' && (live ? item.status === 'inProgress' : item.status !== 'inProgress' && item.status !== 'interrupted'))]);
-    const capacity = (live || state.status === 'failed') && !isCodexQuotaInterruption(failure) && isCodexCapacityInterruption(failure);
+    const failure = JSON.stringify([state.error, state.messages.filter(item => item.kind === 'error' && (live ? item.status === 'inProgress' : true))]);
+    const capacity = (live || state.status === 'failed') && !isCodexQuotaInterruption(failure) &&
+      (isCodexCapacityInterruption(failure) || capacityRetryEvidence.has(retryEvidenceKey));
     if (live ? !capacity : state.status !== 'failed' && state.status !== 'completed') return;
     const retryMessage = state.messages.find(item => item.kind === 'error' && item.status === 'inProgress' && isCodexCapacityInterruption(JSON.stringify(item)));
     const observationId = live ? JSON.stringify(['retry', eventId, retryMessage?.id]) : eventId;
     if (observed.has(observationId)) return;
     if (capacity) {
+      if (live) capacityRetryEvidence.add(retryEvidenceKey);
       // Keep only a safe diagnostic. Provider payloads can include private details.
       const message = /\b(?:server|provider)[_ -]*(?:is[_ -]*)?(?:server[_ -]*)?overloaded\b/i.test(failure)
         ? 'Server overloaded' : 'Selected model is at capacity';
       saveHistory(accountId, live ? observationId : eventId, state.updatedAt, message);
     }
-    if (live || !activeAccount || !canUseAccount(accountId)) return;
+    if (live || !canUseAccount(accountId)) return;
     const policyEnabled = enabled();
     const taggingEnabled = capacityTagsEnabled();
     observed.add(observationId); if (observed.size > 512) observed.delete(observed.values().next().value!);
@@ -245,6 +249,7 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
         ? ((policyEnabled && enabled()) || (taggingEnabled && capacityTagsEnabled()) ? true : undefined)
         : state.status === 'completed' || state.status === 'failed' ? false : undefined;
       const next = countModelCapacityOutcome(previous, accountId, eventId, outcome);
+      if (!live) capacityRetryEvidence.delete(retryEvidenceKey);
       if (next === previous) return;
       if (next.count === 0 && outcome !== undefined && canUseAccount(accountId)) {
         const tags = tagLedger();
@@ -287,8 +292,13 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
       if (!policyEnabled || !enabled() || next.count < threshold) return;
       const needed = () => !disposed && epoch === revision && enabled() && recentCapacityFailures(next).length >= normalizeModelCapacityFailures(getCodexManagerConfiguration().get<number>('modelCapacityFailureCount', 3)) && home === resolveCodexHome() && captureSessionAccount() === accountId;
       if (!needed()) return;
-      const switched = await maybeAutoSwitchForActiveQuota(repo, view, { canUseAccount, modelCapacityAccountId: accountId, capacityStillNeeded: needed });
-      if (!switched) warn('Model capacity threshold reached. Automatic switching was deferred by account availability, ownership or lock rules. The capacity failure was saved for recovery.');
+      if (!activeAccount) return;
+      const reportDeferred = () => warn('Model capacity threshold reached. Automatic switching was deferred by account availability, ownership or lock rules. The capacity failure was saved for recovery.');
+      let scheduled = false;
+      const switched = await maybeAutoSwitchForActiveQuota(repo, view, { canUseAccount, modelCapacityAccountId: accountId, capacityStillNeeded: needed,
+        onSwitchScheduled: completion => { scheduled = true; void completion.then(result => { if (!result && needed()) reportDeferred(); }); }
+      });
+      if (!switched && !scheduled) reportDeferred();
     }, { background: true, waitMs: CAPACITY_LEASE_WAIT_MS })).catch(error => {
       observed.delete(observationId);
       console.warn('[codexManager] model capacity recovery could not complete', error);
@@ -309,8 +319,12 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
           return !disposed && epoch === revision && enabled() && home === resolveCodexHome() && captureSessionAccount() === accountId && canUseAccount(accountId) && count >= normalizeModelCapacityFailures(getCodexManagerConfiguration().get<number>('modelCapacityFailureCount', 3));
         };
         if (!needed()) return;
-        const switched = await maybeAutoSwitchForActiveQuota(repo, view, { canUseAccount, modelCapacityAccountId: accountId, capacityStillNeeded: needed });
-        if (!switched) warn('The saved capacity count meets the new threshold. Switching was deferred by account availability, ownership, lock or running-session rules.');
+        const reportDeferred = () => warn('The saved capacity count meets the new threshold. Switching was deferred by account availability, ownership, lock or running-session rules.');
+        let scheduled = false;
+        const switched = await maybeAutoSwitchForActiveQuota(repo, view, { canUseAccount, modelCapacityAccountId: accountId, capacityStillNeeded: needed,
+          onSwitchScheduled: completion => { scheduled = true; void completion.then(result => { if (!result && needed()) reportDeferred(); }); }
+        });
+        if (!switched && !scheduled) reportDeferred();
       }, { background: true, waitMs: CAPACITY_LEASE_WAIT_MS })).catch(error => warn(error instanceof Error ? error.message : 'The new capacity threshold could not be checked.')).finally(() => { queued--; });
       return;
     }
