@@ -110,6 +110,12 @@ export async function startNodeHost(): Promise<void> {
     await repo.init();
     const deadline = Date.now() + 8_000;
     const handoff = process.env["CODEX_MANAGER_HANDOFF"] === "1";
+    if (!preflight && !handoff) {
+      const config = getCodexManagerConfiguration();
+      if (!config.get<boolean>("webDashboardEnabled", false)) {
+        await config.update?.("webDashboardEnabled", true, vscode.ConfigurationTarget.Global);
+      }
+    }
     let waitingForStartup = false;
     for (;;) {
       try {

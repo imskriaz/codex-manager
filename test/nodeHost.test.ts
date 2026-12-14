@@ -133,6 +133,29 @@ it('retries a locked startup database before exposing readiness or running recov
   expect(host.background).toHaveBeenCalledOnce();
 });
 
+it("enables Web Dashboard automatically for direct standalone launches when disabled", async () => {
+  const update = vi.fn().mockResolvedValue(undefined);
+  vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
+    get: (key: string, fallback: unknown) => key === "webDashboardEnabled" ? false : fallback,
+    update
+  } as never);
+  await startNodeHost();
+  expect(update).toHaveBeenCalledWith("webDashboardEnabled", true, vscode.ConfigurationTarget.Global);
+  expect(host.start).toHaveBeenCalledOnce();
+});
+
+it("preserves a disabled Web Dashboard setting during VS Code handoff launches", async () => {
+  vi.stubEnv("CODEX_MANAGER_HANDOFF", "1");
+  const update = vi.fn().mockResolvedValue(undefined);
+  vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
+    get: (key: string, fallback: unknown) => key === "webDashboardEnabled" ? false : fallback,
+    update
+  } as never);
+  host.listening.mockReturnValue(false);
+  await expect(startNodeHost()).rejects.toThrow("Enable Web Dashboard");
+  expect(update).not.toHaveBeenCalled();
+});
+
 it("reports an inactive dashboard as a startup failure before saving its PID or starting recovery", async () => {
   host.listening.mockReturnValue(false);
   await expect(startNodeHost()).rejects.toThrow("Enable Web Dashboard");
