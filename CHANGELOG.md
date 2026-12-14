@@ -1,6 +1,6 @@
 # Changelog
 ## 3.1.1
-Unreleased.
+Released December 14, 2026.
 - Enable the local web dashboard automatically on direct standalone launches when no VS Code handoff disabled it.
 - Add a 0 to 60 minute delay before an automatic account switch.
 - Add Last used account sorting and show the recorded usage date in cards and list rows when selected.
