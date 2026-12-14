@@ -357,6 +357,12 @@ const mockHost = `(() => {
           messageReads++;
           if(location.search.includes('missing-transcript')) error = 'The session transcript was not found on this PC.';
           payload = {cliSession:sessions.find(s => s.id === message.payload.sessionId),cliSessionMessages:window.__newSessionHistories?.[message.payload.sessionId] ?? window.__questionHistory ?? (messageReads > 1 && !${process.argv.includes('--session-file-links')} ? [...messages,{id:'live',kind:'message',role:'assistant',text:'Live transcript update'}] : messages),...(window.__steerState?.sessionId===message.payload.sessionId?{cliSessionLive:window.__steerState}:{})};
+          if (${process.argv.includes('--conversation-history')}) {
+            const older = message.payload.sessionHistory?.before === 'older-page';
+            payload.cliSession = { ...payload.cliSession, status: 'idle' };
+            payload.cliSessionHistory = { olderThan: older ? undefined : 'older-page', warnings: [] };
+            payload.cliSessionMessages = [{id:older?'older':'recent',kind:'message',role:older?'user':'assistant',text:older?'Older fixture message':'Recent fixture message'}];
+          }
         } else if(message.action === 'getCodexSubAgentMessages' && window.__failAgentRead) error='Agent transcript unavailable. Saved messages were kept.';
         else if(message.action === 'getCodexSubAgentMessages') payload = {cliSubAgentSession:sessions.find(s => s.id === message.payload.sessionId),cliSubAgentMessages:window.__agentHistory ?? [{id:'agent-msg',kind:'message',role:'assistant',text:'Agent reviewer message'}]};
         else if(message.action === 'saveWorkspaceFile') {if(window.__failFileSave)error='Simulated revision conflict. Your draft was kept.';else payload={workspaceFile:{path:message.payload.filePath,content:message.payload.fileContent,kind:'text',language:'typescript',mimeType:'text/plain',size:message.payload.fileContent.length,revision:'saved-revision'},notice:{level:'info',message:'File saved.'}};}
@@ -1888,6 +1894,28 @@ try {
       assert.deepEqual(errors,[]);
       results.push({width,height,checks:'Top-layer queue, no layout shift, consistent icons, validation, keyboard, custom priority, update/remove, queue full, disconnect/reconnect'});
       await context.close(); continue;
+    }
+    if (process.argv.includes('--conversation-history')) {
+      await page.goto(`${origin}/workspace/${parentId}`);
+      const button = page.locator('.cli-history-button');
+      await button.waitFor();
+      const target = await button.boundingBox();
+      const viewport = await page.locator('.cli-message-viewport').boundingBox();
+      assert.ok(Math.abs(target.x + target.width / 2 - viewport.x - viewport.width / 2) < 2, 'History control is centered');
+      if (width <= 760) assert.ok(target.height >= 44, 'History control has a mobile touch target');
+      await page.evaluate(() => { window.__holdNextMessageRead = true; });
+      await button.click();
+      await page.getByRole('button', { name: 'Loading older messages…' }).waitFor();
+      assert.equal(await button.isDisabled(), true);
+      await page.waitForFunction(() => window.__heldMessageResult);
+      await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: window.__heldMessageResult })));
+      await page.getByText('Older fixture message', { exact: true }).waitFor();
+      await page.getByText('Recent fixture message', { exact: true }).waitFor();
+      await button.waitFor({ state: 'hidden' });
+      assert.deepEqual(errors, []);
+      results.push({ width, height, checks: 'Centered older-messages control, touch target, loading state, prepend and exhaustion' });
+      await context.close();
+      continue;
     }
     if (process.argv.includes('--session-file-links')) {
       page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });

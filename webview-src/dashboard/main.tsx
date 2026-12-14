@@ -3444,6 +3444,10 @@ function App() {
               composerConfig={cliComposerConfig}
               loading={cliListLoading}
               messagesLoading={state.pendingActions.some(request => request.action === "getCodexCliSessionMessages" && sameCliSessionTarget(messageRequests.current.get(request.requestId), selectedCliSession))}
+              olderMessagesLoading={state.pendingActions.some(request => {
+                const target = messageRequests.current.get(request.requestId);
+                return target?.before !== undefined && sameCliSessionTarget(target, selectedCliSession);
+              })}
               sending={isActionPending("sendCodexCliSessionMessage") && [...turnRequests.current.values()].some((target) => sameCliSessionTarget(target, selectedCliSession))}
               stopping={isActionPending("cancelCodexCliSessionTurn")}
               isSessionPending={session => state.pendingActions.some(request => sameCliSessionTarget(sessionActionRequests.current.get(request.requestId), session))}
@@ -3525,9 +3529,9 @@ function App() {
                 setCliSessionMessages([]);
                 setCliSessionMessagesError(undefined);
               }}
-              onRefreshMessages={() =>
+              onRefreshMessages={(automatic) =>
                 selectedCliSession &&
-                requestCliSessionMessages(selectedCliSession.id, selectedCliSession.deviceId, true, false)
+                requestCliSessionMessages(selectedCliSession.id, selectedCliSession.deviceId, true, automatic === true)
               }
               onRefreshEnvironment={(projectPath, includeBranchDiff, gitHistory, automatic = false) => {
                 if (includeBranchDiff) setWorkspaceEnvironment((current) => current ? { ...current, branchDiff: undefined, branchDiffBase: undefined, branchDiffTruncated: undefined } : current);

@@ -64,8 +64,8 @@ function cliSessionKey(session: DashboardCliSessionSummary): string {
 const SESSION_METADATA = ["provider","nativeQuota","model","reasoningEffort","sandboxMode","access","tokenUsage","goal","sessionSurface","subAgent","parentSessionId","agentName","archived"] as const;
 
 function sessionRuntime(session: DashboardCliSessionSummary) {
-  const { status, statusCheckedAt, locked, canStop, steerTurnId, statusError, runningBy, runningSince, interrupted, stopped } = session;
-  return { status, statusCheckedAt, locked, canStop, steerTurnId, statusError, runningBy, runningSince, interrupted, stopped };
+  const { status, statusCheckedAt, locked, canStop, steerTurnId, statusError, runningBy, runningSince, responseRetry, interrupted, stopped } = session;
+  return { status, statusCheckedAt, locked, canStop, steerTurnId, statusError, runningBy, runningSince, responseRetry, interrupted, stopped };
 }
 
 /** Missing metadata is inconclusive; explicit goal removal and runtime status remain authoritative. */

@@ -895,6 +895,7 @@ export interface DashboardCliSessionSummary {
   tokenUsage?: DashboardCodexSessionLiveState["tokenUsage"];
   /** Start of the currently running turn, in epoch milliseconds, when recorded. */
   runningSince?: number;
+  responseRetry?: { attempt: number; maxAttempts: number; retryAt: number; capacity: boolean };
   /** A recorded unfinished turn or retained reload recovery can be reopened. */
   interrupted?: boolean;
   /** The latest turn was stopped before finishing. Display ordering only. */

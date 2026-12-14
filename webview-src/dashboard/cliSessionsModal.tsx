@@ -247,6 +247,7 @@ export type CliSessionsPageProps = {
   composerConfig?: DashboardCliComposerConfig;
   loading: boolean;
   messagesLoading: boolean;
+  olderMessagesLoading?: boolean;
   historyWarnings?: string[];
   onLoadOlderMessages?: () => void;
   onLoadHistoryMedia?: () => void;
@@ -297,7 +298,7 @@ export type CliSessionsPageProps = {
   onStart: (input: { text: string; attachments?: ChatAttachment[]; model?: string; reasoningEffort?: string; sandboxMode?: DashboardCliSandboxMode; autoApprove?: boolean; projectPath?: string }) => string | undefined;
   onSelect: (session: DashboardCliSessionSummary, initialMessages?: DashboardCliSessionMessage[]) => void;
   onBackToList: () => void;
-  onRefreshMessages: () => void;
+  onRefreshMessages: (automatic?: boolean) => void;
   onRefreshEnvironment: (projectPath?: string, includeBranchDiff?: boolean, gitHistory?: DashboardWorkspaceGitRequest, automatic?: boolean) => void;
   onRunTerminal: (command: string, projectPath?: string, terminalId?: string) => string | undefined;
   onListTerminals: () => void;
@@ -476,17 +477,12 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
   useEffect(() => {
     const status = props.selectedSession?.status;
     if (props.connected === false || !props.selectedSession || !(connectionInterrupted || status === 'running')) return;
-    // A lost live stream can leave the last tool call looking active after the
-    // command has already finished. Re-read with bounded backoff until the
-    // authoritative transcript/status settles, without stacking requests.
-    let delay = 5_000;
-    let timer: ReturnType<typeof setTimeout>;
-    const verify = () => {
-      if (document.visibilityState !== 'hidden') { recoveryRead.current(); delay = Math.min(delay * 2, 15_000); }
-      timer = setTimeout(verify, delay);
-    };
-    timer = setTimeout(verify, delay);
-    return () => clearTimeout(timer);
+    // Live events arrive independently. Poll for transcript updates and native
+    // retries that the event stream may not carry, retrying reads after failures.
+    const timer = setInterval(() => {
+      if (document.visibilityState !== 'hidden') recoveryRead.current(true);
+    }, 3_000);
+    return () => clearInterval(timer);
   }, [connectionInterrupted, props.connected, props.selectedSession?.id, props.selectedSession?.deviceId, props.selectedSession?.status]);
   const verifyStatus = useRef(props.onVerifyStatus ?? props.onRefresh); verifyStatus.current = props.onVerifyStatus ?? props.onRefresh;
   useEffect(() => {
@@ -1005,7 +1001,8 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
   const canManageGoal = Boolean(props.onGoalStatus && props.selectedSession?.goal && !selectedArchived &&
     !props.selectedSession.subAgent && !props.selectedSession.parentSessionId);
   const goalControlDisabled = props.goalUpdating || props.connected === false || props.selectedSession?.status === "unknown";
-  const showWorking = transcriptRunning && !hasInProgressActivity;
+  const responseRetry = transcriptRunning ? props.selectedSession?.responseRetry : undefined;
+  const showWorking = transcriptRunning && (!hasInProgressActivity || responseRetry !== undefined);
   const quotaWaiting = sessionQuotaWaitingMessage(props.selectedSession, props.messages, props.liveState, props.selectedSession?.remote ? props.peerAccounts?.[props.selectedSession.deviceId ?? ''] ?? [] : props.localAccounts ?? [], props.standalone === true && props.autoResumeEnabled, props.connected !== false, currentTurnRunning);
   const quotaError = quotaWaiting ? [...props.messages].reverse().find(message => message.kind === 'error' && isCodexQuotaInterruption(message.text)) : undefined;
   const [, setQuotaClock] = useState(0);
@@ -1879,8 +1876,15 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                 {props.messagesLoading && props.messages.length === 0 ? <MessageSkeleton /> : null}
                 {props.messagesError ? <InlineError text={props.messagesError} retry={props.onRefreshMessages} /> : null}
                 {!selectedArchived && (props.onLoadOlderMessages || props.onLoadHistoryMedia || props.historyWarnings?.length) ? <div class="cli-history-tools">
-                  {props.onLoadOlderMessages ? <button type="button" disabled={props.connected === false || props.messagesLoading} onClick={() => { followLatestRef.current = false; props.onLoadOlderMessages?.(); }}>Load older messages</button> : null}
-                  {props.onLoadHistoryMedia ? <button type="button" disabled={props.connected === false || props.messagesLoading} onClick={props.onLoadHistoryMedia}>Load recent images</button> : null}
+                  {props.onLoadOlderMessages ? <div class="cli-history-pagination">
+                    <button type="button" class="cli-history-button" aria-busy={props.olderMessagesLoading || undefined}
+                      disabled={props.connected === false || props.messagesLoading}
+                      onClick={() => { followLatestRef.current = false; props.onLoadOlderMessages?.(); }}>
+                      {props.olderMessagesLoading ? <span class="cli-live-spinner" aria-hidden="true" /> : <ChevronIcon />}
+                      <span>{props.olderMessagesLoading ? "Loading older messages…" : "Load older messages"}</span>
+                    </button>
+                  </div> : null}
+                  {props.onLoadHistoryMedia ? <button type="button" class="cli-secondary-button" disabled={props.connected === false || props.messagesLoading} onClick={props.onLoadHistoryMedia}>Load recent images</button> : null}
                   {props.historyWarnings?.map(warning => <p key={warning} role="status">{warning}</p>)}
                 </div> : null}
                 {!pendingNewChat && !props.messagesLoading && !props.messagesError && props.messages.length === 0 ? <ConversationEmpty archived={selectedArchived} logoUri={props.logoUri} /> : null}
@@ -1893,7 +1897,9 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                     openContextTab('agents', id);
                   }} messages={withAcceptedQueuedMessages(props.messages, messageQueue.items).filter(message => message.kind !== 'error' || isInlineSessionNotice(message))} openQuestionId={props.openQuestionId} onQuestionOpened={props.onQuestionOpened} onQuestionReply={!selectedArchived ? text => messageQueue.enqueue({ text, attachments: [] }) : undefined} questionDisabled={!messageQueue.ready} questionScope={draftKey} queuedAnswers={messageQueue.items.filter(item => item.state !== 'failed').map(queuedMessageView)} running={transcriptRunning} logoUri={props.officeUser?undefined:props.logoUri} onActionFeedback={reportLocalFeedback} onRetryPrompt={!props.sending && !currentTurnRunning && !props.selectedSession?.archived ? retryMessage : undefined} onDraftMessage={!props.sending && !currentTurnRunning && !props.selectedSession?.archived ? draftFromMessage : undefined} onOpenFile={openDeliverable} onOpenReviews={filePath => openContextTab('reviews', filePath)} /></SessionLinkContext.Provider>
                    {renderPendingMessages()}
-                  {showWorking ? <WorkingMessage /> : null}
+                  {showWorking ? <WorkingMessage startedAt={props.selectedSession?.runningSince} retry={responseRetry}
+                    lastActivityAt={Math.max(Date.parse(props.selectedSession?.updatedAt ?? "") || 0,
+                      isCliLiveStateCurrent(props.selectedSession, props.liveState) ? props.liveState?.updatedAt ?? 0 : 0)} /> : null}
                   {quotaWaiting ? sessionNotice(quotaWaiting, quotaError ? sessionErrorDiagnostics(quotaError) : undefined) : null}
                   <div />
                 </div>
@@ -3864,14 +3870,30 @@ function SessionShareModal(props: { connected: boolean; title: string; sessionKe
   </ModalShell>;
 }
 
-function WorkingMessage() {
-  const [startedAt] = useState(() => Date.now());
-  const [elapsed, setElapsed] = useState(0);
+function WorkingMessage({ startedAt, lastActivityAt, retry }: {
+  startedAt?: number;
+  lastActivityAt: number;
+  retry?: DashboardCliSessionSummary['responseRetry'];
+}) {
+  const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    const timer = window.setInterval(() => setElapsed(Math.max(0, Date.now() - startedAt)), 1000);
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [startedAt]);
-  return <div class="cli-live-activity" role="status" aria-live="polite"><span class="cli-live-spinner" aria-hidden="true" /><strong>Thinking</strong><span>for {formatElapsed(elapsed)}</span></div>;
+  }, []);
+  const quietSince = Math.max(lastActivityAt, startedAt ?? 0);
+  const quiet = quietSince > 0 && now - quietSince >= 30_000;
+  if (retry) return <div class="cli-live-activity" role="status">
+    <strong>{retry.capacity ? "Model at capacity" : "Response interrupted"}</strong>
+    <span aria-live="off">{retry.retryAt > now
+      ? `Retry ${retry.attempt} of ${retry.maxAttempts} in ${formatElapsed(retry.retryAt - now)}`
+      : `Retry ${retry.attempt} of ${retry.maxAttempts} due. Waiting for Codex.`}</span>
+  </div>;
+  return <div class="cli-live-activity" role="status" aria-live="polite">
+    {!quiet ? <span class="cli-live-spinner" aria-hidden="true" /> : null}
+    <strong>{quiet ? "Waiting for Codex activity" : "Thinking"}</strong>
+    <span aria-live="off">{quietSince > 0
+      ? `Last update ${formatElapsed(Math.max(0, now - quietSince))} ago` : null}</span>
+  </div>;
 }
 
 function activityTitle(kind: DashboardCliSessionMessage["kind"]): string {

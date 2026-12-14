@@ -544,8 +544,9 @@ describe("sessions sidebar layout", () => {
     expect(source.slice(sessionRowStart, sessionRowEnd)).not.toContain('label={`Stop ${session.title}`}');
     expect(source.slice(sessionRowStart, sessionRowEnd)).not.toContain('label={`Archive ${session.title}`}');
     expect(source).toContain("props.onArchive?.()");
-    expect(source).toContain('<strong>Thinking</strong><span>for {formatElapsed(elapsed)}</span>');
-    expect(source).not.toContain('<strong>Working</strong><span>for {formatElapsed(elapsed)}</span>');
+    expect(source).toContain('startedAt={props.selectedSession?.runningSince}');
+    expect(source).toContain('"Waiting for Codex activity" : "Thinking"');
+    expect(source).toContain('Retry ${retry.attempt} of ${retry.maxAttempts} in');
     expect(source).toContain('label: "My Workspace"');
     expect(source).not.toContain('class="cli-session-project"');
     expect(source).toContain('class="cli-conversation-project"');
@@ -829,7 +830,7 @@ describe("sessions sidebar layout", () => {
     expect(source).toContain("Reconnecting… your message is saved and will continue automatically.");
     expect(source).toContain("verifyStatus.current(); delay = Math.min(delay * 2, 15_000)");
     expect(source).toContain("connectionInterrupted || status === 'running'");
-    expect(source).toContain("A lost live stream can leave the last tool call looking active");
+    expect(source).toContain("if (document.visibilityState !== 'hidden') recoveryRead.current(true)");
   });
 
   it("keeps new-chat in the workspace composer without a default-surface setting", () => {

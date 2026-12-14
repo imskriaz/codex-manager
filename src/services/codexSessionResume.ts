@@ -14,7 +14,7 @@ import { bindStandaloneQuotaDispatch, captureStandaloneQuotaLaunch, hasPendingSt
 import { parseCodexSessionAccess, recordedCodexSandboxPolicy, codexSessionAccessPolicy, type CodexSessionAccess } from '../domain/codexSessionAccess';
 import { readSessionQuestions } from '../domain/sessionQuestions';
 import { parseCodexTokenUsage } from '../domain/codexSessionLive';
-import { readNativeCapacityRetry } from './codexNativeCapacityLog';
+import { readNativeCapacityRetry, readNativeResponseRetry } from './codexNativeCapacityLog';
 import { sqliteConfiguration } from "../storage/sqliteContext";
 import { clearExplicitSessionGoalPause, isExplicitSessionGoalPause, markExplicitSessionGoalPause, readCodexSessionGoals } from "./codexSessionGoals";
 import { getCodexHomeStateKey } from "../codex/authFile";
@@ -688,7 +688,20 @@ async function readCodexCliSessionSummaryNative(
     status: nativeRunning === true ? "running" as const : nativeRunning === false ? "idle" as const : "unknown" as const,
     statusError: nativeRunning === undefined ? "The official Codex runtime is unavailable. Saved recovery was retained." : undefined
   } : undefined;
+  if (requireNativeRuntime === "display" && runtimeStatus?.status === "running" && !archived && transcriptPath) {
+    const turnState = await readRecentTranscriptTurnState(transcriptPath, true);
+    if (nativeRunning === undefined && !ownsSessionTurn(codexHome, sessionId) &&
+      (turnState === "terminal" || turnState === "stopped" || turnState === "failed" || turnState === "quota-paused")) {
+      runtimeStatus.status = "idle";
+    }
+  }
   const summary = await toCliSessionSummary(codexHome, entry, archived, transcriptPath, runtimeStatus, requireNativeRuntime !== "display");
+  if (requireNativeRuntime === "display" && summary.status === "running" && transcriptPath) {
+    const turn = cliTranscriptTurnStateCache.get(transcriptPath);
+    if (turn?.state === "active" && turn.turnId && turn.startedAt !== undefined) {
+      summary.responseRetry = await readNativeResponseRetry(codexHome, sessionId, turn.turnId, turn.startedAt, turn.activityAt ?? turn.startedAt).catch(() => undefined);
+    }
+  }
   summary.sessionSurface = surface ?? summary.sessionSurface;
   const goals = await readCodexSessionGoals(codexHome, [sessionId]);
   const title = reconcileCodexSessionTitles(codexHome, [summary]).get(sessionId) ?? summary.title;

@@ -44,11 +44,11 @@ export function reconcileCliSessionStatus(
   const newerCheck = (session.statusCheckedAt ?? 0) > live.updatedAt;
   const patch: Partial<DashboardCliSessionSummary> = isCliTurnActive(live) ? { status: "running", interrupted: false, stopped: false }
     : ["completed", "cancelled", "failed"].includes(live.status) ? {
-      status: "idle", locked: false, canStop: false, steerTurnId: undefined, runningBy: undefined, runningSince: undefined,
+      status: "idle", locked: false, canStop: false, steerTurnId: undefined, runningBy: undefined, runningSince: undefined, responseRetry: undefined,
       interrupted: newerCheck ? session.interrupted ?? (live.status === "failed") : live.status === "failed",
       stopped: newerCheck ? session.stopped ?? (live.status === "cancelled") : live.status === "cancelled"
     }
-    : live.status === 'disconnected' ? { status: 'unknown', canStop: false, steerTurnId: undefined, interrupted: true } : {};
+    : live.status === 'disconnected' ? { status: 'unknown', canStop: false, steerTurnId: undefined, responseRetry: undefined, interrupted: true } : {};
   if (patch.status && patch.status !== session.status) patch.statusCheckedAt = live.updatedAt;
   return Object.keys(patch).some(key => session[key as keyof DashboardCliSessionSummary] !== patch[key as keyof DashboardCliSessionSummary]) ? { ...session, ...patch } : session;
 }
