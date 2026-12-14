@@ -77,28 +77,20 @@ Released December 13, 2026.
 
 ## 3.0.0
 - Introduce the unified browser workspace, live Codex sessions, project boards, files, terminals, Git tools, account management, quota controls, encrypted sync, API access, MCP tools, and standalone hosting.
-
 ## 2.0.7-2.0.0
 - Expand workspace collaboration, session controls, account ownership, recovery, synchronization, browser automation, API proxy features, and settings administration.
 - Improve security boundaries, storage migrations, notifications, and responsive dashboard behavior.
-
 ## 1.7.9-1.7.0
 - Add richer session history, task and project workflows, account filters, quota automation, peer coordination, browser tools, and recovery safeguards.
-
 ## 1.6.10-1.6.0
 - Improve dashboard layout, account cards, quota history, session rendering, settings, sync reliability, and mobile presentation.
-
 ## 1.5.9-1.5.1
 - Add account import, OAuth recovery, subscription and usage details, project context, file actions, responsive layouts, and safer background refresh.
-
 ## 1.4.3-1.4.1
 - Add encrypted cross-PC sync, workspace sessions, task boards, browser workspace improvements, and clearer account and quota workflows.
-
 ## 1.3.5-1.2.0
 - Harden account storage, token refresh, quota checks, session persistence, dashboard navigation, and import/export flows.
-
 ## 1.1.9-1.1.0
 - Add account switching, session browsing, quota summaries, browser dashboard access, setup recovery, and initial synchronization features.
-
 ## 1.0.9-1.0.0
 - Launch Codex account management and the browser dashboard, then improve account cards, peer updates, terminal and file workflows, and startup reliability.
