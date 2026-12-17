@@ -5,10 +5,8 @@
 
 ## 3.1.2
 Released December 14, 2026.
-- Show retry attempts, capacity countdowns, and last activity in live conversations.
-- Refresh active conversations every three seconds and clear stale running indicators.
-- Improve older-message loading on mobile and cache loaded pages across refreshes.
-- Load viewed images on demand without a preview size cap.
+- Show retry attempts, capacity countdowns, and last activity. Refresh active conversations every three seconds and clear stale running indicators.
+- Improve older-message loading on mobile and cache loaded pages across refreshes. Load viewed images on demand without a preview size cap.
 
 ## 3.1.1
 Released December 14, 2026.
