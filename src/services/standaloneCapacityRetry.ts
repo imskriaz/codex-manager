@@ -8,7 +8,7 @@ import { isCodexCapacityInterruption, isCodexPermissionInterruption, isCodexQuot
 import { getCodexSessionLiveState } from "./codexSessionLive";
 import { readCodexCliSessionSummary, resolveCodexHome } from "./codexSessionResume";
 import { readCodexSessionPreferences } from "./codexSessionPreferences";
-import { resumeCodexSessionWork } from "./codexSessionRecovery";
+import { RECOVERY_SESSION_INSPECTION_MS, resumeCodexSessionWork } from "./codexSessionRecovery";
 import { subscribeDashboardRealtime } from "./dashboardRealtime";
 import { recordPersistentEvent } from "../utils/persistentLog";
 import { runCrossWindowExclusive } from "../utils/crossWindowOperations";
@@ -197,7 +197,7 @@ export function registerStandaloneCapacityRetry(
             if (!account || account.enabled === false || !canUseAccount(account.id) || account.resetCreditAttempt || account.tags?.some(isModelCapacityTag) || accountQuotaAvailability({ ...account, quotaError: undefined }) === 'exhausted') return;
             const session = await waitWithin(
               readCodexCliSessionSummary(retry.sessionId, home, false),
-              5000,
+              RECOVERY_SESSION_INSPECTION_MS,
               "Retry session inspection timed out.",
               runSignal
             );
@@ -252,7 +252,7 @@ export function registerStandaloneCapacityRetry(
               const outcome = await waitWithin(
                 nativeSurface ? resumeCodexSessionWork(retry.sessionId, runSignal, 'automatic', 'native', nativeSurface)
                   : resumeCodexSessionWork(retry.sessionId, runSignal, 'automatic', !originalFirst || vscode.env.appHost === 'node' || !vscode.extensions.getExtension('openai.chatgpt') ? 'private' : 'native'),
-                30000,
+                RECOVERY_SESSION_INSPECTION_MS + 30_000,
                 "Capacity retry was not confirmed. Review the session before retrying.",
                 runSignal
               );

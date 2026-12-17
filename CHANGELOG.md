@@ -1,12 +1,14 @@
 # Changelog
+## 3.2.0
+- Recheck quiet Codex turns sooner so missed completion events do not leave conversations running.
+- Fall back to checking Windows writer locks directly when process ownership lookup times out.
+
 ## 3.1.2
 Released December 14, 2026.
-- Show native Codex retry attempts, capacity delays, and a countdown in open conversations.
-- Refresh running conversations every three seconds and show the last update after reopening.
-- Clear stale running indicators when the transcript and live status confirm completion.
-- Improve the mobile tap target and loading state for older messages.
-- Load viewed images on demand without a workspace file-size cap.
-- Keep older messages available during live refreshes and restore loaded pages from the browser cache.
+- Show retry attempts, capacity countdowns, and last activity in live conversations.
+- Refresh active conversations every three seconds and clear stale running indicators.
+- Improve older-message loading on mobile and cache loaded pages across refreshes.
+- Load viewed images on demand without a preview size cap.
 
 ## 3.1.1
 Released December 14, 2026.

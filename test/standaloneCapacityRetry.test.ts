@@ -49,7 +49,10 @@ vi.mock("../src/services/codexSessionResume", () => ({
 }));
 vi.mock("../src/services/codexSessionLive", () => ({ getCodexSessionLiveState: () => m.live }));
 vi.mock("../src/services/codexSessionPreferences", () => ({ readCodexSessionPreferences: () => m.preferences }));
-vi.mock("../src/services/codexSessionRecovery", () => ({ resumeCodexSessionWork: m.resume }));
+vi.mock("../src/services/codexSessionRecovery", () => ({
+  RECOVERY_SESSION_INSPECTION_MS: 20_000,
+  resumeCodexSessionWork: m.resume
+}));
 vi.mock('../src/storage/sqliteSessions', () => ({ isConfirmedSessionDeleted: () => m.deleted }));
 vi.mock('../src/services/codexSessionGoals', () => ({ isExplicitSessionGoalPause: () => m.paused }));
 vi.mock("../src/utils/crossWindowOperations", () => ({

@@ -17,6 +17,8 @@ import { hasPendingStandaloneQuotaRecovery } from './standaloneQuotaState';
 const recovering = new Map<string, Promise<"running" | "continued" | "goal" | "idle">>();
 const manualRecovery = new WeakMap<Promise<"running" | "continued" | "goal" | "idle">, (connection: 'native' | 'private') => boolean>();
 export const ORIGINAL_RUNTIME_GRACE_MS = 5_000;
+// A recovery read can need native IPC and a Windows writer check with fallback.
+export const RECOVERY_SESSION_INSPECTION_MS = 20_000;
 
 /** Recheck after the native editor loads; never replace an active writer or resend after acceptance. */
 export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, origin: "user" | "automatic" | "queue" = "automatic", connection: "native" | "private" = vscode.env.appHost === "node" ? "private" : "native", preferredSurface?: DashboardCliSessionSummary['sessionSurface']): Promise<"running" | "continued" | "goal" | "idle"> {
@@ -51,14 +53,15 @@ export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, 
     const originalNative = preferredSurface === 'desktop' || preferredSurface === 'vscode';
     let privateFallback = connection === "private";
     let desktopQueue = false;
-    let session = await waitWithin(readCodexCliSessionSummary(sessionId, home, !privateFallback && !originalNative), 6_000, "Session state could not be verified after opening.", controller.signal);
+    const requireNativeRuntime = !privateFallback && !originalNative;
+    let session = await waitWithin(readCodexCliSessionSummary(sessionId, home, requireNativeRuntime), requireNativeRuntime ? 6_000 : RECOVERY_SESSION_INSPECTION_MS, "Session state could not be verified after opening.", controller.signal);
     if (origin !== 'user' && vscode.env.appHost === 'node' && session?.interrupted &&
       (await readQuotaInterruptedCodexSessionIds(home, [sessionId], controller.signal)).includes(sessionId))
       throw new Error('Quota interruption must be handled by the conversation’s original runtime. Saved work was retained.');
     if (origin !== 'user' && session && !session.archived && !session.subAgent && !session.parentSessionId && resolveCodexHome() === home) {
       const earlier = await reconcileDesktopRecoveryDispatch(home, sessionId, controller.signal);
       if (earlier === 'superseded') {
-        session = await waitWithin(readCodexCliSessionSummary(sessionId, home, false), 6_000, 'The newer turn could not be verified.', controller.signal);
+        session = await waitWithin(readCodexCliSessionSummary(sessionId, home, false), RECOVERY_SESSION_INSPECTION_MS, 'The newer turn could not be verified.', controller.signal);
       } else if (earlier) return earlier;
     }
     // Read-only waiting holds no writer or operation lease; manual actions can cancel it.
@@ -76,7 +79,7 @@ export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, 
       if (nativeRunning === true && session) session = { ...session, status: 'running' };
       else if (nativeRunning === false) privateFallback = false;
       else if (nativeRunning !== true) {
-        session = await waitWithin(readCodexCliSessionSummary(sessionId, home, false), 6000, 'Fallback ownership could not be verified.', controller.signal);
+        session = await waitWithin(readCodexCliSessionSummary(sessionId, home, false), RECOVERY_SESSION_INSPECTION_MS, 'Fallback ownership could not be verified.', controller.signal);
         if (preferredSurface === 'desktop' && session?.status === 'idle' && (session.locked || session.writerLocked)) desktopQueue = true;
         else if (session?.status !== 'running' && (!session || session.status !== 'idle' || session.locked || session.writerLocked))
           throw new Error('The original runtime did not resume within 5 seconds and ownership is not released. Recovery was kept; manual actions remain available.');
@@ -85,7 +88,7 @@ export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, 
     }
     controller.signal.throwIfAborted();
     if (!originalNative && session?.status === 'unknown' && !privateFallback) {
-      const verified = await waitWithin(readCodexCliSessionSummary(sessionId, home, false), 6000, 'Private recovery state could not be verified.', controller.signal);
+      const verified = await waitWithin(readCodexCliSessionSummary(sessionId, home, false), RECOVERY_SESSION_INSPECTION_MS, 'Private recovery state could not be verified.', controller.signal);
       if (verified && ((verified.status === 'idle' && verified.sessionSurface !== 'vscode') ||
           verified.writerLocked || verified.sessionSurface === 'desktop')) {
         session = verified;
@@ -135,7 +138,7 @@ export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, 
       phase = 'fallback-verification';
       if (originalNative && Date.now() < nativeDeadline) await delay(nativeDeadline - Date.now(), undefined, { signal: controller.signal });
       controller.signal.throwIfAborted();
-      const verified = await waitWithin(readCodexCliSessionSummary(sessionId, home, false), 6000, 'Fallback ownership could not be verified.', controller.signal);
+      const verified = await waitWithin(readCodexCliSessionSummary(sessionId, home, false), RECOVERY_SESSION_INSPECTION_MS, 'Fallback ownership could not be verified.', controller.signal);
       if (resolveCodexHome() !== home || !verified || verified.status !== 'running' && (verified.status !== 'idle' || verified.locked || verified.writerLocked))
         throw new Error('The session resumed elsewhere or still has an owner. No standalone fallback was started.');
       return verified;

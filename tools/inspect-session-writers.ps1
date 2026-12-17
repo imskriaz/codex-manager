@@ -1,11 +1,13 @@
 param(
     [Parameter(Mandatory = $true)][string]$Directory,
-    [ValidatePattern('^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')][string]$SessionId
+    [ValidatePattern('^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')][string]$SessionId,
+    [switch]$LocksOnly
 )
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
+if (!$LocksOnly) {
 Add-Type -TypeDefinition @'
 using System;
 using System.Diagnostics;
@@ -74,6 +76,7 @@ public static class CodexWriterOwners {
     }
 }
 '@
+}
 
 $held = @()
 $pattern = if ($SessionId) { "$SessionId.lock" } else { '*.lock' }
@@ -91,6 +94,9 @@ foreach ($file in [IO.Directory]::EnumerateFiles($Directory, $pattern)) {
         if ($code -eq 32 -or $code -eq 33) { $locked = $true }
         elseif ($code -ne 2 -and $code -ne 3) { throw }
     } finally { if ($stream) { $stream.Dispose() } }
-    if ($locked) { $held += @{ path = $file; ownerStartedAt = [CodexWriterOwners]::StartedAt($file) } }
+    if ($locked) {
+        $startedAt = if (!$LocksOnly) { [CodexWriterOwners]::StartedAt($file) }
+        $held += @{ path = $file; ownerStartedAt = $startedAt }
+    }
 }
 ConvertTo-Json -InputObject @($held) -Compress

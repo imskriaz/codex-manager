@@ -12,6 +12,12 @@ vi.mock("child_process", async (importOriginal) => {
       probe.calls.push({ command: args[0], args: args[1], options: args[2] });
       if (probe.nativeMode === 'held') { args.at(-1)(null, JSON.stringify(probe.held.map(path => ({ path, ownerStartedAt: null })))); return {}; }
       if (probe.nativeMode === "slow") { setTimeout(() => args.at(-1)(null, "[]"), 5200); return {}; }
+      if (probe.nativeMode === "owner-timeout") {
+        if (!args[1].includes("-LocksOnly")) args.at(-1)(Object.assign(new Error("Owner lookup timed out"), { killed: true }));
+        else args.at(-1)(null, JSON.stringify(probe.held.filter(file => path.dirname(file) === args[1][args[1].indexOf("-Directory") + 1])
+          .map(file => ({ path: file, ownerStartedAt: null }))));
+        return {};
+      }
       if (probe.nativeMode === "incomplete") { args.at(-1)(null, "{}"); return {}; }
       if (probe.nativeMode === "spawn-denied") throw Object.assign(new Error("spawn EPERM"), { code: "EPERM" });
       const startupFailure = probe.calls.length === 1 || probe.nativeMode === "always-fail";
@@ -88,6 +94,15 @@ describe("writer lock evidence", () => {
     probe.nativeMode = "recover";
     await expect(readRunningCodexSessionIds(root)).resolves.toEqual([]);
     expect(probe.calls).toHaveLength(2);
+  });
+  it.skipIf(process.platform !== "win32")("checks byte-range locks when Windows owner lookup times out", async () => {
+    const idle = await fixture();
+    const busy = await fixture();
+    probe.nativeMode = "owner-timeout";
+    probe.held = [path.join(busy, "thread-writer-locks", `${id}.lock`)];
+    await expect(readRunningCodexSessionIds(idle)).resolves.toEqual([]);
+    await expect(readRunningCodexSessionIds(busy)).resolves.toEqual([id]);
+    expect(probe.calls.map(call => call.args.includes("-LocksOnly"))).toEqual([false, true, false, true]);
   });
   it.skipIf(process.platform !== "win32")("discards a failed spawn so the same session can recover after permissions return", async () => {
     const root = await fixture();

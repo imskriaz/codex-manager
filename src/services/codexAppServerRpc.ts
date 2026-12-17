@@ -288,12 +288,37 @@ export class CodexAppServerRpc {
       else if (eventTurn?.["id"] === turnId) settle(payload);
     });
     let timeout: NodeJS.Timeout | undefined;
+    let ownershipCheck: NodeJS.Timeout | undefined;
     let waiting = true;
     let resetDeadline: (() => void) | undefined;
+    const quietTurnCheckMs = 60_000;
+    const checkQuietTurn = (): void => {
+      if (ownershipCheck) clearTimeout(ownershipCheck);
+      if (timeoutMs <= quietTurnCheckMs || !waiting) return;
+      ownershipCheck = setTimeout(() => {
+        void this.request<{ thread?: { status?: { type?: string } } }>(
+          'thread/read', { threadId, includeTurns: false }, 10_000
+        ).then(async result => {
+          if (!waiting || !['idle', 'notLoaded', 'systemError'].includes(result.thread?.status?.type ?? '')) return;
+          const history = await this.request<{ thread?: { turns?: Array<{ id?: string; status?: string }> } }>(
+            'thread/read', { threadId, includeTurns: true }, 10_000
+          );
+          const turn = history.thread?.turns?.find(value => value.id === turnId);
+          if (waiting && turn && ['completed', 'failed', 'interrupted'].includes(turn.status ?? '')) settle({ turn });
+        }).catch(() => {
+          // A status read can fail while the turn still has an active writer.
+          // Keep the original deadline and transport disconnect handling.
+        }).finally(() => { if (!ownershipCheck && waiting) checkQuietTurn(); });
+        ownershipCheck = undefined;
+      }, quietTurnCheckMs);
+    };
     const offProgress = this.onNotification((_method, raw) => {
       if (!turnId || !raw || typeof raw !== 'object') return;
       const event = raw as { threadId?: string; turnId?: string };
-      if (event.threadId === threadId && (!event.turnId || event.turnId === turnId)) resetDeadline?.();
+      if (event.threadId === threadId && (!event.turnId || event.turnId === turnId)) {
+        resetDeadline?.();
+        checkQuietTurn();
+      }
     });
     try {
       const started = await this.request<{ turn?: { id?: unknown; status?: unknown; error?: { message?: unknown } } }>("turn/start", params);
@@ -307,6 +332,7 @@ export class CodexAppServerRpc {
       const earlyCompletion = earlyCompletions.get(turnId);
       earlyCompletions.clear();
       if (earlyCompletion) settle(earlyCompletion);
+      checkQuietTurn();
       await Promise.race([
         completed,
         new Promise<never>((_, reject) => {
@@ -329,6 +355,7 @@ export class CodexAppServerRpc {
     } finally {
       waiting = false;
       if (timeout) clearTimeout(timeout);
+      if (ownershipCheck) clearTimeout(ownershipCheck);
       off();
       offProgress();
       this.disconnects.delete(failTurn);

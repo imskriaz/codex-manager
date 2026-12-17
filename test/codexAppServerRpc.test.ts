@@ -152,6 +152,28 @@ describe("app-server initialization recovery", () => {
     expect(request.mock.calls.filter(([method]) => method === 'turn/start')).toHaveLength(1);
     await rpc.close();
   });
+  it('clears a quiet turn when the app server confirms its completion', async () => {
+    vi.useFakeTimers();
+    const processChild = child(); processChild.stdin.resume();
+    const opening = CodexAppServerRpc.open({ command: 'codex', prefixArgs: [] }, process.cwd());
+    const receive = (id: number, result: unknown) => processChild.stdout.write(JSON.stringify({ id, result }) + '\n');
+    receive(1, {});
+    const rpc = await opening;
+    const request = vi.spyOn(rpc, 'request');
+    const turn = rpc.startAndWaitForTurn('thread', {}, 900_000);
+    receive(2, { turn: { id: 'quiet' } });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(request).toHaveBeenLastCalledWith('thread/read', { threadId: 'thread', includeTurns: false }, 10_000);
+    receive(3, { thread: { status: { type: 'active' } } });
+    await vi.advanceTimersByTimeAsync(60_000);
+    receive(4, { thread: { status: { type: 'idle' } } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(request).toHaveBeenLastCalledWith('thread/read', { threadId: 'thread', includeTurns: true }, 10_000);
+    receive(5, { thread: { turns: [{ id: 'quiet', status: 'completed' }] } });
+    await expect(turn).resolves.toBeUndefined();
+    expect(request.mock.calls.filter(([method]) => method === 'turn/start')).toHaveLength(1);
+    await rpc.close();
+  });
   it("preserves a failed start reply without reporting turn acceptance", async () => {
     const processChild = child(); processChild.stdin.resume();
     const opening = CodexAppServerRpc.open({ command: "codex", prefixArgs: [] }, process.cwd());

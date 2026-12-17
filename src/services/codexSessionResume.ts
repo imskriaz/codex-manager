@@ -84,6 +84,7 @@ const MAX_MODELS_CACHE_BYTES = 5 * 1024 * 1024;
 const MAX_CONFIG_BYTES = 1024 * 1024;
 const MAX_CLI_PROMPT_CHARS = 64_000;
 const CLI_TURN_TIMEOUT_MS = 15 * 60 * 1000;
+const QUIET_NATIVE_TURN_CHECK_MS = 60_000;
 export const SESSION_DISCOVERY_RETRY_GAP_MS = 30_000;
 const MAX_TRACKED_CLI_TURNS = 30;
 const MAX_RUNNING_TURNS_BYTES = 256 * 1024;
@@ -2060,7 +2061,7 @@ export function observeRunningCodexSession(session: DashboardCliSessionSummary):
 
 async function waitForNativeSessionTurn(sessionId: string, transcript: string | undefined, previous: string | undefined, expectedTurnId?: string, home = resolveCodexHome(), streamId?: string): Promise<void> {
   const startedAt = Date.now();
-  let deadline = startedAt + CLI_TURN_TIMEOUT_MS;
+  let nextOwnerCheck = startedAt + QUIET_NATIVE_TURN_CHECK_MS;
   let nextCapacityCheck = startedAt;
   let capacityLogCursor = 0;
   let status: "completed" | "cancelled" | "failed" | "disconnected" = "disconnected";
@@ -2091,9 +2092,22 @@ async function waitForNativeSessionTurn(sessionId: string, transcript: string | 
         if (transcript && cliTranscriptTurnStateCache.get(transcript)?.cancelled) { status = "cancelled"; throw new CodexCliTurnCancelledError(); }
         if (state === "terminal") { status = "completed"; return; }
       }
-      if (Date.now() >= deadline) {
-        if (await readNativeCodexSessionRunning(home, sessionId) !== true) throw new Error("The Codex turn outcome is unconfirmed. Check the conversation before retrying.");
-        deadline = Date.now() + CLI_TURN_TIMEOUT_MS;
+      const activity = transcript ? cliTranscriptTurnStateCache.get(transcript) : undefined;
+      const now = Date.now();
+      if (now >= nextOwnerCheck && now - (activity?.activityAt ?? startedAt) >= QUIET_NATIVE_TURN_CHECK_MS) {
+        nextOwnerCheck = now + QUIET_NATIVE_TURN_CHECK_MS;
+        try {
+          if (!await inspectCliSessionRunning(home, sessionId, transcript, false, undefined, true, false)) {
+            const verified = await readRecentTranscriptTurnState(transcript);
+            const verifiedTurn = transcript ? cliTranscriptTurnStateCache.get(transcript) : undefined;
+            if (verifiedTurn?.turnId && verifiedTurn.turnId !== previous &&
+                (verified !== "active" && verified !== "unknown" || verifiedTurn.cancelled)) continue;
+            throw new CodexAppServerDisconnectedError("Codex no longer reports an active turn after its activity stopped.");
+          }
+        } catch (error) {
+          if (error instanceof CodexAppServerDisconnectedError) throw error;
+          // Ownership is inconclusive. Keep watching without starting a writer.
+        }
       }
       await new Promise(resolve => setTimeout(resolve, 150));
     }
@@ -4011,10 +4025,11 @@ async function inspectCliSessionRunning(
   knownTranscriptPath?: string,
   liveRunning = false,
   signal?: AbortSignal,
-  refreshNative = false
+  refreshNative = false,
+  trustTrackedOwner = true
 ): Promise<boolean> {
   signal?.throwIfAborted();
-  if (path.resolve(codexHome) === path.resolve(resolveCodexHome()) &&
+  if (trustTrackedOwner && path.resolve(codexHome) === path.resolve(resolveCodexHome()) &&
       ownsSessionTurn(codexHome, sessionId)) return true;
   const cachedNative = refreshNative ? await readNativeCodexSessionRunning(codexHome, sessionId, signal, true) : getNativeCodexSessionRunning(codexHome, sessionId);
   const lockPath = path.join(codexHome, SESSION_LOCK_DIRECTORY, `${sessionId}.lock`);
@@ -4102,18 +4117,25 @@ async function isWriterLockHeld(lockPath: string, targetOwners?: Map<string, num
         const args = ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", probeScript, "-Directory", directory];
         if (targetOwners) args.push("-SessionId", path.basename(lockPath, ".lock"));
         const deadline = Date.now() + 15_000;
-        const inspect = (windowsHide: boolean): void => {
+        const inspect = (windowsHide: boolean, locksOnly = false): void => {
           const completed = (error: unknown, stdout?: string | Buffer): void => {
             const code = (error as NodeJS.ErrnoException | undefined)?.code;
+            const failure = error as { killed?: boolean } | undefined;
+            const timedOut = failure?.killed === true || code === 'ETIMEDOUT';
+            if (!locksOnly && timedOut && Date.now() < deadline) {
+              // Restart Manager can stall while resolving process identities.
+              // The byte-range lock check can still confirm which files are held.
+              inspect(windowsHide, true);
+              return;
+            }
             if (windowsHide && (code === "EPERM" || code === "EAGAIN" || (Number(code) >>> 0) === 0xc0000142) && Date.now() < deadline) {
-              inspect(false);
+              inspect(false, locksOnly);
               return;
             }
             entry.expiresAt = error ? 0 : Date.now() + 2000;
             if (error) {
-              recordPersistentEvent('warning', 'session-writer', 'Windows session writer inspection failed', { code, windowsHide }, error);
-              const failure = error as { killed?: boolean; signal?: string; stderr?: unknown };
-              const reason = failure.killed || code === 'ETIMEDOUT' ? 'The inspection timed out.' :
+              recordPersistentEvent('warning', 'session-writer', 'Windows session writer inspection failed', { code, windowsHide, locksOnly }, error);
+              const reason = timedOut ? 'The inspection timed out.' :
                 (Number(code) >>> 0) === 0xc0000142 ? 'Windows could not initialize PowerShell.' :
                   code === 'EPERM' || code === 'EACCES' ? 'Windows denied permission to start the inspector.' :
                     code === 'ENOENT' ? 'Windows PowerShell could not be found.' : 'The Windows inspector could not complete.';
@@ -4138,8 +4160,10 @@ async function isWriterLockHeld(lockPath: string, targetOwners?: Map<string, num
             } catch { entry.expiresAt = 0; reject(new Error("Windows session writer inspection returned incomplete data. Retry after the PC responds.")); }
           };
           try {
-            execFile(path.join(process.env["SystemRoot"] ?? process.env["WINDIR"] ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), args,
-              { timeout: Math.max(1, deadline - Date.now()), maxBuffer: 256 * 1024, windowsHide }, completed);
+            const remaining = Math.max(1, deadline - Date.now());
+            execFile(path.join(process.env["SystemRoot"] ?? process.env["WINDIR"] ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+              locksOnly ? [...args, "-LocksOnly"] : args,
+              { timeout: Math.min(remaining, locksOnly ? 4_000 : 6_000), maxBuffer: 256 * 1024, windowsHide }, completed);
           } catch (error) { completed(error); }
         };
         inspect(true);
