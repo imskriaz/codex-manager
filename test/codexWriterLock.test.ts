@@ -1,4 +1,5 @@
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -103,6 +104,31 @@ describe("writer lock evidence", () => {
     await expect(readRunningCodexSessionIds(idle)).resolves.toEqual([]);
     await expect(readRunningCodexSessionIds(busy)).resolves.toEqual([id]);
     expect(probe.calls.map(call => call.args.includes("-LocksOnly"))).toEqual([false, true, false, true]);
+  });
+  it.skipIf(process.platform !== "win32")("reports a real held Windows lock without a process identity", async () => {
+    const root = await fixture();
+    const directory = path.join(root, 'thread-writer-locks');
+    const lock = path.join(directory, `${id}.lock`);
+    const script = path.join(root, 'check-lock.ps1');
+    const inspector = path.resolve('tools/inspect-session-writers.ps1');
+    const powershell = path.join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    await writeFile(script, [
+      'param($LockPath, $ProbePath, $SessionId)',
+      "$ErrorActionPreference = 'Stop'",
+      '$stream = [IO.File]::Open($LockPath, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::ReadWrite)',
+      'try {',
+      '    $stream.Lock(0, 1)',
+      '    & $ProbePath -Directory (Split-Path -Parent $LockPath) -SessionId $SessionId -LocksOnly',
+      '    $stream.Unlock(0, 1)',
+      '    & $ProbePath -Directory (Split-Path -Parent $LockPath) -SessionId $SessionId -LocksOnly',
+      '} finally { $stream.Dispose() }'
+    ].join('\n'));
+    const result = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, lock, inspector, id],
+      { encoding: 'utf8', timeout: 10_000, windowsHide: true });
+    expect(result.status, result.error?.message || result.stderr).toBe(0);
+    const [held, free] = result.stdout.replace(/^\uFEFF/, '').trim().split(/\r?\n/).map(line => JSON.parse(line));
+    expect(held).toEqual([{ path: lock, ownerStartedAt: null }]);
+    expect(free).toEqual([]);
   });
   it.skipIf(process.platform !== "win32")("discards a failed spawn so the same session can recover after permissions return", async () => {
     const root = await fixture();

@@ -95,7 +95,8 @@ foreach ($file in [IO.Directory]::EnumerateFiles($Directory, $pattern)) {
         elseif ($code -ne 2 -and $code -ne 3) { throw }
     } finally { if ($stream) { $stream.Dispose() } }
     if ($locked) {
-        $startedAt = if (!$LocksOnly) { [CodexWriterOwners]::StartedAt($file) }
+        $startedAt = $null
+        if (!$LocksOnly) { $startedAt = [CodexWriterOwners]::StartedAt($file) }
         $held += @{ path = $file; ownerStartedAt = $startedAt }
     }
 }
