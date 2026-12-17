@@ -28,7 +28,6 @@ import type {
   DashboardAccountViewModel,
   DashboardActionName,
   DashboardActionPayload,
-  DashboardActionResultPayload,
   DashboardCliComposerConfig,
   DashboardCodexSessionLiveState,
   DashboardCliSessionMessage,
@@ -112,21 +111,26 @@ import { AutoResumeIcon, formatElapsed, projectDisplayName, type CliSessionFeedb
 import { isCodexSessionInspectionNotice, isCodexQuotaInterruption, filterCliSessionsBySection, isCodexSessionRunningForDisplay, mergeDashboardPeers, showsCodexSessionAutoResume } from "../../src/domain/codexSessionState";
 import type { CliSubmissionResult } from "./cliSessionComposerState";
 import { acceptCliLiveState, combineCliLiveMessages, hasCurrentCliLiveHistory, isCliTurnActive, reconcileCliSessionStatus, reconcileCliSessionStatuses } from "./cliSessionLiveState";
+import { prependCliHistory, refreshCliHistory, type CliHistorySnapshot } from "./cliSessionHistory";
 import {
   bindBrowserCacheSystem,
+  invalidateCliHistoryCache,
   invalidateCliSessionCache,
   mergeCachedCliSession,
   mergeConfirmedCliSession,
   mergeCachedCliSessions,
   readCliSessionListCache,
   peekCliSessionListCache,
+  peekCliHistoryCache,
   peekCliSessionMessagesCache,
   readCliSessionMessagesCache,
+  readCliHistoryCache,
   readDashboardStateCache,
   readDashboardAccountsCache,
   scopeDashboardAccounts,
   writeDashboardStateCache,
   writeCliSessionListCache,
+  writeCliHistoryCache,
   writeCliSessionMessagesCache
 } from "./cliSessionCache";
 import { clampWebviewZoom, nextWebviewZoom, readWebviewZoom, WEBVIEW_ZOOM_STORAGE_KEY } from "./webviewZoom";
@@ -338,8 +342,13 @@ function App() {
   const liveSessionListReceived = useRef(false);
   const agentRequests = useRef(new Map<string, string>());
   const [cliSessionMessages, setCliSessionMessages] = useState<DashboardCliSessionMessage[]>([]);
-  const [cliHistoryPage, setCliHistoryPage] = useState<{ view: string; recent: NonNullable<DashboardActionResultPayload['cliSessionHistory']>; olderThan?: string; older: DashboardCliSessionMessage[]; warnings: string[] }>();
-  const recentCliHistory = useRef(new Map<string, NonNullable<DashboardActionResultPayload['cliSessionHistory']>>());
+  type HistoryView = CliHistorySnapshot & { view: string };
+  const [cliHistoryPage, renderCliHistoryPage] = useState<HistoryView>();
+  const currentCliHistory = useRef<HistoryView>();
+  const setCliHistoryPage = useCallback((next?: HistoryView) => {
+    currentCliHistory.current = next;
+    renderCliHistoryPage(next);
+  }, []);
   const [cliLiveStates, setCliLiveStates] = useState<Record<string, DashboardCodexSessionLiveState>>({});
   const cliLiveStatesRef = useRef<Record<string, DashboardCodexSessionLiveState>>({});
   const liveAuthority = useRef(new Set<string>());
@@ -843,7 +852,9 @@ function App() {
         confirmedHistoryVersions.current.get(cliSessionTargetKey(target)) === JSON.stringify([session.updatedAt, session.projectPath]) &&
         peekCliSessionMessagesCache(sessionId, targetDeviceId) !== undefined) return;
       const owner = targetDeviceId ?? localCacheSystemId;
-      if ([...messageRequests.current.values()].some((pending) => sameCliSessionTarget(pending, target) && pending.owner === owner)) return;
+      const older = page?.before !== undefined;
+      if ([...messageRequests.current.values()].some(pending =>
+        sameCliSessionTarget(pending, target) && pending.owner === owner && (pending.before !== undefined) === older)) return;
       const now = Date.now();
       const previous = lastCliMessageRequestRef.current;
       if (!force && previous?.owner === owner && sameCliSessionTarget(previous?.target, target) && previous && now - previous.at < 2_000) return;
@@ -868,16 +879,26 @@ function App() {
     const selected = session ?? { ...target, title: 'Conversation', status: 'unknown' as const, statusError: 'Conversation details are still being checked.', remote: Boolean(target.deviceId) };
     selectedCliSessionRef.current = selected;
     setSelectedCliSession(reconcileCliSessionStatus(selected, cliLiveStatesRef.current));
-    setCliSessionMessages(initialMessages ?? peekCliSessionMessagesCache(target.id, target.deviceId) ?? []);
-    const recent = recentCliHistory.current.get(view);
-    setCliHistoryPage(recent ? { view, recent, olderThan: recent.olderThan, older: [], warnings: recent.warnings } : undefined);
+    const history = initialMessages ? undefined : peekCliHistoryCache(target.id, target.deviceId);
+    setCliSessionMessages(initialMessages ?? history?.recent ?? peekCliSessionMessagesCache(target.id, target.deviceId) ?? []);
+    setCliHistoryPage(history ? { ...history, view } : undefined);
     setCliSessionMessagesError(undefined);
     const revision = ++messageViewRevision.current;
-    if (initialMessages?.length) return;
-    void readCliSessionMessagesCache(target.id, target.deviceId).then(cached => {
-      if (cached && revision === messageViewRevision.current && sameCliSessionTarget(target, currentSessionTarget())) setCliSessionMessages(cached);
+    if (history || initialMessages?.length) return;
+    void readCliHistoryCache(target.id, target.deviceId).then(cached => {
+      if (!cached || openHistoryView.current !== view || !sameCliSessionTarget(target, currentSessionTarget())) return;
+      const current = currentCliHistory.current;
+      if (revision === messageViewRevision.current) {
+        setCliSessionMessages(cached.recent);
+        setCliHistoryPage({ ...cached, view });
+      } else if (current?.view === view && !current.older.length && current.olderThan === current.recentCursor) {
+        setCliHistoryPage({ ...refreshCliHistory(cached, current.recent, { olderThan: current.recentCursor, warnings: current.warnings }), view });
+      }
     });
-  }, [localCacheSystemId, setSelectedCliSession, isBrowserDashboard]);
+    void readCliSessionMessagesCache(target.id, target.deviceId).then(cached => {
+      if (cached && !currentCliHistory.current && revision === messageViewRevision.current && sameCliSessionTarget(target, currentSessionTarget())) setCliSessionMessages(cached);
+    });
+  }, [localCacheSystemId, setSelectedCliSession, setCliHistoryPage]);
   const sendWorkspaceAction: typeof sendAction = useCallback((action, accountId, payload) => {
     if (action === 'listWorkspaceFiles' || action === 'readWorkspaceFile') {
       const family = action === 'readWorkspaceFile' ? `file:${payload?.filePath ?? ''}` : 'listWorkspaceFiles:';
@@ -1335,7 +1356,6 @@ function App() {
         if (message.payload?.cliSessionDeleted && requestedTarget) {
           messageViewRevision.current++;
           confirmedHistoryVersions.current.delete(cliSessionTargetKey(requestedTarget));
-          recentCliHistory.current.delete(view);
           const remaining = cliSessionsRef.current.filter(session => !sameCliSessionTarget(session, requestedTarget));
           setCliSessions(remaining);
           void invalidateCliSessionCache(requestedTarget.id, requestedTarget.deviceId);
@@ -1353,10 +1373,11 @@ function App() {
           const history = message.payload.cliSessionHistory;
           if (requestedTarget.before !== undefined) {
             if (!history) { setCliSessionMessagesError('Older history is unavailable from this system. Saved messages were kept.'); return; }
-            const incoming = message.payload.cliSessionMessages;
-            setCliHistoryPage(current => current?.view === view && current.olderThan === requestedTarget.before
-              ? { ...current, olderThan: history.olderThan, older: [...incoming, ...current.older], warnings: [...new Set([...current.warnings, ...history.warnings])] }
-              : current);
+            const current = currentCliHistory.current;
+            if (current?.view !== view || current.olderThan !== requestedTarget.before) return;
+            const next = prependCliHistory(current, requestedTarget.before, message.payload.cliSessionMessages, history);
+            setCliHistoryPage({ ...next, view });
+            void writeCliHistoryCache(requestedTarget.id, requestedTarget.deviceId, next);
             setCliSessionMessagesError(undefined);
             return;
           }
@@ -1394,14 +1415,10 @@ function App() {
             }
           }
           if (history) {
-            recentCliHistory.current.delete(view);
-            recentCliHistory.current.set(view, history);
-            if (recentCliHistory.current.size > 64) recentCliHistory.current.delete(recentCliHistory.current.keys().next().value!);
-            setCliHistoryPage(current => current?.view === view && current.recent.olderThan === history.olderThan
-              ? { ...current, recent: history, warnings: [...new Set([...current.warnings, ...history.warnings])] }
-              : { view, recent: history, olderThan: history.olderThan, older: [], warnings: history.warnings });
+            const current = currentCliHistory.current;
+            const next = refreshCliHistory(current?.view === view ? current : undefined, message.payload.cliSessionMessages, history);
+            setCliHistoryPage({ ...next, view });
           } else {
-            recentCliHistory.current.delete(view);
             setCliHistoryPage(undefined);
           }
           setCliSessionMessages(current => retainConfirmedValue(current, message.payload!.cliSessionMessages!));
@@ -1431,6 +1448,13 @@ function App() {
               level: "warning",
               message: "This session is archived. Restore it below to continue the conversation."
             });
+          } else if (requestedTarget.before !== undefined && /transcript changed/i.test(error)) {
+            if (currentCliHistory.current?.olderThan !== requestedTarget.before) return;
+            messageViewRevision.current++;
+            setCliHistoryPage(undefined);
+            void invalidateCliHistoryCache(requestedTarget.id, requestedTarget.deviceId);
+            setCliSessionMessagesError(formatSessionReadError(message.action, error));
+            requestCliSessionMessages(requestedTarget.id, requestedTarget.deviceId, true);
           } else {
             setCliSessionMessagesError(formatSessionReadError(message.action, error));
           }
@@ -3446,7 +3470,10 @@ function App() {
               steering={Boolean(selectedCliSession && [...steerRequests.current].some(requestId => sameCliSessionTarget(turnRequests.current.get(requestId), selectedCliSession)))}
               composerConfig={cliComposerConfig}
               loading={cliListLoading}
-              messagesLoading={state.pendingActions.some(request => request.action === "getCodexCliSessionMessages" && sameCliSessionTarget(messageRequests.current.get(request.requestId), selectedCliSession))}
+              messagesLoading={state.pendingActions.some(request => {
+                const target = messageRequests.current.get(request.requestId);
+                return target?.before === undefined && sameCliSessionTarget(target, selectedCliSession);
+              })}
               olderMessagesLoading={state.pendingActions.some(request => {
                 const target = messageRequests.current.get(request.requestId);
                 return target?.before !== undefined && sameCliSessionTarget(target, selectedCliSession);

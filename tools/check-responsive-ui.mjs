@@ -82,6 +82,7 @@ const sessions = [
   { id: "01a04882-d037-7a42-ad24-9afb61901191", title: "Archived task", status: "idle", projectPath: "D:/demo", archived: true }
 ];
 sessions.push(sessions[0]);
+if (process.argv.includes('--conversation-history')) sessions[0].status = 'running';
 const previewImage = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
 const longArguments = JSON.stringify({ cmd: `rg ${"preserved-whitespace ".repeat(80)}`, workdir: "D:/demo" });
 const messages = [
@@ -365,9 +366,10 @@ const mockHost = `(() => {
           payload = {cliSession:sessions.find(s => s.id === message.payload.sessionId),cliSessionMessages:window.__newSessionHistories?.[message.payload.sessionId] ?? window.__questionHistory ?? (messageReads > 1 && !${process.argv.includes('--session-file-links')} ? [...messages,{id:'live',kind:'message',role:'assistant',text:'Live transcript update'}] : messages),...(window.__steerState?.sessionId===message.payload.sessionId?{cliSessionLive:window.__steerState}:{})};
           if (${process.argv.includes('--conversation-history')}) {
             const older = message.payload.sessionHistory?.before === 'older-page';
-            payload.cliSession = { ...payload.cliSession, status: 'idle' };
-            payload.cliSessionHistory = { olderThan: older ? undefined : 'older-page', warnings: [] };
+            payload.cliSession = { ...payload.cliSession, status: 'running' };
+            payload.cliSessionHistory = { olderThan: older ? undefined : window.__appendHistory ? 'shifted-page' : 'older-page', warnings: [] };
             payload.cliSessionMessages = [{id:older?'older':'recent',kind:'message',role:older?'user':'assistant',text:older?'Older fixture message':'Recent fixture message'}];
+            if (!older && window.__appendHistory) payload.cliSessionMessages.push({id:'newer',kind:'message',role:'assistant',text:'Newly appended message'});
           }
           if (location.search.includes('viewed-image')) {
             payload.cliSessionHistory = { warnings: [] };
@@ -477,8 +479,9 @@ const mockHost = `(() => {
           window.__heldArchiveResult = {...result,status:'completed',error:undefined,payload:{notice:{level:'info',message:'Original chat archived.'}}};
           return;
         }
-        if(message.action === 'getCodexCliSessionMessages' && window.__holdNextMessageRead) {
+        if(message.action === 'getCodexCliSessionMessages' && (window.__holdNextMessageRead || window.__holdNextOlderHistoryRead && message.payload.sessionHistory?.before)) {
           window.__holdNextMessageRead = false;
+          window.__holdNextOlderHistoryRead = false;
           window.__heldMessageResult = result;
           return;
         }
@@ -1913,6 +1916,10 @@ try {
       await context.close(); continue;
     }
     if (process.argv.includes('--conversation-history')) {
+      await page.route(`${origin}/api/email/preferences`, route => route.fulfill({ json: {
+        preferences: { address: '', revision: 'fixture', enabled: false, ready: false, needsAnswer: false, failed: false, includeResult: false },
+        watches: [], available: false
+      } }));
       await page.goto(`${origin}/workspace/${parentId}`);
       const button = page.locator('.cli-history-button');
       await button.waitFor();
@@ -1920,17 +1927,36 @@ try {
       const viewport = await page.locator('.cli-message-viewport').boundingBox();
       assert.ok(Math.abs(target.x + target.width / 2 - viewport.x - viewport.width / 2) < 2, 'History control is centered');
       if (width <= 760) assert.ok(target.height >= 44, 'History control has a mobile touch target');
-      await page.evaluate(() => { window.__holdNextMessageRead = true; });
+      await page.evaluate(() => { window.__holdNextOlderHistoryRead = true; });
       await button.click();
       await page.getByRole('button', { name: 'Loading older messages…' }).waitFor();
       assert.equal(await button.isDisabled(), true);
       await page.waitForFunction(() => window.__heldMessageResult);
+      await page.evaluate(() => { window.__appendHistory = true; });
+      await page.waitForFunction(() => {
+        window.dispatchEvent(new Event('focus'));
+        return window.__uiActions.filter(item => item.action === 'getCodexCliSessionMessages' && !item.payload.sessionHistory?.before).length >= 2;
+      });
+      await page.getByText('Newly appended message', { exact: true }).waitFor();
       await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: window.__heldMessageResult })));
       await page.getByText('Older fixture message', { exact: true }).waitFor();
       await page.getByText('Recent fixture message', { exact: true }).waitFor();
       await button.waitFor({ state: 'hidden' });
+      await page.waitForFunction(() => new Promise(resolve => {
+        const request = indexedDB.open('codex-manager-cache', 1);
+        request.onsuccess = () => {
+          const db = request.result;
+          const row = db.transaction('cli-sessions').objectStore('cli-sessions').get('browser:history:' + JSON.stringify(['fixture-local', location.pathname.split('/').pop()]));
+          row.onsuccess = () => { db.close(); resolve(row.result?.value.older.length === 1); };
+        };
+      }));
+      await page.addInitScript(() => { window.__holdNextMessageRead = true; window.__appendHistory = true; });
+      await page.reload();
+      await page.getByText('Older fixture message', { exact: true }).waitFor();
+      await page.getByText('Recent fixture message', { exact: true }).waitFor();
+      assert.equal(await page.evaluate(() => window.__uiActions.filter(item => item.action === 'getCodexCliSessionMessages' && item.payload.sessionHistory?.before).length), 0);
       assert.deepEqual(errors, []);
-      results.push({ width, height, checks: 'Centered older-messages control, touch target, loading state, prepend and exhaustion' });
+      results.push({ width, height, checks: 'Older pages load across a concurrent refresh and restore from IndexedDB after reload' });
       await context.close();
       continue;
     }

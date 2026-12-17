@@ -8,6 +8,7 @@ import type {
 } from "../../src/domain/dashboard/types";
 import { sameCliSessionTarget } from "./cliSessionRoute";
 import { normalizeCliComposerDraft, type CliComposerDraft } from "./cliSessionComposerState";
+import type { CliHistorySnapshot } from "./cliSessionHistory";
 
 const workspaceUser = typeof document !== "undefined" ? document.documentElement.dataset["dashboardUser"] : undefined;
 const DB_NAME = workspaceUser && /^[a-zA-Z0-9-]{1,80}$/.test(workspaceUser) ? `codex-manager-cache-user-${workspaceUser}` : "codex-manager-cache";
@@ -352,6 +353,31 @@ export function peekCliSessionMessagesCache(sessionId: string, deviceId?: string
   return systemId ? peekBrowserCache<DashboardCliSessionMessage[]>(`messages:${JSON.stringify([systemId, sessionId])}`) : undefined;
 }
 
+function cliHistoryCacheKey(sessionId: string, deviceId?: string): string | undefined {
+  const systemId = cacheSystemId(deviceId);
+  return systemId ? `history:${JSON.stringify([systemId, sessionId])}` : undefined;
+}
+
+export function peekCliHistoryCache(sessionId: string, deviceId?: string): CliHistorySnapshot | undefined {
+  const key = cliHistoryCacheKey(sessionId, deviceId);
+  return key ? peekBrowserCache<CliHistorySnapshot>(key) : undefined;
+}
+
+export async function readCliHistoryCache(sessionId: string, deviceId?: string): Promise<CliHistorySnapshot | undefined> {
+  const key = cliHistoryCacheKey(sessionId, deviceId);
+  return key ? readBrowserCache<CliHistorySnapshot>(key) : undefined;
+}
+
+export async function writeCliHistoryCache(sessionId: string, deviceId: string | undefined, history: CliHistorySnapshot): Promise<void> {
+  const key = cliHistoryCacheKey(sessionId, deviceId);
+  if (key) await writeBrowserCache(key, history);
+}
+
+export async function invalidateCliHistoryCache(sessionId: string, deviceId?: string): Promise<void> {
+  const key = cliHistoryCacheKey(sessionId, deviceId);
+  if (key) await deleteBrowserCache(key);
+}
+
 export async function writeCliSessionListCache(value: CliSessionListCache, deviceId?: string): Promise<void> {
   const systemId = cacheSystemId(deviceId);
   if (!systemId) return;
@@ -419,7 +445,11 @@ export async function invalidateCliSessionCache(sessionId?: string, deviceId?: s
   const systemId = cacheSystemId(deviceId);
   if (!systemId) return;
   const listKey = `list:${systemId}`, messagesKey = `messages:${JSON.stringify([systemId, sessionId])}`;
-  if (sessionId) { browserReadMemory.delete(messagesKey); browserReadLoads.delete(messagesKey); }
+  if (sessionId) {
+    browserReadMemory.delete(messagesKey);
+    browserReadLoads.delete(messagesKey);
+    void invalidateCliHistoryCache(sessionId, deviceId);
+  }
   listWriteVersions.set(listKey, (listWriteVersions.get(listKey) ?? 0) + 1);
   recentSessionLists.delete(systemId);
   const transaction = await openCacheTransaction("readwrite");

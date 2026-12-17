@@ -2697,7 +2697,10 @@ async function readCodexCliSessionMessagePageNative(sessionId: string, before?: 
   const readPage = () => readSafeFileSnapshot(transcript, { maxBytes: windowBytes + 1, startOffset: stat => {
     end = before === undefined ? stat.size : Number(stable?.[1] ?? before);
     birthtimeMs = stat.birthtimeMs;
-    if (end > stat.size || (stable && (Number(stable[2]) !== stat.size || Number(stable[3]) !== stat.mtimeMs || Number(stable[4]) !== birthtimeMs)))
+    // Appending records leaves older byte offsets intact. A replacement or
+    // truncation must issue a new cursor.
+    if (end > stat.size || (stable && (Number(stable[2]) < end || Number(stable[2]) > stat.size ||
+      Number(stable[4]) !== birthtimeMs || (Number(stable[2]) === stat.size && Number(stable[3]) !== stat.mtimeMs))))
       throw new Error('The transcript changed. Refresh history before loading older activity.');
     // Read one byte before the nominal window so an oversized JSONL record can
     // be identified instead of being mistaken for a complete suffix.

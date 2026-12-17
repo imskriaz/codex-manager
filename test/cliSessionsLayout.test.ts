@@ -1176,7 +1176,7 @@ describe("sessions sidebar layout", () => {
     const source = readFileSync("webview-src/dashboard/cliSessionsModal.tsx", "utf8");
     expect(source).toContain("(JSON.parse(submitted.key) as unknown[])[0] === (selectedDevice ?? 'local')");
     expect(source).toContain("activeNewRequestRef.current === result.requestId");
-    expect(main).toContain("setCliSessionMessages(initialMessages ?? peekCliSessionMessagesCache(target.id, target.deviceId) ?? [])");
+    expect(main).toContain("setCliSessionMessages(initialMessages ?? history?.recent ?? peekCliSessionMessagesCache(target.id, target.deviceId) ?? [])");
   });
 
 });

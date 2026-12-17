@@ -223,6 +223,28 @@ describe("Codex session integration", () => {
     await expect(readCodexCliSessionMessagePage(sessionId, String(Buffer.byteLength(first)), root)).rejects.toThrow(/changed/);
     await expect(readCodexCliSessionMessagePage(sessionId, "bad", root)).rejects.toThrow(/cursor/);
   });
+  it("keeps an older-page cursor usable when a running transcript grows", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "codex-running-history-"));
+    roots.push(root);
+    await mkdir(path.join(root, "sessions"));
+    const transcript = path.join(root, "sessions", `rollout-${sessionId}.jsonl`);
+    const line = (index: number) => JSON.stringify({
+      type: "response_item",
+      payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: `Message ${index} ${"x".repeat(10000)}` }] }
+    }) + "\n";
+    const options = { stableCursor: true };
+    await writeFile(transcript, Array.from({ length: 32 }, (_, index) => line(index)).join(""));
+    const recent = await readCodexCliSessionMessagePage(sessionId, undefined, root, options);
+    expect(recent.olderThan).toBeDefined();
+    await writeFile(transcript, line(32), { flag: "a" });
+    const older = await readCodexCliSessionMessagePage(sessionId, recent.olderThan, root, options);
+    expect(older.messages[0]?.text).toMatch(/^Message 0 /);
+    expect(older.olderThan).toBeUndefined();
+    expect([...older.messages, ...recent.messages].map(message => message.text.match(/^Message (\d+) /)?.[1]))
+      .toEqual(Array.from({ length: 32 }, (_, index) => String(index)));
+    await truncate(transcript, Number(recent.olderThan!.split(":")[0]));
+    await expect(readCodexCliSessionMessagePage(sessionId, recent.olderThan, root, options)).rejects.toThrow(/changed/);
+  });
   it("reads recorded model and thinking settings without requiring newer native columns", async () => {
     const home = await mkdtemp(path.join(os.tmpdir(), "codex-session-settings-")); roots.push(home);
     const db = new DatabaseSync(path.join(home, "state_5.sqlite"));

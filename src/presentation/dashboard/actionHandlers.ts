@@ -2223,7 +2223,7 @@ async function handleGetCodexCliSessionMessages(sessionId: string | undefined, r
   if (!sessionId) throw new Error("Choose a session first.");
   const home = resolveCodexHome();
   if (providerConversation(sessionId)?.deleted) return { cliSessionDeleted: true as const };
-  const paged = vscode.env.appHost === 'node' && Boolean(history);
+  const paged = Boolean(history);
   const cliSession = await readCodexCliSessionSummary(sessionId, home, "display", !paged);
   if (!cliSession) {
     const store = getSqliteStateStore();

@@ -1881,7 +1881,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                 {!selectedArchived && (props.onLoadOlderMessages || props.historyWarnings?.length) ? <div class="cli-history-tools">
                   {props.onLoadOlderMessages ? <div class="cli-history-pagination">
                     <button type="button" class="cli-history-button" aria-busy={props.olderMessagesLoading || undefined}
-                      disabled={props.connected === false || props.messagesLoading}
+                      disabled={props.connected === false || props.olderMessagesLoading}
                       onClick={() => { followLatestRef.current = false; props.onLoadOlderMessages?.(); }}>
                       {props.olderMessagesLoading ? <span class="cli-live-spinner" aria-hidden="true" /> : <ChevronIcon />}
                       <span>{props.olderMessagesLoading ? "Loading older messages…" : "Load older messages"}</span>
