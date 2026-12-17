@@ -3,6 +3,7 @@ import type { DashboardCliSessionMessage, DashboardCodexSessionLiveState } from 
 import { isCodexCapacityInterruption, isCodexStreamRateLimit } from "./codexSessionState";
 import { coalesceSessionQuestionMessages } from './sessionQuestions';
 import { MAX_CHAT_ATTACHMENTS, MAX_CHAT_TEXT_ATTACHMENT_BYTES } from './chatAttachments';
+import { isPreviewableSessionImage } from './sessionImageSource';
 
 export const MAX_CODEX_LIVE_STATE_BYTES = 1024 * 1024;
 export const MAX_CODEX_LIVE_ITEMS = 200;
@@ -272,8 +273,6 @@ export class CodexSessionLiveReducer {
     return JSON.parse(this.snapshotJson) as DashboardCodexSessionLiveState;
   }
 
-  refreshPresentation(): void { this.changed(); }
-
   noteCapacityRetry(): void {
     if (this.state.status !== "running") return;
     this.capacityRetry = true;
@@ -340,8 +339,8 @@ export function combineCliLiveMessages(history: DashboardCliSessionMessage[], li
   const messages = live.messages.map(item => {
     const previous = saved.get(item.id);
     if (previous?.images?.length && item.images?.length && previous.kind === item.kind && previous.turnId === item.turnId &&
-        previous.images.length === item.images.length && item.images.some(image => !/^(?:https?:\/\/|data:image\/)/i.test(image.src)) &&
-        previous.images.every(image => /^(?:https?:\/\/|data:image\/)/i.test(image.src))) return { ...item, images: previous.images };
+        previous.images.length === item.images.length && item.images.some(image => !isPreviewableSessionImage(image.src)) &&
+        previous.images.every(image => isPreviewableSessionImage(image.src))) return { ...item, images: previous.images };
     return previous && (previous.text === item.text || previous.role === 'user' && previous.images?.length && previous.text.replace(/^[ \t]*\[Image unavailable\][ \t]*$/gm, '').trim() === item.text.replace(/^[ \t]*\[Image unavailable\][ \t]*$/gm, '').trim()) && previous.role === item.role && (!previous.turnId || !item.turnId || previous.turnId === item.turnId)
       && ((!item.textAttachments?.length && previous.textAttachments?.length) || (!item.images?.length && previous.images?.length)) ? { ...item,
       text: previous.role === 'user' && previous.images?.length ? previous.text : item.text,

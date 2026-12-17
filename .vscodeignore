@@ -42,6 +42,7 @@ media/accounts.svg
 media/codex-tools-logo-square.svg
 out/**/*.d.ts
 out/**/*.d.ts.map
+out/*.png
 out/services/announcements.*
 node_modules/node-pty/**/*.pdb
 # Claude sessions use the user's installed CLI via pathToClaudeCodeExecutable.

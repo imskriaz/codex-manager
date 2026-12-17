@@ -21,7 +21,8 @@ import { SessionPlanChecklist } from './sessionPlan';
 import { ProjectPicker, isNamedProject } from './projectPicker';
 import { SystemPicker, SystemStatusRows, StatusIcon } from './systemPicker';
 import { userProjectLabel, userWorkspaceNotice, userSessionActivity, userCommandSummary, currentUserWorkspacePlan, currentUserWorkspaceQuestion, userToolSummary } from './userWorkspacePresentation';
-import { downloadWorkspaceFile } from "./workspaceDownload";
+import { downloadWorkspaceFile, readWorkspaceFileBlob } from "./workspaceDownload";
+import { isSessionImageReference, isPreviewableSessionImage } from '../../src/domain/sessionImageSource';
 import { useWorkspaceRequest } from "./workspaceRequest";
 import { useWorkspaceSurface } from './workspaceSurface';
 import { WORKSPACE_TOOL_KINDS, type WorkspaceToolKind } from '../../src/domain/workspaceSurface';
@@ -59,7 +60,7 @@ import { FileIcon, ToolIcon as WorkspaceToolIcon } from './icons';
 import { readChatAttachmentFiles } from './attachmentUploads';
 import { createPortal } from "preact/compat";
 import { createContext, type ComponentChildren, type JSX } from "preact";
-import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import MarkdownIt from "markdown-it";
 import { workspaceFileFromLink } from './workspaceFileLink';
 import type {
@@ -250,7 +251,6 @@ export type CliSessionsPageProps = {
   olderMessagesLoading?: boolean;
   historyWarnings?: string[];
   onLoadOlderMessages?: () => void;
-  onLoadHistoryMedia?: () => void;
   sending: boolean;
   stopping: boolean;
   mutating: boolean;
@@ -1420,12 +1420,15 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
       if (!download.signal.aborted) setOutsideDownload({ ...linkedFile, error: error instanceof Error ? error.message : 'File download failed.' });
     } finally { finishDownload(); }
   };
+  const loadSessionImage = useCallback((src: string, signal: AbortSignal) =>
+    readWorkspaceFileBlob(src, payload => workspaceDownloadRequest('readWorkspaceFile', payload), undefined, signal), [workspaceDownloadRequest]);
   const sessionLinkActions = {
     privateWorkspace:!!props.officeUser,
     connected:props.connected !== false,
     openInternal: openSessionUrl,
     download: downloadSessionUrl,
     downloadFile: downloadWorkspacePath,
+    loadSessionImage,
     onDownloadStart: beginDownload,
     confirmOutsideFile: (filePath: string): boolean => {
       if (props.officeUser || !props.selectedSession) return false;
@@ -1875,7 +1878,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                     ? sessionNotice('Standalone is checking quota or starting the continuation.') : null}
                 {props.messagesLoading && props.messages.length === 0 ? <MessageSkeleton /> : null}
                 {props.messagesError ? <InlineError text={props.messagesError} retry={props.onRefreshMessages} /> : null}
-                {!selectedArchived && (props.onLoadOlderMessages || props.onLoadHistoryMedia || props.historyWarnings?.length) ? <div class="cli-history-tools">
+                {!selectedArchived && (props.onLoadOlderMessages || props.historyWarnings?.length) ? <div class="cli-history-tools">
                   {props.onLoadOlderMessages ? <div class="cli-history-pagination">
                     <button type="button" class="cli-history-button" aria-busy={props.olderMessagesLoading || undefined}
                       disabled={props.connected === false || props.messagesLoading}
@@ -1884,7 +1887,6 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                       <span>{props.olderMessagesLoading ? "Loading older messages…" : "Load older messages"}</span>
                     </button>
                   </div> : null}
-                  {props.onLoadHistoryMedia ? <button type="button" class="cli-secondary-button" disabled={props.connected === false || props.messagesLoading} onClick={props.onLoadHistoryMedia}>Load recent images</button> : null}
                   {props.historyWarnings?.map(warning => <p key={warning} role="status">{warning}</p>)}
                 </div> : null}
                 {!pendingNewChat && !props.messagesLoading && !props.messagesError && props.messages.length === 0 ? <ConversationEmpty archived={selectedArchived} logoUri={props.logoUri} /> : null}
@@ -2435,7 +2437,7 @@ const SessionQuotaRecoveryContext = createContext<string | undefined>(undefined)
 const SessionFeedbackContext = createContext<((notice: DashboardNotice) => void) | undefined>(undefined);
 const SessionAgentContext = createContext<{ open: (id?: string) => void; names: Record<string, string> } | undefined>(undefined);
 const SessionImagesContext = createContext<SessionImage[]>([]);
-const SessionLinkContext = createContext<{ privateWorkspace?:boolean; connected?:boolean; browserNeeded?: (url: string) => boolean; openInternal: (url: string) => void; download: (url: string) => void; downloadFile: (path: string, onProgress?: (received: number, total: number) => void) => Promise<boolean>; onDownloadStart?: () => () => void; confirmOutsideFile?: (path: string) => boolean; external: (url: string) => void }>({ openInternal: () => undefined, download: () => undefined, downloadFile: () => Promise.resolve(false), external: () => undefined });
+const SessionLinkContext = createContext<{ privateWorkspace?:boolean; connected?:boolean; browserNeeded?: (url: string) => boolean; openInternal: (url: string) => void; download: (url: string) => void; downloadFile: (path: string, onProgress?: (received: number, total: number) => void) => Promise<boolean>; loadSessionImage?: (src: string, signal: AbortSignal) => Promise<Blob>; onDownloadStart?: () => () => void; confirmOutsideFile?: (path: string) => boolean; external: (url: string) => void }>({ openInternal: () => undefined, download: () => undefined, downloadFile: () => Promise.resolve(false), external: () => undefined });
 
 function uniqueMessageImages(message: DashboardCliSessionMessage): SessionImage[] {
   const seen = new Set<string>();
@@ -2476,21 +2478,50 @@ export function collectSessionImages(messages: DashboardCliSessionMessage[]): Se
   return [...images.values()];
 }
 
+function useSessionImageUrl(source: string, existingUrl?: string) {
+  const { loadSessionImage } = useContext(SessionLinkContext);
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{ source: string; url: string | null }>();
+  const needsLoad = isSessionImageReference(source) && !existingUrl;
+  useEffect(() => {
+    if (!needsLoad || !loadSessionImage) return;
+    const controller = new AbortController();
+    let url: string | undefined;
+    void loadSessionImage(source, controller.signal).then(blob => {
+      if (!controller.signal.aborted) {
+        url = URL.createObjectURL(blob);
+        setResult({ source, url });
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) setResult({ source, url: null });
+    });
+    return () => {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [source, needsLoad, loadSessionImage, attempt]);
+  let url: string | null | undefined = existingUrl ?? source;
+  if (needsLoad) url = loadSessionImage ? (result?.source === source ? result.url : undefined) : null;
+  return { url, retry: () => { setResult(undefined); setAttempt(value => value + 1); } };
+}
+
 function ImagePreview({ image, index, images }: { image: { src: string; alt?: string }; index: number; images?: Array<{ src: string; alt?: string }> }) {
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [image.src]);
+  const { url, retry } = useSessionImageUrl(image.src);
+  useEffect(() => setFailed(false), [url]);
   const alt = image.alt ?? `Image ${index + 1}`;
-  if (failed || !/^(?:https?:\/\/|data:image\/)/i.test(image.src)) return <span class="cli-image-unavailable" role="status">Image preview unavailable. Reopen the conversation to retry.{failed ? <button type="button" onClick={() => setFailed(false)}>Retry image</button> : null}</span>;
+  if (!isPreviewableSessionImage(image.src) || url === null || failed) return <span class="cli-image-unavailable" role="status">Image preview unavailable.{isPreviewableSessionImage(image.src) ? <button type="button" onClick={() => { setFailed(false); retry(); }}>Retry image</button> : null}</span>;
+  if (!url) return <span class="cli-image-unavailable" role="status">Loading image…</span>;
   return <>
     <button type="button" class="cli-image-preview-trigger" aria-label={`Preview ${alt}`} onClick={() => setOpen(true)}>
-      <img src={image.src} alt={alt} loading="lazy" onError={() => setFailed(true)} />
+      <img src={url} alt={alt} loading="lazy" onError={() => setFailed(true)} />
     </button>
-    {open ? <ImageLightbox image={{ ...image, alt }} images={images} initialIndex={index} onClose={() => setOpen(false)} /> : null}
+    {open ? <ImageLightbox image={{ ...image, alt }} initialUrl={url} images={images} initialIndex={index} onClose={() => setOpen(false)} /> : null}
   </>;
 }
 
-export function ImageLightbox({ image: initialImage, images, initialIndex = 0, onClose }: { image: { src: string; alt?: string }; images?: Array<{ src: string; alt?: string }>; initialIndex?: number; onClose: () => void }) {
+export function ImageLightbox({ image: initialImage, initialUrl, images, initialIndex = 0, onClose }: { image: { src: string; alt?: string }; initialUrl?: string; images?: Array<{ src: string; alt?: string }>; initialIndex?: number; onClose: () => void }) {
   const sessionImages = useContext(SessionImagesContext);
   const gallery = [...new Map([...sessionImages, ...(images ?? []), initialImage].map(image => [image.src, image])).values()];
   const [selectedSrc, setSelectedSrc] = useState(initialImage.src || gallery[initialIndex]?.src);
@@ -2513,6 +2544,7 @@ export function ImageLightbox({ image: initialImage, images, initialIndex = 0, o
   };
   const touch = useRef<number>();
   const image = gallery[index] ?? initialImage;
+  const { url } = useSessionImageUrl(image.src, image.src === initialImage.src ? initialUrl : undefined);
   const move = (delta: number) => { setSelectedSrc(gallery[(index + delta + gallery.length) % gallery.length]!.src); };
   useLayoutEffect(() => { setFailed(false); setImageReady(false); setZoomSize(undefined); setGestureTransform({ scale: 1, x: 0, y: 0 }); touchGesture.current = undefined; mouseGesture.current = undefined; dragged.current = false; }, [image.src]);
   const accessibility = useModalAccessibility(true, onClose);
@@ -2538,8 +2570,8 @@ export function ImageLightbox({ image: initialImage, images, initialIndex = 0, o
   const alt = image.alt || "Image preview";
   return createPortal(
       <div ref={accessibility.modalRef} class="cli-image-lightbox" role="dialog" aria-modal="true" aria-label={alt} tabIndex={-1} onKeyDown={event => { if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); event.stopPropagation(); move(event.key === 'ArrowLeft' ? -1 : 1); } else accessibility.onKeyDown(event); }} onTouchStart={event => { touch.current = event.touches[0]?.clientX; }} onTouchEnd={event => { const end = event.changedTouches[0]?.clientX; if (!zoomed && touch.current !== undefined && end !== undefined && Math.abs(end - touch.current) > 50) move(end < touch.current ? 1 : -1); touch.current = undefined; }} onPointerDown={accessibility.onBackdropPointerDown} onMouseDown={accessibility.onBackdropMouseDown} onClick={accessibility.onBackdropClick}>
-        <div class="cli-image-lightbox-toolbar"><span class="cli-image-lightbox-actions" role="group" aria-label="Image controls">{gallery.length > 1 ? <><button type="button" aria-label="Previous image" title="Previous image (Left arrow)" onClick={() => move(-1)}><Icon><path d="m14 5-7 7 7 7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></Icon></button><button type="button" aria-label="Next image" title="Next image (Right arrow)" onClick={() => move(1)}><Icon><path d="m10 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></Icon></button></> : null}<a href={image.src} download={`codex-image-${index + 1}`} aria-label="Download image" title="Download image"><Icon><path d="M12 3v11m0 0 4-4m-4 4-4-4M5 19h14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></Icon></a><button type="button" aria-label="Close image preview" title="Close image preview" onClick={onClose}><CloseIcon /></button></span></div>
-        {failed ? <p role="alert">Image unavailable. Open the original or close this preview.</p> : <div ref={stageRef} class={`cli-image-stage ${zoomed ? "is-zoomed" : ""}`} onTouchStart={event => {
+        <div class="cli-image-lightbox-toolbar"><span class="cli-image-lightbox-actions" role="group" aria-label="Image controls">{gallery.length > 1 ? <><button type="button" aria-label="Previous image" title="Previous image (Left arrow)" onClick={() => move(-1)}><Icon><path d="m14 5-7 7 7 7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></Icon></button><button type="button" aria-label="Next image" title="Next image (Right arrow)" onClick={() => move(1)}><Icon><path d="m10 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></Icon></button></> : null}{url ? <a href={url} download={`codex-image-${index + 1}`} aria-label="Download image" title="Download image"><Icon><path d="M12 3v11m0 0 4-4m-4 4-4-4M5 19h14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></Icon></a> : null}<button type="button" aria-label="Close image preview" title="Close image preview" onClick={onClose}><CloseIcon /></button></span></div>
+        {failed || url === null ? <p role="alert">Image unavailable.</p> : !url ? <p role="status">Loading image…</p> : <div ref={stageRef} class={`cli-image-stage ${zoomed ? "is-zoomed" : ""}`} onTouchStart={event => {
           event.stopPropagation();
           const first = event.touches[0], second = event.touches[1];
           if (first && second) {
@@ -2576,7 +2608,7 @@ export function ImageLightbox({ image: initialImage, images, initialIndex = 0, o
           if (mouseGesture.current?.id !== event.pointerId) return;
           mouseGesture.current = undefined;
           if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-        }} onPointerCancel={() => { mouseGesture.current = undefined; dragged.current = true; }} onLostPointerCapture={() => { mouseGesture.current = undefined; }} onMouseDown={accessibility.onBackdropMouseDown} onClick={event => { if (dragged.current) { dragged.current = false; event.stopPropagation(); return; } accessibility.onBackdropClick(event); }}><img draggable={false} ref={preview} key={image.src} src={image.src} alt={alt} style={{ ...(zoomed && zoomSize ? { width: `${zoomSize.width}px`, height: `${zoomSize.height}px` } : {}), transform: `translate3d(${gestureTransform.x}px, ${gestureTransform.y}px, 0) scale(${gestureTransform.scale})`, transformOrigin: 'center center' }} onLoad={() => setImageReady(true)} onError={() => setFailed(true)} onDblClick={toggleZoom} /></div>}
+        }} onPointerCancel={() => { mouseGesture.current = undefined; dragged.current = true; }} onLostPointerCapture={() => { mouseGesture.current = undefined; }} onMouseDown={accessibility.onBackdropMouseDown} onClick={event => { if (dragged.current) { dragged.current = false; event.stopPropagation(); return; } accessibility.onBackdropClick(event); }}><img draggable={false} ref={preview} key={url} src={url} alt={alt} style={{ ...(zoomed && zoomSize ? { width: `${zoomSize.width}px`, height: `${zoomSize.height}px` } : {}), transform: `translate3d(${gestureTransform.x}px, ${gestureTransform.y}px, 0) scale(${gestureTransform.scale})`, transformOrigin: 'center center' }} onLoad={() => setImageReady(true)} onError={() => setFailed(true)} onDblClick={toggleZoom} /></div>}
       </div>,
       document.body
     );
@@ -2787,6 +2819,7 @@ function ActivityMessage({ message, onOpenFile, onOpenReviews }: { message: Dash
   const openAgent = useContext(SessionAgentContext);
   const agentIds = useMemo(() => messageAgentIds(message), [message]);
   const images = uniqueMessageImages(message);
+  const [imageExpanded, setImageExpanded] = useState(false);
   const agentLink = Boolean(openAgent && (agentIds.length || message.kind === 'collaboration'));
   const agentLabel = agentIds.length === 1 ? `${openAgent?.names[agentIds[0]!] || 'Agent'} conversation` : 'agent list';
   const running = message.status === "inProgress";
@@ -2808,7 +2841,8 @@ function ActivityMessage({ message, onOpenFile, onOpenReviews }: { message: Dash
   if (message.kind === 'error') return sessionNotice(<span class="is-error" title={message.text}>{sessionFailureMessage(message.text, page) || 'The activity could not be completed.'}</span>, privateWorkspace ? undefined : sessionErrorDiagnostics(message), 'cli-error-notice is-error');
   const plan = messageSessionPlan(message);
   if (plan) return <SessionPlanChecklist compact={!!privateWorkspace} plan={plan} status={message.status} />;
-  return <details class={`cli-activity is-${message.kind} ${running ? "is-running" : ""} ${failed ? "is-failed" : ""}`}>
+  return <details class={`cli-activity is-${message.kind} ${running ? "is-running" : ""} ${failed ? "is-failed" : ""}`}
+    onToggle={message.kind === 'image' ? event => setImageExpanded(event.currentTarget.open) : undefined}>
     <summary class={agentLink ? 'cli-agent-activity-link' : undefined} title={[agentLink ? `Open ${agentLabel}` : message.command ?? message.title, message.cwd, formatTime(message.timestamp)].filter(Boolean).join(" · ")} onClick={event => { if (agentLink) { event.preventDefault(); openAgent!.open(agentIds.length === 1 ? agentIds[0] : undefined); } }}>
       <span class="cli-activity-icon"><ActivityGlyph kind={message.kind} /></span>
       <span class="cli-activity-heading"><strong>{agentActivityLabel(message, openAgent?.names ?? {}) ?? activityLabel(privateWorkspace && message.kind === 'command' ? {...message, command:userCommandSummary(message.command ?? message.text)} : message)}</strong><small>{activityMeta(message)}</small></span>
@@ -2824,7 +2858,11 @@ function ActivityMessage({ message, onOpenFile, onOpenReviews }: { message: Dash
         {message.arguments ? <div class="cli-activity-result"><ActivityCode text={message.arguments} label="Arguments" /></div> : null}
         {message.result ? <div class={`cli-activity-result ${failed ? "is-error" : ""}`}><ActivityCode text={message.result} label={failed ? "Error" : "Result"} copyLabel={failed ? "Copy error" : "Copy result"} /></div> : null}
         {!privateWorkspace && message.debug ? <details class="cli-debug-details"><summary>Debug details</summary><ActivityCode text={message.debug} label="Debug details" copyLabel="Copy debug details" /></details> : null}
-      </> : message.kind === "image" ? <><div class="cli-activity-copy">{message.text}</div>{images.length ? <div class="cli-session-images cli-activity-images">{images.map((image, index) => <ImagePreview key={`${image.src}-${index}`} image={image} index={index} images={images} />)}</div> : null}</> : <ActivityDetail message={message} />}
+      </> : message.kind === "image" && imageExpanded ? <>
+        <div class="cli-activity-copy">{message.text}</div>
+        {images.length ? <div class="cli-session-images cli-activity-images">{images.map((image, index) => <ImagePreview key={`${image.src}-${index}`} image={image} index={index} images={images} />)}</div>
+          : !running ? <p class="cli-image-unavailable" role="status">Image preview unavailable.</p> : null}
+      </> : message.kind !== "image" ? <ActivityDetail message={message} /> : null}
     </div>
   </details>;
 }

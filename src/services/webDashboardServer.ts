@@ -135,6 +135,7 @@ import { clearOfficeWorkspace } from './officeWorkspaceClear';
 import { ConversationShares, sharedConversationPage, publicShareMessages } from "./conversationShares";
 import { handleSessionArtifact, upgradeSessionArtifact } from './sessionArtifacts';
 import { SESSION_ARTIFACT_ACTION_TIMEOUT_MS } from '../domain/sessionArtifacts';
+import { isSessionImageReference } from '../domain/sessionImageSource';
 import { filterCliSessionsBySection, isCodexSessionRunning, isCodexQuotaInterruption, isCodexCapacityInterruption } from "../domain/codexSessionState";
 import { AccountClaimAuthority, isAccountClaimRequest, type AccountClaimResult } from "./accountClaimAuthority";
 import type { DashboardCodexSessionLiveState } from "../domain/dashboard/types";
@@ -1122,7 +1123,7 @@ export class WebDashboardServer implements vscode.Disposable {
     response.setHeader("Permissions-Policy", "camera=(), microphone=(self), geolocation=()");
     response.setHeader(
       "Content-Security-Policy",
-      `default-src 'none'; manifest-src 'self'; img-src 'self' https: data:; media-src data:; frame-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src ${getWebDashboardConnectSources(request, configuredCloudflaredOrigin)}; form-action 'self'; frame-ancestors ${frameAncestors}; base-uri 'none'`
+      `default-src 'none'; manifest-src 'self'; img-src 'self' https: data: blob:; media-src data:; frame-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src ${getWebDashboardConnectSources(request, configuredCloudflaredOrigin)}; form-action 'self'; frame-ancestors ${frameAncestors}; base-uri 'none'`
     );
     const method = request.method ?? "GET";
     if (path.startsWith('/projects/share/') || path.startsWith('/api/projects/share/')) {
@@ -2692,6 +2693,11 @@ export class WebDashboardServer implements vscode.Disposable {
     }
 
     if (apiToken) {
+      if (message.type === 'dashboard:action' && message.action === 'readWorkspaceFile' && message.payload?.filePath && isSessionImageReference(message.payload.filePath)) {
+        response.statusCode = 403;
+        this.sendJson(response, { error: 'Open the conversation in the dashboard to view this image.' });
+        return;
+      }
       if (message.type === 'dashboard:action' && message.action === 'sessionArtifact' && apiToken.id !== 'local-mcp') {
         response.statusCode = 403;
         this.sendJson(response, { error: 'Manage session artifacts from the master dashboard or local Codex Manager MCP.' });

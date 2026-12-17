@@ -27,7 +27,7 @@ export function renderDashboardShell(
   <title>Codex Manager</title>
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'none'; img-src ${webview.cspSource} https: data:; media-src data:; frame-src 'self' data:; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${webview.cspSource};"
+    content="default-src 'none'; img-src ${webview.cspSource} https: data: blob:; media-src data:; frame-src 'self' data:; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${webview.cspSource};"
   />
   <link rel="stylesheet" href="${sharedStyles.toString()}" />
   <link rel="stylesheet" href="${pageStyles.toString()}" />

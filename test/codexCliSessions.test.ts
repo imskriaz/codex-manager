@@ -920,6 +920,13 @@ describe("Codex session integration", () => {
       text: "menu.png",
       images: [{ src: expect.stringMatching(/^data:image\/png;base64,/) }]
     }]);
+    const history = await readCodexCliSessionMessagePage(sessionId, undefined, root, { imageReferences: true });
+    expect(history.messages).toMatchObject([{
+      id: "image-local",
+      kind: "image",
+      text: "menu.png",
+      images: [{ src: expect.stringMatching(/^codex-image:[a-f0-9]{32}$/) }]
+    }]);
   });
 
   it("keeps Workspace viewing process-free and leaves writer locks unchanged", async () => {

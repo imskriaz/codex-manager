@@ -1,5 +1,5 @@
 import { providerConversation, saveProviderConversation, nativeSessionId, routedSessionId, presentProviderSessions, presentProviderSummary, providerHistoryPage, withNativeSession, providerRoutingSuppressed } from './sessionProviders';
-import { hydrateSessionImages } from './codexSessionImages';
+import { hydrateSessionImages, referenceSessionImages } from './codexSessionImages';
 import { activeApiAccount, apiAccountIdentity, hasApiAccountRuntime, withApiAccountRuntime } from './apiAccounts';
 import { DEFAULT_CODEX_FALLBACK_MODEL_IDS, codexFallbackModels, parseCodexFallbackModelIds } from '../domain/codexModelFallback';
 import { readCodexFallbackCatalog, rememberDiscoveredCodexModels } from './codexFallbackCatalog';
@@ -12,7 +12,7 @@ import { readSavedCodexSessionAccess, saveCodexSessionAccess } from './codexSess
 import { reviewCodexHookTrust } from './codexHookTrust';
 import { bindStandaloneQuotaDispatch, captureStandaloneQuotaLaunch, hasPendingStandaloneQuotaRecovery, isDedicatedStandaloneQuotaHome, readStandaloneQuotaAuth, readStandaloneQuotaRecoveryState, recordStandaloneQuotaFailure, rememberStandaloneQuotaOrigin } from './standaloneQuotaState';
 import { parseCodexSessionAccess, recordedCodexSandboxPolicy, codexSessionAccessPolicy, type CodexSessionAccess } from '../domain/codexSessionAccess';
-import { readSessionQuestions } from '../domain/sessionQuestions';
+import { coalesceSessionQuestionMessages, readSessionQuestions } from '../domain/sessionQuestions';
 import { parseCodexTokenUsage } from '../domain/codexSessionLive';
 import { readNativeCapacityRetry, readNativeResponseRetry } from './codexNativeCapacityLog';
 import { sqliteConfiguration } from "../storage/sqliteContext";
@@ -2679,8 +2679,8 @@ async function readCodexCliSessionInitialPromptNative(sessionId: string, home = 
   return value ?? undefined;
 }
 
-type CliSessionHistoryPage = { messages: DashboardCliSessionMessage[]; olderThan?: string; warnings: string[]; mediaDeferred?: boolean };
-type CliSessionHistoryOptions = { deferMedia?: boolean; stableCursor?: boolean };
+type CliSessionHistoryPage = { messages: DashboardCliSessionMessage[]; olderThan?: string; warnings: string[] };
+type CliSessionHistoryOptions = { imageReferences?: boolean; stableCursor?: boolean };
 
 async function readCodexCliSessionMessagePageNative(sessionId: string, before?: string, home = resolveCodexHome(), options: CliSessionHistoryOptions = {}): Promise<CliSessionHistoryPage> {
   if (claude.isClaudeSession(sessionId)) return claude.readClaudeHistory(sessionId, before);
@@ -2689,7 +2689,7 @@ async function readCodexCliSessionMessagePageNative(sessionId: string, before?: 
   const transcript = await findCliSessionTranscript(home, sessionId);
   if (!transcript) {
     if (before !== undefined) throw new CodexSessionTranscriptMissingError();
-    return { messages: await readCodexCliSessionMessages(sessionId, home), warnings: [] };
+    return { messages: await readCodexCliSessionMessagesNative(sessionId, home, false, options.imageReferences), warnings: [] };
   }
   let end = 0;
   let birthtimeMs = 0;
@@ -2725,11 +2725,9 @@ async function readCodexCliSessionMessagePageNative(sessionId: string, before?: 
   if (page.endOffset < end) throw new Error('The transcript changed while reading. Saved messages were kept. Refresh to retry.');
   if (options.stableCursor) raw = splitCompleteJsonlRecords(raw).complete;
   const parsed = parseCliTranscriptLines(raw.toString('utf8'), boundary, await readCliTranscriptContextBefore(transcript, boundary), options.stableCursor);
-  const localImage = (image: { src: string }) => !/^(?:https?:\/\/|data:image\/)/i.test(image.src);
-  const mediaDeferred = options.deferMedia && parsed.messages.some(message => message.images?.some(localImage));
-  const messages = await hydrateSessionImages(mediaDeferred ? parsed.messages.map(message => message.images?.some(localImage) ? { ...message, images: message.images.filter(image => !localImage(image)) } : message) : parsed.messages);
+  const messages = options.imageReferences ? coalesceSessionQuestionMessages(referenceSessionImages(parsed.messages)) : await hydrateSessionImages(parsed.messages);
   const olderThan = boundary > 0 ? options.stableCursor ? `${boundary}:${page.size}:${page.mtimeMs}:${birthtimeMs}` : String(boundary) : undefined;
-  return { messages, olderThan, warnings, ...(mediaDeferred ? { mediaDeferred: true } : {}) };
+  return { messages, olderThan, warnings };
 }
 
 export class CodexSessionTranscriptMissingError extends Error {
@@ -2739,7 +2737,8 @@ export class CodexSessionTranscriptMissingError extends Error {
 async function readCodexCliSessionMessagesNative(
   sessionId: string,
   codexHome = resolveCodexHome(),
-  localTranscriptOnly = false
+  localTranscriptOnly = false,
+  imageReferences = false
 ): Promise<DashboardCliSessionMessage[]> {
   if (claude.isClaudeSession(sessionId)) return (await claude.readClaudeHistory(sessionId)).messages;
   if (!SESSION_ID_PATTERN.test(sessionId)) {
@@ -2765,7 +2764,7 @@ async function readCodexCliSessionMessagesNative(
       try {
         const result = await rpc.request("thread/read", { threadId: sessionId, includeTurns: true }, APP_SERVER_REQUEST_TIMEOUT_MS);
         const messages = parseCodexAppServerThreadItems(result);
-        if (messages.length > 0) return await hydrateSessionImages(messages);
+        if (messages.length > 0) return imageReferences ? coalesceSessionQuestionMessages(referenceSessionImages(messages)) : await hydrateSessionImages(messages);
         if (result && typeof result === 'object' && 'thread' in result && result.thread && typeof result.thread === 'object' &&
             'id' in result.thread && result.thread.id === sessionId && 'turns' in result.thread &&
             Array.isArray(result.thread.turns) && result.thread.turns.length === 0) return [];
@@ -2788,7 +2787,7 @@ async function readCodexCliSessionMessagesNative(
       throw new CodexSessionTranscriptMissingError();
     }
     const result = await readCachedCliTranscriptMessages(transcriptPath);
-    return await hydrateSessionImages(result.messages);
+    return imageReferences ? coalesceSessionQuestionMessages(referenceSessionImages(result.messages)) : await hydrateSessionImages(result.messages);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     recordPersistentEvent(
@@ -5257,10 +5256,10 @@ export async function readCodexCliSessionMessagePage(id: string, before?: string
   if (!providerRoutingSuppressed() && providerConversation(id)) return providerHistoryPage(id, before, (nativeId, cursor) => withNativeSession(() => readCodexCliSessionMessagePageNative(nativeId, cursor, home, options)));
   return readCodexCliSessionMessagePageNative(id, before, home, options);
 }
-export async function readCodexCliSessionMessages(id: string, home = resolveCodexHome(), localTranscriptOnly = false): Promise<DashboardCliSessionMessage[]> {
+export async function readCodexCliSessionMessages(id: string, home = resolveCodexHome(), localTranscriptOnly = false, imageReferences = false): Promise<DashboardCliSessionMessage[]> {
   if (localTranscriptOnly) return readCodexCliSessionMessagesNative(id, home, true);
-  if (!providerRoutingSuppressed() && providerConversation(id)) return (await readCodexCliSessionMessagePage(id, undefined, home)).messages;
-  return readCodexCliSessionMessagesNative(id, home);
+  if (!providerRoutingSuppressed() && providerConversation(id)) return (await readCodexCliSessionMessagePage(id, undefined, home, { imageReferences })).messages;
+  return readCodexCliSessionMessagesNative(id, home, false, imageReferences);
 }
 export async function readCodexCliSessionInitialPrompt(id: string, home = resolveCodexHome()): Promise<string | undefined> {
   const conversation = !providerRoutingSuppressed() && providerConversation(id);

@@ -25,6 +25,8 @@ import { readWorkspaceTerminalActivity } from "../../services/dashboardRealtime"
 import { workspaceTerminal } from '../../services/workspaceTerminalPty';
 import { workspaceBrowser } from '../../services/workspaceBrowser';
 import { manageSessionArtifacts } from '../../services/sessionArtifacts';
+import { readSessionImageChunk } from '../../services/codexSessionImages';
+import { isSessionImageReference } from '../../domain/sessionImageSource';
 import { workspaceSurface } from '../../services/workspaceSurfaces';
 import { workspaceGit } from '../../services/workspaceGit';
 import { workspaceGitHub } from '../../services/workspaceGitHub';
@@ -1194,10 +1196,10 @@ async function runDashboardAction(
       if (!payload?.sessionId) throw new Error("Choose a sub-agent from the parent session first.");
       const agent = await readCodexCliSessionSummary(payload.sessionId, undefined, "display");
       if (!agent?.subAgent) throw new Error("This sub-agent was not found. Refresh the parent session and try again.");
-      return { cliSubAgentSession: agent, cliSubAgentMessages: await readCodexCliSessionMessages(agent.id) };
+      return { cliSubAgentSession: agent, cliSubAgentMessages: await readCodexCliSessionMessages(agent.id, undefined, false, canReadSessionImageReferences(ctx)) };
     }
     case "getCodexCliSessionMessages":
-      return handleGetCodexCliSessionMessages(payload?.sessionId, payload?.projectPath, payload?.sessionHistory);
+      return handleGetCodexCliSessionMessages(payload?.sessionId, payload?.projectPath, payload?.sessionHistory, canReadSessionImageReferences(ctx));
     case "sendCodexCliSessionMessage":
       return handleSendCodexCliSessionMessage(payload);
     case "steerCodexCliSessionTurn":
@@ -1299,6 +1301,10 @@ async function runDashboardAction(
       return { workspaceFiles: result.files, workspaceFilesWarning: result.warning, ...(result.warning ? { notice: { level: "warning" as const, message: result.warning } } : {}) };
     }
     case "readWorkspaceFile":
+      if (payload?.filePath && isSessionImageReference(payload.filePath) && payload.fileDownloadOffset !== undefined) {
+        if (!canReadSessionImageReferences(ctx)) throw new Error('Open the conversation in the dashboard to view this image.');
+        return { workspaceFileDownload: await readSessionImageChunk(payload.filePath, payload.fileDownloadOffset, payload.fileDownloadRevision) };
+      }
       if (payload?.fileDownloadNative && ctx.hostKind !== 'browser') return { notice: { level: 'info', message: await saveWorkspaceFileDownload(payload.projectPath, payload.filePath) } };
       if (payload?.fileDownloadOffset !== undefined) return { workspaceFileDownload: await readWorkspaceFileDownload(payload.projectPath, payload.filePath, payload.fileDownloadOffset, payload.fileDownloadRevision) };
       if (payload?.filePath?.startsWith('@manager-attachment/')) {
@@ -2208,7 +2214,11 @@ async function handleStartCodexCliSession(
   };
 }
 
-async function handleGetCodexCliSessionMessages(sessionId: string | undefined, requestedProjectPath?: string, history?: DashboardActionPayload['sessionHistory']) {
+function canReadSessionImageReferences(ctx: DashboardActionContext): boolean {
+  return ctx.hostKind !== 'browser' || !ctx.actor || ctx.authenticatedMasterAccess === true;
+}
+
+async function handleGetCodexCliSessionMessages(sessionId: string | undefined, requestedProjectPath: string | undefined, history: DashboardActionPayload['sessionHistory'], imageReferences: boolean) {
   ensureCliIntegrationEnabled();
   if (!sessionId) throw new Error("Choose a session first.");
   const home = resolveCodexHome();
@@ -2229,10 +2239,10 @@ async function handleGetCodexCliSessionMessages(sessionId: string | undefined, r
   }
   if (cliSession.archived) throw new Error("Archived sessions cannot be opened. Restore the session first.");
   if (cliSession.provider !== 'claude' && !history?.before) void readNativeCodexSessionRunning(home, sessionId).catch(error => console.warn('[codexManager] live session settings are unavailable', error));
-  const page = paged && history ? await readCodexCliSessionMessagePage(sessionId, history.before, home, { deferMedia: history.includeMedia !== true, stableCursor: true }) : undefined;
-  const cliSessionMessages = page?.messages ?? await readCodexCliSessionMessages(sessionId, home);
+  const page = paged && history ? await readCodexCliSessionMessagePage(sessionId, history.before, home, { imageReferences, stableCursor: true }) : undefined;
+  const cliSessionMessages = page?.messages ?? await readCodexCliSessionMessages(sessionId, home, false, imageReferences);
   if (resolveCodexHome() !== home) throw new Error("Conversation storage changed. Saved messages were kept. Refresh to retry.");
-  return { cliSession, cliSessionMessages, cliSessionLive: getCodexSessionLiveState(sessionId), notice: getCodexSessionReadNotice([cliSession]), ...(page ? { cliSessionHistory: { olderThan: page.olderThan, warnings: page.warnings, mediaDeferred: page.mediaDeferred } } : {}) };
+  return { cliSession, cliSessionMessages, cliSessionLive: getCodexSessionLiveState(sessionId), notice: getCodexSessionReadNotice([cliSession]), ...(page ? { cliSessionHistory: { olderThan: page.olderThan, warnings: page.warnings } } : {}) };
 }
 
 async function canonicalProjectPath(projectPath: string): Promise<string> {

@@ -849,7 +849,11 @@ function App() {
       if (!force && previous?.owner === owner && sameCliSessionTarget(previous?.target, target) && previous && now - previous.at < 2_000) return;
       lastCliMessageRequestRef.current = { target, owner, at: now };
       const projectPath = cliSessionsRef.current.find((session) => sameCliSessionTarget(session, target))?.projectPath;
-      const requestId = sendAction("getCodexCliSessionMessages", undefined, { sessionId, targetDeviceId, projectPath, automatic, ...(isBrowserDashboard ? { sessionHistory: page ?? {} } : {}) });
+      // Older connected hosts need an explicit request for inline images.
+      const sessionHistory = isBrowserDashboard
+        ? { ...page, ...(targetDeviceId && targetDeviceId !== localCacheSystemId ? { includeMedia: true } : {}) }
+        : undefined;
+      const requestId = sendAction("getCodexCliSessionMessages", undefined, { sessionId, targetDeviceId, projectPath, automatic, ...(sessionHistory ? { sessionHistory } : {}) });
       if (requestId) {
         messageRequests.current.set(requestId, { ...target, owner, before: page?.before });
         messageRequestStreams.current.set(requestId, cliLiveStatesRef.current[cliSessionTargetKey(target)]?.streamId);
@@ -3434,8 +3438,7 @@ function App() {
               requestPanel={codexRequestView}
               messages={combineCliLiveMessages(cliHistoryPage?.view === openHistoryView.current && cliHistoryPage?.older.length ? [...cliHistoryPage.older, ...cliSessionMessages] : cliSessionMessages, selectedCliSession && !historicalStreams.current.has(cliLiveStates[cliSessionTargetKey(selectedCliSession)]?.streamId ?? "") ? cliLiveStates[cliSessionTargetKey(selectedCliSession)] : undefined)}
               historyWarnings={cliHistoryPage?.view === openHistoryView.current ? cliHistoryPage?.warnings : undefined}
-              onLoadOlderMessages={selectedCliSession && cliHistoryPage?.view === openHistoryView.current && cliHistoryPage?.olderThan ? () => requestCliSessionMessages(selectedCliSession.id, selectedCliSession.deviceId, true, false, { before: cliHistoryPage.olderThan, includeMedia: true }) : undefined}
-              onLoadHistoryMedia={selectedCliSession && cliHistoryPage?.view === openHistoryView.current && cliHistoryPage?.recent.mediaDeferred ? () => requestCliSessionMessages(selectedCliSession.id, selectedCliSession.deviceId, true, false, { includeMedia: true }) : undefined}
+              onLoadOlderMessages={selectedCliSession && cliHistoryPage?.view === openHistoryView.current && cliHistoryPage?.olderThan ? () => requestCliSessionMessages(selectedCliSession.id, selectedCliSession.deviceId, true, false, { before: cliHistoryPage.olderThan }) : undefined}
               liveState={selectedCliSession ? cliLiveStates[cliSessionTargetKey(selectedCliSession)] : undefined}
               liveStates={cliLiveStates}
               connected={!connectionUnavailable && !reloadInProgress && selectedPeer?.connected !== false && (!selectedCliSession?.deviceId || pcOptions.some((peer) => peer.id === selectedCliSession.deviceId && peer.connected))}

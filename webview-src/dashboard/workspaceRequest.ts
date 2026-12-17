@@ -10,6 +10,7 @@ import { createActionRequestId, postMessageToHost } from "./host";
 import { cacheSystemId, peekBrowserCache, readBrowserCache, writeBrowserCache } from './cliSessionCache';
 import { offlineReadCacheKey } from './offlinePolicy';
 import { SESSION_ARTIFACT_ACTION_TIMEOUT_MS } from '../../src/domain/sessionArtifacts';
+import { isSessionImageReference } from '../../src/domain/sessionImageSource';
 
 /** Transient workspace commands are never queued or automatically replayed. Cached reads never authorize mutations. */
 export function useWorkspaceRequest(
@@ -36,7 +37,8 @@ export function useWorkspaceRequest(
       if (!connected) {
         return (cacheKey ? readBrowserCache<DashboardActionResultPayload>(cacheKey) : Promise.resolve(undefined)).then(saved => { if (saved) return { ...saved, notice: { level: 'warning' as const, message: 'Offline · Saved snapshot' } }; throw new Error(cacheable ? 'No saved snapshot. Connect to load this view.' : 'Offline. This action was not sent or queued.'); });
       }
-      if (!projectPath && action !== 'sessionArtifact') {
+      const sessionImage = action === 'readWorkspaceFile' && !!payload.filePath && isSessionImageReference(payload.filePath);
+      if (!projectPath && action !== 'sessionArtifact' && !sessionImage) {
         return Promise.reject(new Error("Select a project first."));
       }
       if (pending.current.size >= 16) {

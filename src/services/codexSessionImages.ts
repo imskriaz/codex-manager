@@ -1,13 +1,49 @@
 import * as path from "node:path";
+import { createHmac, randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { normalizeNativePath } from "../utils/nativePaths";
 import { coalesceSessionQuestionMessages } from "../domain/sessionQuestions";
 import type { DashboardCliSessionMessage } from "../domain/dashboard/types";
 import { MAX_CHAT_ATTACHMENT_BYTES } from "../domain/chatAttachments";
 import { readSafeFileSnapshot } from "../utils/safeFileReads";
+import { SESSION_IMAGE_PREFIX, isPreviewableSessionImage } from "../domain/sessionImageSource";
+import { readFileDownload } from "./workspaceTools";
 const MAX_SESSION_IMAGE_BYTES = MAX_CHAT_ATTACHMENT_BYTES;
 const MAX_SESSION_IMAGE_TOTAL_BYTES = MAX_CHAT_ATTACHMENT_BYTES;
 const mediaDisplayLabel = (source: string) => path.basename(source);
+const imageKey = randomBytes(32);
+const imageFiles = new Map<string, string>();
+
+export function referenceSessionImages(messages: DashboardCliSessionMessage[]): DashboardCliSessionMessage[] {
+  return messages.map(message => {
+    if (!message.images?.length) return message;
+    const images = message.images.flatMap(image => {
+      if (isPreviewableSessionImage(image.src)) return [image];
+      try {
+        const file = image.src.startsWith('file:') ? localPathFromSource(image.src) : normalizeNativePath(image.src);
+        if (!path.isAbsolute(file)) return [];
+        const src = SESSION_IMAGE_PREFIX + createHmac('sha256', imageKey).update(file).digest('hex').slice(0, 32);
+        imageFiles.delete(src);
+        imageFiles.set(src, file);
+        if (imageFiles.size > 8192) imageFiles.delete(imageFiles.keys().next().value!);
+        return [{ src, alt: image.alt ?? path.basename(file) }];
+      } catch {
+        return [];
+      }
+    });
+    return { ...message, images };
+  });
+}
+
+export async function readSessionImageChunk(reference: string, offset: number, revision?: string) {
+  const file = imageFiles.get(reference);
+  if (!file) throw new Error('Image preview unavailable. Refresh the conversation and try again.');
+  const chunk = await readFileDownload(file, path.basename(file), offset, revision);
+  if (offset !== 0) return chunk;
+  const mimeType = sniffImageMime(Buffer.from(chunk.data.slice(0, 16), 'base64'));
+  if (!mimeType) throw new Error('This file is not a supported image.');
+  return { ...chunk, mimeType };
+}
 
 export async function hydrateSessionImages(
   messages: DashboardCliSessionMessage[]

@@ -7,7 +7,7 @@ import { checkWorkMonitorUi } from './check-work-monitor-ui.mjs';
 import { checkComposerResumeUi } from './check-composer-resume-ui.mjs';
 import { checkRecoveryToastUi } from './check-recovery-toast-ui.mjs';
 import { checkConnectionBannerUi } from './check-connection-banner-ui.mjs';
-import { checkImagesUi } from './check-images-ui.mjs';
+import { checkImagesUi, checkViewedImageUi } from './check-images-ui.mjs';
 import { checkSessionAccessUi } from './check-session-access-ui.mjs';
 import { checkUploadsUi } from './check-uploads-ui.mjs';
 import { checkWideContentUi } from './check-wide-content-ui.mjs';
@@ -289,6 +289,12 @@ const mockHost = `(() => {
           if(!file) error='This attachment is unavailable.';
           else payload={workspaceFile:{path:file.name,content:file.kind==='text'?file.data:'',kind:file.kind,language:'plaintext',mimeType:file.mimeType,size:file.size,revision:'upload-fixture',...(file.kind==='image'?{dataUrl:file.data}:{})}};
         }
+        else if(message.action === 'readWorkspaceFile' && message.payload.filePath === 'codex-image:0123456789abcdef0123456789abcdef') {
+          const { filePath, fileDownloadOffset: offset } = message.payload;
+          const bytes = atob(${JSON.stringify(previewImage.split(',')[1])}).padEnd(768 * 1024, String.fromCharCode(0));
+          payload = {workspaceFileDownload:{path:filePath,revision:'image-fixture',offset,size:bytes.length,
+            data:btoa(bytes.slice(offset,offset+512*1024)),...(offset===0?{mimeType:'image/png'}:{})}};
+        }
         else if(message.action==='readWorkspaceFile' && message.payload.filePath.endsWith('preview.png')) payload={workspaceFile:{path:'preview.png',content:'',kind:'image',mimeType:'image/png',dataUrl:${JSON.stringify(previewImage)},size:67,revision:'image-fixture'}};
         else if(message.action==='readWorkspaceFile') payload={workspaceFile:{path:message.payload.filePath,content:message.payload.filePath.endsWith('older.ts')?'const older = 2;':'const task = 1;',kind:'text',language:'typescript',mimeType:'text/plain',size:15,revision:window.__fileRevision||'fixture'}};
         else         if(message.action === 'downloadLogs' || message.action === 'viewLogs') {
@@ -362,6 +368,11 @@ const mockHost = `(() => {
             payload.cliSession = { ...payload.cliSession, status: 'idle' };
             payload.cliSessionHistory = { olderThan: older ? undefined : 'older-page', warnings: [] };
             payload.cliSessionMessages = [{id:older?'older':'recent',kind:'message',role:older?'user':'assistant',text:older?'Older fixture message':'Recent fixture message'}];
+          }
+          if (location.search.includes('viewed-image')) {
+            payload.cliSessionHistory = { warnings: [] };
+            payload.cliSessionMessages = [{id:'viewed-image',kind:'image',title:'Viewed image',text:'screenshot.png',
+              images:[{src:'codex-image:0123456789abcdef0123456789abcdef',alt:'Screenshot'}]}];
           }
         } else if(message.action === 'getCodexSubAgentMessages' && window.__failAgentRead) error='Agent transcript unavailable. Saved messages were kept.';
         else if(message.action === 'getCodexSubAgentMessages') payload = {cliSubAgentSession:sessions.find(s => s.id === message.payload.sessionId),cliSubAgentMessages:window.__agentHistory ?? [{id:'agent-msg',kind:'message',role:'assistant',text:'Agent reviewer message'}]};
@@ -868,6 +879,12 @@ try {
       assert.deepEqual(errors,[],'Composer Resume has no browser errors');
       results.push({width,height,checks:'Resume eligibility, busy and duplicate protection, failure and offline behavior, unchanged drafts, Balanced composer controls'});
       await context.close();continue;
+    }
+    if (process.argv.includes('--viewed-image')) {
+      await checkViewedImageUi(page,{origin,parentId,width,height,output});
+      assert.deepEqual(errors,[],'Viewed image previews have no browser runtime errors');
+      results.push({width,height,checks:'Viewed image activity loads and opens the full file on demand'});
+      await context.close(); continue;
     }
     if (process.argv.includes('--images')) {
       await checkImagesUi(page,{origin,parentId,width,height,output});

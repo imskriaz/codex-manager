@@ -63,3 +63,25 @@ export async function checkImagesUi(page, { origin, parentId, width, height, out
   await page.getByRole('button', { name: 'Remove composer.png', exact: true }).click(); await thumbnail.waitFor({ state: 'detached' }); await page.getByRole('button', { name: 'Remove notes.txt', exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.__uiActions.filter(item => /sendCodex|startCodex/.test(item.action)).length), 0, 'Preview, download and removal never submit the composer');
 }
+
+export async function checkViewedImageUi(page, { origin, parentId, width, height, output }) {
+  await page.route('**/api/email/preferences', route => route.fulfill({ json: {
+    preferences: { address: '', revision: 'fixture', enabled: false, ready: false, needsAnswer: false, failed: false, includeResult: false },
+    watches: [],
+    available: false
+  } }));
+  await page.goto(`${origin}/workspace/${parentId}?viewed-image`);
+  const viewed = page.locator('summary').filter({ hasText: 'Viewed image' });
+  await viewed.waitFor();
+  const offsets = () => page.evaluate(() => window.__uiActions.filter(item =>
+    item.action === 'readWorkspaceFile' && item.payload.filePath.startsWith('codex-image:')).map(item => item.payload.fileDownloadOffset));
+  assert.deepEqual(await offsets(), [], 'Closed image activity does not load the file');
+  await viewed.click();
+  await page.getByRole('button', { name: 'Preview Screenshot', exact: true }).click();
+  const box = page.locator('.cli-image-lightbox');
+  const image = box.locator('img');
+  await image.evaluate(img => img.decode());
+  assert.deepEqual(await offsets(), [0, 512 * 1024], 'The preview loads the whole file in two chunks');
+  await page.screenshot({ path: path.join(output, `viewed-image-${width}x${height}.png`), animations: 'disabled' });
+  await box.getByRole('button', { name: 'Close image preview', exact: true }).click();
+}

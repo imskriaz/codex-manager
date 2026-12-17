@@ -315,8 +315,12 @@ export async function readWorkspaceFileRevision(projectPath: string | undefined,
 
 /** Read original bytes in bounded chunks, fencing every chunk to the same file version. */
 export async function readWorkspaceFileDownload(projectPath: string | undefined, filePath: string | undefined, offset: number, expectedRevision?: string): Promise<WorkspaceFileDownload> {
-  if (!Number.isSafeInteger(offset) || offset < 0 || offset > 0 && !expectedRevision || expectedRevision !== undefined && (typeof expectedRevision !== 'string' || expectedRevision.length > 128)) throw new Error('Choose a valid file download offset and revision.');
   const { relative, absolute } = await resolveReadableWorkspaceFile(projectPath, filePath);
+  return readFileDownload(absolute, relative, offset, expectedRevision);
+}
+
+export async function readFileDownload(absolute: string, relative: string, offset: number, expectedRevision?: string): Promise<WorkspaceFileDownload> {
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > 0 && !expectedRevision || expectedRevision !== undefined && (typeof expectedRevision !== 'string' || expectedRevision.length > 128)) throw new Error('Choose a valid file download offset and revision.');
   const before = await waitWithin(fs.stat(absolute), WORKSPACE_READ_TIMEOUT_MS, 'File download inspection timed out.');
   if (!before.isFile() || offset > before.size) throw new Error('Choose a regular project file.');
   const revisionOf = (stat: fsSync.Stats) => crypto.createHash('sha256').update(JSON.stringify([stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs])).digest('base64url');

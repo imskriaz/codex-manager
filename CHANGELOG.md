@@ -5,6 +5,7 @@ Released December 14, 2026.
 - Refresh visible running conversations every three seconds and show when they last received an update, including after reopening.
 - Clear saved running indicators when the transcript confirms the turn ended and no live owner reports it running.
 - Make the older-messages control easier to tap on mobile and show when its page is loading.
+- Load viewed images on demand without a workspace file-size cap.
 
 ## 3.1.1
 Released December 14, 2026.

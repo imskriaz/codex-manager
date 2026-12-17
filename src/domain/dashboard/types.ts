@@ -1104,6 +1104,7 @@ export interface WorkspaceFileDownload {
   offset: number;
   size: number;
   data: string;
+  mimeType?: string;
 }
 
 export interface DashboardWorkspaceTerminalResult {
@@ -1346,7 +1347,7 @@ export interface DashboardActionResultPayload {
   cliSession?: DashboardCliSessionSummary;
   cliSessionMessages?: DashboardCliSessionMessage[];
   cliSessionDeleted?: true;
-  cliSessionHistory?: { olderThan?: string; warnings: string[]; mediaDeferred?: boolean };
+  cliSessionHistory?: { olderThan?: string; warnings: string[] };
   cliSessionLive?: DashboardCodexSessionLiveState;
   cliSubAgentSession?: DashboardCliSessionSummary;
   cliSubAgentMessages?: DashboardCliSessionMessage[];
