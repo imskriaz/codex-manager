@@ -2356,7 +2356,11 @@ async function handleSteerCodexCliSessionTurn(payload: DashboardActionPayload | 
   if (payload.projectPath?.trim() && session.projectPath?.trim() &&
     await canonicalProjectPath(payload.projectPath) !== await canonicalProjectPath(session.projectPath))
     throw new Error("This session belongs to a different project. Open it from that project’s workspace.");
-  await steerCodexCliSessionTurn({ sessionId: payload.sessionId, expectedTurnId: payload.expectedTurnId,
+  // The dashboard can submit the turn ID from the previous render just after
+  // Auto Resume accepts a new turn. Use the verified session snapshot so a
+  // stale browser render does not make the first steer fail unnecessarily.
+  const expectedTurnId = session.steerTurnId ?? payload.expectedTurnId;
+  await steerCodexCliSessionTurn({ sessionId: payload.sessionId, expectedTurnId,
     text: payload.text ?? "", attachments: payload.attachments, projectPath: session.projectPath });
   return { cliSessionLive: getCodexSessionLiveState(payload.sessionId),
     notice: { level: "info" as const, message: "Follow-up sent to the active session." } };

@@ -720,15 +720,15 @@ describe("executeDashboardActionMessage", () => {
   it("requires a turn fence and preserves steering project ownership", async () => {
     vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({ get: (_key: string, fallback?: unknown) => fallback === false ? true : fallback } as never);
     const sessionId = "01a04882-d037-7a42-ad24-9afb61901188";
-    readCodexCliSessionSummaryMock.mockResolvedValue({ id: sessionId, title: "Session", status: "running", archived: false, projectPath: "D:/project" });
+    readCodexCliSessionSummaryMock.mockResolvedValue({ id: sessionId, title: "Session", status: "running", archived: false, projectPath: "D:/project", steerTurnId: "fresh-turn" });
     const ctx = createContext();
     expect((await executeDashboardActionMessage(ctx, { type: "dashboard:action", action: "steerCodexCliSessionTurn", requestId: "missing-fence", payload: { sessionId, text: "Follow up" } })).status).toBe("failed");
     const mismatch = await executeDashboardActionMessage(ctx, { type: "dashboard:action", action: "steerCodexCliSessionTurn", requestId: "wrong-project-steer", payload: { sessionId, text: "Follow up", expectedTurnId: "turn-1", projectPath: "D:/other" } });
     expect(mismatch.errorMessage).toContain("different project");
     expect(steerCodexCliSessionTurnMock).not.toHaveBeenCalled();
-    const valid = await executeDashboardActionMessage(ctx, { type: "dashboard:action", action: "steerCodexCliSessionTurn", requestId: "valid-steer", payload: { sessionId, model: "composer-default", reasoningEffort: "medium", text: "Follow up", expectedTurnId: "turn-1" } });
+    const valid = await executeDashboardActionMessage(ctx, { type: "dashboard:action", action: "steerCodexCliSessionTurn", requestId: "valid-steer", payload: { sessionId, model: "composer-default", reasoningEffort: "medium", text: "Follow up", expectedTurnId: "stale-turn" } });
     expect(valid.status).toBe("completed");
-    expect(steerCodexCliSessionTurnMock).toHaveBeenCalledWith({ sessionId, text: "Follow up", expectedTurnId: "turn-1", attachments: undefined, projectPath: "D:/project" });
+    expect(steerCodexCliSessionTurnMock).toHaveBeenCalledWith({ sessionId, text: "Follow up", expectedTurnId: "fresh-turn", attachments: undefined, projectPath: "D:/project" });
   });
   it.each([true, false])("saves cross-PC sync as %s and reports completion", async (enabled) => {
     const update = vi.fn().mockResolvedValue(undefined);
