@@ -1849,7 +1849,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
               {props.selectedSession ? <ConversationHeader key={`${props.selectedSession.deviceId ?? 'local'}:${props.selectedSession.id}`} projectLabel={props.officeUser ? userProjectLabel(props.selectedSession?.projectPath,composerProjects) : undefined} privateWorkspace={!!props.officeUser}
                 workWindow={props.browser && window.self === window.top ? <span class="cli-work-window-slot" ref={setWorkWindowButtonTarget} /> : null}
                 session={props.selectedSession}
-                capacityRetry={currentTurnRunning && Boolean(props.liveState?.messages.some(message => isCapacityMessage(message)))}
+                capacityRetry={Boolean(props.selectedSession?.responseRetry?.capacity || currentTurnRunning && props.liveState?.messages.some(message => isCapacityMessage(message)))}
                 archived={selectedArchived}
                 busy={props.mutating}
                 sending={props.sending}
@@ -2187,7 +2187,7 @@ export function ConversationHeader(props: {
   useEffect(() => { if (props.privateWorkspace) setRenaming(false); }, [props.session.id]);
   const cancelRename = () => { setName(props.session.title); setRenaming(false); props.onRenameCancelled?.(); };
   const renameForm = <form class="user-editor-form" onSubmit={(event) => { event.preventDefault(); const normalized = name.trim(); if (normalized && !props.busy && !props.sending) { props.onRename?.(normalized); setRenaming(false); } }}><input value={name} maxLength={160} autoFocus aria-label="Session name" onInput={(event) => setName(event.currentTarget.value)} /><div class="user-page-actions"><button type="button" onClick={cancelRename}>Cancel</button><button type="submit" disabled={!name.trim() || props.busy || props.sending}>Save</button></div></form>;
-  const statusLabel = props.archived ? "Archived" : props.capacityRetry ? "Model at capacity" : props.session.status === "unknown" ? "Status unavailable" : props.session.status === "running" ? "Running" : "Ready";
+  const statusLabel = props.archived ? "Archived" : props.capacityRetry ? "Waiting for capacity" : props.session.status === "unknown" ? "Status unavailable" : props.session.status === "running" ? "Running" : "Ready";
   return <header class="cli-conversation-header">
     {!props.readOnly ? <span id="session-sidebar-toggle-slot" class="content-sidebar-slot" /> : null}<div class="cli-conversation-title"><div class="cli-conversation-title-line"><h1>{props.session.title}</h1>{(!props.privateWorkspace || props.archived || props.session.status !== "idle") && (!props.readOnly || props.session.status !== 'unknown') ? <span title={statusLabel} aria-label={statusLabel} class={`cli-state-pill ${props.archived ? "is-archived" : props.capacityRetry ? "is-capacity" : props.session.status === "running" ? "is-running" : ""}`}>{statusLabel}</span> : null}</div>{props.session.projectPath ? <div class="cli-conversation-project" title={props.privateWorkspace ? props.projectLabel : props.session.projectPath}><EmptyFolderIcon /><strong>{props.privateWorkspace ? props.projectLabel || "My Workspace" : projectDisplayName(props.session.projectPath)}</strong>{!props.privateWorkspace ? <span>{props.session.projectPath}</span> : null}</div> : null}</div>
     <div class="cli-conversation-actions">
@@ -2947,7 +2947,8 @@ export function WorkspaceEnvironmentView(props: {
   const detail = (label: string, value?: string | number) => <div><dt>{label}</dt><dd title={String(value ?? '')}>{value ?? 'Unavailable'}</dd></div>;
   const iconDetail = (label: string, value: string | number | undefined, icon: ComponentChildren) => <div title={`${label}: ${value ?? 'Unavailable'}`}><dt class="sr-only">{label}</dt><dd><span class="cli-information-icon" aria-hidden="true">{icon}</span><span>{value ?? 'Unavailable'}</span></dd></div>;
   const liveStateCurrent = isCliLiveStateCurrent(props.session, props.liveState);
-  const displayRunning = liveStateCurrent ? isCliTurnActive(props.liveState) : props.session?.status === 'running';
+  const waitingForCapacity = props.session?.responseRetry?.capacity === true;
+  const displayRunning = !waitingForCapacity && (liveStateCurrent ? isCliTurnActive(props.liveState) : props.session?.status === 'running');
   const runningInStandalone = props.standalone === true && props.session?.runningBy === 'Codex Manager' &&
     liveStateCurrent && displayRunning;
   const surface = runningInStandalone ? 'App Server' : props.session?.sessionSurface === 'desktop' ? 'ChatGPT'

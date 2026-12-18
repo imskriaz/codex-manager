@@ -93,7 +93,7 @@ describe("sessions sidebar layout", () => {
   it('shows quota waiting only for the blocked session and clears it on resume, completion, pause, or opt-out', () => {
     const session = { id: 'quota', status: 'idle' as const, interrupted: true };
     const error = { id: 'error', kind: 'error' as const, text: 'You have hit your usage limit' };
-    const waiting = "Temporarily unavailable. Checking when you can chat again.";
+    const waiting = "Quota-limited. Recovery is pending.";
     const status = (s = session, messages = [error], live = undefined, automatic = true, connected = true, running = false) => sessionQuotaWaitingMessage(s, messages, live, [], automatic, connected, running);
     expect(status()).toBe('Quota-limited. Recovery is pending.');
     expect(status(session, [error], undefined, true, false)).toBe('Waiting for connection to check quota and resume automatically.');
