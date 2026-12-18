@@ -15,7 +15,7 @@ import {MobileSectionPicker} from './mobileSectionPicker';
 import { ClaudeQuota } from './claudeQuota';
 import {OFFICE_PROFILES} from '../../src/domain/officeModels';
 import { officeCapacityMessage } from "../../src/domain/officeCapacity";
-import { quotaAvailability, quotaOfflineMessage } from '../../src/domain/quotaAvailability';
+import { quotaOfflineMessage } from '../../src/domain/quotaAvailability';
 import { messageSessionPlan, sessionPlanMessage } from '../../src/domain/sessionPlan';
 import { SessionPlanChecklist } from './sessionPlan';
 import { ProjectPicker, isNamedProject } from './projectPicker';
@@ -95,15 +95,13 @@ import { acknowledgeCliComposerDraft, canRestoreCliComposerDraft, cliComposerDra
 import type { DashboardLocalNotice } from './toast';
 export type CliSessionFeedback = DashboardLocalNotice & { key: number };
 
-export function sessionQuotaWaitingMessage(session: DashboardCliSessionSummary | undefined, messages: DashboardCliSessionMessage[], live: DashboardCodexSessionLiveState | undefined, accounts: DashboardAccountViewModel[], automatic: boolean, connected: boolean, running: boolean): string | undefined {
+export function sessionQuotaWaitingMessage(session: DashboardCliSessionSummary | undefined, messages: DashboardCliSessionMessage[], live: DashboardCodexSessionLiveState | undefined, _accounts: DashboardAccountViewModel[], automatic: boolean, connected: boolean, running: boolean): string | undefined {
   if (!automatic || !session || session.archived || session.autoResumeEnabled === false || session.subAgent || session.parentSessionId || session.queueEnabled || session.queueError || running || session.status === 'unknown' || session.goal && !['active', 'usage_limited'].includes(session.goal.status)) return;
   const latest = [...messages].reverse().find(message => message.role === 'user' || message.kind === 'error' || message.role === 'assistant' && (!message.kind || message.kind === 'message'));
   const quotaFailure = live ? (live.status === 'failed' || live.status === 'disconnected') && isCodexQuotaInterruption(live.error ?? '') : latest?.kind === 'error' && isCodexQuotaInterruption(latest.text);
   if (!quotaFailure && session.goal?.status !== 'usage_limited') return;
   if (!connected) return 'Waiting for connection to check quota and resume automatically.';
-  const availability = quotaAvailability(accounts);
-  if (availability.status === 'available') return 'Quota remains. Checking account switching and automatic recovery.';
-  return availability.status === 'offline' ? quotaOfflineMessage(availability) : 'Checking account quota and automatic recovery.';
+  return 'Quota-limited. Recovery is pending.';
 }
 type WorkspaceTab = WorkspaceToolTab | `agent:${string}` | `file:${string}` | `review:${string}` | `browser:${string}`;
 type WorkspaceToolTab = "accounts" | "browser" | "env" | "git" | "terminal" | "files" | "reviews" | "agents";
@@ -2948,7 +2946,11 @@ export function WorkspaceEnvironmentView(props: {
   const projectTerminals = props.terminals.filter(terminal => terminal.cwd && props.projectPath && canonicalWebPath(terminal.cwd) === canonicalWebPath(props.projectPath));
   const detail = (label: string, value?: string | number) => <div><dt>{label}</dt><dd title={String(value ?? '')}>{value ?? 'Unavailable'}</dd></div>;
   const iconDetail = (label: string, value: string | number | undefined, icon: ComponentChildren) => <div title={`${label}: ${value ?? 'Unavailable'}`}><dt class="sr-only">{label}</dt><dd><span class="cli-information-icon" aria-hidden="true">{icon}</span><span>{value ?? 'Unavailable'}</span></dd></div>;
-  const surface = props.session?.sessionSurface === 'desktop' ? 'ChatGPT'
+  const liveStateCurrent = isCliLiveStateCurrent(props.session, props.liveState);
+  const displayRunning = liveStateCurrent ? isCliTurnActive(props.liveState) : props.session?.status === 'running';
+  const runningInStandalone = props.standalone === true && props.session?.runningBy === 'Codex Manager' &&
+    liveStateCurrent && displayRunning;
+  const surface = runningInStandalone ? 'App Server' : props.session?.sessionSurface === 'desktop' ? 'ChatGPT'
     : props.session?.sessionSurface === 'vscode' ? 'VS Code Extension'
     : props.session?.sessionSurface === 'cli' ? 'CLI'
     : props.session?.sessionSurface === 'app-server' ? 'App Server' : undefined;
@@ -2959,7 +2961,7 @@ export function WorkspaceEnvironmentView(props: {
     {props.editedFiles||props.dirtyFiles?<section class="environment-changes" aria-label="Workspace changes"><header>Changes</header><button type="button" disabled={!props.officeFeatures.includes('files')} onClick={()=>props.onOpen('files')}><FileIcon/><span>{props.editedFiles} changed {props.editedFiles===1?'file':'files'}{props.dirtyFiles?` ? ${props.dirtyFiles} unsaved`:''}</span><ChevronIcon/></button></section>:null}
     {contextSummary}
     <nav class="environment-tools" aria-label="Workspace tools">{props.officeFeatures.includes('files')?<button type="button" onClick={()=>props.onOpen('files')}><FileIcon/><span>Files</span><ChevronIcon/></button>:null}{props.officeFeatures.includes('browser')?<button type="button" onClick={()=>props.onOpen('browser')}><BrowserIcon/><span>Browser</span><ChevronIcon/></button>:null}{props.officeFeatures.includes('git')?<button type="button" onClick={()=>props.onOpen('git')}><WorkspaceToolIcon kind="branch"/><span>Git</span><ChevronIcon/></button>:null}</nav>
-    {props.session?<EnvironmentSection key="Conversation" title="Conversation"><dl>{detail('Title',props.session.title)}{detail('Activity',props.session.queueEnabled?'Queued':props.session.status==='running'?'Working':'Available')}{props.session.model?detail('Model',props.session.modelProfile?presentation.profileLabels[props.session.modelProfile]:presentation.assistantName):null}{props.session.reasoningEffort?detail('Thinking',presentation.thinkingLabels[props.session.reasoningEffort]??presentation.thinkingLabels['auto']):null}{props.session.queuePosition?detail('Queue position',props.session.queuePosition):null}{props.session.updatedAt?detail('Updated',new Date(props.session.updatedAt).toLocaleString()):null}</dl></EnvironmentSection>:null}
+    {props.session?<EnvironmentSection key="Conversation" title="Conversation"><dl>{detail('Title',props.session.title)}{detail('Activity',props.session.queueEnabled?'Queued':displayRunning?'Working':props.session.interrupted?'Interrupted':'Available')}{props.session.model?detail('Model',props.session.modelProfile?presentation.profileLabels[props.session.modelProfile]:presentation.assistantName):null}{props.session.reasoningEffort?detail('Thinking',presentation.thinkingLabels[props.session.reasoningEffort]??presentation.thinkingLabels['auto']):null}{props.session.queuePosition?detail('Queue position',props.session.queuePosition):null}{props.session.updatedAt?detail('Updated',new Date(props.session.updatedAt).toLocaleString()):null}</dl></EnvironmentSection>:null}
     {usage?<EnvironmentSection key="Session usage" title="Session usage"><LiveTurnDetails usage={usage}/></EnvironmentSection>:null}
   </div></section>;
   return <section class="cli-inspector-view cli-environment-view cli-information-view" aria-label="Information" aria-busy={props.loading}>
@@ -2970,7 +2972,7 @@ export function WorkspaceEnvironmentView(props: {
         <SystemStatusRows peer={{ id: 'environment-system', name: props.systemName, connected: props.connected, systemStatus: props.systemStatus }} connected={props.connected} />
         <dl>{iconDetail('System', props.systemName, <PanelIcon />)}{iconDetail('Connection', props.connected ? 'Connected' : 'Offline · saved view', <StatusIcon kind="network" />)}{iconDetail('Folder', props.projectPath || 'No project selected', <EmptyFolderIcon />)}{environment?.availability ? iconDetail('Folder status', environment.availability === 'missing' ? 'Missing on this system' : 'Unavailable on this system', <WarningIcon />) : null}</dl></EnvironmentSection>
         <EnvironmentSection title="Session" label="Session information" className="cli-information-group" defaultExpanded><dl>
-          {iconDetail('Status', !props.session ? 'No session selected' : props.session.archived ? 'Archived' : props.session.status === 'unknown' ? 'Not verified' : props.session.status === 'running' ? 'Running' : props.session.interrupted ? 'Interrupted' : 'Ready', <WorkspaceToolIcon kind="play" />)}
+          {iconDetail('Status', !props.session ? 'No session selected' : props.session.archived ? 'Archived' : props.session.status === 'unknown' && !liveStateCurrent ? 'Not verified' : displayRunning ? 'Running' : props.session.interrupted ? 'Interrupted' : 'Ready', <WorkspaceToolIcon kind="play" />)}
           {iconDetail('Model', props.session?.model, <SparkIcon />)}{iconDetail('Reasoning', props.session?.reasoningEffort, <ReasoningIcon />)}{iconDetail('Surface', surface, <CodexSessionIcon />)}{iconDetail('Updated', props.session?.updatedAt ? formatTime(props.session.updatedAt) : undefined, <StatusIcon kind="uptime" />)}{iconDetail('Goal', props.session?.goal?.status ?? 'None', <GoalIcon />)}{iconDetail('Auto Resume', props.autoResumeEnabled ? 'Enabled' : 'Disabled', <AutoResumeIcon enabled={props.autoResumeEnabled} goal={!!props.session?.goal} />)}{iconDetail('Queue', props.session?.queueEnabled ? `Priority ${props.session.queuePriority ?? 3}` : 'Not queued', <QueueIcon />)}
         </dl></EnvironmentSection>
         <EnvironmentSection title="Repository" label="Repository information" className="cli-information-group" defaultExpanded><dl>

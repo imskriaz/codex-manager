@@ -95,22 +95,22 @@ describe("sessions sidebar layout", () => {
     const error = { id: 'error', kind: 'error' as const, text: 'You have hit your usage limit' };
     const waiting = "Temporarily unavailable. Checking when you can chat again.";
     const status = (s = session, messages = [error], live = undefined, automatic = true, connected = true, running = false) => sessionQuotaWaitingMessage(s, messages, live, [], automatic, connected, running);
-    expect(status()).toBe('Checking account quota and automatic recovery.');
-    expect(status(session, [error], undefined, true, false)).toContain('Waiting for connection');
+    expect(status()).toBe('Quota-limited. Recovery is pending.');
+    expect(status(session, [error], undefined, true, false)).toBe('Waiting for connection to check quota and resume automatically.');
     expect(status(session, [error], undefined, false)).toBeUndefined();
     expect(status(session, [error], undefined, true, true, true)).toBeUndefined();
     for (const patch of [{ archived: true }, { autoResumeEnabled: false }, { queueEnabled: true }, { goal: { objective: 'Paused', status: 'paused' } }]) expect(status({ ...session, ...patch })).toBeUndefined();
     expect(sessionQuotaWaitingMessage(session, [error, { id: 'new', role: 'user', text: 'Next task' }], undefined, [], true, true, false)).toBeUndefined();
     expect(sessionQuotaWaitingMessage(session, [error], { sessionId: 'quota', streamId: 'done', status: 'completed', updatedAt: 1 }, [], true, true, false)).toBeUndefined();
     const account = { enabled: true, metrics: [{ key: 'hourly', label: '5h', visible: true, percentage: 50 }] } as never;
-    expect(sessionQuotaWaitingMessage(session, [error], undefined, [account], true, true, false)).toBe('Quota remains. Checking account switching and automatic recovery.');
+    expect(sessionQuotaWaitingMessage(session, [error], undefined, [account], true, true, false)).toBe('Quota-limited. Recovery is pending.');
     const withQuota = (percentage: number) => ({ enabled: true, metrics: [
       { key: 'hourly', visible: true, percentage }, { key: 'weekly', visible: true, percentage: 2 },
       { key: 'review', visible: true, percentage: 0 }
     ] }) as DashboardAccountViewModel;
-    expect(sessionQuotaWaitingMessage(session, [error], undefined, [withQuota(0.1)], true, true, false)).toContain('Quota remains');
+    expect(sessionQuotaWaitingMessage(session, [error], undefined, [withQuota(0.1)], true, true, false)).toBe('Quota-limited. Recovery is pending.');
     expect(sessionQuotaWaitingMessage(session, [error], undefined, [withQuota(0)], true, true, false)).toBe(waiting);
-    expect(sessionQuotaWaitingMessage(session, [error], undefined, [{ ...withQuota(0), hasQuotaError: true } as never], true, true, false)).toBe('Checking account quota and automatic recovery.');
+    expect(sessionQuotaWaitingMessage(session, [error], undefined, [{ ...withQuota(0), hasQuotaError: true } as never], true, true, false)).toBe('Quota-limited. Recovery is pending.');
   });
   it("marks completed sessions green and pending requests red", () => {
     const session = { id: "chat", status: "idle" as const, updatedAt: "2026-11-15T00:00:00Z" };
