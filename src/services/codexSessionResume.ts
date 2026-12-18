@@ -185,8 +185,10 @@ function ownedNativeTurn(home: string, id: string) {
 }
 
 function releaseManagerTurn(id: string): void {
-  activeAppServerTurns.get(id)?.unshare?.();
+  const owner = activeAppServerTurns.get(id);
+  owner?.unshare?.();
   activeAppServerTurns.delete(id);
+  if (owner) writerLockProbes.delete(path.join(owner.home, SESSION_LOCK_DIRECTORY));
 }
 
 function publishManagerTurn(id: string, turnId: string): void {
@@ -648,6 +650,11 @@ async function readCodexCliSessionSummaryNative(
 ): Promise<DashboardCliSessionSummary | undefined> {
   validateSessionId(sessionId);
   if (claude.isClaudeSession(sessionId)) return claude.readClaudeSession(sessionId);
+  if (requireNativeRuntime === false && isAppServerTurnSettling(codexHome, sessionId)) {
+    await waitForCancelledTurnRelease(codexHome, sessionId);
+    if (isAppServerTurnSettling(codexHome, sessionId))
+      throw new CodexSessionWriterConflictError("The previous Codex turn is still releasing its writer. Saved recovery was retained.");
+  }
   const deletionStore = getSqliteStateStore();
   if (deletionStore && isConfirmedSessionDeleted(deletionStore,codexHome,sessionId)) return undefined;
   const recent = getRecentNewSession(sessionId, codexHome)?.summary;

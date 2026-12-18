@@ -1275,6 +1275,39 @@ describe("native App Server new sessions", () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(getCodexSessionLiveState(id)?.status).toBe("cancelled");
   });
+  it('verifies recovery state after a disconnected private turn releases its writer', async () => {
+    await mkdir(path.join(root, 'sessions'));
+    await writeFile(path.join(root, 'sessions', `rollout-${id}.jsonl`), JSON.stringify({ type: 'session_meta', payload: { id, cwd: root } }) + '\n');
+    let disconnect!: (error: Error) => void;
+    const turn = new Promise<void>((_, reject) => { disconnect = reject; });
+    let release!: () => void;
+    const closing = new Promise<void>(resolve => { release = resolve; });
+    const rpc = {
+      request: vi.fn(async () => ({ thread: { id }, sandbox: { type: 'readOnly' }, approvalPolicy: 'never' })),
+      onServerRequest: () => () => undefined,
+      onNotification: () => () => undefined,
+      close: vi.fn(() => closing),
+      startAndWaitForTurn: vi.fn(async (_id: string, _params: unknown, _timeout: number, started: (id: string) => void) => {
+        started('disconnected-turn');
+        await turn;
+      })
+    };
+    mocks.open.mockResolvedValue(rpc);
+    await startCodexCliSession({ text: 'First prompt', projectPath: root, sandboxMode: 'read-only' });
+    try {
+      expect(await readCodexCliSessionSummary(id, root, false)).toMatchObject({ status: 'running' });
+      disconnect(new CodexAppServerDisconnectedError('Connection closed'));
+      await vi.waitFor(() => expect(rpc.close).toHaveBeenCalled());
+      expect(getCodexSessionLiveState(id)?.status).toBe('disconnected');
+      const inspection = readCodexCliSessionSummary(id, root, false);
+      const observed = vi.fn();
+      void inspection.then(observed, observed);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(observed).not.toHaveBeenCalled();
+      release();
+      await expect(inspection).resolves.toMatchObject({ status: 'idle' });
+    } finally { release(); }
+  });
   it.each(['follow-up', 'archive', 'delete', 'new-session-delete'])('accepts %s after completion while the previous private writer is still closing', async operation => {
     await mkdir(path.join(root, 'sessions'));
     await writeFile(path.join(root, 'sessions', `rollout-${id}.jsonl`), JSON.stringify({ type: 'session_meta', payload: { id, cwd: root } }) + '\n');
