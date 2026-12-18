@@ -18,6 +18,7 @@ vi.mock('../src/services/standaloneCapacityRetry', () => ({ registerStandaloneCa
 vi.mock("../src/services/workspaceTools", () => ({ registerWorkspaceTerminalMonitoring: () => disposable("terminals") }));
 vi.mock("../src/services/modelCapacitySwitch", () => ({ registerModelCapacitySwitch: () => disposable("capacity") }));
 vi.mock("../src/services/standaloneQuotaRecovery", () => ({ registerStandaloneQuotaRecovery: () => disposable("quota-recovery") }));
+vi.mock("../src/services/quotaRecoveryAutoResume", () => ({ registerQuotaRecoveryAutoResume: () => disposable("switch-recovery") }));
 vi.mock('../src/application/accounts/quota', () => ({
   maybeAutoSwitchForActiveQuota: vi.fn().mockResolvedValue(true),
   prepareAccountForAutoResume: vi.fn(async (repo: { listAccounts: () => Promise<any[]> }, _view: unknown, canUse?: (id: string) => boolean) => {
@@ -42,8 +43,8 @@ it("registers the existing queue, recording, recovery, quota and token services"
   const context = { subscriptions: [], workspaceState: { update: vi.fn().mockResolvedValue(undefined) } };
   const listAccounts = vi.fn(async () => [{ id: "active", isActive: true, lastQuotaAt: Date.now(), quotaSummary: { hourlyPercentage: 50, hourlyWindowPresent: true, hourlyWindowMinutes: 300 } }]);
   registerNodeBackgroundServices(context as never, { listAccounts } as never, { publishLocalStateChange: vi.fn() } as never);
-  expect(fixture.registrations).toEqual(["locks", "terminals", "recording", "queue", "goals", 'completed-goals', 'storage-maintenance', 'capacity-retry', "tracking", "capacity", "quota-recovery", "quota", "tokens", "recovery"]);
-  expect(context.subscriptions).toHaveLength(8);
+  expect(fixture.registrations).toEqual(["locks", "terminals", "recording", "queue", "goals", 'completed-goals', 'storage-maintenance', 'capacity-retry', "tracking", "capacity", "quota-recovery", "switch-recovery", "quota", "tokens", "recovery"]);
+  expect(context.subscriptions).toHaveLength(9);
   fixture.resume.mockResolvedValue({ failed: [] });
   await expect(fixture.recovery!()).resolves.toBe(false);
   fixture.resume.mockResolvedValue({ failed: ["unconfirmed"] });

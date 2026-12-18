@@ -456,6 +456,29 @@ it('does not make a replacement account wait for the previous account recovery c
   expect(mocks.resume).toHaveBeenCalledTimes(2);
 });
 
+it('verifies replacement quota and resumes saved standalone work after an in-place switch', async () => {
+  Object.defineProperty(vscode.env, 'appHost', { configurable: true, value: 'node' });
+  recover();
+  services.push(registerQuotaRecoveryAutoResume(context, { listAccounts: read } as never, allowed, undefined, { observeRejectedTurns: false }));
+  await flush();
+  expect(mocks.resume).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1_000);
+  const refresh = vi.mocked(vscode.commands.executeCommand).mockImplementationOnce(async () => { recover(); });
+  account = { ...account, id: 'replacement', sessionStartedAt: Date.now() };
+  mocks.capture.mockRejectedValueOnce(new Error('Writer inspection timed out'));
+  mocks.resume.mockImplementationOnce(async (_context, _open, _close, canResume: () => Promise<boolean>) => {
+    expect(await canResume()).toBe(true);
+    return { attempted: 1, opened: 1, failed: [] };
+  });
+  const changed = mocks.subscribe.mock.calls[0]![1] as () => void;
+  changed(); await flush();
+  expect(refresh).toHaveBeenCalledWith('codexManager.refreshQuota', expect.objectContaining({ id: 'replacement' }));
+  expect(mocks.resume).toHaveBeenCalledOnce();
+  expect(saved.get('codexManager.quotaRecovery:test-home')).toBeUndefined();
+  changed(); await flush();
+  expect(mocks.resume).toHaveBeenCalledOnce();
+});
+
 it.each(['node', 'desktop'])('does not let an old account quota refresh or failure timestamp block a freshly verified replacement in %s', async host => {
   Object.defineProperty(vscode.env, 'appHost', { configurable: true, value: host });
   recover(); start(); await flush();

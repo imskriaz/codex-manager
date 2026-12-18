@@ -30,7 +30,8 @@ export function registerQuotaRecoveryAutoResume(
   context: vscode.ExtensionContext,
   repo: AccountsRepository,
   canUseAccount: (id: string) => boolean,
-  selectAfterRejection?: (accountId: string, onSwitchScheduled?: (completion: Promise<boolean>) => void) => Promise<boolean>
+  selectAfterRejection?: (accountId: string, onSwitchScheduled?: (completion: Promise<boolean>) => void) => Promise<boolean>,
+  { observeRejectedTurns = true }: { observeRejectedTurns?: boolean } = {}
 ): vscode.Disposable {
   let disposed = false,
     running = false,
@@ -156,13 +157,25 @@ export function registerQuotaRecoveryAutoResume(
       const activePolicy = getAccountAutoQueuePolicy();
       const activeQueue = toAutoQueueOrderValue(active);
       const fresh = isAutoQueueSnapshotFresh(activeQueue, activePolicy);
+      const canResume = async () => {
+        const latest = (await waitWithin(repo.listAccounts(), 5_000, 'Quota recovery could not verify the active account.'))
+          .find(account => account.isActive);
+        return !disposed && home === resolveCodexHome() && isAutoResumeAvailable() && latest?.id === active.id &&
+          latest.enabled !== false && !latest.resetCreditAttempt && canUseAccount(latest.id) && !needsWindowReloadForAccount(latest.id) &&
+          (!quotaRefresh || Boolean(quotaRefresh.accountId && quotaRefresh.accountId !== latest.id)) &&
+          (lastFailureAt === 0 || Boolean(lastFailureAccountId && lastFailureAccountId !== latest.id) || (latest.lastQuotaAt ?? 0) >= lastFailureAt) &&
+          accountQuotaAvailability(latest) === 'available' && isAutoQueueSnapshotFresh(toAutoQueueOrderValue(latest), getAccountAutoQueuePolicy());
+      };
       // Switching starts an account session, which invalidates its pre-switch quota snapshot.
-      if (pending && lastFailureAccountId && active.id !== lastFailureAccountId && !fresh && !quotaRefresh &&
+      const needsReplacementCheck = lastFailureAccountId && active.id !== lastFailureAccountId ||
+        !observeRejectedTurns && active.sessionStartedAt !== undefined && (active.lastQuotaAt ?? 0) < active.sessionStartedAt;
+      if (pending && needsReplacementCheck && !fresh && !quotaRefresh &&
           !active.resetCreditAttempt && !needsWindowReloadForAccount(active.id) && verificationAttempts < MAX_RECOVERY_ATTEMPTS) {
         verificationAttempts++;
         scheduleRetry(verificationAttempts);
         await waitWithin(Promise.resolve(vscode.commands.executeCommand('codexManager.refreshQuota', active)), 30_000,
           'Replacement quota verification timed out. Saved recovery was retained.');
+        if (!observeRejectedTurns && await canResume()) resetRetry();
         dirty = true;
         return;
       }
@@ -190,29 +203,18 @@ export function registerQuotaRecoveryAutoResume(
         return;
       attempts++;
       scheduleRetry();
-      await persistRunningCodexSessions(context);
-      const latest = (
-        await waitWithin(repo.listAccounts(), 5_000, "Quota recovery could not verify the active account.")
-      ).find((account) => account.isActive);
-      const latestPolicy = latest ? getAccountAutoQueuePolicy() : undefined;
-      const latestQueue = latest ? toAutoQueueOrderValue(latest) : undefined;
-      if (
-        disposed ||
-        home !== resolveCodexHome() ||
-        !isAutoResumeAvailable() ||
-        latest?.id !== active.id ||
-        latest.enabled === false ||
-        (quotaRefresh && (!quotaRefresh.accountId || quotaRefresh.accountId === latest?.id)) ||
-        (lastFailureAt > 0 && (!lastFailureAccountId || lastFailureAccountId === latest.id) && (latest.lastQuotaAt ?? 0) < lastFailureAt) ||
-        !canUseAccount(active.id) ||
-        latest.resetCreditAttempt ||
-        needsWindowReloadForAccount(latest.id) ||
-        accountQuotaAvailability(latest) !== "available" ||
-        !latestPolicy || !latestQueue ||
-        !isAutoQueueSnapshotFresh(latestQueue, latestPolicy)
-      )
-        return;
-      const result = await resumePersistedCodexSessions(context);
+      await persistRunningCodexSessions(context).catch(error => {
+        if (observeRejectedTurns) throw error;
+        recordPersistentEvent('warning', 'auto-resume', 'Account switch capture deferred; checking saved recovery', undefined, error);
+      });
+      if (!await canResume()) return;
+      let deferred = false;
+      const result = observeRejectedTurns ? await resumePersistedCodexSessions(context) :
+        await resumePersistedCodexSessions(context, undefined, undefined, async () => {
+          const ready = await canResume();
+          deferred ||= !ready;
+          return ready;
+        });
       const message = result.failed.length && attempts >= MAX_RECOVERY_ATTEMPTS
         ? `Automatic quota recovery paused after ${attempts} attempts. Saved work was kept. Review the conversation before resuming. ${result.failed[0]!.message}`
         : formatAutoResumeResult(result);
@@ -225,7 +227,7 @@ export function registerQuotaRecoveryAutoResume(
         if (result.failed.length) void vscode.window.showWarningMessage(message);
         else void vscode.window.showInformationMessage(message);
       }
-      if (!result.failed.length) {
+      if (!result.failed.length && !deferred) {
         await waitWithin(
           Promise.resolve(context.workspaceState.update(key, undefined)),
           5_000,
@@ -257,7 +259,7 @@ export function registerQuotaRecoveryAutoResume(
       if (observedAccountId && readRecordedSessionAccount(message.state.streamId) === observedAccountId) resetRetry();
       return;
     }
-    if (!['failed', 'disconnected'].includes(message.state.status) || (!isAutoResumeAvailable() && !selectAfterRejection)) return;
+    if (!observeRejectedTurns || !['failed', 'disconnected'].includes(message.state.status) || (!isAutoResumeAvailable() && !selectAfterRejection)) return;
     const detail = JSON.stringify([message.state.error, message.state.messages?.filter(item => item.kind === 'error')]);
     if (!isCodexQuotaInterruption(detail) && getQuotaIssueKind({ message: detail, timestamp: Date.now() }) !== 'auth') return;
     if (observedFailures.has(message.state.streamId)) return;

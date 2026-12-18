@@ -13,6 +13,7 @@ import { registerStandaloneCapacityRetry } from './standaloneCapacityRetry';
 import { registerWorkspaceTerminalMonitoring } from "./workspaceTools";
 import { registerModelCapacitySwitch } from "./modelCapacitySwitch";
 import { registerStandaloneQuotaRecovery } from "./standaloneQuotaRecovery";
+import { registerQuotaRecoveryAutoResume } from "./quotaRecoveryAutoResume";
 import { registerCodexSessionAutoResumeTracking, resumePersistedCodexSessions, scheduleCodexSessionAutoResume } from "./codexSessionAutoResume";
 import { AccountsCommandService } from "../application/accounts/commandService";
 import { waitWithin } from '../utils/concurrency';
@@ -50,6 +51,7 @@ export function registerNodeBackgroundServices(context: vscode.ExtensionContext,
     registerStandaloneQuotaRecovery(repo, canUseAccount, account => refreshSingleQuota(repo, view, account.id, {
       announce: false, warnQuota: false, forceRefresh: true, skipDisabled: true, allowTokenRefresh: false, canUseAccount
     }), refresh),
+    registerQuotaRecoveryAutoResume(context, repo, canUseAccount, undefined, { observeRejectedTurns: false }),
     registerAutoRefreshScheduler({ context, repo, onRefresh: refresh, canRefreshAccount: canUseAccount }),
     registerTokenRefreshScheduler({ context, repo, view, checkIntervalMs: 15 * 60_000, skewSeconds: 5 * 60, canRefreshAccount: canUseAccount }),
     scheduleCodexSessionAutoResume(async signal => {

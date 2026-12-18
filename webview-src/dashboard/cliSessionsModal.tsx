@@ -2947,8 +2947,10 @@ export function WorkspaceEnvironmentView(props: {
   const detail = (label: string, value?: string | number) => <div><dt>{label}</dt><dd title={String(value ?? '')}>{value ?? 'Unavailable'}</dd></div>;
   const iconDetail = (label: string, value: string | number | undefined, icon: ComponentChildren) => <div title={`${label}: ${value ?? 'Unavailable'}`}><dt class="sr-only">{label}</dt><dd><span class="cli-information-icon" aria-hidden="true">{icon}</span><span>{value ?? 'Unavailable'}</span></dd></div>;
   const liveStateCurrent = isCliLiveStateCurrent(props.session, props.liveState);
-  const waitingForCapacity = props.session?.responseRetry?.capacity === true;
-  const displayRunning = !waitingForCapacity && (liveStateCurrent ? isCliTurnActive(props.liveState) : props.session?.status === 'running');
+  const displayRunning = liveStateCurrent ? isCliTurnActive(props.liveState) : props.session?.status === 'running';
+  const waitingForCapacity = displayRunning && (props.session?.responseRetry?.capacity === true ||
+    liveStateCurrent && props.liveState?.messages.some(isCapacityMessage));
+  const activity = waitingForCapacity ? 'Waiting for capacity' : displayRunning ? 'Running' : props.session?.interrupted ? 'Interrupted' : 'Ready';
   const runningInStandalone = props.standalone === true && props.session?.runningBy === 'Codex Manager' &&
     liveStateCurrent && displayRunning;
   const surface = runningInStandalone ? 'App Server' : props.session?.sessionSurface === 'desktop' ? 'ChatGPT'
@@ -2973,7 +2975,7 @@ export function WorkspaceEnvironmentView(props: {
         <SystemStatusRows peer={{ id: 'environment-system', name: props.systemName, connected: props.connected, systemStatus: props.systemStatus }} connected={props.connected} />
         <dl>{iconDetail('System', props.systemName, <PanelIcon />)}{iconDetail('Connection', props.connected ? 'Connected' : 'Offline · saved view', <StatusIcon kind="network" />)}{iconDetail('Folder', props.projectPath || 'No project selected', <EmptyFolderIcon />)}{environment?.availability ? iconDetail('Folder status', environment.availability === 'missing' ? 'Missing on this system' : 'Unavailable on this system', <WarningIcon />) : null}</dl></EnvironmentSection>
         <EnvironmentSection title="Session" label="Session information" className="cli-information-group" defaultExpanded><dl>
-          {iconDetail('Status', !props.session ? 'No session selected' : props.session.archived ? 'Archived' : props.session.status === 'unknown' && !liveStateCurrent ? 'Not verified' : displayRunning ? 'Running' : props.session.interrupted ? 'Interrupted' : 'Ready', <WorkspaceToolIcon kind="play" />)}
+          {iconDetail('Status', !props.session ? 'No session selected' : props.session.archived ? 'Archived' : props.session.status === 'unknown' && !liveStateCurrent ? 'Not verified' : activity, <WorkspaceToolIcon kind="play" />)}
           {iconDetail('Model', props.session?.model, <SparkIcon />)}{iconDetail('Reasoning', props.session?.reasoningEffort, <ReasoningIcon />)}{iconDetail('Surface', surface, <CodexSessionIcon />)}{iconDetail('Updated', props.session?.updatedAt ? formatTime(props.session.updatedAt) : undefined, <StatusIcon kind="uptime" />)}{iconDetail('Goal', props.session?.goal?.status ?? 'None', <GoalIcon />)}{iconDetail('Auto Resume', props.autoResumeEnabled ? 'Enabled' : 'Disabled', <AutoResumeIcon enabled={props.autoResumeEnabled} goal={!!props.session?.goal} />)}{iconDetail('Queue', props.session?.queueEnabled ? `Priority ${props.session.queuePriority ?? 3}` : 'Not queued', <QueueIcon />)}
         </dl></EnvironmentSection>
         <EnvironmentSection title="Repository" label="Repository information" className="cli-information-group" defaultExpanded><dl>
