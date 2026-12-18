@@ -21,7 +21,7 @@ import * as diagnostics from "../src/utils/persistentLog";
 import { readCodexSessionPreferences, readCodexSessionTitleOverrides, writeCodexSessionPreference } from '../src/services/codexSessionPreferences';
 import { configureSqliteStateStore, SqliteStateStore } from '../src/storage/sqliteState';
 import { loadCodexModels, testCodexModel, readCodexSkills, setCodexSessionAutoResume, setCodexSessionQueue } from '../src/services/codexSessionResume';
-import { moveCodexCliSession, resolveRecordedSessionProject } from '../src/services/codexSessionResume';
+import { CodexSessionWriterConflictError, moveCodexCliSession, resolveRecordedSessionProject } from '../src/services/codexSessionResume';
 import { sessionQuestionReply } from '../src/domain/sessionQuestions';
 import { saveSessionStatus } from '../src/storage/sqliteSessions';
 
@@ -441,6 +441,26 @@ describe("native App Server new sessions", () => {
     else expect(rpc.close).toHaveBeenCalled();
   });
 
+  it('holds automatic standalone goal recovery for quota-interrupted turns', async () => {
+    Object.defineProperty(vscode.env, 'appHost', { configurable: true, value: 'node' });
+    await mkdir(path.join(root, 'sessions'));
+    await writeFile(
+      path.join(root, 'sessions', `rollout-${id}.jsonl`),
+      JSON.stringify({ type: 'session_meta', payload: { id, cwd: root } }) + '\n' +
+      JSON.stringify({ type: 'event_msg', payload: { type: 'task_failed', turn_id: 'quota-turn', message: 'usage limit reached' } }) + '\n'
+    );
+    seedGoal('active');
+    const rpc = { request: vi.fn(), close: vi.fn() };
+    mocks.open.mockResolvedValue(rpc);
+    try {
+      await expect(resumeCodexSessionGoal({ id, title: 'Quota task', status: 'idle', interrupted: true, projectPath: root }, undefined, 'automatic', true))
+        .rejects.toThrow('Quota interruption must be handled by the conversation’s original runtime');
+      expect(mocks.open).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(vscode.env, 'appHost');
+    }
+  });
+
   it.each(["active", "paused", "blocked", "usage_limited", "idle"])("uses the same standalone connection for native goal recovery (%s)", async status => {
     Object.defineProperty(vscode.env, "appHost", { configurable: true, value: "node" });
     vi.stubEnv("CODEX_CLI_PATH", process.execPath);
@@ -560,7 +580,7 @@ describe("native App Server new sessions", () => {
     expect(rpc.request).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['completed', 'missing', 'during-resume', 'writer-conflict', 'truncated', 'cancelled', 'home-changed', 'resume-failed'])('does not send recovery after completion or unsafe startup (%s)', async scenario => {
+  it.each(['completed', 'missing', 'during-resume', 'writer-conflict', 'private-writer-conflict', 'truncated', 'cancelled', 'home-changed', 'resume-failed'])('does not send recovery after completion or unsafe startup (%s)', async scenario => {
     await mkdir(path.join(root, 'sessions'));
     const transcript = path.join(root, 'sessions', `rollout-${id}.jsonl`);
     const event = (type: string) => JSON.stringify({ type: 'event_msg', payload: { type, turn_id: 'finished-turn' } }) + '\n';
@@ -570,6 +590,7 @@ describe("native App Server new sessions", () => {
     const rpc = {
       request: vi.fn(async () => {
         if (scenario === 'resume-failed') throw new Error('Storage full');
+        if (scenario === 'private-writer-conflict') throw new Error('thread already has an active writer');
         if (scenario === 'truncated') await writeFile(transcript, '');
         else await appendFile(transcript, event('task_started').replaceAll('finished-turn', 'successful-turn') + event('task_complete').replaceAll('finished-turn', 'successful-turn'));
         if (scenario === 'cancelled') controller.abort(new Error('Recovery cancelled'));
@@ -584,12 +605,14 @@ describe("native App Server new sessions", () => {
     const accepted = vi.fn(), updates = vi.fn();
     const off = subscribeDashboardRealtime(message => { if (message.type === 'dashboard:codex-session-live') updates(message); });
     try {
-      const sending = sendCodexCliSessionMessage({ sessionId: id, text: 'Continue if not completed', interruptedOnly: true, onStarted: accepted, signal: controller.signal });
+      const sending = sendCodexCliSessionMessage({ sessionId: id, text: 'Continue if not completed', interruptedOnly: true, onStarted: accepted, signal: controller.signal, preferPrivate: scenario === 'private-writer-conflict' });
       const errors: Record<string, string> = { missing: 'could not be verified', truncated: 'could not be verified', cancelled: 'Recovery cancelled', 'home-changed': 'home changed', 'resume-failed': 'Storage full' };
-      if (errors[scenario]) await expect(sending).rejects.toThrow(errors[scenario]); else await sending;
+      if (scenario === 'private-writer-conflict') await expect(sending).rejects.toBeInstanceOf(CodexSessionWriterConflictError);
+      else if (errors[scenario]) await expect(sending).rejects.toThrow(errors[scenario]); else await sending;
       expect(mocks.open).toHaveBeenCalledTimes(['completed', 'missing'].includes(scenario) ? 0 : 1);
       expect(rpc.startAndWaitForTurn).not.toHaveBeenCalled(); expect(startNativeCodexSessionTurn).not.toHaveBeenCalled();
-      expect(accepted).not.toHaveBeenCalled(); expect(updates).not.toHaveBeenCalled();
+      expect(accepted).not.toHaveBeenCalled();
+      if (scenario !== 'private-writer-conflict') expect(updates).not.toHaveBeenCalled();
       if (mocks.open.mock.calls.length) expect(rpc.close).toHaveBeenCalled();
     } finally { off(); process.env['CODEX_HOME'] = root; }
   });
@@ -903,6 +926,18 @@ describe("native App Server new sessions", () => {
     await sendCodexCliSessionMessage({ sessionId: id, text: "Follow up", onStarted: accepted });
     expect(steerNativeCodexSessionTurn).toHaveBeenCalledWith(root, id, "native-active-turn", expect.any(Array), root);
     expect(accepted).toHaveBeenCalledOnce();
+    expect(mocks.open).not.toHaveBeenCalled();
+  });
+  it('does not steer a recovery prompt into a turn that resumed before dispatch', async () => {
+    await mkdir(path.join(root, 'sessions'));
+    await writeFile(path.join(root, 'sessions', `rollout-${id}.jsonl`), JSON.stringify({ type: 'session_meta', payload: { id, cwd: root } }) + '\n');
+    vi.mocked(readNativeCodexSessionRunning).mockResolvedValue(true);
+    vi.mocked(getNativeCodexSessionTurnId).mockReturnValue('resumed-turn');
+    const accepted = vi.fn();
+    await sendCodexCliSessionMessage({ sessionId: id, text: 'Continue if not completed', interruptedOnly: true, onStarted: accepted });
+    expect(steerNativeCodexSessionTurn).not.toHaveBeenCalled();
+    expect(startNativeCodexSessionTurn).not.toHaveBeenCalled();
+    expect(accepted).not.toHaveBeenCalled();
     expect(mocks.open).not.toHaveBeenCalled();
   });
   it('refreshes the native summary used by dashboard send guards', async () => {

@@ -116,6 +116,14 @@ describe("office workspace boundaries", () => {
     expect(await fs.readdir(root)).not.toContainEqual(expect.stringMatching(/\.tmp$/));
   });
 
+  it("accepts a user-selected master username when replacing the saved identity", async () => {
+    const previous = await resolveMasterOfficeUsername();
+    const chosen = await resolveMasterOfficeUsername(previous, "Owner.Name");
+    expect(chosen).toBe("owner.name");
+    expect(await resolveMasterOfficeUsername()).toBe("owner.name");
+    expect(await fs.readFile(path.join(root, "codex-manager.env"), "utf8")).toContain("CODEX_MANAGER_ADMIN_USERNAME=owner.name");
+  });
+
   it("accepts a team member's email as the username and verifies their own password", async () => {
     const store = await SqliteStateStore.open(path.join(root, "manager.sqlite"));
     configureSqliteStateStore(store);

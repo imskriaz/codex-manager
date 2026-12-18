@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { waitWithin } from '../utils/concurrency';
 import { recordPersistentEvent } from '../utils/persistentLog';
+import { discoverWindowsDesktopCodexCli } from './codexCliRuntime';
 
 const execute = promisify(execFile);
 const namespace = 'desktop-resume-dispatch';
@@ -146,7 +147,10 @@ export async function reconcileDesktopRecoveryDispatch(home: string, id: string,
 }
 
 /** Queue through the desktop daemon, preserving its exclusive conversation ownership. */
-export async function resumeDesktopConversation(home: string, id: string, text: string, signal?: AbortSignal): Promise<void> {
+export async function resumeDesktopConversation(
+  home: string, id: string, text: string, signal?: AbortSignal,
+  beforeDispatch?: (signal: AbortSignal) => Promise<'running' | 'idle' | undefined>
+): Promise<'running' | 'idle' | void> {
   return runCrossWindowExclusive(`codex:desktop-resume:${key(home, id)}`, 'Resume desktop conversation', async leaseSignal => {
     signal = signal ? AbortSignal.any([signal, leaseSignal]) : leaseSignal;
     signal?.throwIfAborted();
@@ -158,19 +162,27 @@ export async function resumeDesktopConversation(home: string, id: string, text: 
       const earlier = await reconcileDesktopRecoveryDispatch(home, id, signal);
       if (!earlier || earlier === 'superseded')
         throw new Error('The earlier continuation was delivered before a newer turn. Refresh the chat before starting another turn.');
-      return;
+      return earlier;
     }
     if (process.platform !== 'win32') throw new Error('The desktop owner is unavailable. Close the chat in its owning app and retry recovery.');
-    const { stdout } = await execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      "Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction Stop | Select-Object -First 1 -ExpandProperty InstallLocation"
-    ], { windowsHide: true, timeout: 5_000, maxBuffer: 16 * 1024, signal });
-    const location = stdout.trim();
-    if (!path.isAbsolute(location)) throw new Error('The installed ChatGPT desktop runtime could not be located.');
-    const cli = path.join(location, 'app', 'resources', 'codex.exe');
+    // Desktop runs its extracted CLI from LocalAppData. Windows can deny direct
+    // execution of the copy inside the Store package.
+    let [cli] = await discoverWindowsDesktopCodexCli();
+    if (!cli) {
+      const { stdout } = await execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+        "Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction Stop | Select-Object -First 1 -ExpandProperty InstallLocation"
+      ], { windowsHide: true, timeout: 5_000, maxBuffer: 16 * 1024, signal });
+      const location = stdout.trim();
+      if (!path.isAbsolute(location)) throw new Error('The installed ChatGPT desktop runtime could not be located.');
+      cli = path.join(location, 'app', 'resources', 'codex.exe');
+    }
     const options = { windowsHide: true, timeout: 10_000, maxBuffer: 128 * 1024, signal, env: { ...process.env, CODEX_HOME: home } };
+    signal.throwIfAborted();
     const help = await execute(cli, ['queue', '--help'], options);
     if (!/--resume\b/.test(help.stdout)) throw new Error('Update ChatGPT desktop to use queued Auto Resume. This runtime has no queue --resume command.');
-    signal?.throwIfAborted();
+    const current = await beforeDispatch?.(signal);
+    signal.throwIfAborted();
+    if (current) return current;
     // Persist before dispatch. A lost CLI reply must never replay the queued message.
     const dispatchedAt = Date.now();
     store.set(namespace, identity, { dispatchedAt, prompt: text });
@@ -183,5 +195,6 @@ export async function resumeDesktopConversation(home: string, id: string, text: 
     }
     // The daemon can acknowledge queueing while declining to start the turn.
     await reconcileDesktopRecoveryDispatch(home, id, signal);
+    return undefined;
   });
 }

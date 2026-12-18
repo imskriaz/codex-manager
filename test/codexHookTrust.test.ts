@@ -37,7 +37,7 @@ it('approves exact enabled hooks together for an unloaded project when Auto appr
   });
   await reviewCodexHookTrust({ request, ownsPrivateProcess: true } as unknown as CodexAppServerRpc, 'goal', undefined, () => true, 'D:/project');
   expect(request.mock.calls.map(([method]) => method)).toEqual(['hooks/list', 'hooks/list', 'config/batchWrite', 'hooks/list']);
-  expect(request).toHaveBeenCalledWith('hooks/list', { cwds: ['D:/project'] }, 3_000);
+  expect(request).toHaveBeenCalledWith('hooks/list', { cwds: ['D:/project'] }, 10_000);
   expect(request).toHaveBeenCalledWith('config/batchWrite', { reloadUserConfig: true, edits: [
     { keyPath: 'hooks.state."pending".trusted_hash', value: 'hash', mergeStrategy: 'upsert' },
     { keyPath: 'hooks.state."second".trusted_hash', value: 'other', mergeStrategy: 'upsert' }

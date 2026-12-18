@@ -138,6 +138,7 @@ import { SESSION_ARTIFACT_ACTION_TIMEOUT_MS } from '../domain/sessionArtifacts';
 import { isSessionImageReference } from '../domain/sessionImageSource';
 import { filterCliSessionsBySection, isCodexSessionRunning, isCodexQuotaInterruption, isCodexCapacityInterruption } from "../domain/codexSessionState";
 import { AccountClaimAuthority, isAccountClaimRequest, type AccountClaimResult } from "./accountClaimAuthority";
+import { ONBOARDING_COMPLETED_KEY } from "./onboarding";
 import type { DashboardCodexSessionLiveState } from "../domain/dashboard/types";
 import { isDashboardHostReload, type DashboardHostReload } from "../domain/dashboard/hostReload";
 import {
@@ -199,7 +200,7 @@ export function getPeerActionTimeoutMs(action: DashboardActionName, accountCount
   if (action === "batchResyncProfile") return 300_000 * Math.max(1, accountCount);
   if (action === "refresh") return 240_000;
   if (action === "resyncProfile") return 300_000;
-  if (action === "syncNow" || action === "configureEncryptedSync") return 135_000;
+  if (action === "syncNow" || action === "configureEncryptedSync" || action === "completeOnboarding") return 135_000;
   if (action === "workspaceTerminal") return 10_000;
   if (action === 'sessionArtifact') return SESSION_ARTIFACT_ACTION_TIMEOUT_MS;
   if (action === "workspaceGit" || action === "workspaceGitHub") return 135_000;
@@ -2898,8 +2899,8 @@ export class WebDashboardServer implements vscode.Disposable {
             authenticatedMasterAccess,
             actor,
             configureEncryptedSync: this.encryptedSync
-              ? (passphrase, confirmation, currentPassphrase) =>
-                  this.encryptedSync!.configure({ passphrase, confirmation, currentPassphrase })
+              ? (passphrase, confirmation, currentPassphrase, deferSync) =>
+                  this.encryptedSync!.configure({ passphrase, confirmation, currentPassphrase, deferSync })
               : undefined,
             // Browser actions must never open a VS Code input box. The
             // dashboard opens its password modal when configuration is needed;
@@ -4872,6 +4873,7 @@ export class WebDashboardServer implements vscode.Disposable {
     const accounts = mergeFreshPeerAccountStates(state.accounts, peerSessions);
     const dashboardState = {
       ...state,
+      onboardingCompleted: this.context.globalState.get<boolean>(ONBOARDING_COMPLETED_KEY) ?? state.encryptedSyncNeedsConfiguration !== true,
       accounts,
       peerAccounts: Object.fromEntries(peerSessions.map((peer) => [peer.deviceId, peer.accounts ?? []]))
     };

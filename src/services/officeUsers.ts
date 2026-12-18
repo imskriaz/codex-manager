@@ -53,12 +53,20 @@ function validMasterUsername(value: string | undefined): string | undefined {
   return username && /^[a-z0-9][a-z0-9._-]{1,63}$/.test(username) ? username : undefined;
 }
 
-export async function resolveMasterOfficeUsername(expectedUsername?: string): Promise<string> {
+export function normalizeMasterOfficeUsername(value: unknown): string {
+  const username = typeof value === "string" ? validMasterUsername(value) : undefined;
+  if (!username) throw new Error("Use 2–64 letters, numbers, dots, dashes, or underscores for the username. Start with a letter or number.");
+  return username;
+}
+
+export async function resolveMasterOfficeUsername(expectedUsername?: string, newUsername?: string): Promise<string> {
+  const requested = newUsername === undefined ? undefined : normalizeMasterOfficeUsername(newUsername);
   const environment = process.env[MASTER_USERNAME_ENV];
   const configured = validMasterUsername(environment);
   if (environment !== undefined) {
     if (!configured) throw new Error(`${MASTER_USERNAME_ENV} must contain a username with 2-64 letters, numbers, dots, dashes, or underscores.`);
-    if (expectedUsername !== undefined) throw new Error("The master username is controlled by an environment override. Remove that override and restart the host to rotate it here.");
+    if (expectedUsername !== undefined && (expectedUsername !== configured || requested !== configured))
+      throw new Error("The master username is controlled by an environment override. Remove that override and restart the host to change it here.");
     return configured;
   }
   const file = path.join(getCodexManagerStorageRoot(), "codex-manager.env");
@@ -81,7 +89,8 @@ export async function resolveMasterOfficeUsername(expectedUsername?: string): Pr
     if (!stored) throw new Error(`The dashboard username in ${file} is invalid. Set ${MASTER_USERNAME_ENV} to a valid username and restart the host.`);
     if (expectedUsername !== undefined) {
       if (expectedUsername !== stored) throw new Error("The master username changed in another window. Reload the username before rotating again.");
-      const replacement = `manager-${crypto.randomBytes(16).toString("hex")}`;
+      const replacement = requested ?? `manager-${crypto.randomBytes(16).toString("hex")}`;
+      if (replacement === stored) return stored;
       const temporary = `${file}.${crypto.randomUUID()}.tmp`;
       try {
         await fs.writeFile(temporary, text.replace(/^CODEX_MANAGER_ADMIN_USERNAME=[^\r\n]*$/m, `${MASTER_USERNAME_ENV}=${replacement}`), { encoding: "utf8", mode: 0o600, flag: "wx" });

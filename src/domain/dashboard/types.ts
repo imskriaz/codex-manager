@@ -753,6 +753,7 @@ export interface DashboardActionPayload {
   apiAccountRevision?: number;
   coordinationRequest?: import('../sessionCoordination').SessionCoordinationRequest;
   masterUsername?: string;
+  newMasterUsername?: string;
   teamSettingsRequest?: { path: string; method: string; body?: unknown };
   tags?: string[];
   expectedTags?: string[];
@@ -1293,6 +1294,7 @@ export interface DashboardActionResultPayload {
   apiAccountSaved?: { id: string };
   teamSettingsResponse?: unknown;
   masterUsername?: string;
+  masterUsernameManaged?: boolean;
   workspaceBrowser?: import('../workspaceBrowser').WorkspaceBrowserState;
   sessionArtifacts?: import('../sessionArtifacts').SessionArtifact[];
   artifact?: import('../sessionArtifacts').SessionArtifact;

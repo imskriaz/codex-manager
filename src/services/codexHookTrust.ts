@@ -6,6 +6,7 @@ type Hook = {
   eventName: string; sourcePath: string; handlerType: string;
   command?: string; server?: string; tool?: string;
 };
+const HOOK_LIST_TIMEOUT_MS = 10_000;
 
 export async function reviewCodexHookTrust(rpc: CodexAppServerRpc, threadId: string, signal?: AbortSignal, autoApprove?: () => boolean, cwd?: string): Promise<void> {
   // The official owner reviews its own hooks; only private writers need this bridge.
@@ -13,7 +14,7 @@ export async function reviewCodexHookTrust(rpc: CodexAppServerRpc, threadId: str
   signal?.throwIfAborted();
   type HookList = { data?: Array<{ hooks?: Hook[]; errors?: unknown[] }> };
   const readHooks = async (): Promise<Hook[]> => {
-    const result = await rpc.request<HookList>('hooks/list', cwd ? { cwds: [cwd] } : { threadId }, 3_000);
+    const result = await rpc.request<HookList>('hooks/list', cwd ? { cwds: [cwd] } : { threadId }, HOOK_LIST_TIMEOUT_MS);
     if (!Array.isArray(result?.data) || result.data.some(entry => !Array.isArray(entry.hooks) || entry.errors?.length))
       throw new Error('Codex could not list hooks safely. Review hook configuration before retrying.');
     return result.data.flatMap(entry => entry.hooks!);

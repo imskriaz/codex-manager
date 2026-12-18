@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as vscode from "vscode";
-import { CodexNativeOwnerUnavailableError, observeRunningCodexSession, readCodexCliSessionSummary, readManuallyStoppedCodexSessionIds, readQuotaInterruptedCodexSessionIds, resolveCodexHome, resumeCodexSessionGoal, sendCodexCliSessionMessage, toSessionLogRef } from "./codexSessionResume";
+import { CodexNativeOwnerUnavailableError, CodexSessionWriterConflictError, observeRunningCodexSession, readCodexCliSessionSummary, readManuallyStoppedCodexSessionIds, readQuotaInterruptedCodexSessionIds, resolveCodexHome, resumeCodexSessionGoal, sendCodexCliSessionMessage, toSessionLogRef } from "./codexSessionResume";
 import { waitWithin } from "../utils/concurrency";
 import { recordPersistentEvent } from "../utils/persistentLog";
 import { isExplicitSessionGoalPause } from "./codexSessionGoals";
@@ -134,12 +134,14 @@ export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, 
     const recoverablePausedGoal = session.goal?.status === "paused" && (origin === "user" || (session.interrupted === true && !explicitPause));
     const eligibleGoal = Boolean(session.goal && (["active", "usage_limited"].includes(session.goal.status) || recoverablePausedGoal));
     const useDesktopQueue = desktopQueue;
-    const verifyFallback = async (): Promise<DashboardCliSessionSummary> => {
+    const verifyFallback = async (allowDesktopWriter = false): Promise<DashboardCliSessionSummary> => {
       phase = 'fallback-verification';
       if (originalNative && Date.now() < nativeDeadline) await delay(nativeDeadline - Date.now(), undefined, { signal: controller.signal });
       controller.signal.throwIfAborted();
       const verified = await waitWithin(readCodexCliSessionSummary(sessionId, home, false), RECOVERY_SESSION_INSPECTION_MS, 'Fallback ownership could not be verified.', controller.signal);
-      if (resolveCodexHome() !== home || !verified || verified.status !== 'running' && (verified.status !== 'idle' || verified.locked || verified.writerLocked))
+      if (resolveCodexHome() !== home || !verified || verified.archived || verified.subAgent || verified.parentSessionId ||
+        verified.status !== 'running' &&
+        (verified.status !== 'idle' || (!allowDesktopWriter && (verified.locked || verified.writerLocked))))
         throw new Error('The session resumed elsewhere or still has an owner. No standalone fallback was started.');
       return verified;
     };
@@ -168,12 +170,14 @@ export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, 
       recordPersistentEvent("info", "session-resume", "Goal left unchanged", { ...identity, title: session.title, origin, goalStatus, reason: session.goal.status === "paused" ? (explicitPause ? "explicit-pause" : "goal-paused") : "goal-not-eligible" });
       return "idle" as const;
     }
-    if (session.goal === undefined) {
+    const verifyNoGoal = async (current: DashboardCliSessionSummary) => {
+      if (current.goal !== undefined) return;
       const files = await waitWithin(fs.readdir(resolveCodexHome()), 2_000, "Goal storage did not respond. Recovery was kept.", controller.signal);
       controller.signal.throwIfAborted();
       if (resolveCodexHome() !== home) throw new Error('The active account home changed. Recovery was kept; refresh before resuming.');
       if (files.some(name => /^goals_\d+\.sqlite$/.test(name))) throw new Error("Goal status is unavailable. Recovery was kept to avoid sending a duplicate prompt.");
-    }
+    };
+    await verifyNoGoal(session);
     if (session.interrupted === undefined) throw new Error("Interrupted work could not be verified. Saved recovery was retained; refresh before retrying.");
     if (session.interrupted !== true) {
       recordPersistentEvent("info", "session-resume", "Session has no interrupted work", { ...identity, title });
@@ -188,30 +192,69 @@ export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, 
     let accepted!: () => void;
     let didStart = false;
     const started = new Promise<void>(resolve => { accepted = () => { didStart = true; resolve(); }; });
-    const turn = sendCodexCliSessionMessage({ sessionId, text: "Continue if not completed", projectPath: session.projectPath, signal: controller.signal, onStarted: accepted, clearManualStop: origin === "user", interruptedOnly: true, ...(privateFallback ? { preferPrivate: true } : originalNative ? { nativeOnly: true } : {}) });
-    void turn.catch(error => recordPersistentEvent("warning", "session-resume", "Continuation turn failed", { ...identity, title: session.title }, error));
-    try {
-      await waitWithin(Promise.race([started, turn]), 15_000, "Continue was not confirmed. Check this session before retrying.", controller.signal);
-    } catch (error) {
-      if (didStart || controller.signal.aborted || !(error instanceof CodexNativeOwnerUnavailableError)) throw error;
-      if (originalNative) {
-        const verified = await verifyFallback();
-        if (verified.status === 'running') { observeRunningCodexSession(verified); return 'running' as const; }
+    const queueAfterDesktopRecheck = async () => {
+      phase = 'fallback-verification';
+      const outcome = await resumeDesktopConversation(home, sessionId, 'Continue if not completed', controller.signal, async dispatchSignal => {
+        const latest = await waitWithin(readCodexCliSessionSummary(sessionId, home, false), RECOVERY_SESSION_INSPECTION_MS,
+          'The Desktop conversation could not be rechecked.', dispatchSignal);
+        dispatchSignal.throwIfAborted();
+        if (resolveCodexHome() !== home || !latest || latest.archived || latest.subAgent || latest.parentSessionId ||
+          (latest.sessionSurface && latest.sessionSurface !== 'desktop') || latest.status === 'unknown')
+          throw new Error('Desktop ownership could not be verified before continuation.');
+        if (latest.status === 'running') {
+          observeRunningCodexSession(latest);
+          return 'running';
+        }
+        if (latest.goal || latest.interrupted === false || (origin !== 'user' && latest.stopped)) return 'idle';
+        if (latest.status !== 'idle' || latest.interrupted !== true)
+          throw new Error('Interrupted Desktop work could not be verified before continuation.');
+        await verifyNoGoal(latest);
+        const preference = readCodexSessionPreferences(home, [sessionId]).get(sessionId);
+        if (preference?.manualStop || (origin === 'automatic' && (preference?.autoResume === false || preference?.queue))) return 'idle';
         phase = 'non-goal-continuation';
-        const fallback = sendCodexCliSessionMessage({ sessionId, text: 'Continue if not completed', projectPath: verified.projectPath, signal: controller.signal, onStarted: accepted, interruptedOnly: true, preferPrivate: true });
-        void fallback.catch(error => recordPersistentEvent('warning', 'session-resume', 'Standalone fallback turn failed', identity, error));
-        await waitWithin(Promise.race([started, fallback]), 15_000, 'Standalone fallback was not confirmed.', controller.signal);
-        return didStart ? 'continued' as const : 'idle' as const;
+        return undefined;
+      });
+      return outcome ?? 'continued' as const;
+    };
+    const startContinuation = async (current: DashboardCliSessionSummary, preferPrivate: boolean) => {
+      const turn = sendCodexCliSessionMessage({
+        sessionId, text: "Continue if not completed", projectPath: current.projectPath,
+        signal: controller.signal, onStarted: accepted, clearManualStop: origin === "user", interruptedOnly: true,
+        ...(preferPrivate ? { preferPrivate: true } : originalNative ? { nativeOnly: true } : {})
+      });
+      void turn.catch(error => {
+        if (didStart) recordPersistentEvent("warning", "session-resume", "Continuation turn failed", { ...identity, title }, error);
+      });
+      try {
+        await waitWithin(Promise.race([started, turn]), 15_000, "Continue was not confirmed. Check this session before retrying.", controller.signal);
+      } catch (error) {
+        if (didStart || controller.signal.aborted || !(error instanceof CodexSessionWriterConflictError) ||
+          (preferredSurface !== 'desktop' && (preferPrivate || current.sessionSurface !== 'desktop'))) throw error;
+        // Desktop can reopen the chat while the private writer is starting after an account switch.
+        return queueAfterDesktopRecheck();
+      }
+      if (didStart) {
+        recordPersistentEvent("info", "session-resume", "Continue accepted", { ...identity, title });
+        return "continued" as const;
+      }
+      recordPersistentEvent("info", "session-resume", "Session completed before continuation; no prompt sent", { ...identity, title });
+      return "idle" as const;
+    };
+    try {
+      return await startContinuation(session, privateFallback);
+    } catch (error) {
+      if (didStart || controller.signal.aborted || privateFallback || error instanceof CodexSessionWriterConflictError ||
+        !(error instanceof CodexNativeOwnerUnavailableError)) throw error;
+      if (originalNative) {
+        const verified = await verifyFallback(preferredSurface === 'desktop');
+        if (verified.status === 'running') { observeRunningCodexSession(verified); return 'running' as const; }
+        if (verified.locked || verified.writerLocked) return queueAfterDesktopRecheck();
+        phase = 'non-goal-continuation';
+        return startContinuation(verified, true);
       }
       await resumeDesktopConversation(home, sessionId, 'Continue if not completed', controller.signal);
       return 'continued' as const;
     }
-    if (!didStart) {
-      recordPersistentEvent("info", "session-resume", "Session completed before continuation; no prompt sent", { ...identity, title });
-      return "idle" as const;
-    }
-    recordPersistentEvent("info", "session-resume", "Continue accepted", { ...identity, title: session.title });
-    return "continued" as const;
   })().catch(error => {
     recordPersistentEvent("warning", "session-resume", "Post-load recovery could not be confirmed", { ...identity, title, origin, phase, goalStatus, recoveryRetained: true, durationMs: Date.now() - startedAt, cancelled: controller.signal.aborted }, error);
     throw error;

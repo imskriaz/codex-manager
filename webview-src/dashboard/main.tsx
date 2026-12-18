@@ -98,7 +98,7 @@ import { resolveDashboardThemeFromMedia } from "./theme";
 import { createDashboardToastController, scheduleDashboardToastDismiss, type DashboardToast, type DashboardLocalNotice } from "./toast";
 import { useSessionQuestionNotifications } from './sessionQuestionNotifications';
 import { BrowserActionModal, type BrowserActionRequest } from "./browserActionModal";
-import { OnboardingModal, type OnboardingStep } from "./onboardingModal";
+import { OnboardingModal } from "./onboardingModal";
 import { DonationDetails } from "./donationDetails";
 import { ModalShell } from "./primitives";
 import { onboardingFailureMessage } from "./onboardingFeedback";
@@ -286,13 +286,11 @@ function App() {
   const apiTokenOpen = apiView !== undefined;
   useEffect(() => { if (!apiTokenOpen) { setApiToken(undefined); setApiTokenId(undefined); setApiNotice(undefined); } }, [apiTokenOpen, apiToken, apiTokenId, apiNotice]);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
-  const [onboardingStep, setOnboardingStep] = useState<OnboardingStep>("agreement");
   const [onboardingBusy, setOnboardingBusy] = useState(false);
   const [onboardingError, setOnboardingError] = useState<string>();
-  const [currentAuthEmail, setCurrentAuthEmail] = useState<string>();
-  const [currentAuthAlreadyAdded, setCurrentAuthAlreadyAdded] = useState(false);
-  const [onboardingImportCompleted, setOnboardingImportCompleted] = useState(false);
-  const onboardingPendingRef = useRef<Set<DashboardActionName>>(new Set());
+  const [onboardingManagedUsername, setOnboardingManagedUsername] = useState<string>();
+  const onboardingRequest = useRef<string>();
+  const onboardingUsernameRequest = useRef<string>();
   const onboardingVisibilityResolvedRef = useRef(false);
   const switchPopoverAnchor = useRef<DOMRect>();
   const [browserActionRequest, setBrowserActionRequest] = useState<BrowserActionRequest>();
@@ -613,15 +611,12 @@ function App() {
         usageGraphRequestRef.current = undefined;
         setUsageGraphError("Loading saved graph data timed out. Retry to query the database again.");
       }
-      if (!onboardingOpen) return;
-      const isPendingStep = onboardingPendingRef.current.has(action);
-      const isImportStep = onboardingStep === "import" && onboardingBusy && action === "importCurrent";
-      if (!isPendingStep && !isImportStep) return;
-      onboardingPendingRef.current.delete(action);
+      if (onboardingRequest.current !== requestId) return;
+      onboardingRequest.current = undefined;
       setOnboardingBusy(false);
       setOnboardingError(onboardingFailureMessage(action, "timed-out"));
     },
-    [onboardingBusy, onboardingOpen, onboardingStep]
+    []
   );
   const { patchSettings, sendAction, sendSetting, isActionPending } = useDashboardActions(
     state,
@@ -735,7 +730,9 @@ function App() {
   const localCacheSystemId = snapshot?.office?.role === "user" ? `user:${snapshot.office.id}` : snapshot?.connectedPeers?.find(peer => peer.local)?.id;
   bindBrowserCacheSystem(localCacheSystemId);
   useEffect(() => {
-    if (isBrowserDashboard || !snapshot || onboardingVisibilityResolvedRef.current) {
+    if (!snapshot || onboardingVisibilityResolvedRef.current ||
+      (isBrowserDashboard && (document.documentElement.dataset['dashboardRemote'] !== "false" ||
+        snapshot.office?.id !== "master" || snapshot.onboardingCompleted !== false || !realtimeConnected))) {
       return;
     }
     onboardingVisibilityResolvedRef.current = true;
@@ -745,14 +742,17 @@ function App() {
     } catch {
       // Extension globalState remains authoritative when local storage is unavailable.
     }
-    if (snapshot.onboardingCompleted || legacyComplete) {
+    if (snapshot.onboardingCompleted || (!isBrowserDashboard && legacyComplete)) {
       if (!snapshot.onboardingCompleted && legacyComplete) {
         sendAction("completeOnboarding");
       }
       return;
     }
     setOnboardingOpen(true);
-  }, [isBrowserDashboard, sendAction, snapshot]);
+  }, [isBrowserDashboard, realtimeConnected, sendAction, snapshot]);
+  useEffect(() => {
+    if (onboardingOpen) onboardingUsernameRequest.current = sendAction("getMasterUsername", undefined, { targetDeviceId: "local" });
+  }, [onboardingOpen, sendAction]);
   const dashboardCacheHydratedRef = useRef(false);
   useEffect(() => {
     if (!isBrowserDashboard) return;
@@ -1008,9 +1008,12 @@ function App() {
         }
       }
       if (onboardingOpen && message.type === "dashboard:action-result") {
-        const onboardingAction = message.action;
-        if (onboardingAction === "completeOnboarding" && onboardingPendingRef.current.has(onboardingAction)) {
-          onboardingPendingRef.current.delete(onboardingAction);
+        if (message.action === "getMasterUsername" && message.requestId === onboardingUsernameRequest.current) {
+          onboardingUsernameRequest.current = undefined;
+          if (message.status === "completed") setOnboardingManagedUsername(message.payload?.masterUsernameManaged ? message.payload.masterUsername : undefined);
+        }
+        if (message.action === "completeOnboarding" && message.requestId === onboardingRequest.current) {
+          onboardingRequest.current = undefined;
           setOnboardingBusy(false);
           if (message.status === "completed") {
             try {
@@ -1020,34 +1023,7 @@ function App() {
             }
             setOnboardingOpen(false);
           } else {
-            setOnboardingError(onboardingFailureMessage(onboardingAction, message.status, message.error));
-          }
-        }
-        if (onboardingAction === "inspectCurrentAuth" && message.status === "completed") {
-          setCurrentAuthEmail(message.payload?.currentAuthEmail);
-          setCurrentAuthAlreadyAdded(message.payload?.currentAuthAlreadyAdded === true);
-        }
-        if (onboardingPendingRef.current.has(onboardingAction)) {
-          if (message.status !== "completed") {
-            onboardingPendingRef.current.clear();
-            setOnboardingBusy(false);
-            setOnboardingError(onboardingFailureMessage(onboardingAction, message.status, message.error));
-          } else if (message.status === "completed") {
-            onboardingPendingRef.current.delete(onboardingAction);
-            if (onboardingPendingRef.current.size === 0 && onboardingStep === "setup") {
-              setOnboardingBusy(false);
-              setOnboardingStep("import");
-              sendAction("inspectCurrentAuth");
-            }
-          }
-        }
-        if (onboardingStep === "import" && onboardingAction === "importCurrent") {
-          if (message.status === "completed") {
-            setOnboardingBusy(false);
-            setOnboardingImportCompleted(true);
-          } else {
-            setOnboardingBusy(false);
-            setOnboardingError(onboardingFailureMessage(onboardingAction, message.status, message.error));
+            setOnboardingError(onboardingFailureMessage(message.action, message.status, message.error));
           }
         }
       }
@@ -2609,51 +2585,18 @@ function App() {
     });
   };
 
-  const acceptOnboarding = (): void => {
+  const finishOnboarding = (values: { username: string; password: string; confirmation: string }): void => {
+    if (onboardingRequest.current) return;
     setOnboardingError(undefined);
-    setOnboardingStep("setup");
-  };
-
-  const submitOnboardingSetup = (values: { syncEnabled: boolean; password: string; confirmation: string }): void => {
-    setOnboardingError(undefined);
-    setOnboardingBusy(true);
-    onboardingPendingRef.current = new Set();
-    sendSetting("encryptedSyncEnabled", values.syncEnabled);
-    if (values.syncEnabled) {
-      onboardingPendingRef.current.add("configureEncryptedSync");
-      sendAction("configureEncryptedSync", undefined, {
-        passphrase: values.password,
-        passphraseConfirmation: values.confirmation,
-        deferSync: true
-      });
-    }
-    if (onboardingPendingRef.current.size === 0) {
-      setOnboardingBusy(false);
-      setOnboardingStep("import");
-      sendAction("inspectCurrentAuth");
-    }
-  };
-
-  const importOnboardingCurrent = (): void => {
-    setOnboardingError(undefined);
-    setOnboardingBusy(true);
-    sendAction("importCurrent");
-  };
-
-  const continueOnboardingCloudflare = (values: { cloudflaredDomain: string; dashboardEnabled: boolean }): void => {
-    setOnboardingBusy(true);
-    onboardingPendingRef.current = new Set();
-    sendSetting("cloudflaredDomain", values.cloudflaredDomain);
-    sendSetting("webDashboardEnabled", values.dashboardEnabled);
-    setOnboardingStep("donation");
-    setOnboardingBusy(false);
-  };
-
-  const finishOnboarding = (): void => {
-    setOnboardingError(undefined);
-    setOnboardingBusy(true);
-    onboardingPendingRef.current = new Set(["completeOnboarding"]);
-    sendAction("completeOnboarding");
+    const requestId = sendAction("completeOnboarding", undefined, {
+      targetDeviceId: "local",
+      newMasterUsername: values.username,
+      passphrase: values.password,
+      passphraseConfirmation: values.confirmation
+    });
+    onboardingRequest.current = requestId;
+    setOnboardingBusy(Boolean(requestId));
+    if (!requestId) setOnboardingError("Reconnect to the dashboard before saving setup.");
   };
 
   const activeCodexRequest = codexPrompts.active?.request;
@@ -3134,8 +3077,6 @@ function App() {
             }
             onOnboard={() => {
               setOnboardingError(undefined);
-              setOnboardingStep("agreement");
-              setOnboardingImportCompleted(false);
               setOnboardingOpen(true);
             }}
             onRefreshAll={() => sendAction("refreshAll")}
@@ -3337,25 +3278,12 @@ function App() {
       {isBrowserDashboard && !isCliSessionsPath(browserPath) && !state.settingsOpen && <BrowserNotifications offerOnLoad />}
       <OnboardingModal
         open={onboardingOpen}
-        step={onboardingStep}
-        settings={snapshot.settings}
         lang={snapshot.lang}
-        currentAuthEmail={currentAuthEmail}
-        currentAuthAlreadyAdded={currentAuthAlreadyAdded}
+        managedUsername={onboardingManagedUsername}
         busy={onboardingBusy}
         error={onboardingError}
-        importCompleted={onboardingImportCompleted}
         onClose={() => setOnboardingOpen(false)}
-        onAccept={acceptOnboarding}
-        onSubmitSetup={submitOnboardingSetup}
-        onImportCurrent={importOnboardingCurrent}
-        onContinueImport={() => {
-          setOnboardingError(undefined);
-          setOnboardingStep("cloudflare");
-        }}
-        onContinueCloudflare={continueOnboardingCloudflare}
-        onOpenExternal={openExternalLink}
-        onFinish={finishOnboarding}
+        onSubmit={finishOnboarding}
       />
 
       <ModalShell

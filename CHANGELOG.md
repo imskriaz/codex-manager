@@ -1,7 +1,7 @@
 # Changelog
 ## 3.2.0
-- Recheck quiet Codex turns sooner so missed completion events do not leave conversations running.
-- Fall back to checking Windows writer locks directly when process ownership lookup times out.
+- Add first-run feature guidance and a local setup modal for a custom dashboard username and password.
+- Give hook discovery more time at startup, recheck quiet turns and Windows writer locks, and keep quota recovery with the original runtime.
 
 ## 3.1.2
 Released December 14, 2026.

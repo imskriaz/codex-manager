@@ -36,6 +36,8 @@ beforeEach(async () => {
   host.repoFlush.mockResolvedValue(undefined);
   storageRoot = await mkdtemp(join(tmpdir(), 'manager-node-host-'));
   vi.stubEnv('CODEX_MANAGER_STORAGE_ROOT', storageRoot);
+  vi.stubEnv('CODEX_MANAGER_HANDOFF', undefined);
+  vi.stubEnv('CODEX_MANAGER_BUILD_PREFLIGHT', undefined);
   signals = new Set([...process.listeners("SIGINT"), ...process.listeners("SIGTERM")]);
   vi.stubEnv("CODEX_MANAGER_PID_FILE", "always-online-relay.pid");
   host.readPid.mockReturnValue(String(process.pid));

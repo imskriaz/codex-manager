@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ execute: vi.fn(), get: vi.fn(), set: vi.fn(), readTurn: vi.fn(), publish: vi.fn(), storage: true }));
+const mocks = vi.hoisted(() => ({ execute: vi.fn(), get: vi.fn(), set: vi.fn(), readTurn: vi.fn(), publish: vi.fn(), desktopCli: vi.fn(), storage: true }));
 vi.mock('node:child_process', () => {
   Object.assign(mocks.execute, { [Symbol.for('nodejs.util.promisify.custom')]: (...args: unknown[]) => new Promise((resolve, reject) => {
     mocks.execute(...args, (error: Error | null, stdout: string, stderr: string) => error ? reject(error) : resolve({ stdout, stderr }));
@@ -11,11 +11,13 @@ vi.mock('../src/services/codexSessionResume', () => ({ readDesktopRecoveryTurn: 
 vi.mock('../src/services/dashboardRealtime', () => ({ publishDashboardRealtime: mocks.publish }));
 vi.mock('node:timers/promises', () => ({ setTimeout: (ms: number) => new Promise(resolve => setTimeout(resolve, ms)) }));
 vi.mock('../src/utils/persistentLog', () => ({ recordPersistentEvent: vi.fn() }));
+vi.mock('../src/services/codexCliRuntime', () => ({ discoverWindowsDesktopCodexCli: mocks.desktopCli }));
 vi.mock('../src/utils/crossWindowOperations', () => ({ runCrossWindowExclusive: (_key: string, _label: string, run: (signal: AbortSignal) => Promise<void>) => run(new AbortController().signal) }));
 import { reconcileDesktopRecoveryDispatch, resumeDesktopConversation } from '../src/services/codexDesktopRecovery';
 
 beforeEach(() => {
   vi.resetAllMocks(); mocks.storage = true;
+  mocks.desktopCli.mockResolvedValue([]);
   mocks.execute.mockImplementation((_file, args, _options, callback) => {
     const stdout = args.includes('-Command') ? 'C:\\Program Files\\WindowsApps\\OpenAI.Codex' : args.includes('--help') ? '--resume' : 'Queued message for thread';
     callback(null, stdout, '');
@@ -24,6 +26,16 @@ beforeEach(() => {
   mocks.get.mockImplementation((_namespace, id) => state.get(id));
   mocks.set.mockImplementation((_namespace, id, value) => state.set(id, value));
   mocks.readTurn.mockResolvedValue({ turnId: 'turn', status: 'completed', messages: [] });
+});
+
+it.skipIf(process.platform !== 'win32')('checks interruption again just before queueing through the extracted Desktop CLI', async () => {
+  const executable = 'C:\\Users\\fixture\\AppData\\Local\\OpenAI\\Codex\\bin\\version\\codex.exe';
+  mocks.desktopCli.mockResolvedValue([executable]);
+  const beforeDispatch = vi.fn(async () => 'running' as const);
+  await expect(resumeDesktopConversation('C:\\home', 'session', 'Continue', undefined, beforeDispatch)).resolves.toBe('running');
+  expect(mocks.execute).toHaveBeenCalledExactlyOnceWith(executable, ['queue', '--help'], expect.anything(), expect.any(Function));
+  expect(beforeDispatch).toHaveBeenCalledWith(expect.any(AbortSignal));
+  expect(mocks.set).not.toHaveBeenCalled();
 });
 
 it.skipIf(process.platform !== 'win32')('uses the desktop CLI and confirms the queued turn in its own journal', async () => {

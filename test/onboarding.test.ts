@@ -3,16 +3,15 @@ import { describe, expect, it } from "vitest";
 import { buildXoomDonationUrl } from "../webview-src/dashboard/donationDetails";
 
 describe("first-run onboarding", () => {
-  it("keeps agreement, sync, import, and Cloudflare in one modal sequence", () => {
+  it("shows feature guidance followed by username and password setup", () => {
     const modal = readFileSync("webview-src/dashboard/onboardingModal.tsx", "utf8");
-    expect(modal).toContain('type OnboardingStep = "agreement" | "setup" | "import" | "cloudflare" | "donation"');
-    expect(modal).toContain("Accept & continue");
-    expect(modal).toContain("Enable cross-PC claim checks");
-    expect(modal).toContain("Share only account IDs and PC ownership claims");
-    expect(modal).toContain("Cloudflared hostname");
-    expect(modal).toContain("cloudflared tunnel --url http://127.0.0.1:39875");
-    expect(modal).toContain("Set the shared Password under General settings before remote");
-    expect(modal).not.toContain("dashboardPassword");
+    expect(modal).toContain("Manage your Codex accounts");
+    expect(modal).toContain("Continue work across sessions");
+    expect(modal).toContain("Work from your dashboard");
+    expect(modal).toContain("Set up dashboard sign-in");
+    expect(modal).toContain("Username");
+    expect(modal).toContain("Confirm password");
+    expect(modal).not.toContain("Cloudflared hostname");
     expect(modal).toContain('type="password"');
     expect(modal).toContain('password: "Password"');
     expect(modal).not.toContain("Passphrase");
@@ -32,14 +31,14 @@ describe("first-run onboarding", () => {
     expect(about).not.toContain("DonationDetails");
   });
 
-  it("checks the current auth identity before offering Import email", () => {
+  it("loads the master username for the setup form", () => {
     const main = readFileSync("webview-src/dashboard/main.tsx", "utf8");
     const actionHandlers = readFileSync("src/presentation/dashboard/actionHandlers.ts", "utf8");
     const repository = readFileSync("src/storage/accounts.ts", "utf8");
-    expect(main).toContain('sendAction("inspectCurrentAuth")');
-    expect(modalSource()).toContain("${copy.import} ${props.currentAuthEmail}");
-    expect(actionHandlers).toContain('case "inspectCurrentAuth"');
-    expect(repository).toContain("alreadyAdded: accounts.some");
+    expect(main).toContain('sendAction("getMasterUsername"');
+    expect(modalSource()).toContain("managedUsername");
+    expect(actionHandlers).toContain('case "getMasterUsername"');
+    expect(actionHandlers).toContain("resolveMasterOfficeUsername");
   });
 
   it("adds a valid USD amount to the Xoom transfer link", () => {
@@ -55,11 +54,10 @@ describe("first-run onboarding", () => {
     const actions = readFileSync("src/presentation/dashboard/actionHandlers.ts", "utf8");
     const sync = readFileSync("src/services/encryptedSync.ts", "utf8");
 
-    expect(main).toContain('sendAction("completeOnboarding")');
+    expect(main).toContain('sendAction("completeOnboarding"');
     expect(main).toContain("snapshot.onboardingCompleted");
-    expect(main).toContain("deferSync: true");
-    expect(main).toContain('onboardingPendingRef.current.add("configureEncryptedSync")');
-    expect(main).not.toContain('onboardingPendingRef.current.add("syncNow")');
+    expect(main).toContain("passphraseConfirmation");
+    expect(main).toContain("newMasterUsername");
     expect(actions).toContain("markOnboardingCompleted(ctx.context)");
     expect(sync).toContain("this.queueBackgroundSync(this.getVaultSyncDebounceDelayMs())");
   });

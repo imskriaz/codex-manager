@@ -1,11 +1,11 @@
-import { CodexNativeOwnerUnavailableError } from '../src/services/codexSessionResume';
+import { CodexNativeOwnerUnavailableError, CodexSessionWriterConflictError } from '../src/services/codexSessionResume';
 import { readNativeCodexSessionRunning } from '../src/services/codexNativeSessionStatus';
 import { reconcileDesktopRecoveryDispatch, resumeDesktopConversation } from '../src/services/codexDesktopRecovery';
 import * as vscode from "vscode";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ summary: vi.fn(), stopped: vi.fn(), quotaInterrupted: vi.fn(), send: vi.fn(), goal: vi.fn(), observe: vi.fn(), files: vi.fn(), log: vi.fn() }));
 vi.mock('../src/services/codexDesktopRecovery', () => ({ reconcileDesktopRecoveryDispatch: vi.fn(), resumeDesktopConversation: vi.fn(async () => { throw new Error('Another Codex writer is unavailable.'); }) }));
-vi.mock("../src/services/codexSessionResume", () => ({ CodexNativeOwnerUnavailableError: class extends Error {}, observeRunningCodexSession: mocks.observe, readManuallyStoppedCodexSessionIds: mocks.stopped, readQuotaInterruptedCodexSessionIds: mocks.quotaInterrupted, readCodexCliSessionSummary: mocks.summary, sendCodexCliSessionMessage: mocks.send, resumeCodexSessionGoal: mocks.goal, resolveCodexHome: () => "recovery-test", toSessionLogRef: () => "session-ref" }));
+vi.mock("../src/services/codexSessionResume", () => ({ CodexNativeOwnerUnavailableError: class extends Error {}, CodexSessionWriterConflictError: class extends Error {}, observeRunningCodexSession: mocks.observe, readManuallyStoppedCodexSessionIds: mocks.stopped, readQuotaInterruptedCodexSessionIds: mocks.quotaInterrupted, readCodexCliSessionSummary: mocks.summary, sendCodexCliSessionMessage: mocks.send, resumeCodexSessionGoal: mocks.goal, resolveCodexHome: () => "recovery-test", toSessionLogRef: () => "session-ref" }));
 vi.mock("node:fs/promises", () => ({ readdir: mocks.files }));
 vi.mock("../src/utils/persistentLog", () => ({ recordPersistentEvent: mocks.log }));
 import { resumeCodexSessionWork } from "../src/services/codexSessionRecovery";
@@ -61,6 +61,44 @@ describe("post-load session recovery", () => {
     await vi.advanceTimersByTimeAsync(2);
     expect(await work).toBe('continued');
     expect(mocks.send).not.toHaveBeenCalled();
+  });
+  it.each(['interrupted', 'running', 'completed', 'uncertain'] as const)('rechecks Desktop after standalone fallback finds an active writer (%s)', async state => {
+    vi.useFakeTimers();
+    vi.mocked(readNativeCodexSessionRunning).mockResolvedValue(undefined);
+    const dispatch = vi.fn();
+    vi.mocked(resumeDesktopConversation).mockImplementationOnce(async (_home, _id, _text, signal, beforeDispatch) => {
+      const outcome = await beforeDispatch?.(signal!);
+      if (outcome) return outcome;
+      dispatch();
+    });
+    mocks.send.mockImplementationOnce(async () => {
+      if (state === 'uncertain') throw new Error('The turn start reply was lost');
+      if (state === 'running') mocks.summary.mockResolvedValue({ id: 'session', status: 'running', sessionSurface: 'desktop' });
+      if (state === 'completed') mocks.summary.mockResolvedValue({ id: 'session', status: 'idle', interrupted: false, goal: null });
+      throw new CodexSessionWriterConflictError('thread already has an active writer');
+    });
+    const work = resumeCodexSessionWork('session', undefined, 'automatic', 'native', 'desktop');
+    const result = state === 'uncertain' ? expect(work).rejects.toThrow('turn start reply was lost') :
+      expect(work).resolves.toBe(state === 'interrupted' ? 'continued' : state === 'completed' ? 'idle' : 'running');
+    await vi.advanceTimersByTimeAsync(5001);
+    await result;
+    expect(mocks.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ preferPrivate: true, interruptedOnly: true }));
+    expect(dispatch).toHaveBeenCalledTimes(state === 'interrupted' ? 1 : 0);
+    if (state === 'uncertain') expect(resumeDesktopConversation).not.toHaveBeenCalled();
+    else expect(resumeDesktopConversation).toHaveBeenCalledExactlyOnceWith('recovery-test', 'session', 'Continue if not completed', expect.any(AbortSignal), expect.any(Function));
+    if (state === 'running') expect(mocks.observe).toHaveBeenCalledOnce();
+  });
+  it('queues through Desktop when its IPC owner is unavailable and its writer is still held', async () => {
+    vi.useFakeTimers();
+    vi.mocked(readNativeCodexSessionRunning).mockResolvedValue(false);
+    mocks.summary.mockResolvedValue({ id: 'session', status: 'idle', interrupted: true, goal: null, writerLocked: true, sessionSurface: 'desktop' });
+    mocks.send.mockRejectedValueOnce(new CodexNativeOwnerUnavailableError('The original owner is unavailable'));
+    vi.mocked(resumeDesktopConversation).mockResolvedValueOnce(undefined);
+    const work = resumeCodexSessionWork('session', undefined, 'automatic', 'native', 'desktop');
+    await vi.advanceTimersByTimeAsync(5001);
+    await expect(work).resolves.toBe('continued');
+    expect(mocks.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ nativeOnly: true }));
+    expect(resumeDesktopConversation).toHaveBeenCalledOnce();
   });
   it('cancels background runtime waiting for a manual standalone choice', async () => {
     vi.mocked(readNativeCodexSessionRunning).mockImplementationOnce((_home, _id, signal) => new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(signal.reason))));

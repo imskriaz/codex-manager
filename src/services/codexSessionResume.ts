@@ -1537,6 +1537,7 @@ async function sendAppServerSessionMessage(options: {
     if (readCodexSessionPreferences(home, [options.sessionId]).get(options.sessionId)?.manualStop)
       throw new Error('This session was explicitly stopped. Your message was not sent.');
     const activeTurnId = activeAppServerTurns.get(options.sessionId)?.turnId ?? getNativeCodexSessionTurnId(activeHome, options.sessionId);
+    if (options.interruptedOnly && (nativeRunning === true || activeAppServerTurns.get(options.sessionId)?.home === path.resolve(home))) return;
     if (options.goalContinuation) {
       if (nativeRunning === true || activeTurnId && activeAppServerTurns.get(options.sessionId)?.home === path.resolve(home)) {
         options.onGoalAlreadyRunning?.();
@@ -1620,7 +1621,7 @@ async function sendAppServerSessionMessage(options: {
   if (options.nativeOnly) throw new CodexNativeOwnerUnavailableError('The original runtime is not ready. No private turn was started.');
   if ((options.interruptedOnly || options.goalContinuation || options.nativeGoalResume) &&
       await hasWindowsSessionWriter(home, options.sessionId)) {
-    throw new CodexNativeOwnerUnavailableError('The original Codex app still holds this chat. No private turn was started.');
+    throw new CodexSessionWriterConflictError('The original Codex app still holds this chat. No private turn was started.');
   }
   let live = reserveCodexSessionLive();
   if (standalone && !options.quotaRecovery) Object.assign(params, sessionAccessSettings('danger-full-access', cwd), { approvalPolicy: standaloneApproval });
@@ -1641,10 +1642,19 @@ async function sendAppServerSessionMessage(options: {
     detachPrompts = attachSessionSettingsAndPrompts(rpc, home, options.sessionId);
     const owner: NonNullable<ReturnType<typeof activeAppServerTurns.get>> = { home: path.resolve(home), rpc };
     activeAppServerTurns.set(options.sessionId, owner);
+    const resumeThread = (settings: Record<string, unknown>) => owner.rpc.request('thread/resume', {
+      threadId: options.sessionId, cwd, excludeTurns: true,
+      ...(activeApiAccount('openai') ? { modelProvider: 'manager_api' } : {}), ...settings
+    }).catch((error: unknown) => {
+      // Only an ownership rejection during thread/resume proves turn/start was never sent.
+      if (error instanceof Error && /already has an active writer/i.test(error.message))
+        throw new CodexSessionWriterConflictError(error.message, { cause: error });
+      throw error;
+    });
     const resumeStandalone = async () => {
       const settings = options.quotaRecovery?.settings ?? { permissions: ':danger-full-access', approvalPolicy: standaloneApproval };
       if (options.quotaRecovery) await options.quotaRecovery.verify(writer.auth!);
-      const current = await owner.rpc.request('thread/resume', { threadId: options.sessionId, cwd, excludeTurns: true, ...(activeApiAccount('openai') ? { modelProvider: 'manager_api' } : {}), ...settings });
+      const current = await resumeThread(settings);
       const applied = await syncCodexSessionAccess(owner.rpc, options.sessionId, settings, current);
       if (!rememberSessionAccess(home, options.sessionId, applied.access, applied.settings)) throw new Error('Codex applied Full access, but recovery storage could not save it.');
       if (!options.nativeGoalResume) await reviewCodexHookTrust(owner.rpc, options.sessionId, options.signal, () => isConfirmedSessionAutoApproval(home, options.sessionId));
@@ -1733,7 +1743,7 @@ async function sendAppServerSessionMessage(options: {
       const approvalPolicy = inherited?.approvalPolicy ?? stored?.approvalPolicy ?? 'never';
       if (approvalPolicy) Object.assign(params, { approvalPolicy });
       const restore = defaultSandbox || options.sandboxMode === 'danger-full-access' ? { permissions: ':danger-full-access' } : !options.sandboxMode && (!opaqueProfile || preserved) ? permissions ? { permissions } : sandboxPolicy ? { sandbox: (inherited?.mode ?? stored?.access?.mode) } : {} : {};
-      const result = await rpc.request("thread/resume", { threadId: options.sessionId, cwd, excludeTurns: true, ...(activeApiAccount('openai') ? { modelProvider: 'manager_api' } : {}), ...restore });
+      const result = await resumeThread(restore);
       if (!options.sandboxMode) Object.assign(params, defaultSandbox ? sessionAccessSettings('danger-full-access', cwd) : preserved ?? (!opaqueProfile ? permissions ? { permissions } : sandboxPolicy ? { sandboxPolicy } : {} : {}));
       if (!preserved && !opaqueProfile) rememberSessionAccess(home, options.sessionId, parseCodexSessionAccess(result), result);
       await reviewCodexHookTrust(rpc, options.sessionId, options.signal, () => approvalPolicy === 'never' && isConfirmedSessionAutoApproval(home, options.sessionId));
@@ -1861,6 +1871,7 @@ export async function dispatchStandaloneQuotaContinuation(
 }
 
 export class CodexNativeOwnerUnavailableError extends Error {}
+export class CodexSessionWriterConflictError extends CodexNativeOwnerUnavailableError {}
 
 export type CodexGoalResumeOutcome = "started" | "running" | "idle";
 export const GOAL_CONTINUATION_TURN_NAMESPACE = "goal-continuation-turn";
@@ -1876,6 +1887,9 @@ export async function resumeCodexSessionGoal(session: DashboardCliSessionSummary
   const home = resolveCodexHome();
   if (origin !== 'user' && hasPendingStandaloneQuotaRecovery(home, session.id))
     throw new Error('Standalone quota recovery is still pending for this conversation.');
+  if (origin !== 'user' && vscode.env.appHost === 'node' &&
+      (await readQuotaInterruptedCodexSessionIds(home, [session.id], signal)).includes(session.id))
+    throw new Error('Quota interruption must be handled by the conversation’s original runtime. Saved work was retained.');
   const store = getSqliteStateStore();
   const key = goalResumeKey(home, session.id);
   const verifyAttempt = async () => {
@@ -4066,7 +4080,7 @@ async function inspectCliSessionRunning(
     const activityAt = activity?.activityAt ?? activity?.mtimeMs;
     // Restoring history reacquires its writer lock without resuming the old turn.
     if (held && ownerStartedAt !== undefined && activityAt !== undefined && activityAt + 1000 < ownerStartedAt) {
-      if (refreshNative) throw new Error("This conversation was restored by a new Codex process and is idle, but that process still owns its writer. Your message was kept; open the original Codex window and retry.");
+      if (refreshNative) throw new CodexSessionWriterConflictError("This conversation was restored by a new Codex process and is idle, but that process still owns its writer. Your message was kept; open the original Codex window and retry.");
       return false;
     }
     return held;

@@ -8,7 +8,8 @@ import { isClaudeAccount, refreshClaudeDashboardAccount } from '../../applicatio
 import { readClaudeAdaptiveEffort, readClaudeProxyContextWindows, readClaudeProxyMapping, saveClaudeProxyMapping } from '../../services/aiProxyModelMapping';
 import { requestLocalTeamSettings } from '../../services/teamSettingsRequest';
 import { AlwaysOnlineServer } from '../../services/alwaysOnlineServer';
-import { resolveMasterOfficeUsername } from '../../services/officeUsers';
+import { MASTER_USERNAME_ENV, normalizeMasterOfficeUsername, resolveMasterOfficeUsername } from '../../services/officeUsers';
+import { runCrossWindowExclusive } from '../../utils/crossWindowOperations';
 import { localMasterActor, recordDashboardOfficeAudit, recordSessionInitiator, withOfficeActor, withSessionInitiator, type OfficeActor } from '../../services/officeAudit';
 import { readNativeCodexSessionRunning } from "../../services/codexNativeSessionStatus";
 import { chatAttachmentPreviews, prepareChatInput } from '../../domain/chatAttachments';
@@ -173,7 +174,7 @@ export type DashboardActionContext = {
   localMasterAccess?: boolean;
   authenticatedMasterAccess?: boolean;
   actor?: OfficeActor;
-  configureEncryptedSync?: (passphrase: string, confirmation: string, currentPassphrase?: string) => Promise<boolean>;
+  configureEncryptedSync?: (passphrase: string, confirmation: string, currentPassphrase?: string, deferSync?: boolean) => Promise<boolean>;
   syncEncryptedAccounts?: () => Promise<boolean>;
   setEncryptedSyncRegistryOverride?: (enabled: boolean, passphrase?: string) => Promise<boolean>;
   getRemoteCliSessions?: () => DashboardCliSessionSummary[];
@@ -477,8 +478,14 @@ async function runDashboardAction(
       if (ctx.hostKind === "browser" && ctx.localMasterAccess !== true && (action !== "getMasterUsername" || ctx.authenticatedMasterAccess !== true)) throw new Error("The master username is available only in VS Code, the local dashboard, or an authenticated master session (read only).");
       if (payload?.targetDeviceId && payload.targetDeviceId !== "local") throw new Error("Manage the master username on this system locally.");
       if (action === "rotateMasterUsername" && (!payload?.confirmed || !payload.masterUsername)) throw new Error("Confirm rotation of the current master username first.");
-      const masterUsername = await resolveMasterOfficeUsername(action === "rotateMasterUsername" ? payload?.masterUsername : undefined);
-      return { masterUsername, ...(action === "rotateMasterUsername" ? { notice: { level: "info" as const, message: "Master username rotated. Use the new username for your next sign-in." } } : {}) };
+      const masterUsername = await resolveMasterOfficeUsername(action === "rotateMasterUsername" ? payload?.masterUsername : undefined, action === "rotateMasterUsername" ? payload?.newMasterUsername : undefined);
+      return {
+        masterUsername,
+        masterUsernameManaged: process.env[MASTER_USERNAME_ENV] !== undefined,
+        ...(action === "rotateMasterUsername" ? { notice: { level: "info" as const, message: payload?.newMasterUsername === undefined
+          ? "Master username rotated. Use the new username for your next sign-in."
+          : "Master username saved. Use it for your next sign-in." } } : {})
+      };
     }
     case 'coordinateCodexSessions': {
       const result = await coordinateCodexSessions(payload?.projectPath, payload?.sessionId, payload?.coordinationRequest);
@@ -657,8 +664,32 @@ async function runDashboardAction(
         currentAuthAlreadyAdded: identity.alreadyAdded
       };
     }
-    case "completeOnboarding":
-      await markOnboardingCompleted(ctx.context);
+    case "completeOnboarding": {
+      if (ctx.hostKind === "browser" && (ctx.localMasterAccess !== true || (payload?.targetDeviceId && payload.targetDeviceId !== "local")))
+        throw new Error("Complete setup in VS Code or on the local dashboard.");
+      const hasCredentials = payload?.newMasterUsername !== undefined || payload?.passphrase !== undefined || payload?.passphraseConfirmation !== undefined;
+      if (hasCredentials) {
+        const username = normalizeMasterOfficeUsername(payload?.newMasterUsername);
+        const password = payload?.passphrase;
+        if (typeof password !== "string" || password.length < 8 || password.length > 256 || password !== payload?.passphraseConfirmation)
+          throw new Error("Enter and confirm a password between 8 and 256 characters.");
+        await runCrossWindowExclusive("state:dashboard-onboarding", "Dashboard setup", async () => {
+          const current = await resolveMasterOfficeUsername();
+          if (process.env[MASTER_USERNAME_ENV] !== undefined && username !== current)
+            throw new Error("The master username is configured by the host. Use the username shown in setup.");
+          const saved = ctx.hostKind === "browser"
+            ? await ctx.configureEncryptedSync?.(password, password, undefined, true)
+            : await vscode.commands.executeCommand<boolean>("codexManager.configureEncryptedSync", {
+                passphrase: password, confirmation: password, deferSync: true
+              });
+          if (!saved) throw new Error("The shared password could not be saved. If one is already configured, enter that password.");
+          if (username !== current) await resolveMasterOfficeUsername(current, username);
+          await markOnboardingCompleted(ctx.context);
+        }, { waitMs: 2_000 });
+      } else {
+        // Migrate the completion marker from older dashboards.
+        await markOnboardingCompleted(ctx.context);
+      }
       ctx.schedulePublishState();
       return {
         notice: {
@@ -666,6 +697,7 @@ async function runDashboardAction(
           message: "Setup completed. Onboarding will stay dismissed after extension updates."
         }
       };
+    }
     case "refreshAll":
       return { batchResult: await vscode.commands.executeCommand<DashboardBatchResult>("codexManager.refreshAllQuotas") };
     case "shareTokens":

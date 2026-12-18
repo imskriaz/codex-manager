@@ -14,13 +14,13 @@ describe("quota warning settings UI", () => {
     expect(source).not.toContain("autoSwitchLockMinutesTitle");
   });
 
-  it("lets Cloudflared domains be entered without a URL scheme", () => {
+  it("keeps Cloudflared configuration in Settings, outside onboarding", () => {
     const settingsSource = readFileSync("webview-src/dashboard/settingsOverlay.tsx", "utf8");
     const onboardingSource = readFileSync("webview-src/dashboard/onboardingModal.tsx", "utf8");
 
     expect(settingsSource).toContain('placeholder="codex.example.com"');
     expect(settingsSource).toContain('type="text"');
-    expect(onboardingSource).toContain('placeholder="codex.example.com"');
-    expect(onboardingSource).toContain("no https:// required");
+    expect(onboardingSource).not.toContain('placeholder="codex.example.com"');
+    expect(onboardingSource).not.toContain("no https:// required");
   });
 });

@@ -35,17 +35,7 @@ export async function discoverBundledCodexCli(roots?: string[]): Promise<string[
     }
   }
   if (!roots && process.platform === "win32") {
-    const localAppData = process.env["LOCALAPPDATA"] ?? path.join(os.homedir(), "AppData", "Local");
-    const desktopRoot = path.join(localAppData, "OpenAI", "Codex", "bin");
-    const versions = await fs.readdir(desktopRoot, { withFileTypes: true }).catch(() => []);
-    const available = await Promise.all(versions.filter(entry => entry.isDirectory()).map(async version => {
-      const candidate = path.join(desktopRoot, version.name, "codex.exe");
-      const stat = await fs.stat(candidate).catch(() => undefined);
-      return stat?.isFile() ? { candidate, modified: stat.mtimeMs } : undefined;
-    }));
-    candidates.push(...available.flatMap(value => value ? [value] : [])
-      .sort((left, right) => right.modified - left.modified)
-      .map(value => value.candidate));
+    candidates.push(...await discoverWindowsDesktopCodexCli());
   }
   if (!roots && process.platform === "darwin") {
     for (const directory of ["/Applications", path.join(os.homedir(), "Applications")]) {
@@ -56,6 +46,20 @@ export async function discoverBundledCodexCli(roots?: string[]): Promise<string[
     }
   }
   return candidates;
+}
+
+export async function discoverWindowsDesktopCodexCli(): Promise<string[]> {
+  const localAppData = process.env["LOCALAPPDATA"] ?? path.join(os.homedir(), "AppData", "Local");
+  const desktopRoot = path.join(localAppData, "OpenAI", "Codex", "bin");
+  const versions = await fs.readdir(desktopRoot, { withFileTypes: true }).catch(() => []);
+  const available = await Promise.all(versions.filter(entry => entry.isDirectory()).map(async version => {
+    const candidate = path.join(desktopRoot, version.name, "codex.exe");
+    const stat = await fs.stat(candidate).catch(() => undefined);
+    return stat?.isFile() ? { candidate, modified: stat.mtimeMs } : undefined;
+  }));
+  return available.flatMap(value => value ? [value] : [])
+    .sort((left, right) => right.modified - left.modified)
+    .map(value => value.candidate);
 }
 
 export function managedCodexCli(): string | undefined {

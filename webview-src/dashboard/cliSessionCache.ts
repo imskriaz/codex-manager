@@ -445,10 +445,14 @@ export async function invalidateCliSessionCache(sessionId?: string, deviceId?: s
   const systemId = cacheSystemId(deviceId);
   if (!systemId) return;
   const listKey = `list:${systemId}`, messagesKey = `messages:${JSON.stringify([systemId, sessionId])}`;
+  const historyKey = sessionId ? cliHistoryCacheKey(sessionId, deviceId) : undefined;
   if (sessionId) {
     browserReadMemory.delete(messagesKey);
     browserReadLoads.delete(messagesKey);
-    void invalidateCliHistoryCache(sessionId, deviceId);
+  }
+  if (historyKey) {
+    browserReadMemory.delete(historyKey);
+    browserReadLoads.delete(historyKey);
   }
   listWriteVersions.set(listKey, (listWriteVersions.get(listKey) ?? 0) + 1);
   recentSessionLists.delete(systemId);
@@ -457,8 +461,10 @@ export async function invalidateCliSessionCache(sessionId?: string, deviceId?: s
   await new Promise<void>((resolve) => {
     const finish = (): void => { clearTimeout(timer); resolve(); };
     const timer = setTimeout(() => { try { transaction.abort(); } catch { /* settled */ } finish(); }, 3_000);
-    transaction.objectStore(STORE_NAME).delete(listKey);
-    if (sessionId) transaction.objectStore(STORE_NAME).delete(messagesKey);
+    const store = transaction.objectStore(STORE_NAME);
+    store.delete(listKey);
+    if (sessionId) store.delete(messagesKey);
+    if (historyKey) store.delete(`browser:${historyKey}`);
     transaction.oncomplete = transaction.onerror = transaction.onabort = finish;
   }).catch(() => undefined);
 }
