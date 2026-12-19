@@ -242,6 +242,6 @@ try {
   try { await stop(); } catch { /* Fixture may not have started. */ }
   for (const child of pending) child.kill();
   db?.close();
-  assert.ok(path.resolve(fixture).startsWith(path.resolve(os.tmpdir()) + path.sep));
+  assert.ok(path.resolve(fixture).startsWith((await realpath(os.tmpdir())) + path.sep));
   await rm(fixture, { recursive: true, force: true, maxRetries: 40, retryDelay: 250 });
 }
