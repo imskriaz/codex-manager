@@ -20534,3 +20534,61 @@ html[data-theme] body .dashboard-content .saved-card.active:not(.quota-exhausted
   .account-flow-form-grid { grid-template-columns: minmax(0, 1fr); }
   .account-flow-actions > button { flex: 1 1 auto; }
 }
+
+/* Compact desktop dashboard spacing and header status badge clearance. */
+.cli-server-status-badge {
+  top: -4px;
+  right: -6px;
+}
+.cli-workspace .cli-rail-system select {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dashboard-content > .section {
+  padding-top: 6px;
+  padding-bottom: 8px;
+}
+.dashboard-content .hero {
+  padding-top: 4px;
+  padding-bottom: 4px;
+  min-height: 32px;
+}
+.dashboard-content .overview-shell {
+  padding: 6px;
+  gap: 6px;
+}
+.dashboard-content :is(.overview-main, .overview-bottom-row, .overview-grid) {
+  gap: 6px;
+}
+.dashboard-content :is(.overview-metrics, .overview-actions) {
+  padding: 6px 8px;
+}
+.dashboard-content .metric-gauge {
+  padding: 5px 8px;
+  gap: 3px;
+}
+.dashboard-content .metric-gauge-head .metric-gauge-value {
+  font-size: calc(14px * var(--dashboard-text-scale, 1));
+}
+.dashboard-content .dashboard-account-toolbar {
+  --account-control-size: 28px;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.dashboard-content .accounts-grid {
+  gap: 6px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+}
+.dashboard-content .saved-card {
+  padding: 6px 8px;
+  gap: 4px;
+}
+.dashboard-content .saved-card-footer {
+  padding-top: 3px;
+  gap: 3px;
+}
+.dashboard-content .saved-progress {
+  gap: 3px;
+}
+

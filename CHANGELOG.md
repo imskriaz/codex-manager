@@ -1,4 +1,8 @@
 # Changelog
+## 3.2.1
+Unreleased.
+- Make the desktop Accounts dashboard more compact and keep the header status badge inside the viewport.
+
 ## 3.2.0
 - Add first-run feature guidance and a local setup modal for a custom dashboard username and password.
 - Give hook discovery more time at startup, recheck quiet turns and Windows writer locks, and keep quota recovery with the original runtime.
