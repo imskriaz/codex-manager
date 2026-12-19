@@ -76,7 +76,7 @@ export async function resolveNodeExecutable(): Promise<string> {
   const deadline = Date.now() + 5_000;
   const systemNodes = process.platform === "win32" ? await new Promise<string[]>(resolve => {
     execFile("where.exe", ["node"], { windowsHide: true, timeout: 1_000 }, (error, stdout) => {
-      resolve(error ? [] : String(stdout).split(/\r?\n/).map(value => value.trim()).filter(value => path.isAbsolute(value)));
+      resolve(error ? [] : String(stdout).split(/\r?\n/).map(value => value.trim()).filter(value => path.win32.isAbsolute(value)));
     });
   }) : [];
   const failures: string[] = [];
@@ -88,7 +88,7 @@ export async function resolveNodeExecutable(): Promise<string> {
       try {
         const result = JSON.parse(String(stdout)) as { version: string; executable: string };
         const version = /^(\d+)\.(\d+)\./.exec(result.version);
-        const compatible = version && typeof result.executable === "string" && path.isAbsolute(result.executable) &&
+        const compatible = version && typeof result.executable === "string" && (process.platform === "win32" ? path.win32.isAbsolute(result.executable) : path.isAbsolute(result.executable)) &&
           (Number(version[1]) > 22 || Number(version[1]) === 22 && Number(version[2]) >= 13);
         if (!compatible) failures.push(`${candidate}: unsupported runtime response`);
         resolve(compatible ? result.executable : undefined);

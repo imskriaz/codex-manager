@@ -20,6 +20,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: npm run compile
       - run: npm test
       - run: npm run package
       - run: npm run test:node:update

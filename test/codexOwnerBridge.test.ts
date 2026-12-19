@@ -17,7 +17,7 @@ async function until(check: () => boolean | Promise<boolean>) { for (let i = 0; 
 const send = (value: unknown) => child.stdin.write(JSON.stringify(value) + '\n');
 
 beforeEach(async () => {
-  root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'codex-owner-')));
+  root = await fs.realpath(await fs.mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : os.tmpdir(), 'cob-')));
   vi.stubEnv('CODEX_MANAGER_STORAGE_ROOT', root);
   directory = ownerBridgeDirectory(); await fs.mkdir(directory, { recursive: true });
   const fixture = path.join(root, 'fake-codex.cjs');

@@ -1,5 +1,5 @@
 import { CODEX_GOAL_CONTINUE_PROMPT } from "../src/domain/codexSessionState";
-import { mkdtemp, mkdir, rm, writeFile, appendFile } from "node:fs/promises";
+import { mkdtemp, realpath, mkdir, rm, writeFile, appendFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import * as vscode from "vscode";
@@ -39,7 +39,7 @@ function seedGoal(status: string) {
 beforeEach(async () => {
   vi.mocked(readNativeCodexSessionRunning).mockResolvedValue(false);
   vi.mocked(updateNativeCodexSessionAccess).mockReset().mockResolvedValue(false);
-  root = await mkdtemp(path.join(os.tmpdir(), "codex-native-start-"));
+  root = await realpath(await mkdtemp(path.join(os.tmpdir(), "codex-native-start-")));
   preferenceStore = await SqliteStateStore.open(path.join(root, "manager.sqlite"));
   configureSqliteStateStore(preferenceStore);
   previousHome = process.env["CODEX_HOME"];

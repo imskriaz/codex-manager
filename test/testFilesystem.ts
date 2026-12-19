@@ -15,9 +15,14 @@ export async function removeTestDirectory(
   } = {}
 ): Promise<void> {
   const resolvedTempRoot = path.resolve(os.tmpdir());
+  const realTempRoot = await fs.realpath(resolvedTempRoot).catch(() => resolvedTempRoot);
   const resolvedTarget = path.resolve(targetPath);
+  const realTarget = await fs.realpath(resolvedTarget).catch(() => resolvedTarget);
   const relativeTarget = path.relative(resolvedTempRoot, resolvedTarget);
-  if (!relativeTarget || relativeTarget.startsWith("..") || path.isAbsolute(relativeTarget)) {
+  const realRelativeTarget = path.relative(realTempRoot, realTarget);
+  const insideRaw = Boolean(relativeTarget && !relativeTarget.startsWith("..") && !path.isAbsolute(relativeTarget));
+  const insideReal = Boolean(realRelativeTarget && !realRelativeTarget.startsWith("..") && !path.isAbsolute(realRelativeTarget));
+  if (!insideRaw && !insideReal) {
     throw new Error(`Refusing to remove a test directory outside the system temp folder: ${resolvedTarget}`);
   }
 

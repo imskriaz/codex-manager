@@ -20,7 +20,7 @@ vi.mock("child_process", async (original) => {
   const child = await original<typeof import("child_process")>();
   return { ...child, execFile: (...args: any[]) => {
     if (/(?:^|[\\/])powershell\.exe$/i.test(String(args[0]))) { mocks.probes.push(args[1]); args.at(-1)(mocks.nativeProbeError ? new Error("inspection timeout") : null, JSON.stringify([...mocks.nativeHeldLocks].map(path => ({ path, ownerStartedAt: mocks.ownerStartedAt ?? null })))); return {}; }
-    if (args[0] === "lsof") { args.at(-1)(null, [...mocks.heldLocks].map((file) => `n${file}`).join("\n")); return {}; }
+    if (args[0] === "lsof") { args.at(-1)(mocks.lockError ? Object.assign(new Error(mocks.lockError), { code: mocks.lockError }) : null, [...mocks.heldLocks].map((file) => `n${file}`).join("\n")); return {}; }
     return (child.execFile as any)(...args);
   } };
 });
