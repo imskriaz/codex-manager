@@ -60,7 +60,6 @@ Released December 13, 2026.
 - Add a Codex-free Workspace sidebar, independently update and verify Codex and Claude runtimes, merge system and session details into Information, and prefer live model catalogs over unverified fallbacks.
 - Preserve runtime selections changed during updates, verify versions before saving readiness atomically, and refresh status after disconnects or uncertain updates. Keep Queue text-only.
 - Present Information as compact icon rows in responsive columns, with System, Session, and Repository groups expanded by default. Browser storage remembers each group's open or closed state, and icons retain accessible field names.
-
 ## 3.0.5
 - Remember Env section expansion across projects, sessions, and reloads, and simplify the Queue button.
 - Support the Windows ChatGPT desktop app and prefer verified native session owners, with app-server and CLI fallbacks.
@@ -68,19 +67,14 @@ Released December 13, 2026.
 - Restore mobile pull-to-refresh and add immediate download feedback, clickable file links, and clear remote-host errors.
 - Keep agent activity visible, retain Stop, and move conversation reload into the session menu.
 - Improve Windows startup, standalone switching, queue feedback, and background notification recovery.
-
 ## 3.0.4
 - Add native model-capacity recovery, usage-credit reset feedback, and confirmed session-file downloads.
-
 ## 3.0.3
 - Improve Claude gateway configuration, Codex recovery, proxy setup, encrypted peer sync, queues, workspace terminals, and dashboard reconnect behavior.
-
 ## 3.0.2
 - Preserve proxy usage and API-key metrics, improve maintenance cleanup, compact settings and metrics, add Claude model mappings, and harden account and session storage.
-
 ## 3.0.1
 - Improve account switching, queues, session recovery, quota handling, workspace tools, browser controls, and action feedback.
-
 ## 3.0.0
 - Introduce the unified browser workspace, live Codex sessions, project boards, files, terminals, Git tools, account management, quota controls, encrypted sync, API access, MCP tools, and standalone hosting.
 ## 2.0.7-2.0.0
