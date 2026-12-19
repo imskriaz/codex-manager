@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, copyFile, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, realpath, mkdir, copyFile, writeFile, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import net from 'node:net';
@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 // Exercise restart interruption on a disposable host, never the user's dashboard.
-const fixture = await mkdtemp(path.join(os.tmpdir(), 'manager-update-%literal%-'));
+const fixture = await realpath(await mkdtemp(path.join(os.tmpdir(), 'manager-update-%literal%-')));
 const storage = path.join(fixture, 'data with spaces');
 const require = createRequire(import.meta.url);
 const environment = { ...process.env };
