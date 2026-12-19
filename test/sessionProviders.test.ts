@@ -21,6 +21,7 @@ beforeEach(async () => {
   root = await mkdtemp(path.join(tmpdir(), 'manager-providers-'));
   store = await SqliteStateStore.open(path.join(root, 'manager.sqlite')); configureSqliteStateStore(store);
   previousHome = process.env['CODEX_HOME']; process.env['CODEX_HOME'] = root;
+  vi.stubEnv('CODEX_CLI_PATH', process.execPath);
   vi.mocked(readNativeCodexSessionRunning).mockResolvedValue(false);
   await mkdir(path.join(root, 'sessions'));
   mocks.query.mockImplementation(({ prompt, options }) => {

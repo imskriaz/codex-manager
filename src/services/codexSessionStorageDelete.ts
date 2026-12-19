@@ -52,7 +52,10 @@ export async function deleteCodexSessionFromStorage(home: string, id: string, ar
       if (archivedOnly && row['archived'] !== 1) throw new Error('This conversation is no longer archived. It was kept.');
       if (typeof row['rollout_path'] !== 'string') throw new Error('Transcript location is unavailable. Conversation was kept.');
       const recorded = normalizeNativePath(row['rollout_path']);
-      const relative = path.relative(normalizeNativePath(await fs.realpath(home)), path.resolve(home, recorded));
+      const realHome = normalizeNativePath(await fs.realpath(home));
+      const candidate = path.resolve(home, recorded);
+      const realCandidate = normalizeNativePath(await fs.realpath(candidate).catch(() => candidate));
+      const relative = path.relative(realHome, realCandidate);
       let transcript: string;
       if (path.isAbsolute(relative) || relative === '..' || relative.startsWith(`..${path.sep}`)) {
         // Migrated homes can retain missing paths from the previous Windows profile.

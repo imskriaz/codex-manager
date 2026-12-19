@@ -8,7 +8,7 @@ import { removeTestDirectory } from './testFilesystem';
 
 let root: string, store: SqliteStateStore;
 beforeEach(async () => {
-  root = await fs.mkdtemp(path.join(tmpdir(), 'manager-projects-'));
+  root = await fs.realpath(await fs.mkdtemp(path.join(tmpdir(), 'manager-projects-')));
   store = await SqliteStateStore.open(path.join(root, 'manager.sqlite'));
   configureSqliteStateStore(store);
 });

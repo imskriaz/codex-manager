@@ -25,7 +25,7 @@ describe("Codex desktop app compatibility", () => {
 
   it("recognizes the merged Windows ChatGPT app process alongside legacy Codex", () => {
     expect(getCodexAppCandidates("win32")).toEqual(expect.arrayContaining([
-      expect.stringMatching(/[\\/]Programs[\\/]Codex[\\/]Codex\.exe$/i)
+      expect.stringMatching(/(?:^|[\\/])Programs[\\/]Codex[\\/]Codex\.exe$/i)
     ]));
   });
 });

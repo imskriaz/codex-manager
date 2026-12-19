@@ -2,6 +2,7 @@
 ## 3.2.1
 Unreleased.
 - Make the desktop Accounts dashboard more compact and keep the header status badge inside the viewport.
+- Canonicalize workspace and session paths on Windows short names and macOS symlinks, and stabilize cross-platform CI tests.
 
 ## 3.2.0
 - Add first-run feature guidance and a local setup modal for a custom dashboard username and password.

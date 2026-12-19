@@ -44,6 +44,7 @@ beforeEach(async () => {
   configureSqliteStateStore(preferenceStore);
   previousHome = process.env["CODEX_HOME"];
   process.env["CODEX_HOME"] = root;
+  vi.stubEnv("CODEX_CLI_PATH", process.execPath);
   vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({ get: (_key: string, fallback?: unknown) => fallback, inspect: () => ({ globalValue: "app-server-stdio", workspaceValue: "cli" }) } as unknown as vscode.WorkspaceConfiguration);
 });
 afterEach(async () => {

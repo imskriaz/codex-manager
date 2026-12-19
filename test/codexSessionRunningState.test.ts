@@ -42,6 +42,7 @@ beforeEach(async () => {
   home = await mkdtemp(path.join(os.tmpdir(), "codex-running-state-"));
   previousHome = process.env["CODEX_HOME"];
   process.env["CODEX_HOME"] = home;
+  vi.stubEnv("CODEX_CLI_PATH", process.execPath);
   transcript = path.join(home, "sessions", `rollout-${id}.jsonl`);
   lock = path.join(home, "thread-writer-locks", `${id}.lock`);
   await mkdir(path.dirname(transcript));

@@ -35,6 +35,7 @@ beforeEach(async () => {
   });
   home = await mkdtemp(path.join(tmpdir(), "goal-resume-integration-"));
   process.env.CODEX_HOME = home;
+  vi.stubEnv("CODEX_CLI_PATH", process.execPath);
   goalOnly = true;
   mocks.open.mockImplementation(async () => ({ request: vi.fn(async (method: string, params: { threadId: string }) => {
     if (method === "thread/goal/set") {

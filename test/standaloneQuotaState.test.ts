@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -39,7 +39,7 @@ const tokens = { accessToken: 'fixture-access', idToken: 'fixture-id', refreshTo
 const privateRpc = { ownsPrivateProcess: true } as CodexAppServerRpc;
 
 beforeEach(async () => {
-  home = await mkdtemp(path.join(tmpdir(), 'standalone-quota-'));
+  home = await realpath(await mkdtemp(path.join(tmpdir(), 'standalone-quota-')));
   runtime.home = home;
   store = await SqliteStateStore.open(path.join(home, 'manager.sqlite'));
   configureSqliteStateStore(store);

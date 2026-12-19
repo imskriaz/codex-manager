@@ -13,16 +13,19 @@ const within=(root:string,target:string)=>{const relative=path.relative(root,tar
 export async function resolveOfficePath(root:string,project:string,input:unknown,missing=false){
   if(typeof input!=='string'||!input||input.length>4096||path.isAbsolute(input))throw new Error('Choose a relative path inside your workspace.');
   if(input!=='.')validateOfficeFilePath(input);
+  const realRoot=await fs.realpath(root).catch(()=>path.resolve(root));
   const target=path.resolve(project,input.replace(/\\/g,path.sep));
-  if(!within(root,target))throw new Error('Workspace access denied.');
-  let current=root;
-  const parts=path.relative(root,target).split(path.sep).filter(Boolean);
+  if(!within(root,target)&&!within(realRoot,target))throw new Error('Workspace access denied.');
+  const base=within(realRoot,target)?realRoot:root;
+  let current=base;
+  const parts=path.relative(base,target).split(path.sep).filter(Boolean);
   for(const part of parts){
     current=path.join(current,part);
     try{const stat=await fs.lstat(current);if(stat.isSymbolicLink()||stat.isFile()&&stat.nlink>1)throw new Error('Linked files and folders are unavailable for this action.');}
     catch(error){if(missing&&(error as NodeJS.ErrnoException).code==='ENOENT')return target;throw error;}
   }
-  if(!within(root,await fs.realpath(target)))throw new Error('Workspace access denied.');
+  const realTarget=await fs.realpath(target);
+  if(!within(realRoot,realTarget))throw new Error('Workspace access denied.');
   return target;
 }
 const resolve=resolveOfficePath;

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, readFile, writeFile, access, readdir } from "node:fs/promises";
+import { mkdtemp, realpath, readFile, writeFile, access, readdir } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +18,7 @@ import { writeManagerCacheEntry } from '../src/storage/managerCache';
 let root: string;
 let store: SqliteStateStore;
 beforeEach(async () => {
-  root = await mkdtemp(path.join(os.tmpdir(), "manager-shared-operations-"));
+  root = await realpath(await mkdtemp(path.join(os.tmpdir(), "manager-shared-operations-")));
   store = await SqliteStateStore.open(path.join(root, "manager.sqlite"));
   configureSqliteStateStore(store);
   await configureCrossWindowOperationCoordinator(root);

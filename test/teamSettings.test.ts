@@ -34,8 +34,9 @@ describe("Team storage settings", () => {
     expect(config.values.get("officePostgresUrl")).toContain("secret");
   });
   it("validates the complete form before writing", async () => {
+    const team = process.platform === "win32" ? "C:/team" : "/tmp/team";
     await expect(
-      saveTeamSettings({ workspaceRoot: "C:/team", databaseProvider: "postgres", postgresUrl: "https://db.example" })
+      saveTeamSettings({ workspaceRoot: team, databaseProvider: "postgres", postgresUrl: "https://db.example" })
     ).rejects.toThrow("PostgreSQL");
     expect(config.update).not.toHaveBeenCalled();
     await expect(saveTeamSettings({ databaseProvider: "postgres" })).rejects.toThrow("connection URL");
@@ -43,10 +44,12 @@ describe("Team storage settings", () => {
     expect(config.update).not.toHaveBeenCalled();
   });
   it("saves independent workspace and database sections without clearing existing settings", async () => {
-    config.values.set("officeWorkspaceRoot", "C:/existing");
+    const existing = process.platform === "win32" ? "C:/existing" : "/tmp/existing";
+    const next = process.platform === "win32" ? "C:/new-users" : "/tmp/new-users";
+    config.values.set("officeWorkspaceRoot", existing);
     await saveTeamSettings({ databaseProvider: "postgres", postgresUrl: "postgresql://host/team" });
-    expect(readTeamSettings().workspaceRoot).toBe("C:/existing");
-    await saveTeamSettings({ workspaceRoot: "C:/new-users" });
+    expect(readTeamSettings().workspaceRoot).toBe(existing);
+    await saveTeamSettings({ workspaceRoot: next });
     expect(readTeamSettings()).toMatchObject({
       services:{rendererUrl:"",runtimeUrl:"",searchDomains:[],rendererConfigured:false,runtimeConfigured:false,searchConfigured:false,rendererKeyConfigured:false,runtimeKeyConfigured:false},
       globalPrompt: DEFAULT_USER_WORKSPACE_PROMPT,
@@ -57,7 +60,7 @@ describe("Team storage settings", () => {
       autoPresentation:false,
       presentation:DEFAULT_OFFICE_PRESENTATION,
       maxActiveRequests: 2,
-      workspaceRoot: "C:/new-users",
+      workspaceRoot: next,
       databaseProvider: "postgres",
       postgresConfigured: true
     });

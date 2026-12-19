@@ -8,7 +8,7 @@ import type {OfficeUser} from '../src/services/officeUsers';
 import {removeTestDirectory} from './testFilesystem';
 vi.mock('node:dns/promises',()=>({lookup:vi.fn()}));
 let root:string,user:OfficeUser;
-beforeEach(async()=>{root=await fs.mkdtemp(path.join(os.tmpdir(),'office-browser-'));user={id:'alex',username:'alex',displayName:'Alex',role:'user',enabled:true,features:['browser','files'],workspacePath:root,mcpServers:[],createdAt:0,defaultPrompt:''};});
+beforeEach(async()=>{root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'office-browser-')));user={id:'alex',username:'alex',displayName:'Alex',role:'user',enabled:true,features:['browser','files'],workspacePath:root,mcpServers:[],createdAt:0,defaultPrompt:''};});
 afterEach(async()=>{vi.resetAllMocks();await removeTestDirectory(root);});
 it('accepts public sites and workspace files while rejecting host schemes and private addresses',async()=>{
  expect(officeBrowserUrl('report draft.html')).toBe('https://workspace.invalid/report%20draft.html');

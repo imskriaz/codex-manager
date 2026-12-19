@@ -25,7 +25,7 @@ function loginLauncher(): string | undefined {
 }
 
 function launcherPath(configPath: string): string {
-  return path.join(path.dirname(configPath), LAUNCHER);
+  return path.win32.join(path.win32.dirname(configPath), LAUNCHER);
 }
 
 function batchLiteral(value: string): string {

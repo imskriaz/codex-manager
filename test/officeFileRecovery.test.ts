@@ -12,7 +12,7 @@ import {createOfficeDocument,extractOfficeDocument} from '../src/services/office
 import type {OfficeUser} from '../src/services/officeUsers';
 import {removeTestDirectory} from './testFilesystem';
 let directory:string,store:SqliteStateStore,user:OfficeUser;
-beforeEach(async()=>{directory=await fs.mkdtemp(path.join(os.tmpdir(),'workspace-recovery-'));store=await SqliteStateStore.open(path.join(directory,'state.sqlite'));configureSqliteStateStore(store);await configureCrossWindowOperationCoordinator(directory);const root=path.join(directory,'files');await fs.mkdir(root);user={id:'alex',username:'alex@example.test',displayName:'Alex',role:'user',enabled:true,features:['files','tasks'],workspacePath:root,defaultPrompt:'',mcpServers:[],createdAt:0};});
+beforeEach(async()=>{directory=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'workspace-recovery-')));store=await SqliteStateStore.open(path.join(directory,'state.sqlite'));configureSqliteStateStore(store);await configureCrossWindowOperationCoordinator(directory);const root=path.join(directory,'files');await fs.mkdir(root);user={id:'alex',username:'alex@example.test',displayName:'Alex',role:'user',enabled:true,features:['files','tasks'],workspacePath:root,defaultPrompt:'',mcpServers:[],createdAt:0};});
 afterEach(async()=>{configureSqliteStateStore(undefined);store.close();await removeTestDirectory(directory);});
 it('versions an edit and restores it only with the current revision, without losing the replaced contents',async()=>{
  const first=await writeOfficeBinary(user,user.workspacePath,'reports/buyer.txt',Buffer.from('First draft'));

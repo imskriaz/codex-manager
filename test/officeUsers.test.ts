@@ -49,7 +49,7 @@ describe("office workspace boundaries", () => {
       id: "u1", username: "alex", displayName: "Alex", role: "user", enabled: true,
       features: defaultOfficeFeatures, defaultPrompt: "", workspacePath: "C:/office/alex", mcpServers: [], createdAt: 0
     };
-    expect(officeUserWorkspace(user, "Quarterly plan")).toBe("C:\\office\\alex\\projects\\Quarterly-plan");
+    expect(officeUserWorkspace(user, "Quarterly plan")).toBe(path.join("C:/office/alex", "projects", "Quarterly-plan"));
     expect(defaultOfficeFeatures).not.toContain("terminal");
   });
 

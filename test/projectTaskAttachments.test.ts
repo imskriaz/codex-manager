@@ -43,7 +43,7 @@ const folder = () => join(root, "manager", "attachments", projectTaskKey(root));
 const owner = () => ({ home: root, sessionId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' });
 beforeEach(async () => {
   lease.signal = undefined;
-  root = await fs.mkdtemp(join(tmpdir(), "manager-task-attachments-"));
+  root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "manager-task-attachments-")));
   store = await SqliteStateStore.open(join(root, "manager.sqlite"));
   configureSqliteStateStore(store);
 });

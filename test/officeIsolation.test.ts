@@ -12,7 +12,7 @@ import { readWorkspaceProjects } from "../src/services/workspaceProjects";
 import { publishDashboardRealtime } from "../src/services/dashboardRealtime";
 let root:string,store:SqliteStateStore,server:WebDashboardServer,user:OfficeUser;
 beforeEach(async()=>{
- root=await fs.mkdtemp(path.join(os.tmpdir(),"team-isolation-"));vi.stubEnv("CODEX_MANAGER_STORAGE_ROOT",root);
+ root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),"team-isolation-")));vi.stubEnv("CODEX_MANAGER_STORAGE_ROOT",root);
  await configureCrossWindowOperationCoordinator(root);store=await SqliteStateStore.open(path.join(root,"manager.sqlite"));configureSqliteStateStore(store);
  user=await createOfficeUser({username:"alex@example.test",password:"password-123",workspacePath:path.join(root,"alex")});
  server=new WebDashboardServer({extensionUri:{fsPath:"extension"},secrets:{get:vi.fn(async()=>undefined)}} as never,{} as never);

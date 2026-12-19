@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { mkdtemp, mkdir, writeFile, stat, unlink, symlink } from 'node:fs/promises';
+import { mkdtemp, realpath, mkdir, writeFile, stat, unlink, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
@@ -9,7 +9,7 @@ import { removeTestDirectory } from './testFilesystem';
 let folder: string, home: string, db: DatabaseSync, store: SqliteStateStore, file: string;
 const id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 beforeEach(async () => {
-  folder = await mkdtemp(path.join(tmpdir(), 'codex-direct-delete-'));
+  folder = await realpath(await mkdtemp(path.join(tmpdir(), 'codex-direct-delete-')));
   home = path.join(folder, 'current');
   await mkdir(path.join(home, 'archived_sessions'), { recursive: true });
   file = path.join(home, 'archived_sessions', `rollout-${id}.jsonl`);

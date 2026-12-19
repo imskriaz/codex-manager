@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile, readFile } from "node:fs/promises";
+import { mkdtemp, realpath, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -25,7 +25,7 @@ import { EncryptedSyncManager } from "../src/services/encryptedSync";
 let root: string, store: SqliteStateStore;
 const workspaceDescriptor = Object.getOwnPropertyDescriptor(vscode.workspace, "workspaceFolders");
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), "manager-mutation-races-"));
+  root = await realpath(await mkdtemp(join(tmpdir(), "manager-mutation-races-")));
   store = await SqliteStateStore.open(join(root, "manager.sqlite"));
   configureSqliteStateStore(store);
   await configureCrossWindowOperationCoordinator(root);

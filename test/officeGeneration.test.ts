@@ -21,7 +21,7 @@ let root:string, store:SqliteStateStore, server:WebDashboardServer;
 const user:OfficeUser = {id:'alex',username:'alex',displayName:'Alex',role:'user',enabled:true,features:['generalChat'],defaultPrompt:'',workspacePath:'C:/workspace/alex',mcpServers:[],createdAt:0,limits:{storageMb:0,dailyTokens:100,dailyRequests:10}};
 beforeEach(async()=>{
   vi.mocked(upstream).mockReset();
-  root=await fs.mkdtemp(path.join(os.tmpdir(),'office-generation-'));store=await SqliteStateStore.open(path.join(root,'manager.sqlite'));configureSqliteStateStore(store);
+  root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'office-generation-')));store=await SqliteStateStore.open(path.join(root,'manager.sqlite'));configureSqliteStateStore(store);
   server=new WebDashboardServer({extensionUri:{fsPath:'extension'},secrets:{get:vi.fn(async()=>undefined)}} as never,{} as never);
   vi.spyOn(server as any,'officeProxyToken').mockResolvedValue('internal');
 });
