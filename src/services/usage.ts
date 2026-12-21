@@ -7,6 +7,7 @@ import { DAILY_USAGE_BREAKDOWN_URL, CODEX_MANAGER_CLIENT_NAME } from "../infrast
 import { extractClaims } from "../utils/jwt";
 import { logNetworkEvent } from "../utils/debug";
 import { fetchWithTimeout, summarizeNetworkBody } from "../utils/network";
+import { recordPersistentEvent } from "../utils/persistentLog";
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -104,6 +105,7 @@ export async function fetchDailyUsageBreakdown(
     bodyPreview: summarizeNetworkBody(raw)
   });
   if (!response.ok) {
+    recordPersistentEvent("debug", "daily-usage", "Usage provider rejected the request", { status: response.status, days });
     const retryAfter = response.headers.get("retry-after");
     const retryAt = retryAfter === null ? NaN : /^\d+$/.test(retryAfter.trim()) ? Date.now() + Number(retryAfter) * 1000 : Date.parse(retryAfter);
     const hint = response.status === 401 ? "The saved credentials were rejected. Refresh the token or reauthorize this account."
@@ -119,8 +121,23 @@ export async function fetchDailyUsageBreakdown(
 
   let payload: unknown;
   try { payload = JSON.parse(raw) as unknown; }
-  catch { throw new Error("The usage provider returned an unreadable response. Saved history was kept; check the connection and retry."); }
-  return parseDailyUsageBreakdown(payload, days);
+  catch {
+    recordPersistentEvent("debug", "daily-usage", "Usage response unavailable", {
+      status: response.status, days, reason: raw.trim() ? "invalid-json" : "empty-body", sizeBytes: Buffer.byteLength(raw)
+    });
+    if (!raw.trim()) return undefined;
+    throw new Error("The usage provider returned an unreadable response. Saved history was kept; check the connection and retry.");
+  }
+  const usage = parseDailyUsageBreakdown(payload, days);
+  const shape = isRecord(payload) ? Object.fromEntries(
+    ["daily_usage", "daily_token_usage_breakdown", "breakdown", "data", "items", "results", "units"]
+      .filter(key => Object.hasOwn(payload, key))
+      .map(key => [key, Array.isArray(payload[key]) ? "array" : payload[key] === null ? "null" : typeof payload[key]])
+  ) : Array.isArray(payload) ? "array" : payload === null ? "null" : typeof payload;
+  recordPersistentEvent("debug", "daily-usage", usage ? "Usage response parsed" : "Usage response unavailable", {
+    status: response.status, days, shape, reason: usage ? undefined : "unsupported-daily-data", points: usage?.points.length
+  });
+  return usage;
 }
 
 function parseDailyUsageBreakdown(payload: unknown, fallbackDays: number): CodexDailyUsageBreakdown | undefined {

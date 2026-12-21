@@ -103,7 +103,7 @@ import type { EncryptedSyncManager } from "./encryptedSync";
 import { isValidSyncAccountEnablement, type SyncAccountEnablement } from "./syncEnablementRegistry";
 import { CodexSessionTranscriptMissingError, getCodexSessionReadNotice, readCodexCliSessionMessages, readCodexCliSessionRecoveryMetadata, readCodexCliSessionSummary, readCodexCliSessions, resolveCodexHome, SESSION_ID_PATTERN, SESSION_DISCOVERY_RETRY_GAP_MS } from "./codexSessionResume";
 import { stabilizeSessionProjectPaths } from "./sessionProjectBindings";
-import { recordPersistentEvent } from "../utils/persistentLog";
+import { recordPersistentEvent, toLogRef } from "../utils/persistentLog";
 import {
   appendDashboardUsageSnapshot,
   readDashboardUsageSummary,
@@ -551,6 +551,7 @@ export class WebDashboardServer implements vscode.Disposable {
   private lastPeerSentAt = 0;
   private peerPresenceLossTimer: NodeJS.Timeout | undefined;
   private peerHeartbeatFailureReported = false;
+  private peerLastVerifiedAt: number | undefined;
   private pushWatching = false;
   private emailWatching = false;
   private readonly email: EmailNotificationService;
@@ -559,6 +560,7 @@ export class WebDashboardServer implements vscode.Disposable {
   private readonly questionPushSessions = new Set<string>();
   private readonly questionPushRetry = new Map<string, { attempts: number; at: number }>();
   private questionPushRunning = false;
+  private readonly questionHistoryReads = new Map<string, ReturnType<typeof readCodexCliSessionMessages>>();
   private cliSessionWatcher: fsSync.FSWatcher | undefined;
   private cliSessionChangeTimer: NodeJS.Timeout | undefined;
   private cliSessionRealtimeRevision = Date.now();
@@ -571,6 +573,7 @@ export class WebDashboardServer implements vscode.Disposable {
   private localCliSessionsRead: Promise<import("../domain/dashboard/types").DashboardCliSessionSummary[]> | undefined;
   private localPeerState: LocalPeerState | undefined;
   private lastLocalPeerState: LocalPeerState | undefined;
+  private lastLocalPeerStateAt: number | undefined;
   private peerCataloguePublishPending = false;
   private localPeerStateRevision = 0;
   private localPeerStateRead: Promise<{ revision: number; state: LocalPeerState }> | undefined;
@@ -912,6 +915,8 @@ export class WebDashboardServer implements vscode.Disposable {
     this.localPeerStateRevision += 1;
     this.localPeerStateRead = undefined;
     this.lastLocalPeerState = undefined;
+    this.lastLocalPeerStateAt = undefined;
+    this.peerLastVerifiedAt = undefined;
     this.peerCataloguePublishPending = false;
     this.encryptedSync?.setOnlineDeviceIds(undefined);
     for (const [requestId, waiter] of this.peerActionWaiters) {
@@ -3358,7 +3363,14 @@ export class WebDashboardServer implements vscode.Disposable {
       void Promise.allSettled(pending.map(async id => {
         // Observing the official owner also mirrors permission requests while the browser is closed.
         const summary = await waitWithin(readCodexCliSessionSummary(id, home), 5000, 'Native prompt inspection is still pending.').catch(() => undefined);
-        const messages = await waitWithin(readCodexCliSessionMessages(id, home, true), 5000, 'Question history is still loading.');
+        const key = `${home}:${id}`;
+        let history = this.questionHistoryReads.get(key);
+        if (!history) {
+          if (this.questionHistoryReads.size >= 128) throw new Error("Question history reads are busy.");
+          history = readCodexCliSessionMessages(id, home, true).finally(() => this.questionHistoryReads.delete(key));
+          this.questionHistoryReads.set(key, history);
+        }
+        const messages = await waitWithin(history, 5000, 'Question history is still loading.');
         if (!this.peerStopped && home === resolveCodexHome()) {
           this.notifyAsyncQuestions(id, messages);
           const latest = getCodexSessionLiveState(id);
@@ -3378,9 +3390,13 @@ export class WebDashboardServer implements vscode.Disposable {
           const previousAttempts = this.questionPushRetry.get(id)?.attempts ?? 0;
           const missing = result.reason instanceof CodexSessionTranscriptMissingError;
           if (missing && previousAttempts >= 2) { this.questionPushRetry.delete(id); continue; }
-          if (!missing && previousAttempts < 6) console.warn('[codexManager] question notification check deferred', result.reason);
           const attempts = Math.min(6, previousAttempts + 1);
-          this.questionPushRetry.set(id, { attempts, at: Date.now() + Math.min(60_000, 1500 * 2 ** attempts) });
+          const delayMs = Math.min(60_000, 1500 * 2 ** attempts);
+          if (!missing && (previousAttempts === 0 || previousAttempts === 5))
+            recordPersistentEvent(previousAttempts === 0 ? "debug" : "warning", "session-notifications", "Question notification check deferred", {
+              sessionRef: toLogRef(id), attempts, delayMs
+            }, result.reason);
+          this.questionPushRetry.set(id, { attempts, at: Date.now() + delayMs });
           this.questionPushSessions.add(id);
         }
       }).finally(() => {
@@ -4013,14 +4029,17 @@ export class WebDashboardServer implements vscode.Disposable {
   }
 
   private markPeerPresenceHealthy(): void {
+    const recovered = this.peerHeartbeatFailureReported;
+    this.peerLastVerifiedAt = Date.now();
     this.peerPresenceAuthoritative = true;
     this.peerHeartbeatFailureReported = false;
     if (this.peerPresenceLossTimer) clearTimeout(this.peerPresenceLossTimer);
     this.peerPresenceLossTimer = undefined;
     this.updateOnlineDevicePresence();
+    if (recovered) recordPersistentEvent("info", "peer", "Peer presence confirmed again", { lastVerifiedAt: this.peerLastVerifiedAt });
   }
 
-  private markPeerPresenceUnknown(reason: string): void {
+  private markPeerPresenceUnknown(reason: string, httpStatus?: number): void {
     if (this.peerStopped) {
       this.peerPresenceAuthoritative = false;
       this.updateOnlineDevicePresence();
@@ -4048,7 +4067,10 @@ export class WebDashboardServer implements vscode.Disposable {
     this.peerPresenceLossTimer.unref?.();
     if (!this.peerHeartbeatFailureReported) {
       this.peerHeartbeatFailureReported = true;
-      console.warn(`[codexManager] peer presence is unconfirmed: ${reason}`);
+      recordPersistentEvent("warning", "peer", "Peer presence is unconfirmed", {
+        reason, httpStatus, lastVerifiedAt: this.peerLastVerifiedAt,
+        category: httpStatus === undefined ? "connection-or-response" : httpStatus >= 500 ? "upstream-or-routing" : "request-rejected"
+      });
     }
   }
 
@@ -4480,6 +4502,7 @@ export class WebDashboardServer implements vscode.Disposable {
     if (result.revision !== this.localPeerStateRevision) return this.peerStopped ? result.state : this.readLocalPeerState();
     this.localPeerState = result.state;
     this.lastLocalPeerState = result.state;
+    this.lastLocalPeerStateAt = Date.now();
     if (!this.peerStopped && this.peerCataloguePublishPending) {
       this.peerCataloguePublishPending = false;
       void this.publishPeerSessions();
@@ -4493,7 +4516,9 @@ export class WebDashboardServer implements vscode.Disposable {
     const state = await waitWithin(this.readLocalPeerState(), DASHBOARD_LOCAL_SESSION_WAIT_MS, "Peer catalogue is still loading")
       .catch((error: unknown) => {
         if (!this.peerStopped && revision === this.peerConnectionRevision) {
-          if (!this.peerCataloguePublishPending) console.warn("[codexManager] peer catalogue refresh delayed; heartbeat uses saved state", error);
+          if (!this.peerCataloguePublishPending) recordPersistentEvent("warning", "peer", "Peer catalogue refresh delayed; heartbeat uses saved state", {
+            lastVerifiedAt: this.lastLocalPeerStateAt, hasSavedCatalogue: !!this.lastLocalPeerState
+          }, error);
           this.peerCataloguePublishPending = true;
         }
         return this.lastLocalPeerState ?? { sessions: [], accounts: [], enablementRegistry: [] };
@@ -4827,6 +4852,7 @@ export class WebDashboardServer implements vscode.Disposable {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), PEER_HTTP_HEARTBEAT_TIMEOUT_MS);
     timeout.unref?.();
+    let httpStatus: number | undefined;
     try {
       const endpoint = new URL("/api/peer-heartbeat", domain);
       const response = await undiciFetch(endpoint, {
@@ -4835,7 +4861,11 @@ export class WebDashboardServer implements vscode.Disposable {
         body: JSON.stringify(await this.readLocalPeerSessions()),
         signal: controller.signal
       });
-      if (!response.ok) throw new Error(`Peer heartbeat failed (${response.status}).`);
+      if (!response.ok) {
+        httpStatus = response.status;
+        void response.body?.cancel().catch(() => undefined);
+        throw new Error(`Peer heartbeat failed (${response.status}).`);
+      }
       const aggregate = (await response.json()) as Partial<PeerAggregateMessage>;
       if (aggregate.type !== "peer:aggregate" || !Array.isArray(aggregate.peers)) {
         throw new Error("Peer heartbeat returned an invalid response.");
@@ -4847,7 +4877,7 @@ export class WebDashboardServer implements vscode.Disposable {
       this.publishRealtimeState();
     } catch (error) {
       if (this.peerStopped || revision !== this.peerConnectionRevision || domain !== normalizeCloudflaredDomain(this.settingsStore.getDashboardSettings().cloudflaredDomain ?? "")) return;
-      this.markPeerPresenceUnknown(error instanceof Error ? error.message : "HTTP heartbeat unavailable");
+      this.markPeerPresenceUnknown(error instanceof Error ? error.message : "HTTP heartbeat unavailable", httpStatus);
     } finally {
       clearTimeout(timeout);
     }

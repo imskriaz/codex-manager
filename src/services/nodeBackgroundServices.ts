@@ -59,7 +59,7 @@ export function registerNodeBackgroundServices(context: vscode.ExtensionContext,
       if (signal.aborted) return;
       const result = await resumePersistedCodexSessions(context, undefined, undefined, canResume);
       // Automatic standalone recovery is reflected by live session/account state; it must not block the UI with a toast.
-      return result.failed.length > 0 ? "saved-session-recovery-incomplete" : false;
+      return result.failed.some(failure => !failure.held) ? "saved-session-recovery-incomplete" : false;
     }, 0)
   );
   // Standalone has no VS Code activation refresh pass; check quotas once after

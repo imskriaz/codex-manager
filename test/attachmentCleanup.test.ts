@@ -10,6 +10,7 @@ import { addProjectCommentWithAttachments, deleteProjectTask, projectTaskKey, sa
 import { removeDeletedSessionCache } from '../src/storage/sqliteSessions';
 import { getCodexHomeStateKey } from '../src/codex/authFile';
 import { removeTestDirectory } from './testFilesystem';
+import * as diagnostics from '../src/utils/persistentLog';
 
 vi.mock('../src/utils/crossWindowOperations', () => ({
   runCrossWindowExclusive: async (_key: string, _label: string, work: (signal: AbortSignal) => Promise<unknown>) => work(new AbortController().signal),
@@ -99,8 +100,11 @@ it('keeps referenced session files, archived fork references, other homes and un
 it('preserves session files when native history is missing or unreadable and rejects uploads for deleted sessions', async () => {
   const [saved] = await saveCodexAttachmentFiles(root, [file], undefined, { home: root, sessionId: id });
   removeDeletedSessionCache(store, root, [id], undefined, Date.now() + 1, true);
-  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-  await sweep(); expect(await fs.readFile(saved!.path, 'utf8')).toBe(file.data); expect(warn).toHaveBeenCalled();
+  const log = vi.spyOn(diagnostics, 'recordPersistentEvent');
+  await sweep(); expect(await fs.readFile(saved!.path, 'utf8')).toBe(file.data);
+  expect(log).toHaveBeenCalledWith('warning', 'attachments', 'Native history root could not be verified; attachments kept', {
+    homeRef: diagnostics.toLogRef(root), reason: 'Native history is unavailable. Session attachments were kept.'
+  });
   await expect(saveCodexAttachmentFiles(root, [file], undefined, { home: root, sessionId: id })).rejects.toThrow('deleted');
 });
 

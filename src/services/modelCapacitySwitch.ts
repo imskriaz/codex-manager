@@ -8,7 +8,7 @@ import { getCapacityHistoryRetentionDays, getCodexManagerConfiguration, normaliz
 import { getSqliteStateStore, isSqliteBusy } from '../storage/sqliteState';
 import { pruneCapacityHistory, recordCapacityFailure } from '../storage/sqliteCapacityHistory';
 import { onDidChangeConfiguration } from '../storage/configurationEvents';
-import { runCrossWindowExclusive } from '../utils/crossWindowOperations';
+import { CrossWindowOperationBusyError, runCrossWindowExclusive } from '../utils/crossWindowOperations';
 import { captureSessionAccount, readRecordedSessionAccount } from './sessionRecording';
 import { onDidInspectRunningCodexSessions, readRecentRunningCodexSessionIds, observeRunningCodexSession, resolveCodexHome } from './codexSessionResume';
 import { publishDashboardRealtime, subscribeDashboardRealtime } from './dashboardRealtime';
@@ -179,6 +179,7 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
     }
   };
   let historyCleanupAt = 0, lastRetention: number | undefined;
+  let expiryInFlight: Promise<unknown> | undefined;
   const expire = () => {
     const days = getCapacityHistoryRetentionDays(getCodexManagerConfiguration());
     if (days !== lastRetention || Date.now() >= historyCleanupAt) {
@@ -189,7 +190,12 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
         historyCleanupAt = Date.now() + 60 * 60_000;
       } catch (error) { console.warn('[codexManager] Capacity history cleanup deferred', error); }
     }
-    void expireCapacityTags(repo, view, resolveCodexHome(), canUseAccount).catch(error => console.warn('[codexManager] Capacity tag expiry failed', error));
+    if (expiryInFlight) return;
+    expiryInFlight = expireCapacityTags(repo, view, resolveCodexHome(), canUseAccount).catch(error => {
+      if (error instanceof CrossWindowOperationBusyError)
+        recordPersistentEvent("debug", "auto-switch", "Capacity tag expiry deferred", { reason: "maintenance-in-progress" });
+      else recordPersistentEvent("warning", "auto-switch", "Capacity tag expiry failed", undefined, error);
+    }).finally(() => { expiryInFlight = undefined; });
   };
   const expiryTimer = setInterval(expire, 60_000);
   expiryTimer.unref?.();

@@ -49,6 +49,14 @@ export function registerQuotaRecoveryAutoResume(
   let attempts = 0;
   let verificationAttempts = 0;
   let retryHome: string | undefined;
+  let lastBlocker: string | undefined;
+  const heldSessions = new Set<string>();
+  const reportBlocker = (reason: string, accountId?: string) => {
+    const key = JSON.stringify([reason, accountId, attempts]);
+    if (key === lastBlocker) return;
+    lastBlocker = key;
+    recordPersistentEvent("debug", "auto-resume", "Quota recovery blocked", { reason, accountRef: toLogRef(accountId), attempts });
+  };
   const switchEnabled = () => Boolean(selectAfterRejection) && getCodexManagerConfiguration().get<boolean>('autoSwitchEnabled', true);
   const requestSelection = (accountId: string) => {
     const home = resolveCodexHome();
@@ -80,6 +88,8 @@ export function registerQuotaRecoveryAutoResume(
     retryAt = 0;
     if (retryTimer) clearTimeout(retryTimer);
     retryTimer = undefined;
+    lastBlocker = undefined;
+    heldSessions.clear();
   };
   const scheduleRetry = (reason: string, count = attempts) => {
     if (retryTimer) clearTimeout(retryTimer);
@@ -148,10 +158,7 @@ export function registerQuotaRecoveryAutoResume(
       if (disposed || home !== resolveCodexHome()) return;
       const active = accounts.find((account) => account.isActive);
       if (!active || active.enabled === false || !canUseAccount(active.id)) {
-        if (pending) recordPersistentEvent("debug", "auto-resume", "Quota recovery waiting for an active account", {
-          reason: !active ? "no-active-account" : active.enabled === false ? "active-account-disabled" : "active-account-not-owned",
-          accountRef: toLogRef(active?.id)
-        });
+        if (pending) reportBlocker(!active ? "no-active-account" : active.enabled === false ? "active-account-disabled" : "active-account-not-owned", active?.id);
         return;
       }
       const switched = observedAccountId !== undefined && observedAccountId !== active.id;
@@ -207,6 +214,7 @@ export function registerQuotaRecoveryAutoResume(
       }
       // A failed refresh does not erase previously confirmed exhaustion.
       if (availability === "exhausted" || accountQuotaAvailability({ ...active, quotaError: undefined }) === "exhausted") {
+        reportBlocker("quota-exhausted", active.id);
         if (!pending)
           await waitWithin(
             Promise.resolve(context.workspaceState.update(key, true)),
@@ -215,25 +223,21 @@ export function registerQuotaRecoveryAutoResume(
           );
         return;
       }
-      if (
-        !pending ||
-        scheduledSelection ||
-        attempts >= MAX_RECOVERY_ATTEMPTS ||
-        (quotaRefresh && (!quotaRefresh.accountId || quotaRefresh.accountId === active.id)) ||
-        (lastFailureAt > 0 && (!lastFailureAccountId || lastFailureAccountId === active.id) && (active.lastQuotaAt ?? 0) < lastFailureAt) ||
-        availability !== "available" ||
-        active.resetCreditAttempt ||
-        needsWindowReloadForAccount(active.id) ||
-        !fresh
-      ) {
-        if (pending) recordPersistentEvent("debug", "auto-resume", "Quota recovery waiting for verified quota", {
-          accountRef: toLogRef(active.id), availability, fresh, attempts,
-          switchPending: !!scheduledSelection, quotaRefreshPending: !!quotaRefresh,
-          lastFailureAt: lastFailureAt || undefined, lastQuotaAt: active.lastQuotaAt,
-          resetPending: !!active.resetCreditAttempt, reloadPending: needsWindowReloadForAccount(active.id)
-        });
+      if (!pending) { lastBlocker = undefined; return; }
+      const blocker = heldSessions.size ? "waiting-for-original-runtime-or-dedicated-recovery" :
+        scheduledSelection ? "scheduled-switch-pending" :
+        attempts >= MAX_RECOVERY_ATTEMPTS ? "retry-limit-reached" :
+        quotaRefresh && (!quotaRefresh.accountId || quotaRefresh.accountId === active.id) ? "quota-refresh-pending" :
+        lastFailureAt > 0 && (!lastFailureAccountId || lastFailureAccountId === active.id) && (active.lastQuotaAt ?? 0) < lastFailureAt ? "quota-older-than-failure" :
+        availability !== "available" ? "quota-unavailable" :
+        active.resetCreditAttempt ? "quota-reset-pending" :
+        needsWindowReloadForAccount(active.id) ? "host-reload-pending" :
+        !fresh ? "quota-stale" : undefined;
+      if (blocker) {
+        reportBlocker(blocker, active.id);
         return;
       }
+      lastBlocker = undefined;
       attempts++;
       scheduleRetry("continuation-result-pending");
       let deferred = false;
@@ -255,12 +259,24 @@ export function registerQuotaRecoveryAutoResume(
       }, recovery => recovery ? { attempted: recovery.attempted, opened: recovery.opened, failed: recovery.failed.length, deferred } :
         { outcome: "deferred", reason: "account-no-longer-ready" });
       if (!result) return;
-      const message = result.failed.length && attempts >= MAX_RECOVERY_ATTEMPTS
+      if (result.failed.length && result.failed.every(failure => failure.held)) {
+        for (const failure of result.failed) heldSessions.add(failure.sessionId);
+        if (retryAt) recordPersistentEvent("debug", "auto-resume", "Quota recovery retry cancelled", {
+          reason: "sessions-awaiting-runtime", dueAt: retryAt, held: heldSessions.size, accountRef: toLogRef(active.id)
+        });
+        if (retryTimer) clearTimeout(retryTimer);
+        retryTimer = undefined;
+        retryAt = 0;
+        reportBlocker("waiting-for-original-runtime-or-dedicated-recovery", active.id);
+      }
+      const message = result.failed.some(failure => !failure.held) && attempts >= MAX_RECOVERY_ATTEMPTS
         ? `Automatic quota recovery paused after ${attempts} attempts. Saved work was kept. Review the conversation before resuming. ${result.failed[0]!.message}`
         : formatAutoResumeResult(result);
       if (vscode.env.appHost === 'node') {
-        if (message) recordPersistentEvent(result.failed.length ? 'warning' : 'info', 'auto-resume', message);
-        if (message && result.failed.length && attempts >= MAX_RECOVERY_ATTEMPTS)
+        if (message) recordPersistentEvent(result.failed.length ? 'warning' : 'info', 'auto-resume', "Quota recovery outcome", {
+          attempted: result.attempted, opened: result.opened, failed: result.failed.length, held: heldSessions.size
+        });
+        if (message && result.failed.length && (heldSessions.size || attempts >= MAX_RECOVERY_ATTEMPTS))
           publishDashboardRealtime({ type: 'dashboard:notice', level: 'warning', message });
       } else if (message) {
         publishDashboardRealtime({ type: 'dashboard:notice', level: result.failed.length ? 'warning' : 'info', message });
@@ -295,9 +311,19 @@ export function registerQuotaRecoveryAutoResume(
       exhaustionHome = resolveCodexHome();
     void check();
   });
-  const stopStorage = getSqliteStateStore()?.subscribe(["accounts", "usage", "state"], () => { void check(); });
+  const stopStorage = getSqliteStateStore()?.subscribe(["accounts", "usage", "state"], topics => {
+    if ((heldSessions.size || attempts >= MAX_RECOVERY_ATTEMPTS) && topics?.size === 1 && topics.has("state")) return;
+    void check();
+  });
   const stopLive = subscribeDashboardRealtime(message => {
     if (message.type !== 'dashboard:codex-session-live' || message.state.deviceId || message.state.provider === 'claude') return;
+    if (heldSessions.has(message.state.sessionId) && (message.state.status === 'running' || message.state.status === 'completed')) {
+      recordPersistentEvent("debug", "auto-resume", "Held quota recovery will recheck", {
+        reason: "live-turn-changed", sessionRef: toLogRef(message.state.sessionId), status: message.state.status
+      });
+      resetRetry();
+      void check();
+    }
     if (message.state.status === 'completed') {
       if (observedAccountId && readRecordedSessionAccount(message.state.streamId) === observedAccountId) resetRetry();
       return;
@@ -345,7 +371,8 @@ export function registerQuotaRecoveryAutoResume(
   });
   const stopConfiguration = onDidChangeConfiguration(event => {
     if (event.affectsConfiguration('codexManager.autoSwitchEnabled')) { resetRetry(); void check(); }
-    else if (event.affectsConfiguration('codexManager.autoResumeEnabled') || event.affectsConfiguration('codexManager.codexHome')) void check();
+    else if (event.affectsConfiguration('codexManager.autoResumeEnabled') || event.affectsConfiguration('codexManager.autoResumeRuntime') ||
+        event.affectsConfiguration('codexManager.codexHome')) { resetRetry(); void check(); }
   });
   void check();
   const timer = setInterval(() => {

@@ -1,9 +1,20 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchDailyUsageBreakdown } from "../src/services/usage";
+import * as diagnostics from "../src/utils/persistentLog";
 
 const tokens = { idToken: "eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIn0.", accessToken: "eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIn0." };
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 describe("daily usage response validation", () => {
+  it("records empty and incompatible responses without saving provider data", async () => {
+    const log = vi.spyOn(diagnostics, "recordPersistentEvent");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: [null], privateNote: "private provider response" }))));
+    await expect(fetchDailyUsageBreakdown(tokens)).resolves.toBeUndefined();
+    await expect(fetchDailyUsageBreakdown(tokens)).resolves.toBeUndefined();
+    expect(log).toHaveBeenCalledWith("debug", "daily-usage", "Usage response unavailable", expect.objectContaining({ status: 204, reason: "empty-body" }));
+    expect(log).toHaveBeenCalledWith("debug", "daily-usage", "Usage response unavailable", expect.objectContaining({ status: 200, shape: { data: "array" } }));
+    expect(JSON.stringify(log.mock.calls)).not.toContain("private provider response");
+  });
   it.each([{}, { errors: [] }, { daily_usage: [null] }, { daily_usage: [{ date: "2026-10-15" }] }])("does not treat malformed data as a successful empty history: %j", async payload => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(payload))));
     await expect(fetchDailyUsageBreakdown(tokens)).resolves.toBeUndefined();

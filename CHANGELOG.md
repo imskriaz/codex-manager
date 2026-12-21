@@ -1,4 +1,9 @@
 # Changelog
+## 3.2.2
+- Record why Auto Resume waits, cancels a retry, or rechecks a held session. Keep quota-interrupted work with its verified owner and give native turns time to record completion.
+- Share concurrent Windows writer checks, reduce repeated history and maintenance warnings, and use session references in recovery logs.
+- Keep verified Daily Usage and attachment data during unavailable reads. Report HTTP status and last verified state for peer and account claim failures.
+
 ## 3.2.1
 - Record Auto Switch and Auto Resume triggers, runtime choices, delay decisions, and session start and stop outcomes at Debug level.
 - Keep standalone quota recovery waiting through a configured switch delay without using up its recovery attempts. Let a restart wait out connection resets while the previous host releases its port.

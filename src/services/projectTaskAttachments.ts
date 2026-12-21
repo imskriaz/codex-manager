@@ -9,6 +9,7 @@ import { getCodexHomeStateKey } from '../codex/authFile';
 import { runCrossWindowExclusive, CrossWindowOperationBusyError } from '../utils/crossWindowOperations';
 import { createReadStream } from 'node:fs';
 import { waitWithin } from "../utils/concurrency";
+import { recordPersistentEvent, toLogRef } from "../utils/persistentLog";
 
 function storageError(error: unknown): Error {
   const code = (error as NodeJS.ErrnoException)?.code;
@@ -284,9 +285,11 @@ async function referencedSessionUploadFolders(home: string, signal: AbortSignal,
       for (const row of rows) {
         signal.throwIfAborted();
         const transcript = row['rollout_path'];
-        if (typeof transcript !== 'string' || !/^(?:sessions|archived_sessions)[\\/]/.test(path.relative(home, path.resolve(transcript))))
+        if (typeof transcript !== 'string' || !transcript.trim())
+          throw new Error('Native history contains a missing rollout path. Session attachments were kept.');
+        if (!/^(?:sessions|archived_sessions)[\\/]/.test(path.relative(home, path.resolve(home, transcript))))
           throw new Error('Some native history is outside the scanned folders. Session attachments were kept.');
-        const stat = await fs.lstat(transcript);
+        const stat = await fs.lstat(path.resolve(home, transcript));
         if (!stat.isFile() || stat.isSymbolicLink() || !transcript.endsWith('.jsonl')) throw new Error('Some native history is unavailable. Session attachments were kept.');
       }
     } finally { db.close(); }
@@ -348,10 +351,15 @@ export async function maintainAttachmentStorage(store: SqliteStateStore, signal:
         let scan = scans.get(metadata.home);
         if (!scan) {
           try { scan = await referencedSessionUploadFolders(metadata.home, bounded, known); }
-          catch (error) { scan = error instanceof Error ? error : new Error(String(error)); }
+          catch (error) {
+            scan = error instanceof Error ? error : new Error(String(error));
+            recordPersistentEvent("warning", "attachments", "Native history root could not be verified; attachments kept", {
+              homeRef: toLogRef(metadata.home), reason: (scan as NodeJS.ErrnoException).code ?? scan.message
+            });
+          }
           scans.set(metadata.home, scan);
         }
-        if (scan instanceof Error) throw scan;
+        if (scan instanceof Error) continue;
         references = scan;
       }
       await runCrossWindowExclusive(`project-attachments:${store.file}:${project}`, 'Attachment cleanup', async lease => {

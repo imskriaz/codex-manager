@@ -7,6 +7,7 @@ import { WebSocket } from "ws";
 import { normalizeNativePath } from "../utils/nativePaths";
 import { activeApiAccount, apiAccountCodexArgs, apiAccountEnvironment } from './apiAccounts';
 import { CODEX_MANAGER_CLIENT_NAME } from '../infrastructure/config/apiEndpoints';
+import { recordPersistentEvent } from '../utils/persistentLog';
 
 function clientInfo() {
   return { name: CODEX_MANAGER_CLIENT_NAME, title: 'openai.chatgpt', version: '26.1209.32027' };
@@ -538,7 +539,9 @@ export class CodexAppServerRpc {
       return Promise.resolve();
     }
     return new Promise((resolve, reject) => {
-      let treeStopped = process.platform !== "win32" || !child.pid;
+      const verifyWindowsTree = process.platform === "win32" && !!child.pid;
+      const startedAt = performance.now();
+      let treeStopped = !verifyWindowsTree;
       let failure: Error | undefined;
       let verification: NodeJS.Timeout | undefined;
       const finish = () => {
@@ -549,9 +552,13 @@ export class CodexAppServerRpc {
       };
       const kill = () => { if (this.childExited) return; try { child.kill("SIGKILL"); } catch { /* Already exited. */ } };
       const timer = setTimeout(() => {
+        recordPersistentEvent("warning", "codex-runtime", "Private app-server shutdown unconfirmed", {
+          transport: this.transport, wrapperExited: this.childExited, treeConfirmed: treeStopped,
+          durationMs: Math.round(performance.now() - startedAt)
+        });
         failure ??= new Error("Codex Manager could not confirm its private app-server process stopped. Refresh before starting another writer.");
         treeStopped = true; kill(); this.childExited = true; finish();
-      }, 3_000);
+      }, verifyWindowsTree ? 6_000 : 3_000);
       child.once("exit", finish);
       // A Node or shell shim can own a Codex grandchild holding the writer handle.
       if (!treeStopped) {

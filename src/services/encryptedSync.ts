@@ -203,6 +203,8 @@ export class EncryptedSyncManager implements vscode.Disposable {
   private currentClaimTask: Promise<void> | undefined;
   private cancelCurrentClaim: (() => void) | undefined;
   private currentClaimRetryTimer: NodeJS.Timeout | undefined;
+  private lastClaimFailure: string | undefined;
+  private lastClaimVerifiedAt: number | undefined;
 
   private isCurrentAccountOnly(): boolean {
     return this.isEnabled() && getCodexManagerConfiguration().get<boolean>("encryptedSyncClaimAllAccountsEnabled", false) !== true;
@@ -232,6 +234,9 @@ export class EncryptedSyncManager implements vscode.Disposable {
     const timer = setTimeout(() => controller.abort(), 10_000);
     try {
       const response = await undiciFetch(new URL("/api/peer-account-claim", origin), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ request, signature }), signal: controller.signal, redirect: "error" });
+      if (!response.ok) recordPersistentEvent("debug", "account-claim", "Shared account claim HTTP response", {
+        action, status: response.status, category: response.status >= 500 ? "upstream-or-routing" : "request-rejected"
+      });
       if (response.status === 401) {
         void response.body?.cancel().catch(() => undefined);
         throw new Error("Shared account-claim authentication was rejected (HTTP 401). Check the shared host and proxy configuration. Local operations remain available.");
@@ -255,7 +260,10 @@ export class EncryptedSyncManager implements vscode.Disposable {
             return actual.length===bytes.length && crypto.timingSafeEqual(actual,bytes);
           })(), 10_000, "Shared claim verification is still pending.", signal)) throw new Error(payload.error ?? "The shared dashboard could not confirm the account claim. Retry after reconnecting.");
       signal?.throwIfAborted();
-      if (!payload.result.ok || !payload.result.claim || !isValidSyncAccountEnablement(payload.result.claim) || payload.result.claim.accountId !== accountId || payload.result.claim.deviceId !== request.deviceId) throw new Error(payload.result.error ?? "The shared account claim was rejected.");
+      if (!payload.result.ok || !payload.result.claim || !isValidSyncAccountEnablement(payload.result.claim) || payload.result.claim.accountId !== accountId || payload.result.claim.deviceId !== request.deviceId) {
+        recordPersistentEvent("debug", "account-claim", "Shared account claim rejected by the authority", { action, status: response.status });
+        throw new Error(payload.result.error ?? "The shared account claim was rejected.");
+      }
       if (payload.result.claim.enabled !== (action === "acquire")) throw new Error("The shared host returned an inconsistent account claim. Refresh claims and retry.");
       const before = syncEnablementFingerprint(this.readLocalEnablement());
       if (action === 'acquire' && !this.isEnabled()) {
@@ -268,6 +276,8 @@ export class EncryptedSyncManager implements vscode.Disposable {
       }
       catch { throw new Error("The shared host updated ownership, but local claim storage failed. Restore storage and retry before using this account."); }
       if (before !== syncEnablementFingerprint(this.readLocalEnablement())) this.markVaultDirty("enablement-changed", this.getVaultSyncDebounceDelayMs());
+      this.lastClaimVerifiedAt = Date.now();
+      this.lastClaimFailure = undefined;
       return payload.result;
     } finally { clearTimeout(timer); signal?.removeEventListener("abort", abort); }
   }
@@ -279,8 +289,11 @@ export class EncryptedSyncManager implements vscode.Disposable {
       void this.reconcileCurrentAccountClaim().catch((error) => {
         if (this.disposed) return;
         if (error instanceof CrossWindowOperationBusyError) { this.queueCurrentAccountReconciliation(5_000); return; }
-        const message = `Shared account ownership could not be confirmed. Local operations remain available; confirmation and cleanup will retry in the background. ${error instanceof Error ? error.message : String(error)}`;
-        console.warn("[codexManager]", message);
+        const reason = error instanceof Error ? error.message : String(error);
+        if (reason !== this.lastClaimFailure) {
+          this.lastClaimFailure = reason;
+          recordPersistentEvent("warning", "account-claim", "Shared account ownership could not be confirmed", { reason, lastVerifiedAt: this.lastClaimVerifiedAt, retryMs: 30_000 });
+        }
         this.queueCurrentAccountReconciliation(30_000);
       });
     }, delayMs);

@@ -13,7 +13,7 @@ import { runCrossWindowExclusive } from "../utils/crossWindowOperations";
 import { getCodexHomeStateKey } from "../codex/authFile";
 import type { DashboardCliSessionSummary } from "../domain/dashboard/types";
 import type { CodexSessionRecoveryMetadata } from "./codexSessionResume";
-import { ORIGINAL_RUNTIME_GRACE_MS, resumeCodexSessionWork } from "./codexSessionRecovery";
+import { CodexRecoveryHeldError, ORIGINAL_RUNTIME_GRACE_MS, resumeCodexSessionWork } from "./codexSessionRecovery";
 import { getNativeCodexSessionRunning, readNativeCodexSessionRunning } from "./codexNativeSessionStatus";
 import { createAutoResumeKeepAwake } from './autoResumeKeepAwake';
 import { waitWithin } from '../utils/concurrency';
@@ -466,7 +466,7 @@ export async function prepareCodexSessionsForExtensionHostRestart(
 export type AutoResumeResult = {
   attempted: number;
   opened: number;
-  failed: Array<{ sessionId: string; message: string }>;
+  failed: Array<{ sessionId: string; message: string; held?: CodexRecoveryHeldError["reason"] }>;
 };
 
 /** Seal recovery before tab-close events can replace the open-tab snapshot. */
@@ -656,7 +656,7 @@ export function registerCodexSessionAutoResumeTracking(context: AutoResumeContex
 /** Open the original runtime and confirm that it resumed before consuming the snapshot. */
 async function reopenSavedCodexSession(sessionId: string, signal?: AbortSignal, surface?: CodexSessionRecoveryMetadata['sessionSurface']) {
   const mode = getCodexManagerConfiguration().get<string>('autoResumeRuntime', 'original-first');
-  const choose = (runtime: string, reason: string) => recordPersistentEvent("debug", "auto-resume", "Recovery runtime selected", {
+  const choose = (runtime: string, reason: string) => recordPersistentEvent("debug", "auto-resume", "Recovery runtime requested for verification", {
     sessionRef: toSessionLogRef(sessionId), mode, originalRuntime: surface ?? "unknown", runtime, reason
   });
   if (mode === 'standalone') {
@@ -866,12 +866,12 @@ export function resumePersistedCodexSessions(
           }
           if (!(await bounded(() => verify([id]), Math.min(OPERATION_TIMEOUT_MS,deadline - Date.now()),
             "Auto Resume could not verify this saved session before its deadline.", controller.signal)).length) {
-            recordPersistentEvent("info", "auto-resume", "Session skipped because recovery is no longer eligible", { sessionId: id, sessionRef: toSessionLogRef(id) });
+            recordPersistentEvent("info", "auto-resume", "Session skipped because recovery is no longer eligible", { sessionRef: toSessionLogRef(id) });
             remaining = remaining.filter((candidate) => candidate !== id);
             await writeIds(context, remaining, deadline, false, { remove: [id] });
             continue;
           }
-          recordPersistentEvent("debug", "auto-resume", "Opening saved conversation", { sessionId: id, sessionRef: toSessionLogRef(id), ...(title ? { title } : {}) });
+          recordPersistentEvent("debug", "auto-resume", "Checking saved conversation", { sessionRef: toSessionLogRef(id) });
           const sessionController = new AbortController();
           const stopSession = () => sessionController.abort(controller.signal.reason);
           controller.signal.addEventListener("abort", stopSession, { once: true });
@@ -880,7 +880,7 @@ export function resumePersistedCodexSessions(
             const recoveryKey = `${path.resolve(recoveryHome)}:${id}`;
             let inFlight = sessionRecoveryInFlight.get(recoveryKey);
             if (inFlight) {
-              recordPersistentEvent("debug", "auto-resume", "Joining recovery already in progress", { sessionId: id, sessionRef: toSessionLogRef(id) });
+              recordPersistentEvent("debug", "auto-resume", "Joining recovery already in progress", { sessionRef: toSessionLogRef(id) });
             } else {
               inFlight = bounded(
                 () => runWithDebugOperation("auto-resume", "Recover saved conversation",
@@ -908,12 +908,15 @@ export function resumePersistedCodexSessions(
           // before activation can dispatch it, and retain uncertain IDs for replay.
           // A single slow editor must not cancel the restore of other sessions.
           // Keep the ID durable so the failed window is retried next activation.
-          recordPersistentEvent("warning", "auto-resume", "Conversation open failed; recovery retained", { sessionId: id, sessionRef: toSessionLogRef(id), ...(title ? { title } : {}) }, error);
-          result.failed.push({ sessionId: id, message: error instanceof Error ? error.message : String(error) });
+          const held = error instanceof CodexRecoveryHeldError ? error.reason : undefined;
+          recordPersistentEvent(held ? "debug" : "warning", "auto-resume", held ? "Conversation recovery held" : "Conversation open failed; recovery retained", {
+            sessionRef: toSessionLogRef(id), reason: held
+          }, error);
+          result.failed.push({ sessionId: id, message: error instanceof Error ? error.message : String(error), ...(held ? { held } : {}) });
           if (title) titleRecords.push({ sessionId: id, title, status: "failed" });
           continue;
         }
-        recordPersistentEvent("info", "auto-resume", "Conversation recovery confirmed", { sessionId: id, sessionRef: toSessionLogRef(id), outcome: outcome ?? "confirmed", ...(title ? { title } : {}) });
+        recordPersistentEvent("info", "auto-resume", "Conversation recovery confirmed", { sessionRef: toSessionLogRef(id), outcome: outcome ?? "confirmed" });
         if (outcome !== "idle") {
           if (title) titleRecords.push({ sessionId: id, title, status: "opened" });
           result.opened += 1;
@@ -960,5 +963,8 @@ export function formatAutoResumeResult(result: AutoResumeResult): string | undef
   const failures = result.failed.slice(0, 3).map(failure => titles.find(entry => entry.sessionId === failure.sessionId)?.title)
     .filter((title): title is string => Boolean(title)).map(title => `“${title}”`).join(", ");
   const extra = result.failed.length > 3 ? `; and ${result.failed.length - 3} more` : "";
-  return `Auto resume resumed ${result.opened} of ${result.attempted} conversations ${standalone ? "in the background" : "in VS Code"}.${failures ? ` Pending: ${failures}${extra}.` : ` ${result.failed.length} still need recovery.`} Saved work was kept; ${standalone ? "recovery will retry automatically." : "open Codex to review."}`;
+  const held = result.failed.filter(failure => failure.held).length;
+  const next = held ? `${held} waiting for the original runtime or dedicated quota recovery.` :
+    standalone ? "Recovery will retry automatically." : "Open Codex to review.";
+  return `Auto resume resumed ${result.opened} of ${result.attempted} conversations ${standalone ? "in the background" : "in VS Code"}.${failures ? ` Pending: ${failures}${extra}.` : ` ${result.failed.length} still need recovery.`} Saved work was kept. ${next}`;
 }

@@ -63,7 +63,9 @@ export function loadDailyTokenUsage(
       signal.throwIfAborted();
       const usage = await (options.manual ? fetchUsage(signal) : runWithBulkProviderRequests(() => fetchUsage(signal)));
       signal.throwIfAborted();
-      if (!isDailyUsageBreakdown(usage)) throw new Error("The usage endpoint returned no readable daily data.");
+      if (!isDailyUsageBreakdown(usage))
+        throw new Error(previous ? "The usage endpoint returned no readable daily data. Showing the last saved history." :
+          "Daily usage is unavailable. The usage endpoint returned no readable daily data.");
       const entries = await upsertDashboardDailyUsageCache(context, accountId, usage, at, options.accountLabel);
       const entry = entries.find(entry => entry.accountId === accountId);
       if (!entry) throw new Error("Daily usage could not be saved.");

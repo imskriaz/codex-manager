@@ -11,7 +11,7 @@ vi.mock("../src/utils/persistentLog", async importOriginal => ({
   ...await importOriginal<typeof import("../src/utils/persistentLog")>(),
   recordPersistentEvent: mocks.log
 }));
-import { resumeCodexSessionWork } from "../src/services/codexSessionRecovery";
+import { CodexRecoveryHeldError, resumeCodexSessionWork } from "../src/services/codexSessionRecovery";
 import { clearExplicitSessionGoalPause, markExplicitSessionGoalPause } from "../src/services/codexSessionGoals";
 
 beforeEach(() => {
@@ -26,6 +26,27 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("post-load session recovery", () => {
+  it.each(["idle", "running"] as const)("preserves a quota-interrupted original runtime when the turn is %s", async status => {
+    const original = Object.getOwnPropertyDescriptor(vscode.env, "appHost");
+    Object.defineProperty(vscode.env, "appHost", { configurable: true, value: "node" });
+    mocks.summary.mockResolvedValue({ id: "session", status, sessionSurface: "app-server", interrupted: true, goal: null });
+    mocks.quotaInterrupted.mockResolvedValue(["session"]);
+    try {
+      const work = resumeCodexSessionWork("session", undefined, "automatic", "private");
+      if (status === "idle") {
+        await expect(work).rejects.toBeInstanceOf(CodexRecoveryHeldError);
+        expect(mocks.observe).not.toHaveBeenCalled();
+      } else {
+        await expect(work).resolves.toBe("running");
+        expect(mocks.observe).toHaveBeenCalledOnce();
+      }
+      expect(mocks.send).not.toHaveBeenCalled();
+      expect(mocks.goal).not.toHaveBeenCalled();
+    } finally {
+      if (original) Object.defineProperty(vscode.env, "appHost", original);
+      else Reflect.deleteProperty(vscode.env, "appHost");
+    }
+  });
   it.each(['desktop', 'vscode'] as const)('waits five seconds before standalone fallback for missing %s runtime', async surface => {
     vi.useFakeTimers(); vi.mocked(readNativeCodexSessionRunning).mockResolvedValue(undefined);
     const work = resumeCodexSessionWork('session', undefined, 'automatic', 'native', surface);
@@ -189,11 +210,12 @@ describe("post-load session recovery", () => {
     expect(mocks.log).toHaveBeenCalledWith("info", "session-resume", "Recovery skipped", expect.objectContaining({ reason: "manual-stop", origin: "automatic", goalStatus: "active" }));
     expect(await resumeCodexSessionWork('session', undefined, 'user')).toBe('goal');
   });
-  it("sends exactly Continue if not completed and records title after provider acceptance", async () => {
+  it("sends exactly Continue if not completed and logs a session reference after acceptance", async () => {
     expect(await resumeCodexSessionWork("session")).toBe("continued");
     expect(mocks.summary).toHaveBeenCalledWith("session", "recovery-test", true);
     expect(mocks.send).toHaveBeenCalledWith(expect.objectContaining({ text: "Continue if not completed", projectPath: "project", interruptedOnly: true }));
-    expect(mocks.log).toHaveBeenCalledWith("info", "session-resume", "Continue accepted", { sessionId: "session", sessionRef: "session-ref", title: "Pending task" });
+    expect(mocks.log).toHaveBeenCalledWith("info", "session-resume", "Continue accepted", { sessionRef: "session-ref" });
+    expect(JSON.stringify(mocks.log.mock.calls)).not.toContain("Pending task");
   });
   it("leaves a session idle when it finishes before provider acceptance", async () => {
     mocks.send.mockResolvedValue(undefined);
@@ -281,7 +303,7 @@ describe("post-load session recovery", () => {
     const pending = expect(resumeCodexSessionWork("session")).rejects.toThrow("Goal resume was not confirmed");
     await vi.advanceTimersByTimeAsync(25_001); await pending;
     expect(signal?.aborted).toBe(true); expect(mocks.send).not.toHaveBeenCalled();
-    expect(mocks.log).toHaveBeenCalledWith("warning", "session-resume", "Post-load recovery could not be confirmed", expect.objectContaining({ sessionId: "session", title: "Goal task", durationMs: 25_000 }), expect.any(Error));
+    expect(mocks.log).toHaveBeenCalledWith("warning", "session-resume", "Post-load recovery could not be confirmed", expect.objectContaining({ sessionRef: "session-ref", durationMs: 25_000 }), expect.any(Error));
     expect(mocks.log).toHaveBeenCalledWith("warning", "session-resume", "Post-load recovery could not be confirmed", expect.objectContaining({ phase: "goal-continuation", origin: "automatic", goalStatus: "active", recoveryRetained: true }), expect.any(Error));
   });
   it("never sends after cancellation during the state check", async () => {
@@ -295,7 +317,7 @@ describe("post-load session recovery", () => {
     const pending = resumeCodexSessionWork("session");
     await vi.advanceTimersByTimeAsync(3_001);
     expect(await pending).toBe("running"); expect(mocks.send).not.toHaveBeenCalled();
-    expect(mocks.log).toHaveBeenCalledWith("info", "session-resume", "Native session already running; no prompt sent", expect.objectContaining({ sessionRef: "session-ref", title: "Loaded native task", activitySource: "official-native", nativeRunning: true }));
+    expect(mocks.log).toHaveBeenCalledWith("info", "session-resume", "Native session already running; no prompt sent", { sessionRef: "session-ref", activitySource: "official-native", nativeRunning: true });
   });
   it('falls back to private continuation only after idle and unlocked state is verified', async () => {
     mocks.summary.mockResolvedValueOnce({ id: 'session', status: 'unknown' }).mockResolvedValueOnce({ id: 'session', status: 'idle', interrupted: true, goal: null });

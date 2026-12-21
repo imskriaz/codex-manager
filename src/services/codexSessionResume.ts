@@ -47,7 +47,7 @@ import type {
 import { runCrossWindowExclusive, runCrossWindowSharedRead, sharedResourceKey } from "../utils/crossWindowOperations";
 import { recordPersistentEvent, runWithDebugOperation, toLogRef } from "../utils/persistentLog";
 import { recordSessionInitiator, withSessionInitiator } from "./officeAudit";
-import { readSafeFileSnapshot } from "../utils/safeFileReads";
+import { readSafeFileSnapshot, SafeFileReadTimeoutError } from "../utils/safeFileReads";
 import { getCodexManagerStorageRoot } from "../utils/storageRoot";
 import { createSharedInspection, runWithConcurrencyLimit, waitWithin } from "../utils/concurrency";
 import { getSqliteStateStore, hasSqliteStateFile, readSqliteStateFile, sqliteStoreForFile } from "../storage/sqliteState";
@@ -342,11 +342,17 @@ async function readCodexOnlySessions(
         return withCurrentSessionStatuses(codexHome,rows);
       }).finally(() => { if (catalogueRefreshes.get(key) === work) catalogueRefreshes.delete(key); });
       catalogueRefreshes.set(key, work);
+      void work.catch(error => {
+        const superseded = error instanceof Error && error.message.startsWith("Sessions changed during discovery.");
+        recordPersistentEvent(superseded ? "debug" : "warning", "session-list", "Saved history retained while discovery retries", {
+          reason: superseded ? "catalogue-superseded" : "catalogue-read-failed"
+        }, error);
+      });
       return work;
     };
     if (!force && cached && !cached.invalidated) {
       const stale = Date.now() - cached.checkedAt >= 5_000 || cached.bootAt < Date.now() - os.uptime() * 1000 - 60_000;
-      if (stale) void refresh().catch(error => recordPersistentEvent("warning", "session-list", "Saved history retained while discovery retries", undefined, error));
+      if (stale) void refresh().catch(() => undefined);
       return withCurrentSessionStatuses(codexHome,cached.rows,stale);
     }
     return await refresh();
@@ -2039,7 +2045,7 @@ export async function resumeCodexSessionGoal(session: DashboardCliSessionSummary
       clearAttempt();
       if (origin === "user") clearExplicitSessionGoalPause(home, session.id);
       void waitForNativeSessionTurn(session.id, transcript, previous, ownedNativeTurn(home, session.id)?.turnId, home).catch(error =>
-        recordPersistentEvent("warning", "session-resume", "Native goal continuation ended without completion", { sessionRef: toSessionLogRef(session.id), title: session.title }, error));
+        recordPersistentEvent("warning", "session-resume", "Native goal continuation ended without completion", { sessionRef: toSessionLogRef(session.id) }, error));
       return "started";
     }, Boolean(claimContinuation)), { background: Boolean(claimContinuation) }), 25_000, "Goal resume was not confirmed. Check Codex before retrying.", signal);
   } catch (error) {
@@ -2060,7 +2066,7 @@ export function observeRunningCodexSession(session: DashboardCliSessionSummary):
   const home = resolveCodexHome(), key = `${home}:${session.id}`;
   if (session.status !== "running" || ownsSessionTurn(home, session.id) || nativeTurnObservers.has(key)) return;
   if (nativeTurnObservers.size >= MAX_TRACKED_CLI_TURNS) {
-    recordPersistentEvent("warning", "session-resume", "Restored native turn monitoring capacity reached", { sessionRef: toSessionLogRef(session.id), title: session.title });
+    recordPersistentEvent("warning", "session-resume", "Restored native turn monitoring capacity reached", { sessionRef: toSessionLogRef(session.id) });
     return;
   }
   const observer: { turnId?: string; cancelled?: boolean } = {};
@@ -2083,7 +2089,7 @@ export function observeRunningCodexSession(session: DashboardCliSessionSummary):
       await new Promise(resolve => setTimeout(resolve, 150));
     }
   })().catch(error => {
-    if (!(error instanceof CodexCliTurnCancelledError)) recordPersistentEvent("warning", "session-resume", "Restored native turn ended without confirmed completion", { sessionRef: toSessionLogRef(session.id), title: session.title }, error);
+    if (!(error instanceof CodexCliTurnCancelledError)) recordPersistentEvent("warning", "session-resume", "Restored native turn ended without confirmed completion", { sessionRef: toSessionLogRef(session.id) }, error);
   })
     .finally(() => { if (nativeTurnObservers.get(key) === observer) nativeTurnObservers.delete(key); });
   nativeTurnObservers.set(key, observer);
@@ -2094,6 +2100,8 @@ async function waitForNativeSessionTurn(sessionId: string, transcript: string | 
   let nextOwnerCheck = startedAt + QUIET_NATIVE_TURN_CHECK_MS;
   let nextCapacityCheck = startedAt;
   let capacityLogCursor = 0;
+  let journalUnavailableSince: number | undefined;
+  let ownerIdleSince: number | undefined;
   let status: "completed" | "cancelled" | "failed" | "disconnected" = "disconnected";
   let failure: unknown;
   const owned = ownedNativeTurn(home, sessionId);
@@ -2104,7 +2112,21 @@ async function waitForNativeSessionTurn(sessionId: string, transcript: string | 
         status = "cancelled";
         throw new CodexCliTurnCancelledError();
       }
-      const state = await readRecentTranscriptTurnState(transcript);
+      let state: RecentTranscriptTurnState;
+      try {
+        state = await readRecentTranscriptTurnState(transcript);
+        journalUnavailableSince = undefined;
+      } catch (error) {
+        if (!(error instanceof SafeFileReadTimeoutError)) throw error;
+        const now = Date.now();
+        if (journalUnavailableSince === undefined) {
+          journalUnavailableSince = now;
+          recordPersistentEvent("debug", "session-turn", "Waiting for native turn journal", { sessionRef: toSessionLogRef(sessionId), reason: "journal-read-timeout" });
+        }
+        if (now - journalUnavailableSince >= 15_000) throw error;
+        await new Promise(resolve => setTimeout(resolve, 500));
+        continue;
+      }
       if (expectedTurnId && Date.now() >= nextCapacityCheck) {
         nextCapacityCheck = Date.now() + 2_000;
         try {
@@ -2132,11 +2154,18 @@ async function waitForNativeSessionTurn(sessionId: string, transcript: string | 
             const verifiedTurn = transcript ? cliTranscriptTurnStateCache.get(transcript) : undefined;
             if (verifiedTurn?.turnId && verifiedTurn.turnId !== previous &&
                 (verified !== "active" && verified !== "unknown" || verifiedTurn.cancelled)) continue;
-            throw new CodexAppServerDisconnectedError("Codex no longer reports an active turn after its activity stopped.");
+            ownerIdleSince ??= now;
+            // The owner can report idle before Codex flushes its terminal journal event.
+            if (now - ownerIdleSince >= 5_000)
+              throw new CodexAppServerDisconnectedError("Codex reported idle before a terminal journal event could be verified. Completion is unconfirmed.");
+            nextOwnerCheck = now + 1_000;
+          } else {
+            ownerIdleSince = undefined;
           }
         } catch (error) {
           if (error instanceof CodexAppServerDisconnectedError) throw error;
-          // Ownership is inconclusive. Keep watching without starting a writer.
+          // Ownership is inconclusive. Require a new confirmed idle interval.
+          ownerIdleSince = undefined;
         }
       }
       await new Promise(resolve => setTimeout(resolve, 150));
@@ -2148,7 +2177,8 @@ async function waitForNativeSessionTurn(sessionId: string, transcript: string | 
     recordPersistentEvent(status === "completed" || status === "cancelled" ? "info" : "warning", "session-turn", "Official native turn observation ended", {
       sessionRef: toSessionLogRef(sessionId), turnRef: expectedTurnId ? toSessionLogRef(expectedTurnId) : undefined,
       status, completionConfirmed: status === "completed", durationMs: Date.now() - startedAt,
-      source: owned?.cancelled || observer?.cancelled ? "official-native-stop" : "official-transcript"
+      source: owned?.cancelled || observer?.cancelled ? "official-native-stop" : "official-transcript",
+      ...(status === "disconnected" ? { outcome: "completion-unconfirmed" } : {})
     }, failure);
     const newerNativeActivity = (owned?.cancelled || observer?.cancelled) && getNativeCodexSessionRunning(home, sessionId) === true;
     if (!newerNativeActivity && (streamId ? transcript && cliTranscriptTurnStateCache.get(transcript)?.turnId === expectedTurnId : ownedNativeTurn(home, sessionId) === owned))
@@ -4138,7 +4168,9 @@ async function inspectCliSessionRunning(
   return hasLock && await isWriterLockHeld(lockPath);
 }
 
-const writerLockProbes = new Map<string, { expiresAt: number; paths: Promise<Set<string>>; owners?: Map<string, number> }>();
+type WriterLockProbe = { expiresAt: number; paths: Promise<Set<string>>; owners?: Map<string, number> };
+const writerLockProbes = new Map<string, WriterLockProbe>();
+const targetedWriterLockProbes = new Map<string, WriterLockProbe>();
 async function hasWindowsSessionWriter(home: string, id: string): Promise<boolean> {
   if (process.platform !== 'win32') return false;
   const lock = path.join(home, SESSION_LOCK_DIRECTORY, `${id}.lock`);
@@ -4152,17 +4184,21 @@ async function hasWindowsSessionWriter(home: string, id: string): Promise<boolea
 async function isWriterLockHeld(lockPath: string, targetOwners?: Map<string, number>): Promise<boolean> {
   if (process.platform === "win32") {
     const directory = path.dirname(lockPath);
-    let cached = targetOwners ? undefined : writerLockProbes.get(directory);
+    // A targeted read shares concurrent work, but a fresh write check must not reuse an old successful result.
+    const probeKey = targetOwners ? path.resolve(lockPath).toLowerCase() : directory;
+    const probes = targetOwners ? targetedWriterLockProbes : writerLockProbes;
+    let cached = probes.get(probeKey);
     if (!cached || cached.expiresAt <= Date.now()) {
       const probeScript = path.join(__dirname, '..', '..', 'tools', 'inspect-session-writers.ps1');
-      const entry = { expiresAt: Infinity, paths: Promise.resolve(new Set<string>()), owners: targetOwners ?? new Map<string, number>() };
+      const entry = { expiresAt: Infinity, paths: Promise.resolve(new Set<string>()), owners: new Map<string, number>() };
       entry.paths = new Promise<Set<string>>((resolve, reject) => {
         // CREATE_NO_WINDOW can prevent Windows PowerShell's runtime from
         // initializing on some Windows hosts (STATUS_DLL_INIT_FAILED).
         // Let PowerShell hide its own window instead on that specific failure.
         const args = ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", probeScript, "-Directory", directory];
         if (targetOwners) args.push("-SessionId", path.basename(lockPath, ".lock"));
-        const deadline = Date.now() + 15_000;
+        const startedAt = Date.now();
+        const deadline = startedAt + 15_000;
         const inspect = (windowsHide: boolean, locksOnly = false): void => {
           const completed = (error: unknown, stdout?: string | Buffer): void => {
             const code = (error as NodeJS.ErrnoException | undefined)?.code;
@@ -4178,13 +4214,15 @@ async function isWriterLockHeld(lockPath: string, targetOwners?: Map<string, num
               inspect(false, locksOnly);
               return;
             }
-            entry.expiresAt = error ? 0 : Date.now() + 2000;
+            entry.expiresAt = error ? Date.now() + 5_000 : targetOwners ? 0 : Date.now() + 2_000;
             if (error) {
-              recordPersistentEvent('warning', 'session-writer', 'Windows session writer inspection failed', { code, windowsHide, locksOnly }, error);
               const reason = timedOut ? 'The inspection timed out.' :
                 (Number(code) >>> 0) === 0xc0000142 ? 'Windows could not initialize PowerShell.' :
                   code === 'EPERM' || code === 'EACCES' ? 'Windows denied permission to start the inspector.' :
                     code === 'ENOENT' ? 'Windows PowerShell could not be found.' : 'The Windows inspector could not complete.';
+              recordPersistentEvent('warning', 'session-writer', 'Windows session writer inspection failed', {
+                code, reason, windowsHide, locksOnly, targeted: !!targetOwners, durationMs: Date.now() - startedAt
+              });
               reject(new Error(`Windows session writer inspection failed. ${reason} Session ownership is unconfirmed; retry after the PC responds. See persistent logs for diagnostic details.`)); return;
             }
             try {
@@ -4203,7 +4241,13 @@ async function isWriterLockHeld(lockPath: string, targetOwners?: Map<string, num
                 if (value.ownerStartedAt !== null) entry.owners.set(file, value.ownerStartedAt);
               }
               resolve(paths);
-            } catch { entry.expiresAt = 0; reject(new Error("Windows session writer inspection returned incomplete data. Retry after the PC responds.")); }
+            } catch {
+              entry.expiresAt = Date.now() + 5_000;
+              recordPersistentEvent("warning", "session-writer", "Windows session writer inspection returned incomplete data", {
+                reason: "invalid-probe-output", locksOnly, targeted: !!targetOwners, durationMs: Date.now() - startedAt
+              });
+              reject(new Error("Windows session writer inspection returned incomplete data. Retry after the PC responds."));
+            }
           };
           try {
             const remaining = Math.max(1, deadline - Date.now());
@@ -4215,12 +4259,12 @@ async function isWriterLockHeld(lockPath: string, targetOwners?: Map<string, num
         inspect(true);
       });
       cached = entry;
-      if (!targetOwners) {
-        writerLockProbes.set(directory, cached);
-        if (writerLockProbes.size > 8) writerLockProbes.delete(writerLockProbes.keys().next().value!);
-      }
+      probes.set(probeKey, cached);
+      if (probes.size > (targetOwners ? MAX_TRACKED_CLI_TURNS : 8)) probes.delete(probes.keys().next().value!);
     }
-    if ((await cached.paths).has(path.resolve(lockPath).toLowerCase())) return true;
+    const held = (await cached.paths).has(path.resolve(lockPath).toLowerCase());
+    if (targetOwners && cached.owners) for (const [file, startedAt] of cached.owners) targetOwners.set(file, startedAt);
+    if (held) return true;
   }
   if (process.platform === "linux") {
     try {
@@ -4502,7 +4546,7 @@ export async function readQuotaInterruptedCodexSessionIds(home = resolveCodexHom
     const modifiedAt = cliTranscriptTurnStateCache.get(transcript)?.mtimeMs;
     if (modifiedAt && modifiedAt > Date.now() + 60_000) {
       interrupted.delete(id);
-      recordPersistentEvent("debug", "auto-resume", "Future-dated recovery skipped", { sessionId: id });
+      recordPersistentEvent("debug", "auto-resume", "Future-dated recovery skipped", { sessionRef: toSessionLogRef(id) });
       continue;
     }
     if (preferences.get(id)?.manualStop === true) { interrupted.delete(id); continue; }

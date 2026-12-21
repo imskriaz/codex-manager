@@ -47,6 +47,7 @@ vi.mock("../src/application/accounts/autoQueueOrder", async () => {
 import { registerQuotaRecoveryAutoResume } from "../src/services/quotaRecoveryAutoResume";
 import { recordAccountQuotaCheck } from "../src/services/quotaCheckCoordination";
 import { readRecordedSessionAccount } from '../src/services/sessionRecording';
+import * as diagnostics from "../src/utils/persistentLog";
 
 let account: CodexManagerAccountRecord, saved: Map<string, unknown>, context: ExtensionContext;
 let read: ReturnType<typeof vi.fn>, write: ReturnType<typeof vi.fn>, allowed: ReturnType<typeof vi.fn>;
@@ -76,6 +77,32 @@ const recover = () => {
     }
   };
 };
+
+it("holds an original-runtime recovery once despite repeated storage changes and rechecks after new turn evidence", async () => {
+  const key = "codexManager.quotaRecovery:test-home";
+  saved.set(key, true);
+  recover();
+  mocks.resume.mockResolvedValueOnce({ attempted: 1, opened: 0, failed: [
+    { sessionId: "held", message: "Original runtime required", held: "original-runtime-required" }
+  ] });
+  const log = vi.spyOn(diagnostics, "recordPersistentEvent");
+  try {
+    start();
+    await flush();
+    const changed = mocks.subscribe.mock.calls[0]![1] as (topics: Set<string>) => void;
+    for (let i = 0; i < 8; i++) { changed(new Set(["accounts"])); await flush(); }
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(mocks.resume).toHaveBeenCalledOnce();
+    expect(saved.get(key)).toBe(true);
+    expect(log.mock.calls.filter(call => call[2] === "Quota recovery blocked")).toEqual([
+      ["debug", "auto-resume", "Quota recovery blocked", expect.objectContaining({ reason: "waiting-for-original-runtime-or-dedicated-recovery" })]
+    ]);
+    mocks.liveListener?.({ type: "dashboard:codex-session-live", state: { sessionId: "held", status: "running" } });
+    await flush();
+    expect(mocks.resume).toHaveBeenCalledTimes(2);
+    expect(saved.get(key)).toBeUndefined();
+  } finally { log.mockRestore(); }
+});
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-10-31T00:00:00Z"));

@@ -301,15 +301,15 @@ export class AccountsWorkbench {
           if (signal.aborted) return;
           const message = formatAutoResumeResult(result);
           if (!message) {
-            return result.failed.length > 0 ? "saved-session-recovery-incomplete" as const : false;
+            return result.failed.some(failure => !failure.held) ? "saved-session-recovery-incomplete" as const : false;
           }
           void vscode.window.showInformationMessage(message);
           if (result.failed.length) {
-            console.warn("[codexManager] automatic session resume incomplete", message);
+            console.warn("[codexManager] automatic session resume incomplete", { failed: result.failed.length });
           } else {
-            console.info("[codexManager] automatic session resume complete", message);
+            console.info("[codexManager] automatic session resume complete", { opened: result.opened });
           }
-          return result.failed.length > 0 ? "saved-session-recovery-incomplete" as const : false;
+          return result.failed.some(failure => !failure.held) ? "saved-session-recovery-incomplete" as const : false;
         } catch (error) {
           if (signal.aborted) return;
           const detail = error instanceof Error ? error.message : String(error);
