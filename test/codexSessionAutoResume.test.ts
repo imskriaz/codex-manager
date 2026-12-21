@@ -717,10 +717,10 @@ describe("durable open conversation recovery", () => {
   });
 
   it.each(["managed capture", "open-tab capture", "restore"])(
-    "disables %s when Auto Switch is off even with Auto Resume saved on",
+    "disables %s when Auto Resume is off",
     async (operation) => {
       vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
-        get: (key: string, fallback?: unknown) => key === "autoResumeEnabled" ? true : key === "autoSwitchEnabled" ? false : fallback
+        get: (key: string, fallback?: unknown) => key === "autoResumeEnabled" ? false : fallback
       } as never);
       const state = createContext([first]);
       state.set([second], AUTO_RESUME_OPEN_SESSION_IDS_KEY);
@@ -734,13 +734,13 @@ describe("durable open conversation recovery", () => {
     }
   );
 
-  it("reacts immediately to parent off/on changes without rewriting the child preference", async () => {
+  it("reacts immediately to Auto Resume changes", async () => {
     vi.useFakeTimers();
-    let parent = true;
+    let enabled = true;
     const listeners = new Set<(event: vscode.ConfigurationChangeEvent) => unknown>();
     vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
       get: (key: string, fallback?: unknown) =>
-        key === "autoSwitchEnabled" ? parent : key === "autoResumeEnabled" ? true : fallback
+        key === "autoResumeEnabled" ? enabled : key === "autoSwitchEnabled" ? false : fallback
     } as never);
     vi.mocked(vscode.workspace.onDidChangeConfiguration).mockImplementation(listener => {
       listeners.add(listener);
@@ -754,19 +754,19 @@ describe("durable open conversation recovery", () => {
     const tracker = registerCodexSessionAutoResumeTracking(state.context);
     const changed = () => {
       for (const listener of [...listeners]) listener({
-        affectsConfiguration: (key: string) => key === "codexManager.autoSwitchEnabled"
+        affectsConfiguration: (key: string) => key === "codexManager.autoResumeEnabled"
       } as vscode.ConfigurationChangeEvent);
     };
     try {
       await vi.advanceTimersByTimeAsync(0);
       expect(state.read(AUTO_RESUME_OPEN_SESSION_IDS_KEY)).toEqual([first]);
-      parent = false;
+      enabled = false;
       changed();
       await vi.advanceTimersByTimeAsync(0);
       expect(state.read(AUTO_RESUME_OPEN_SESSION_IDS_KEY)).toBeUndefined();
       expect(vi.getTimerCount()).toBe(0);
       expect(selection).toHaveBeenCalledOnce();
-      parent = true;
+      enabled = true;
       changed();
       await vi.advanceTimersByTimeAsync(0);
       expect(state.read(AUTO_RESUME_OPEN_SESSION_IDS_KEY)).toEqual([first]);
@@ -927,6 +927,19 @@ describe("Codex session auto resume", () => {
     expect(state.context.workspaceState.update).toHaveBeenCalledOnce();
   });
 
+  it("saves a quota rejection that arrives during a running-session capture", async () => {
+    const state = createContext();
+    let finish!: (ids: string[]) => void;
+    const readRunning = vi.fn(() => new Promise<string[]>(resolve => { finish = resolve; }));
+    const capture = persistRunningCodexSessions(state.context, readRunning);
+    await vi.waitFor(() => expect(readRunning).toHaveBeenCalledOnce());
+    const rejection = persistRunningCodexSessions(state.context, async () => [id2], undefined, "quota-rejection");
+    finish([id1]);
+    await expect(capture).resolves.toEqual([id1]);
+    await expect(rejection).resolves.toEqual([id1, id2]);
+    expect(state.read()).toEqual([id1, id2]);
+  });
+
   it("coalesces duplicate restoration even when the editor fails", async () => {
     const state = createContext([id1]);
     const open = vi.fn(async () => {
@@ -1010,7 +1023,7 @@ describe("Codex session auto resume", () => {
   it.each([
     ["autoResumeEnabled", "managed"], ["autoSwitchEnabled", "managed"],
     ["autoResumeEnabled", "open"], ["autoSwitchEnabled", "open"]
-  ])("cancels %s during %s discovery and rejects its late result", async (setting, operation) => {
+  ])("honors changes to %s during %s discovery", async (setting, operation) => {
     let enabled = true;
     let changed: (() => void) | undefined;
     const dispose = vi.fn();
@@ -1018,7 +1031,7 @@ describe("Codex session auto resume", () => {
       get: (key: string) => key === setting ? enabled : true
     } as never);
     vi.mocked(vscode.workspace.onDidChangeConfiguration).mockImplementation((listener) => {
-      changed = () => listener({ affectsConfiguration: () => true });
+      changed = () => listener({ affectsConfiguration: key => key === `codexManager.${setting}` });
       return { dispose };
     });
     const state = createContext([id1]);
@@ -1034,15 +1047,20 @@ describe("Codex session auto resume", () => {
     await vi.waitFor(() => expect(changed).toBeDefined());
     enabled = false;
     changed?.();
-    expect(await captured).toEqual([]);
-    finish?.([id2]);
+    if (setting === "autoResumeEnabled") {
+      expect(await captured).toEqual([]);
+      finish?.([id2]);
+      expect(state.read()).toBeUndefined();
+    } else {
+      finish?.([id2]);
+      expect(await captured).toContain(id2);
+    }
     await Promise.resolve();
-    expect(state.read()).toBeUndefined();
     expect(dispose).toHaveBeenCalledOnce();
   });
 
   it.each(["autoResumeEnabled", "autoSwitchEnabled"])(
-    "aborts restoration immediately when %s turns off and never opens the next tab", async (setting) => {
+    "honors changes to %s while restoring tabs", async (setting) => {
     let enabled = true;
     let changed: (() => void) | undefined;
     const dispose = vi.fn();
@@ -1050,19 +1068,19 @@ describe("Codex session auto resume", () => {
       get: (key: string) => key === setting ? enabled : true
     } as never);
     vi.mocked(vscode.workspace.onDidChangeConfiguration).mockImplementation((listener) => {
-      changed = () => listener({ affectsConfiguration: () => true });
+      changed = () => listener({ affectsConfiguration: key => key === `codexManager.${setting}` });
       return { dispose };
     });
     const state = createContext([id1, id2]);
     const open = vi.fn(async (_id: string, signal?: AbortSignal) => {
       enabled = false;
       changed?.();
-      expect(signal?.aborted).toBe(true);
-      await new Promise(() => {});
+      expect(signal?.aborted).toBe(setting === "autoResumeEnabled");
+      if (signal?.aborted) await new Promise(() => {});
     });
     const result = await resumePersistedCodexSessions(state.context, open);
-    expect(result.failed).toHaveLength(2);
-    expect(open).toHaveBeenCalledOnce();
+    expect(result.failed).toHaveLength(setting === "autoResumeEnabled" ? 2 : 0);
+    expect(open).toHaveBeenCalledTimes(setting === "autoResumeEnabled" ? 1 : 2);
     expect(state.read()).toBeUndefined();
     expect(dispose).toHaveBeenCalledOnce();
   });

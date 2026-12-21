@@ -762,28 +762,32 @@ export function SettingsOverlay(props: {
                       enabled={props.settings.autoSwitchRefreshAllBeforeSwitchEnabled === true}
                       onToggle={(enabled) => patchAndSend("autoSwitchRefreshAllBeforeSwitchEnabled", enabled)}
                     />
-                    <SettingsToggleBlock
-                      title={props.copy.autoResumeTitle}
-                      sub={props.copy.autoResumeSub}
-                      enabled={props.settings.autoResumeEnabled === true}
-                      onToggle={(enabled) => patchAndSend("autoResumeEnabled", enabled)}
-                    />
-                    {props.settings.autoResumeEnabled ? <label class="settings-field">
-                      <span>Resume runtime</span>
-                      <select aria-label="Resume runtime" value={props.settings.autoResumeRuntime ?? 'original-first'} onChange={event => patchAndSend('autoResumeRuntime', event.currentTarget.value)}>
-                        <option value="original-first">Original runtime · 5s fallback</option>
-                        <option value="standalone">Standalone</option>
-                      </select>
-                    </label> : null}
-                    {props.settings.autoResumeEnabled && props.settings.standaloneQuotaFastResume !== undefined ? <SettingsToggleBlock
-                      title="Fast standalone quota recovery"
-                      sub="Continue verified standalone turns after switching to a verified account."
-                      enabled={props.settings.standaloneQuotaFastResume}
-                      onToggle={enabled => patchAndSend('standaloneQuotaFastResume', enabled)}
-                    /> : null}
                   </div>
                   <div class="settings-note">{props.copy.autoSwitchAnyNote}</div>
                 </div>
+              </SettingsToggleBlock>
+              <SettingsToggleBlock
+                title={props.copy.autoResumeTitle}
+                sub={props.copy.autoResumeSub}
+                className="settings-block-wide"
+                enabled={props.settings.autoResumeEnabled === true}
+                onToggle={(enabled) => patchAndSend("autoResumeEnabled", enabled)}
+              >
+                {props.settings.autoResumeEnabled ? <div class="settings-integration-grid">
+                  <label class="settings-field">
+                    <span>Resume runtime</span>
+                    <select aria-label="Resume runtime" value={props.settings.autoResumeRuntime ?? 'original-first'} onChange={event => patchAndSend('autoResumeRuntime', event.currentTarget.value)}>
+                      <option value="original-first">Original runtime · 5s fallback</option>
+                      <option value="standalone">Standalone</option>
+                    </select>
+                  </label>
+                  {props.settings.standaloneQuotaFastResume !== undefined ? <SettingsToggleBlock
+                    title="Fast standalone quota recovery"
+                    sub="Continue verified standalone turns after switching to a verified account."
+                    enabled={props.settings.standaloneQuotaFastResume}
+                    onToggle={enabled => patchAndSend('standaloneQuotaFastResume', enabled)}
+                  /> : null}
+                </div> : null}
               </SettingsToggleBlock>
               <SettingsToggleBlock settingKey="modelCapacityTagsEnabled" title="Capacity tags" sub="Add C1, C2 and higher account tags after capacity errors. Tags age out and clear after a successful turn." className="settings-block-wide" enabled={props.settings.modelCapacityTagsEnabled !== false} onToggle={enabled => patchAndSend('modelCapacityTagsEnabled', enabled)}>
                 <div class="settings-capacity-controls" hidden={props.settings.modelCapacityTagsEnabled === false && (!props.settings.autoSwitchEnabled || props.settings.modelCapacityAutoSwitchEnabled === false)}>

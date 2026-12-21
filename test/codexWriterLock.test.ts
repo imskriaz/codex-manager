@@ -12,6 +12,7 @@ vi.mock("child_process", async (importOriginal) => {
     if (/(?:^|[\\/])powershell\.exe$/i.test(String(args[0])) && probe.nativeMode) {
       probe.calls.push({ command: args[0], args: args[1], options: args[2] });
       if (probe.nativeMode === 'held') { args.at(-1)(null, JSON.stringify(probe.held.map(path => ({ path, ownerStartedAt: null })))); return {}; }
+      if (probe.nativeMode === 'clear') { args.at(-1)(null, '[]'); return {}; }
       if (probe.nativeMode === "slow") { setTimeout(() => args.at(-1)(null, "[]"), 5200); return {}; }
       if (probe.nativeMode === "owner-timeout") {
         if (!args[1].includes("-LocksOnly")) args.at(-1)(Object.assign(new Error("Owner lookup timed out"), { killed: true }));
@@ -94,7 +95,7 @@ describe("writer lock evidence", () => {
     await expect(readRunningCodexSessionIds(root)).rejects.toThrow("incomplete data");
     probe.nativeMode = "recover";
     await expect(readRunningCodexSessionIds(root)).resolves.toEqual([]);
-    expect(probe.calls).toHaveLength(2);
+    expect(probe.calls.map(call => call.args.includes('-LocksOnly'))).toEqual([false, true, false]);
   });
   it.skipIf(process.platform !== "win32")("checks byte-range locks when Windows owner lookup times out", async () => {
     const idle = await fixture();
@@ -163,6 +164,7 @@ describe("writer lock evidence", () => {
   });
   it("uses a held OS lock without a transcript start marker and clears it when released", async () => {
     const root = await fixture();
+    probe.nativeMode = "clear";
     probe.code = "EBUSY";
     await expect(readCodexCliSessionSummary(id, root)).resolves.toMatchObject({ status: "running", locked: true });
     await expect(readRunningCodexSessionIds(root)).resolves.toEqual([id]);

@@ -777,9 +777,10 @@ describe("native App Server new sessions", () => {
       expect(await cancelCodexCliSessionTurn(id)).toBe(false);
       if (scenario !== "finished") await appendFile(transcript, scenario === "changed" ? event("task_started", "different-turn") + event("task_complete", "different-turn") : event(scenario === "cancelled" ? "turn_aborted" : "task_complete"));
       if (scenario === "changed") {
-        await vi.waitFor(() => expect(log).toHaveBeenCalledWith("warning", "session-resume", "Restored native turn ended without confirmed completion", expect.anything(), expect.any(Error)));
-        expect(log).toHaveBeenCalledWith("warning", "session-turn", "Official native turn observation ended", expect.objectContaining({ status: "disconnected", completionConfirmed: false }), expect.any(Error));
-        expect(updates).toHaveLength(1);
+        await vi.waitFor(() => expect(updates.map(update => update.status)).toEqual(["running", "running", "completed"]));
+        expect(updates[1]?.streamId).not.toBe(updates[0]?.streamId);
+        expect(updates[2]?.streamId).toBe(updates[1]?.streamId);
+        expect(log).toHaveBeenCalledWith("debug", "session-turn", "Official native turn observation ended", expect.objectContaining({ status: "superseded", completionConfirmed: false }), undefined);
       } else {
         await vi.waitFor(() => expect(updates).toHaveLength(2));
         expect(updates[1]?.status).toBe(scenario === "cancelled" ? "cancelled" : "completed");

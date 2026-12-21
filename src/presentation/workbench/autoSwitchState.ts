@@ -27,6 +27,7 @@ const GLOBAL_STATE_KEY = "codexManager.autoSwitchRuntimeState";
 const DASHBOARD_NOTICE_TTL_MS = 2 * 60_000;
 
 const state: AutoSwitchRuntimeState = {};
+const committedSwitchListeners = new Set<(accountId: string) => void>();
 let extensionContext: vscode.ExtensionContext | undefined;
 let lockUpdatePending = false;
 let lockReleased = false;
@@ -135,6 +136,13 @@ export function recordAutoSwitchReason(reason: CodexAutoSwitchReason): void {
     matchedRules: [...reason.matchedRules]
   };
   persist();
+  if (reason.fromAccountId !== reason.toAccountId)
+    for (const listener of committedSwitchListeners) listener(reason.toAccountId);
+}
+
+export function onDidCommitAutoSwitch(listener: (accountId: string) => void): () => void {
+  committedSwitchListeners.add(listener);
+  return () => { committedSwitchListeners.delete(listener); };
 }
 
 export function queueAutoSwitchNotice(message: string, accountId?: string): void {

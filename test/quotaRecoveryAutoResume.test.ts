@@ -49,6 +49,7 @@ import { recordAccountQuotaCheck } from "../src/services/quotaCheckCoordination"
 import { readRecordedSessionAccount } from '../src/services/sessionRecording';
 import * as diagnostics from "../src/utils/persistentLog";
 import * as standaloneQuota from "../src/services/standaloneQuotaState";
+import { recordAutoSwitchReason } from "../src/presentation/workbench/autoSwitchState";
 
 let account: CodexManagerAccountRecord, saved: Map<string, unknown>, context: ExtensionContext;
 let read: ReturnType<typeof vi.fn>, write: ReturnType<typeof vi.fn>, allowed: ReturnType<typeof vi.fn>;
@@ -105,6 +106,64 @@ it('supplies the current-runtime fallback only with fresh quota and matching acc
     if (original) Object.defineProperty(vscode.env, 'appHost', original);
     else Reflect.deleteProperty(vscode.env, 'appHost');
   }
+});
+
+it('captures a confirmed standalone quota rejection even when no running-session snapshot was saved', async () => {
+  const original = Object.getOwnPropertyDescriptor(vscode.env, 'appHost');
+  Object.defineProperty(vscode.env, 'appHost', { configurable: true, value: 'node' });
+  const dedicated = vi.spyOn(standaloneQuota, 'hasPendingStandaloneQuotaRecovery').mockReturnValueOnce(true).mockReturnValue(false);
+  try {
+    recover();
+    services.push(registerQuotaRecoveryAutoResume(context, { listAccounts: read } as unknown as AccountsRepository,
+      allowed, undefined, { observeRejectedTurns: false }));
+    await flush();
+    const reject = (sessionId: string, error: string) => mocks.liveListener?.({
+      type: 'dashboard:codex-session-live',
+      state: { sessionId, streamId: sessionId, status: 'failed', error }
+    });
+    reject('capacity', 'Selected model is at capacity');
+    reject('dedicated', 'You have hit your usage limit');
+    await flush();
+    expect(mocks.capture).not.toHaveBeenCalled();
+    reject('interrupted', 'You have hit your usage limit');
+    await flush();
+    expect(mocks.capture.mock.calls.some(([, readSaved]) => typeof readSaved === 'function')).toBe(true);
+    const [, readSaved] = mocks.capture.mock.calls.find(([, readSaved]) => typeof readSaved === 'function')!;
+    await expect(readSaved()).resolves.toEqual(['interrupted']);
+  } finally {
+    dedicated.mockRestore();
+    if (original) Object.defineProperty(vscode.env, 'appHost', original);
+    else Reflect.deleteProperty(vscode.env, 'appHost');
+  }
+});
+
+it('rechecks a held writer without requiring a new turn event', async () => {
+  saved.set('codexManager.quotaRecovery:test-home', true);
+  recover();
+  mocks.resume.mockResolvedValueOnce({ attempted: 1, opened: 0, failed: [{ sessionId: 'held', message: 'Writer is busy', held: 'writer-release-pending' }] });
+  start();
+  await flush();
+  await vi.advanceTimersByTimeAsync(59_999);
+  expect(mocks.resume).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(mocks.resume).toHaveBeenCalledTimes(2);
+});
+
+it.each([true, false])('checks a committed switch before an account poll and respects Auto Resume enabled=%s', async enabled => {
+  recover();
+  account = { ...account, id: 'replacement' };
+  mocks.enabled.mockReturnValue(enabled);
+  const log = vi.spyOn(diagnostics, 'recordPersistentEvent');
+  try {
+    start();
+    recordAutoSwitchReason({
+      fromAccountId: 'previous', toAccountId: 'replacement', fromEmail: 'previous@example.com', toEmail: 'replacement@example.com',
+      trigger: 'hourly', matchedRules: ['quota'], hourlyThreshold: 10, weeklyThreshold: 10, createdAt: Date.now()
+    });
+    await flush();
+    expect(mocks.resume).toHaveBeenCalledTimes(enabled ? 1 : 0);
+    if (!enabled) expect(log).toHaveBeenCalledWith('debug', 'auto-resume', 'Quota recovery blocked', expect.objectContaining({ reason: 'auto-resume-disabled' }));
+  } finally { log.mockRestore(); }
 });
 
 it("holds an original-runtime recovery once despite repeated storage changes and rechecks after new turn evidence", async () => {
@@ -327,7 +386,7 @@ it('captures a quota-failed private turn once and refreshes quota without waitin
   const message = { type: 'dashboard:codex-session-live', state: { sessionId: 'failed-session', streamId: 'failed-stream', status: 'failed', error: 'usage limit reached' } };
   mocks.liveListener!(message); mocks.liveListener!(message);
   await tick();
-  expect(mocks.capture).toHaveBeenCalledWith(context, expect.any(Function));
+  expect(mocks.capture).toHaveBeenCalledWith(context, expect.any(Function), undefined, "quota-rejection");
   const capture = mocks.capture.mock.calls.find(call => call[1])?.[1];
   expect(await capture()).toEqual(['failed-session']);
   expect(vscode.commands.executeCommand).toHaveBeenCalledWith('codexManager.refreshQuota', account);
@@ -559,7 +618,7 @@ it.each(['node', 'desktop'])('captures first-turn quota rejection in %s and wait
   vi.mocked(vscode.commands.executeCommand).mockResolvedValueOnce(undefined);
   mocks.liveListener!({ type: 'dashboard:codex-session-live', state: { sessionId: 'first-turn', streamId: 'rejected-stream', status: 'failed', error: 'You’ve hit your usage limit.' } });
   await flush();
-  expect(mocks.capture).toHaveBeenCalledWith(context, expect.any(Function));
+  expect(mocks.capture).toHaveBeenCalledWith(context, expect.any(Function), undefined, "quota-rejection");
   expect(mocks.resume).not.toHaveBeenCalled();
   account.lastQuotaAt = Date.now();
   recordAccountQuotaCheck(account); await flush();
@@ -591,7 +650,7 @@ it.each(['missing', 'disabled', 'ownership'])('durably captures interruption bef
   if (reason === 'ownership') allowed.mockReturnValue(false);
   mocks.liveListener!({ type: 'dashboard:codex-session-live', state: { sessionId: 'retained-session', streamId: 'retained-stream', status: 'failed', error: 'usage limit reached' } });
   await flush();
-  expect(mocks.capture).toHaveBeenCalledWith(context, expect.any(Function));
+  expect(mocks.capture).toHaveBeenCalledWith(context, expect.any(Function), undefined, "quota-rejection");
   const capture = mocks.capture.mock.calls.find(call => call[1])?.[1];
   expect(await capture()).toEqual(['retained-session']);
   expect(saved.get('codexManager.quotaRecovery:test-home')).toBe(true);

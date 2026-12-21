@@ -86,17 +86,17 @@ describe("5-hour quota control defaults", () => {
         get: (key: string, fallback?: unknown) => values[key as keyof typeof values] ?? fallback,
         update
       } as never);
-      expect(isAutoResumeEnabled()).toBe(autoSwitchEnabled && autoResumeEnabled);
+      expect(isAutoResumeEnabled()).toBe(autoResumeEnabled);
       expect(new ExtensionSettingsStore().getDashboardSettings().autoResumeEnabled)
-        .toBe(autoSwitchEnabled && autoResumeEnabled);
+        .toBe(autoResumeEnabled);
       expect(update).not.toHaveBeenCalled();
       expect(values.autoResumeEnabled).toBe(autoResumeEnabled);
     }
   );
 
-  it("keeps resume inactive when its parent is missing or malformed", () => {
-    for (const parent of [undefined, "true", "false", 1]) {
-      const config = { get: (key: string) => key === "autoResumeEnabled" ? true : parent } as never;
+  it("keeps resume inactive when its own value is malformed", () => {
+    for (const value of [undefined, "true", "false", 1]) {
+      const config = { get: (key: string) => key === "autoResumeEnabled" ? value : true } as never;
       expect(isAutoResumeEnabled(config)).toBe(false);
     }
   });

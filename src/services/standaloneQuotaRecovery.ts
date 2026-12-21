@@ -168,6 +168,8 @@ export function registerStandaloneQuotaRecovery(
       const generation = await repo.readManualAccountSelectionGeneration();
       let replacement = source;
       if (homeAuth === job.auth) {
+        const switchEnabled = () => getCodexManagerConfiguration().get<boolean>('autoSwitchEnabled', true) === true;
+        if (!switchEnabled()) { defer('auto-switch-disabled'); return; }
         const delayMs = getAutoSwitchDelayMs();
         const dueAt = job.createdAt + delayMs;
         const remainingMs = dueAt - Date.now();
@@ -202,7 +204,7 @@ export function registerStandaloneQuotaRecovery(
             assertCurrent();
             const candidate = await repo.getAccount(backup.id);
             const tokens = await repo.getTokens(backup.id, { bypassCache: true });
-            if (!candidate || !available(candidate) || !tokens || needsTokenRefresh(tokens, 0) ||
+            if (!switchEnabled() || !candidate || !available(candidate) || !tokens || needsTokenRefresh(tokens, 0) ||
               !quotaUsable(candidate) || candidate.lastQuotaAt !== backup.lastQuotaAt ||
               !hasStandaloneQuotaVerification(home, candidate, binding) ||
               JSON.stringify(candidate.quotaSummary) !== JSON.stringify(backup.quotaSummary) ||

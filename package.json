@@ -237,7 +237,7 @@
           "type": "boolean",
           "scope": "machine",
           "default": true,
-          "markdownDescription": "With Auto Switch on, continue eligible active goals while the host is running and recover unfinished parent chats after restart, using official Codex tabs in VS Code or private turns in standalone. Also permits bounded standalone capacity retries. Per-session overrides apply; paused goals stay paused."
+          "markdownDescription": "Continue eligible active goals and recover unfinished chats after an account switch or host restart. Auto Switch controls automatic account selection separately. Per-session overrides, explicit Stop, and goal Pause still apply."
         },
         "codexManager.crossWindowAccountModeEnabled": {
           "type": "boolean",

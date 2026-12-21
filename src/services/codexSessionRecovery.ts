@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as vscode from "vscode";
-import { CodexNativeOwnerUnavailableError, CodexSessionWriterConflictError, observeRunningCodexSession, readCodexCliSessionSummary, readManuallyStoppedCodexSessionIds, readQuotaInterruptedCodexSessionIds, resolveCodexHome, resumeCodexSessionGoal, resumeQuotaInterruptedSessionInCurrentRuntime, sendCodexCliSessionMessage, toSessionLogRef } from "./codexSessionResume";
+import { CodexNativeOwnerUnavailableError, CodexQuotaContinuationAlreadyRequestedError, CodexSessionWriterConflictError, observeRunningCodexSession, readCodexCliSessionSummary, readManuallyStoppedCodexSessionIds, readQuotaInterruptedCodexSessionIds, resolveCodexHome, resumeCodexSessionGoal, resumeQuotaInterruptedSessionInCurrentRuntime, sendCodexCliSessionMessage, toSessionLogRef } from "./codexSessionResume";
 import { waitWithin } from "../utils/concurrency";
 import { recordPersistentEvent, runWithDebugOperation } from "../utils/persistentLog";
 import { isExplicitSessionGoalPause } from "./codexSessionGoals";
@@ -21,10 +21,13 @@ export const ORIGINAL_RUNTIME_GRACE_MS = 5_000;
 export const RECOVERY_SESSION_INSPECTION_MS = 20_000;
 
 export class CodexRecoveryHeldError extends Error {
-  constructor(readonly reason: "original-runtime-required" | "dedicated-quota-recovery-pending") {
-    super(reason === "original-runtime-required"
-      ? "Resume this quota-interrupted conversation in its original runtime. Saved work was retained."
-      : "Standalone quota recovery is still pending for this conversation.");
+  constructor(readonly reason: "original-runtime-required" | "dedicated-quota-recovery-pending" | "writer-release-pending" | "continuation-already-requested") {
+    super({
+      "original-runtime-required": "Resume this quota-interrupted conversation in its original runtime. Saved work was retained.",
+      "dedicated-quota-recovery-pending": "Standalone quota recovery is still pending for this conversation.",
+      "writer-release-pending": "The original runtime still owns this conversation. Auto Resume will recheck after the writer releases it.",
+      "continuation-already-requested": "A continuation was already requested for this failed turn. Open the conversation to confirm its latest turn."
+    }[reason]);
     this.name = "CodexRecoveryHeldError";
   }
 }
@@ -109,6 +112,8 @@ function resumeCodexSessionWorkInternal(sessionId: string, signal: AbortSignal |
       else if (nativeRunning !== true) {
         session = await waitWithin(readCodexCliSessionSummary(sessionId, home, false), RECOVERY_SESSION_INSPECTION_MS, 'Fallback ownership could not be verified.', controller.signal);
         if (preferredSurface === 'desktop' && session?.status === 'idle' && (session.locked || session.writerLocked)) desktopQueue = true;
+        else if (session?.status === 'idle' && verifyQuotaFallback && (session.locked || session.writerLocked))
+          throw new CodexRecoveryHeldError('writer-release-pending');
         else if (session?.status !== 'running' && (!session || session.status !== 'idle' || session.locked || session.writerLocked))
           throw new Error('The original runtime did not resume within 5 seconds and ownership is not released. Recovery was kept; manual actions remain available.');
         privateFallback = !desktopQueue;
@@ -162,12 +167,18 @@ function resumeCodexSessionWorkInternal(sessionId: string, signal: AbortSignal |
     }
     if (origin !== "user" && vscode.env.appHost === "node" && session.interrupted &&
         (await readQuotaInterruptedCodexSessionIds(home, [sessionId], controller.signal)).includes(sessionId)) {
-      if (origin !== 'automatic' || !verifyQuotaFallback || !privateFallback || desktopQueue || session.locked || session.writerLocked)
+      if (origin !== 'automatic' || !verifyQuotaFallback)
         throw new CodexRecoveryHeldError("original-runtime-required");
+      if (desktopQueue || session.locked || session.writerLocked)
+        throw new CodexRecoveryHeldError("writer-release-pending");
       phase = 'quota-runtime-fallback';
       route('private-app-server', 'quota-interruption-check-current-runtime');
       const result = await waitWithin(resumeQuotaInterruptedSessionInCurrentRuntime(home, session, verifyQuotaFallback, controller.signal),
-        75_000, 'The quota continuation was not confirmed. Check the conversation before retrying.', controller.signal);
+        75_000, 'The quota continuation was not confirmed. Check the conversation before retrying.', controller.signal).catch(error => {
+        if (error instanceof CodexSessionWriterConflictError) throw new CodexRecoveryHeldError('writer-release-pending');
+        if (error instanceof CodexQuotaContinuationAlreadyRequestedError) throw new CodexRecoveryHeldError('continuation-already-requested');
+        throw error;
+      });
       recordPersistentEvent('info', 'session-resume', 'Current runtime quota recovery checked', { ...identity, outcome: result, goalStatus });
       return result;
     }

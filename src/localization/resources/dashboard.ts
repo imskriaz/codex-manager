@@ -177,7 +177,7 @@ const en: DashboardCopy = {
     "Reload VS Code after switching accounts.",
   autoResumeTitle: "Auto resume sessions",
   autoResumeSub:
-    "Open unfinished chats in official Codex conversation tabs after a VS Code restart, then resume when ready. Paused goals stay paused.",
+    "Continue eligible unfinished chats after an account switch or host restart. Paused goals stay paused.",
   autoSwitchLockMinutesTitle: "Temporary Lock Duration",
   autoSwitchLockMinutesSub:
     "Keep the current account for this long.",

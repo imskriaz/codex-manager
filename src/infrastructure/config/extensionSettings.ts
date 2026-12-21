@@ -188,9 +188,7 @@ export function getCapacityHistoryRetentionDays(config = getCodexManagerConfigur
 }
 
 export function isAutoResumeEnabled(config = getCodexManagerConfiguration()): boolean {
-  return (
-    config.get<boolean>("autoSwitchEnabled", true) === true && config.get<boolean>("autoResumeEnabled", true) === true
-  );
+  return config.get<boolean>("autoResumeEnabled", true) === true;
 }
 
 export function getAutoRefreshMinutes(): number {

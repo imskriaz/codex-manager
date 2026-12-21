@@ -29,7 +29,7 @@ const PER_SESSION_OPEN_TIMEOUT_MS = 135_000;
 const STORAGE_TIMEOUT_MS = 5_000;
 const EMPTY_STARTUP_RETRY_DELAYS_MS = [1_000, 2_000] as const;
 type AutoResumeContext = Pick<vscode.ExtensionContext, "workspaceState">;
-type OperationKind = "capture" | "restore" | "quotaRestore" | "track" | "close";
+type OperationKind = "capture" | "quotaCapture" | "restore" | "quotaRestore" | "track" | "close";
 type Operations = { tail: Promise<unknown> } & Partial<Record<OperationKind, Promise<unknown>>>;
 const operations = new WeakMap<object, Operations>();
 const pendingWrites = new WeakMap<object, Promise<void>>();
@@ -130,7 +130,7 @@ function serialize<T>(context: AutoResumeContext, kind: OperationKind, operation
   void next
     .finally(() => {
       delete owner[kind];
-      if (!owner.capture && !owner.restore && !owner.quotaRestore && !owner.track && !owner.close) operations.delete(context.workspaceState);
+      if (Object.keys(owner).length === 1) operations.delete(context.workspaceState);
     })
     .catch(() => undefined);
   return next;
@@ -375,9 +375,10 @@ export function persistRunningCodexSessions(
   readRunningSessionIds: (signal?: AbortSignal) => Promise<string[]> = (signal) =>
     readAutoResumeCodexSessionIds(undefined, undefined, undefined, signal, "running", undefined, readRecentRunningCodexSessionIds(), undefined,
       normalizeIds([...readPersistedSessionIds(context), ...readPersistedSessionIds(context, true)])),
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  source: "running-session-capture" | "quota-rejection" = "running-session-capture"
 ): Promise<string[]> {
-  return serialize(context, "capture", () => runWithDebugOperation("auto-resume", "Capture running sessions", async () => {
+  return serialize(context, source === "quota-rejection" ? "quotaCapture" : "capture", () => runWithDebugOperation("auto-resume", "Capture running sessions", async () => {
     signal?.throwIfAborted();
     const deadline = Date.now() + OPERATION_TIMEOUT_MS;
     if (!isAutoResumeAvailable()) {
@@ -436,7 +437,7 @@ export function persistRunningCodexSessions(
       changed?.dispose();
       signal?.removeEventListener("abort", abort);
     }
-  }, { source: "running-session-capture" }, ids => ({ savedCount: ids.length })));
+  }, { source }, ids => ({ savedCount: ids.length })));
 }
 
 /** Capture running parents and their open tabs before a managed reload. */
@@ -757,6 +758,8 @@ export function resumePersistedCodexSessions(
     const changed = onDidChangeConfiguration((event) => {
       if (!isAutoResumeAvailable())
         controller.abort(new Error("Auto Resume was turned off. Remaining sessions were not reopened."));
+      else if (event.affectsConfiguration("codexManager.autoResumeRuntime"))
+        controller.abort(new Error("The Auto Resume runtime changed. Remaining conversations were kept for recovery."));
       else if (event.affectsConfiguration("codexManager.codexHome"))
         controller.abort(new Error("The Codex home changed. Saved recovery was retained for its original home."));
     });
@@ -835,6 +838,8 @@ export function resumePersistedCodexSessions(
       unrestoredOpenSnapshots.delete(context.workspaceState);
       let remaining = [...ids];
       const result: AutoResumeResult = { attempted: ids.length, opened: 0, failed: [] };
+      let started = 0;
+      let alreadyRunning = 0;
       const titleRecords: Array<{ sessionId: string; title: string; status: "opened" | "failed" }> = [];
       autoResumeTitles.set(result, titleRecords);
       try {
@@ -920,8 +925,8 @@ export function resumePersistedCodexSessions(
           continue;
         }
         recordPersistentEvent("info", "auto-resume", "Conversation recovery confirmed", { sessionRef: toSessionLogRef(id), outcome: outcome ?? "confirmed" });
-        if (outcome === "running") result.alreadyRunning = (result.alreadyRunning ?? 0) + 1;
-        if (outcome === "continued" || outcome === "goal") result.started = (result.started ?? 0) + 1;
+        if (outcome === "running") alreadyRunning++;
+        if (outcome === "continued" || outcome === "goal") started++;
         if (outcome !== "idle") {
           if (title) titleRecords.push({ sessionId: id, title, status: "opened" });
           result.opened += 1;
@@ -931,9 +936,10 @@ export function resumePersistedCodexSessions(
       }
       if (!isAutoResumeAvailable()) await clearIds(context, Date.now() + STORAGE_TIMEOUT_MS);
       recordPersistentEvent("info", "auto-resume", "Saved conversation recovery finished", {
-        attempted: result.attempted, opened: result.opened, started: result.started ?? 0,
-        alreadyRunning: result.alreadyRunning ?? 0, failed: result.failed.length, remaining: remaining.length
+        attempted: result.attempted, opened: result.opened, started, alreadyRunning,
+        failed: result.failed.length, remaining: remaining.length
       });
+      if (verifyQuotaFallback) Object.assign(result, { started, alreadyRunning });
       return result;
     } catch (error) {
       if (!isAutoResumeAvailable()) {

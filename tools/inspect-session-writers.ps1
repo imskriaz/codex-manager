@@ -7,7 +7,8 @@ param(
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
-if (!$LocksOnly) {
+$inspectOwner = !$LocksOnly -and [bool]$SessionId
+if ($inspectOwner) {
 Add-Type -TypeDefinition @'
 using System;
 using System.Diagnostics;
@@ -81,6 +82,7 @@ public static class CodexWriterOwners {
 $held = @()
 $pattern = if ($SessionId) { "$SessionId.lock" } else { '*.lock' }
 foreach ($file in [IO.Directory]::EnumerateFiles($Directory, $pattern)) {
+    if ([IO.Path]::GetFileNameWithoutExtension($file) -notmatch '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$') { continue }
     $stream = $null
     $locked = $false
     try {
@@ -96,7 +98,7 @@ foreach ($file in [IO.Directory]::EnumerateFiles($Directory, $pattern)) {
     } finally { if ($stream) { $stream.Dispose() } }
     if ($locked) {
         $startedAt = $null
-        if (!$LocksOnly) { $startedAt = [CodexWriterOwners]::StartedAt($file) }
+        if ($inspectOwner) { $startedAt = [CodexWriterOwners]::StartedAt($file) }
         $held += @{ path = $file; ownerStartedAt = $startedAt }
     }
 }

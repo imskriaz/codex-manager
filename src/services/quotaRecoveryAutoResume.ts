@@ -6,6 +6,7 @@ import { recordPersistentEvent, runWithDebugOperation, toLogRef } from "../utils
 import { getAccountAutoQueuePolicy, toAutoQueueOrderValue } from "../application/accounts/autoQueueOrder";
 import { isAutoQueueSnapshotFresh } from "../domain/autoQueuePolicy";
 import { needsWindowReloadForAccount } from "../presentation/workbench/windowRuntimeAccount";
+import { onDidCommitAutoSwitch } from "../presentation/workbench/autoSwitchState";
 import { resolveCodexHome } from "./codexSessionResume";
 import {
   formatAutoResumeResult,
@@ -22,7 +23,7 @@ import { getSqliteStateStore } from "../storage/sqliteState";
 import { onDidChangeConfiguration } from "../storage/configurationEvents";
 import { readRecordedSessionAccount } from './sessionRecording';
 import { getCodexManagerConfiguration } from '../infrastructure/config/extensionSettings';
-import { readStandaloneQuotaAuth, standaloneQuotaTokenBinding } from './standaloneQuotaState';
+import { hasPendingStandaloneQuotaRecovery, readStandaloneQuotaAuth, standaloneQuotaTokenBinding } from './standaloneQuotaState';
 
 const MAX_RECOVERY_ATTEMPTS = 3;
 
@@ -40,6 +41,7 @@ export function registerQuotaRecoveryAutoResume(
     retryAt = 0;
   let exhaustionHome: string | undefined;
   let observedAccountId: string | undefined;
+  let committedSwitch: { home: string; accountId: string } | undefined;
   const interrupted = new Set<string>();
   const observedFailures = new Set<string>();
   let quotaRefresh: { accountId?: string } | undefined, lastFailureAt = 0;
@@ -52,6 +54,7 @@ export function registerQuotaRecoveryAutoResume(
   let retryHome: string | undefined;
   let lastBlocker: string | undefined;
   const heldSessions = new Set<string>();
+  let writerRecheckAt = 0;
   const reportBlocker = (reason: string, accountId?: string) => {
     const key = JSON.stringify([reason, accountId, attempts]);
     if (key === lastBlocker) return;
@@ -91,6 +94,7 @@ export function registerQuotaRecoveryAutoResume(
     retryTimer = undefined;
     lastBlocker = undefined;
     heldSessions.clear();
+    writerRecheckAt = 0;
   };
   const scheduleRetry = (reason: string, count = attempts) => {
     if (retryTimer) clearTimeout(retryTimer);
@@ -126,6 +130,8 @@ export function registerQuotaRecoveryAutoResume(
       }
       let pending = context.workspaceState.get<boolean>(key) === true;
       if (!isAutoResumeAvailable()) {
+        if (pending || committedSwitch?.home === home) reportBlocker("auto-resume-disabled", committedSwitch?.accountId);
+        committedSwitch = undefined;
         const needsSelection = switchEnabled() && lastFailureAccountId && !selectionAccepted;
         if (!needsSelection) resetRetry();
         exhaustionHome = undefined;
@@ -150,7 +156,7 @@ export function registerQuotaRecoveryAutoResume(
       }
       if (interrupted.size) {
         const captured = [...interrupted];
-        await persistRunningCodexSessions(context, () => Promise.resolve(captured));
+        await persistRunningCodexSessions(context, () => Promise.resolve(captured), undefined, "quota-rejection");
         for (const id of captured) interrupted.delete(id);
         await waitWithin(Promise.resolve(context.workspaceState.update(key, true)), 5_000, 'Session recovery could not be saved.');
         pending = true;
@@ -162,7 +168,9 @@ export function registerQuotaRecoveryAutoResume(
         if (pending) reportBlocker(!active ? "no-active-account" : active.enabled === false ? "active-account-disabled" : "active-account-not-owned", active?.id);
         return;
       }
-      const switched = observedAccountId !== undefined && observedAccountId !== active.id;
+      const switchWasCommitted = committedSwitch?.home === home && committedSwitch.accountId === active.id;
+      const switched = switchWasCommitted || observedAccountId !== undefined && observedAccountId !== active.id;
+      if (switchWasCommitted) committedSwitch = undefined;
       observedAccountId = active.id;
       // A replacement account must not inherit the failed account's retry delay.
       if (Date.now() < retryAt && !switched) return;
@@ -195,7 +203,7 @@ export function registerQuotaRecoveryAutoResume(
         const latest = (await waitWithin(repo.listAccounts(), 5_000, 'Quota recovery could not verify the active account.'))
           .find(account => account.isActive);
         return !disposed && home === resolveCodexHome() && isAutoResumeAvailable() && latest?.id === active.id &&
-          latest.enabled !== false && !latest.resetCreditAttempt && canUseAccount(latest.id) && !needsWindowReloadForAccount(latest.id) &&
+          latest.enabled !== false && !latest.resetCreditAttempt && !scheduledSelection && canUseAccount(latest.id) && !needsWindowReloadForAccount(latest.id) &&
           (!quotaRefresh || Boolean(quotaRefresh.accountId && quotaRefresh.accountId !== latest.id)) &&
           (lastFailureAt === 0 || Boolean(lastFailureAccountId && lastFailureAccountId !== latest.id) || (latest.lastQuotaAt ?? 0) >= lastFailureAt) &&
           accountQuotaAvailability(latest) === 'available' && isAutoQueueSnapshotFresh(toAutoQueueOrderValue(latest), getAccountAutoQueuePolicy());
@@ -225,6 +233,10 @@ export function registerQuotaRecoveryAutoResume(
         return;
       }
       if (!pending) { lastBlocker = undefined; return; }
+      if (writerRecheckAt && Date.now() >= writerRecheckAt) {
+        recordPersistentEvent('debug', 'auto-resume', 'Rechecking after the original writer had time to release', { held: heldSessions.size });
+        resetRetry();
+      }
       const blocker = heldSessions.size ? "waiting-for-original-runtime-or-dedicated-recovery" :
         scheduledSelection ? "scheduled-switch-pending" :
         attempts >= MAX_RECOVERY_ATTEMPTS ? "retry-limit-reached" :
@@ -247,7 +259,10 @@ export function registerQuotaRecoveryAutoResume(
           if (observeRejectedTurns) throw error;
           recordPersistentEvent('warning', 'auto-resume', 'Account switch capture deferred; checking saved recovery', undefined, error);
         });
-        if (!await canResume()) return undefined;
+        if (!await canResume()) {
+          reportBlocker("account-no-longer-ready", active.id);
+          return undefined;
+        }
         let replacementAuth: string | undefined;
         const verifyQuotaFallback = async () => {
           if (!await canResume()) return false;
@@ -255,7 +270,10 @@ export function registerQuotaRecoveryAutoResume(
             readStandaloneQuotaAuth(home),
             waitWithin(repo.getTokens(active.id, { bypassCache: true }), 5_000, 'The replacement account credentials could not be verified.')
           ]);
-          if (!savedAuth || savedAuth !== standaloneQuotaTokenBinding(tokens) || replacementAuth && replacementAuth !== savedAuth) return false;
+          if (!savedAuth || savedAuth !== standaloneQuotaTokenBinding(tokens) || replacementAuth && replacementAuth !== savedAuth) {
+            reportBlocker("replacement-credentials-changed-or-unavailable", active.id);
+            return false;
+          }
           replacementAuth = savedAuth;
           return canResume();
         };
@@ -279,6 +297,13 @@ export function registerQuotaRecoveryAutoResume(
         if (retryTimer) clearTimeout(retryTimer);
         retryTimer = undefined;
         retryAt = 0;
+        if (result.failed.some(failure => failure.held === 'writer-release-pending')) {
+          const delayMs = 60_000;
+          writerRecheckAt = Date.now() + delayMs;
+          recordPersistentEvent('debug', 'auto-resume', 'Writer release recheck scheduled', { delayMs, dueAt: writerRecheckAt, held: heldSessions.size });
+          retryTimer = setTimeout(() => { retryTimer = undefined; void check(); }, delayMs);
+          retryTimer.unref?.();
+        }
         reportBlocker("waiting-for-original-runtime-or-dedicated-recovery", active.id);
       }
       const message = result.failed.some(failure => !failure.held) && attempts >= MAX_RECOVERY_ATTEMPTS
@@ -311,13 +336,21 @@ export function registerQuotaRecoveryAutoResume(
     } catch (error) {
       if (attempts < MAX_RECOVERY_ATTEMPTS && Date.now() >= retryAt) {
         scheduleRetry("recovery-check-failed");
-        console.warn("[codexManager] quota recovery deferred; saved work retained", error);
       }
+      recordPersistentEvent("warning", "auto-resume", "Quota recovery check deferred", {
+        attempts, dueAt: retryAt > Date.now() ? retryAt : undefined, accountRef: toLogRef(observedAccountId)
+      }, error);
     } finally {
       running = false;
       if (dirty && !disposed) queueMicrotask(() => { void check(); });
     }
   };
+  const stopSwitches = onDidCommitAutoSwitch(accountId => {
+    if (observedAccountId === accountId) return;
+    committedSwitch = { accountId, home: resolveCodexHome() };
+    recordPersistentEvent('debug', 'auto-resume', 'Account switch triggered recovery check', { accountRef: toLogRef(accountId) });
+    void check();
+  });
   const stopQuotaChecks = onDidRecordAccountQuotaCheck((account) => {
     if (!account.isActive || !isAutoResumeAvailable() || !canUseAccount(account.id)) return;
     if (accountQuotaAvailability(account as CodexManagerAccountRecord) === "exhausted")
@@ -338,12 +371,17 @@ export function registerQuotaRecoveryAutoResume(
       void check();
     }
     if (message.state.status === 'completed') {
-      if (observedAccountId && readRecordedSessionAccount(message.state.streamId) === observedAccountId) resetRetry();
+      if (!heldSessions.size && observedAccountId && readRecordedSessionAccount(message.state.streamId) === observedAccountId) resetRetry();
       return;
     }
-    if (!observeRejectedTurns || !['failed', 'disconnected'].includes(message.state.status) || (!isAutoResumeAvailable() && !selectAfterRejection)) return;
+    if (!['failed', 'disconnected'].includes(message.state.status) || (!isAutoResumeAvailable() && !selectAfterRejection)) return;
     const detail = JSON.stringify([message.state.error, message.state.messages?.filter(item => item.kind === 'error')]);
-    if (!isCodexQuotaInterruption(detail) && getQuotaIssueKind({ message: detail, timestamp: Date.now() }) !== 'auth') return;
+    const quotaRejected = isCodexQuotaInterruption(detail);
+    if (!observeRejectedTurns) {
+      // Dedicated recovery owns its own receipt. Capture other confirmed quota failures
+      // before idle sessions disappear from the next account-switch snapshot.
+      if (vscode.env.appHost !== 'node' || !quotaRejected || hasPendingStandaloneQuotaRecovery(resolveCodexHome(), message.state.sessionId)) return;
+    } else if (!quotaRejected && getQuotaIssueKind({ message: detail, timestamp: Date.now() }) !== 'auth') return;
     if (observedFailures.has(message.state.streamId)) return;
     observedFailures.add(message.state.streamId);
     if (observedFailures.size > 256) observedFailures.delete(observedFailures.values().next().value!);
@@ -354,7 +392,7 @@ export function registerQuotaRecoveryAutoResume(
     selectionAccepted = false;
     lastFailureAccountId = readRecordedSessionAccount(message.state.streamId) ?? observedAccountId;
     recordPersistentEvent("debug", "auto-resume", "Turn rejection triggered quota recovery", {
-      reason: isCodexQuotaInterruption(detail) ? "quota-rejection" : "credential-rejection",
+      reason: quotaRejected ? "quota-rejection" : "credential-rejection",
       sessionRef: toLogRef(message.state.sessionId), accountRef: toLogRef(lastFailureAccountId), status: message.state.status
     });
     if (attempts > 0 && attempts < MAX_RECOVERY_ATTEMPTS && !retryTimer) scheduleRetry("another-turn-rejected");
@@ -396,6 +434,7 @@ export function registerQuotaRecoveryAutoResume(
     dispose() {
       disposed = true;
       stopQuotaChecks();
+      stopSwitches();
       stopLive();
       stopStorage?.();
       stopConfiguration.dispose();

@@ -146,10 +146,8 @@ describe("extension manifest configuration", () => {
     const property = manifest.contributes?.configuration?.properties?.["codexManager.autoResumeEnabled"];
     expect(property).toMatchObject({ type: "boolean", scope: "machine", default: true });
     expect(property?.markdownDescription).not.toContain("Experimental");
-    expect(property?.markdownDescription).toContain("Auto Switch on");
-    expect(property?.markdownDescription).toContain("unfinished parent chats");
-    expect(property?.markdownDescription).toContain("after restart");
-    expect(property?.markdownDescription).toContain("standalone");
+    expect(property?.markdownDescription).toContain("Auto Switch controls automatic account selection separately");
+    expect(property?.markdownDescription).toContain("unfinished chats after an account switch or host restart");
     expect(manifest.contributes?.configuration?.properties?.["codexManager.autoResumeOpenVsCode"]).toBeUndefined();
     expect(manifest.contributes?.configuration?.properties?.["codexManager.autoResumeGoalOnlyEnabled"]).toBeUndefined();
   });

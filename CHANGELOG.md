@@ -1,5 +1,6 @@
 # Changelog
 ## 3.2.2
+- Trigger Auto Resume when a switch commits, save quota failures when they occur, and recheck busy writers. Auto Resume has its own setting, and native monitoring follows newer turns.
 - Continue quota-interrupted conversations in the current runtime after a verified account switch when the original writer has released the session.
 - Record why Auto Resume waits, cancels a retry, or rechecks a held session. Keep quota-interrupted work with its verified owner and give native turns time to record completion.
 - Share concurrent Windows writer checks and retry failed inspections. Reuse slow question history reads, reduce repeated maintenance warnings, and use session references in recovery logs.

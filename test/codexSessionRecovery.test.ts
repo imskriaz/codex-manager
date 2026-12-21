@@ -66,7 +66,7 @@ describe("post-load session recovery", () => {
     try {
       const work = resumeCodexSessionWork('session', undefined, 'automatic', 'private', 'app-server', verifyQuota);
       if (outcome === 'locked') {
-        await expect(work).rejects.toMatchObject({ reason: 'original-runtime-required' });
+        await expect(work).rejects.toMatchObject({ reason: 'writer-release-pending' });
         expect(mocks.quotaFallback).not.toHaveBeenCalled();
       } else {
         await expect(work).resolves.toBe(outcome);

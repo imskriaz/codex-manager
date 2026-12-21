@@ -1874,7 +1874,8 @@ export async function dispatchStandaloneQuotaContinuation(
   const verify = async (auth: string | undefined) => {
     signal.throwIfAborted();
     const preference = readCodexSessionPreferences(home, [id]).get(id);
-    if (resolveCodexHome() !== home || (currentAccountFallback && hasPendingStandaloneQuotaRecovery(home, id)) ||
+    if (resolveCodexHome() !== home || (currentAccountFallback && (hasPendingStandaloneQuotaRecovery(home, id) ||
+      (!isAutoResumeEnabled() && preference?.autoResume !== true))) ||
       preference?.manualStop || preference?.autoResume === false ||
       preference?.queue || preference?.queueClaimId || preference?.queueClaimedAt || preference?.queueError ||
       isExplicitSessionGoalPause(home, id) || listPendingCodexAppServerPrompts().some(prompt => prompt.threadId === id))
@@ -1937,7 +1938,7 @@ export async function resumeQuotaInterruptedSessionInCurrentRuntime(
     verify,
     beforeDispatch: () => {
       if (store.get<string>(namespace, key) === evidence.turnId)
-        throw new Error('A continuation was already requested for this failed turn. Open the conversation to confirm its latest turn.');
+        throw new CodexQuotaContinuationAlreadyRequestedError('A continuation was already requested for this failed turn. Open the conversation to confirm its latest turn.');
       store.set(namespace, key, evidence.turnId);
       recordPersistentEvent('debug', 'session-resume', 'Current runtime quota dispatch verified', {
         sessionRef: toSessionLogRef(id), failedTurnRef: toSessionLogRef(evidence.turnId!), reason: 'replacement-account-and-interrupted-turn-confirmed'
@@ -1954,6 +1955,7 @@ export async function resumeQuotaInterruptedSessionInCurrentRuntime(
 
 export class CodexNativeOwnerUnavailableError extends Error {}
 export class CodexSessionWriterConflictError extends CodexNativeOwnerUnavailableError {}
+export class CodexQuotaContinuationAlreadyRequestedError extends Error {}
 
 export type CodexGoalResumeOutcome = "started" | "running" | "idle";
 export const GOAL_CONTINUATION_TURN_NAMESPACE = "goal-continuation-turn";
@@ -2131,21 +2133,25 @@ export function observeRunningCodexSession(session: DashboardCliSessionSummary):
   }
   const observer: { turnId?: string; cancelled?: boolean } = {};
   void (async () => {
-    const transcript = await findCliSessionTranscript(home, session.id);
+    let transcript = await findCliSessionTranscript(home, session.id);
     const startedAt = Date.now(), deadline = startedAt + 5_000;
     for (;;) {
+      transcript ??= await findCliSessionTranscript(home, session.id);
       const state = await readRecentTranscriptTurnState(transcript);
       const current = transcript ? cliTranscriptTurnStateCache.get(transcript) : undefined;
       // A loading owner can report running before its new task reaches the journal.
       if (current?.turnId && (state === "active" || (current.startedAt !== undefined &&
           (current.startedAt === session.runningSince || current.startedAt >= startedAt)))) {
-        const turnId = current.turnId, streamId = randomUUID();
-        observer.turnId = turnId;
-        publishNativeTurnState(home, session.id, "running", turnId, streamId);
-        await waitForNativeSessionTurn(session.id, transcript, undefined, turnId, home, streamId);
+        let turnId: string | void = current.turnId;
+        while (turnId && resolveCodexHome() === home && !ownsSessionTurn(home, session.id)) {
+          const streamId = randomUUID();
+          observer.turnId = turnId;
+          publishNativeTurnState(home, session.id, "running", turnId, streamId);
+          turnId = await waitForNativeSessionTurn(session.id, transcript, undefined, turnId, home, streamId);
+        }
         return;
       }
-      if (!transcript || Date.now() >= deadline) throw new Error("The restored native turn could not be verified for completion monitoring.");
+      if (Date.now() >= deadline) throw new Error("The restored native turn could not be verified for completion monitoring.");
       await new Promise(resolve => setTimeout(resolve, 150));
     }
   })().catch(error => {
@@ -2155,14 +2161,14 @@ export function observeRunningCodexSession(session: DashboardCliSessionSummary):
   nativeTurnObservers.set(key, observer);
 }
 
-async function waitForNativeSessionTurn(sessionId: string, transcript: string | undefined, previous: string | undefined, expectedTurnId?: string, home = resolveCodexHome(), streamId?: string): Promise<void> {
+async function waitForNativeSessionTurn(sessionId: string, transcript: string | undefined, previous: string | undefined, expectedTurnId?: string, home = resolveCodexHome(), streamId?: string): Promise<string | void> {
   const startedAt = Date.now();
   let nextOwnerCheck = startedAt + QUIET_NATIVE_TURN_CHECK_MS;
   let nextCapacityCheck = startedAt;
   let capacityLogCursor = 0;
   let journalUnavailableSince: number | undefined;
   let ownerIdleSince: number | undefined;
-  let status: "completed" | "cancelled" | "failed" | "disconnected" = "disconnected";
+  let status: "completed" | "cancelled" | "failed" | "disconnected" | "superseded" = "disconnected";
   let failure: unknown;
   const owned = ownedNativeTurn(home, sessionId);
   const observer = nativeTurnObservers.get(`${home}:${sessionId}`);
@@ -2199,8 +2205,17 @@ async function waitForNativeSessionTurn(sessionId: string, transcript: string | 
       }
       const turn = transcript ? cliTranscriptTurnStateCache.get(transcript)?.turnId : undefined;
       if (turn && turn !== previous) {
-        if (expectedTurnId && turn !== expectedTurnId) throw new Error("The native turn changed before its outcome could be verified. Refresh the conversation.");
-        if (state === "failed" || state === "quota-paused") { status = "failed"; throw new Error(transcript && cliTranscriptTurnStateCache.get(transcript)?.capacity ? "Selected model is at capacity. Check the conversation before retrying." : "Codex could not finish this turn. Check the conversation before retrying."); }
+        if (expectedTurnId && turn !== expectedTurnId) {
+          if (!streamId) throw new Error("The native turn changed before its outcome could be verified. Refresh the conversation.");
+          status = "superseded";
+          return state !== 'unknown' ? turn : undefined;
+        }
+        if (state === "failed" || state === "quota-paused") {
+          status = "failed";
+          throw new Error(state === "quota-paused" ? "Codex reported that the usage limit was reached." :
+            transcript && cliTranscriptTurnStateCache.get(transcript)?.capacity ? "Selected model is at capacity. Check the conversation before retrying." :
+              "Codex could not finish this turn. Check the conversation before retrying.");
+        }
         if (transcript && cliTranscriptTurnStateCache.get(transcript)?.cancelled) { status = "cancelled"; throw new CodexCliTurnCancelledError(); }
         if (state === "terminal") { status = "completed"; return; }
       }
@@ -2234,14 +2249,14 @@ async function waitForNativeSessionTurn(sessionId: string, transcript: string | 
     failure = error;
     throw error;
   } finally {
-    recordPersistentEvent(status === "completed" || status === "cancelled" ? "info" : "warning", "session-turn", "Official native turn observation ended", {
+    recordPersistentEvent(status === "superseded" ? "debug" : status === "completed" || status === "cancelled" ? "info" : "warning", "session-turn", "Official native turn observation ended", {
       sessionRef: toSessionLogRef(sessionId), turnRef: expectedTurnId ? toSessionLogRef(expectedTurnId) : undefined,
       status, completionConfirmed: status === "completed", durationMs: Date.now() - startedAt,
       source: owned?.cancelled || observer?.cancelled ? "official-native-stop" : "official-transcript",
       ...(status === "disconnected" ? { outcome: "completion-unconfirmed" } : {})
     }, failure);
     const newerNativeActivity = (owned?.cancelled || observer?.cancelled) && getNativeCodexSessionRunning(home, sessionId) === true;
-    if (!newerNativeActivity && (streamId ? transcript && cliTranscriptTurnStateCache.get(transcript)?.turnId === expectedTurnId : ownedNativeTurn(home, sessionId) === owned))
+    if (status !== 'superseded' && !newerNativeActivity && (streamId ? transcript && cliTranscriptTurnStateCache.get(transcript)?.turnId === expectedTurnId : ownedNativeTurn(home, sessionId) === owned))
       publishNativeTurnState(home, sessionId, status, expectedTurnId, streamId, failure instanceof Error ? failure.message : undefined);
     if (!streamId && owned && ownedNativeTurn(home, sessionId) === owned && (!expectedTurnId || owned.turnId === expectedTurnId)) activeNativeTurns.delete(sessionId);
   }
@@ -4287,24 +4302,30 @@ async function isWriterLockHeld(lockPath: string, targetOwners?: Map<string, num
             }
             try {
               const values: unknown = JSON.parse(String(stdout ?? "").replace(/^\uFEFF/, "").trim());
-              if (!Array.isArray(values)) throw new Error("Invalid lock response");
+              if (!Array.isArray(values)) throw new Error("invalid-lock-list");
               const paths = new Set<string>();
               for (const raw of values as unknown[]) {
-                if (!raw || typeof raw !== 'object') throw new Error('Invalid writer identity');
+                if (!raw || typeof raw !== 'object') throw new Error('invalid-lock-entry');
                 const value = raw as { path?: unknown; ownerStartedAt?: unknown };
                 if (typeof value.path !== 'string' ||
-                    value.ownerStartedAt !== null && (typeof value.ownerStartedAt !== 'number' || !Number.isSafeInteger(value.ownerStartedAt) || value.ownerStartedAt <= 0 || value.ownerStartedAt > Date.now() + 1000)) throw new Error('Invalid writer identity');
+                    value.ownerStartedAt !== null && (typeof value.ownerStartedAt !== 'number' || !Number.isSafeInteger(value.ownerStartedAt) || value.ownerStartedAt <= 0 || value.ownerStartedAt > Date.now() + 1000)) throw new Error('invalid-lock-entry');
                 const file = path.resolve(value.path).toLowerCase();
-                if (path.dirname(file) !== path.resolve(directory).toLowerCase() || !SESSION_ID_PATTERN.test(path.basename(file, '.lock'))) throw new Error('Invalid writer path');
-                if (targetOwners && file !== path.resolve(lockPath).toLowerCase()) throw new Error("Unexpected writer identity");
+                if (path.dirname(file) !== path.resolve(directory).toLowerCase() || !SESSION_ID_PATTERN.test(path.basename(file, '.lock'))) throw new Error('invalid-lock-path');
+                if (targetOwners && file !== path.resolve(lockPath).toLowerCase()) throw new Error("wrong-session-lock");
                 paths.add(file);
                 if (value.ownerStartedAt !== null) entry.owners.set(file, value.ownerStartedAt);
               }
               resolve(paths);
-            } catch {
+            } catch (error) {
+              const reason = error instanceof SyntaxError ? 'invalid-lock-json' : error instanceof Error ? error.message : 'invalid-probe-output';
+              if (!locksOnly && Date.now() < deadline) {
+                recordPersistentEvent('debug', 'session-writer', 'Retrying Windows writer inspection using byte-range locks', { reason, targeted: !!targetOwners });
+                inspect(windowsHide, true);
+                return;
+              }
               entry.expiresAt = 0;
               recordPersistentEvent("warning", "session-writer", "Windows session writer inspection returned incomplete data", {
-                reason: "invalid-probe-output", locksOnly, targeted: !!targetOwners, durationMs: Date.now() - startedAt
+                reason, locksOnly, targeted: !!targetOwners, durationMs: Date.now() - startedAt
               });
               reject(new Error("Windows session writer inspection returned incomplete data. Retry after the PC responds."));
             }
