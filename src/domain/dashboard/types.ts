@@ -36,6 +36,7 @@ export type DashboardSettingKey =
   | "autoSwitchWaitForSessionsEnabled"
   | "autoResumeEnabled"
   | "autoResumeRuntime"
+  | "autoResumeDelaySeconds"
   | "standaloneQuotaFastResume"
   | "crossWindowAccountModeEnabled"
   | "autoSwitchHourlyThreshold"
@@ -105,6 +106,7 @@ export interface DashboardSettings {
   /** Restore local parent Codex conversation tabs after VS Code restarts. */
   autoResumeEnabled?: boolean;
   autoResumeRuntime?: 'original-first' | 'standalone';
+  autoResumeDelaySeconds?: number;
   standaloneQuotaFastResume?: boolean;
   /** Assign independent accounts and CODEX_HOME values to VS Code windows. */
   crossWindowAccountModeEnabled?: boolean;

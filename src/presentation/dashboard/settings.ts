@@ -72,6 +72,12 @@ export async function handleDashboardSettingUpdate(
     case "persistentLogLevel":
       if (typeof value === "string") { await setPersistentLogLevel(value); updated = true; }
       break;
+    case 'autoResumeDelaySeconds':
+      if (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 60) {
+        await updateDashboardConfiguration(config, key, Math.round(value), target);
+        updated = true;
+      }
+      break;
     case "persistentLogRetentionDays":
       if (typeof value === "number") {
         await setPersistentLogRetentionDays(value);
@@ -364,6 +370,7 @@ function resolveConfigurationTarget(
     key === "capacityHistoryRetentionDays" ||
     key === "autoResumeEnabled" ||
     key === "autoResumeRuntime" ||
+    key === "autoResumeDelaySeconds" ||
     key === "privacyMode" ||
     key === "encryptedSyncEnabled" ||
     key === "encryptedSyncClaimAllAccountsEnabled" ||

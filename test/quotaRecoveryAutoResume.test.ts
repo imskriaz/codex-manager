@@ -143,7 +143,7 @@ it('rechecks a held writer without requiring a new turn event', async () => {
   mocks.resume.mockResolvedValueOnce({ attempted: 1, opened: 0, failed: [{ sessionId: 'held', message: 'Writer is busy', held: 'writer-release-pending' }] });
   start();
   await flush();
-  await vi.advanceTimersByTimeAsync(59_999);
+  await vi.advanceTimersByTimeAsync(4_999);
   expect(mocks.resume).toHaveBeenCalledOnce();
   await vi.advanceTimersByTimeAsync(1);
   expect(mocks.resume).toHaveBeenCalledTimes(2);

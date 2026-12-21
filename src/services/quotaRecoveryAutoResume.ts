@@ -41,7 +41,7 @@ export function registerQuotaRecoveryAutoResume(
     retryAt = 0;
   let exhaustionHome: string | undefined;
   let observedAccountId: string | undefined;
-  let committedSwitch: { home: string; accountId: string } | undefined;
+  let committedSwitch: { home: string; accountId: string; dueAt: number } | undefined;
   const interrupted = new Set<string>();
   const observedFailures = new Set<string>();
   let quotaRefresh: { accountId?: string } | undefined, lastFailureAt = 0;
@@ -144,6 +144,15 @@ export function registerQuotaRecoveryAutoResume(
           );
         pending = false;
         if (!needsSelection) return;
+      }
+      if (committedSwitch?.home === home && Date.now() < committedSwitch.dueAt) {
+        const delayMs = committedSwitch.dueAt - Date.now();
+        reportBlocker('post-switch-delay', committedSwitch.accountId);
+        if (!retryTimer) {
+          retryTimer = setTimeout(() => { retryTimer = undefined; void check(); }, delayMs);
+          retryTimer.unref?.();
+        }
+        return;
       }
       if (exhaustionHome === home) {
         await waitWithin(
@@ -298,7 +307,7 @@ export function registerQuotaRecoveryAutoResume(
         retryTimer = undefined;
         retryAt = 0;
         if (result.failed.some(failure => failure.held === 'writer-release-pending')) {
-          const delayMs = 60_000;
+          const delayMs = 5_000;
           writerRecheckAt = Date.now() + delayMs;
           recordPersistentEvent('debug', 'auto-resume', 'Writer release recheck scheduled', { delayMs, dueAt: writerRecheckAt, held: heldSessions.size });
           retryTimer = setTimeout(() => { retryTimer = undefined; void check(); }, delayMs);
@@ -347,8 +356,10 @@ export function registerQuotaRecoveryAutoResume(
   };
   const stopSwitches = onDidCommitAutoSwitch(accountId => {
     if (observedAccountId === accountId) return;
-    committedSwitch = { accountId, home: resolveCodexHome() };
-    recordPersistentEvent('debug', 'auto-resume', 'Account switch triggered recovery check', { accountRef: toLogRef(accountId) });
+    const configuredDelay = getCodexManagerConfiguration().get<number>('autoResumeDelaySeconds', 0);
+    const delayMs = (typeof configuredDelay === 'number' ? Math.max(0, Math.min(60, Math.round(configuredDelay))) : 0) * 1000;
+    committedSwitch = { accountId, home: resolveCodexHome(), dueAt: Date.now() + delayMs };
+    recordPersistentEvent('debug', 'auto-resume', 'Account switch triggered recovery check', { accountRef: toLogRef(accountId), delayMs, dueAt: committedSwitch.dueAt });
     void check();
   });
   const stopQuotaChecks = onDidRecordAccountQuotaCheck((account) => {
@@ -363,9 +374,10 @@ export function registerQuotaRecoveryAutoResume(
   });
   const stopLive = subscribeDashboardRealtime(message => {
     if (message.type !== 'dashboard:codex-session-live' || message.state.deviceId || message.state.provider === 'claude') return;
-    if (heldSessions.has(message.state.sessionId) && (message.state.status === 'running' || message.state.status === 'completed')) {
+    if (heldSessions.has(message.state.sessionId) && ['running', 'completed', 'failed', 'disconnected'].includes(message.state.status)) {
       recordPersistentEvent("debug", "auto-resume", "Held quota recovery will recheck", {
-        reason: "live-turn-changed", sessionRef: toLogRef(message.state.sessionId), status: message.state.status
+        reason: "live-turn-changed", sessionRef: toLogRef(message.state.sessionId), status: message.state.status,
+        action: "recheck-after-owner-event"
       });
       resetRetry();
       void check();

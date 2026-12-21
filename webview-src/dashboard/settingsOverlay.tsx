@@ -781,6 +781,11 @@ export function SettingsOverlay(props: {
                       <option value="standalone">Standalone</option>
                     </select>
                   </label>
+                  <label class="settings-field">
+                    <span>Delay after account switch</span>
+                    <input aria-label="Delay after account switch" type="number" min="0" max="60" step="1" value={props.settings.autoResumeDelaySeconds ?? 0} onChange={event => patchAndSend('autoResumeDelaySeconds', Math.max(0, Math.min(60, Number(event.currentTarget.value) || 0)))} />
+                    <small>Seconds before Auto Resume starts after a successful automatic switch</small>
+                  </label>
                   {props.settings.standaloneQuotaFastResume !== undefined ? <SettingsToggleBlock
                     title="Fast standalone quota recovery"
                     sub="Continue verified standalone turns after switching to a verified account."

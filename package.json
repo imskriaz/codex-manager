@@ -226,6 +226,14 @@
           "default": "original-first",
           "markdownDescription": "Resume in the original runtime first. Use standalone after 5 seconds when the session is confirmed idle and unlocked, or choose standalone directly."
         },
+        "codexManager.autoResumeDelaySeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60,
+          "default": 0,
+          "scope": "machine",
+          "markdownDescription": "Seconds to wait after an automatic account switch before Auto Resume starts. Zero resumes as soon as the replacement account and session ownership are verified."
+        },
         "codexManager.standaloneQuotaFastResume": {
           "type": "boolean",
           "default": false,

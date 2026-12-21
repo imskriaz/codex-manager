@@ -79,6 +79,7 @@ export class ExtensionSettingsStore {
       hourlyQuotaControlEnabled: true,
       autoResumeEnabled: isAutoResumeEnabled(config),
       autoResumeRuntime: config.get<string>('autoResumeRuntime', 'original-first') === 'standalone' ? 'standalone' : 'original-first',
+      autoResumeDelaySeconds: Math.max(0, Math.min(60, Math.round(config.get<number>('autoResumeDelaySeconds', 0)))),
       ...(vscode.env.appHost === 'node' && process.env['CODEX_MANAGER_STANDALONE_QUOTA_HOME']
         ? { standaloneQuotaFastResume: config.get<boolean>('standaloneQuotaFastResume', false) } : {}),
       crossWindowAccountModeEnabled: config.get<boolean>("crossWindowAccountModeEnabled", false),
