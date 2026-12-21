@@ -65,11 +65,16 @@ it.each(['node', 'desktop'])("restores work through the private app-server witho
 
 it("retries incomplete startup recovery at most three times and cancels retries for manual work", async () => {
   vi.useFakeTimers();
+  const log = vi.spyOn(diagnostics, "recordPersistentEvent");
   try {
-    const retry = vi.fn(async () => true);
+    const retry = vi.fn(async () => "account-not-ready" as const);
     const registration = scheduleCodexSessionAutoResume(retry);
     await vi.advanceTimersByTimeAsync(91_000);
     expect(retry).toHaveBeenCalledTimes(3);
+    expect(log).toHaveBeenCalledWith("debug", "auto-resume", "Startup attempt scheduled", expect.objectContaining({
+      reason: "account-not-ready", delayMs: 30_000, attempt: 2
+    }));
+    expect(log).toHaveBeenCalledWith("debug", "auto-resume", "Startup retry limit reached", { attempts: 3, reason: "account-not-ready" });
     registration.dispose();
     let finish!: (value: boolean) => void;
     const pending = vi.fn((_signal: AbortSignal) => new Promise<boolean>(resolve => { finish = resolve; }));
@@ -83,7 +88,7 @@ it("retries incomplete startup recovery at most three times and cancels retries 
     scheduleCodexSessionAutoResume(success);
     await vi.advanceTimersByTimeAsync(61_000);
     expect(success).toHaveBeenCalledOnce();
-  } finally { cancelCodexSessionAutoResume(); vi.useRealTimers(); }
+  } finally { cancelCodexSessionAutoResume(); log.mockRestore(); vi.useRealTimers(); }
 });
 
 it("does not let a delayed startup resume override a manual account switch or disposed window", async () => {

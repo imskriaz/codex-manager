@@ -700,6 +700,7 @@ export class AiProxy {
           let switchScheduled = false;
           const switched = await waitWithin(
             maybeAutoSwitchForActiveQuota(this.repo, view, {
+              source: "proxy-provider-quota",
               ...(quotaRejected ? { quotaRejectedAccountId: account.id } : {}),
               onSwitchScheduled: () => { switchScheduled = true; },
               canUseAccount: (id) => !signal.aborted && (id === account.id || !tried.has(id)) && this.canUseAccount(id)

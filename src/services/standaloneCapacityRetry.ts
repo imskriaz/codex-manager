@@ -10,7 +10,7 @@ import { readCodexCliSessionSummary, resolveCodexHome } from "./codexSessionResu
 import { readCodexSessionPreferences } from "./codexSessionPreferences";
 import { RECOVERY_SESSION_INSPECTION_MS, resumeCodexSessionWork } from "./codexSessionRecovery";
 import { subscribeDashboardRealtime } from "./dashboardRealtime";
-import { recordPersistentEvent } from "../utils/persistentLog";
+import { recordPersistentEvent, toLogRef } from "../utils/persistentLog";
 import { runCrossWindowExclusive } from "../utils/crossWindowOperations";
 import { waitWithin } from "../utils/concurrency";
 import { accountQuotaAvailability } from '../utils/quotaWindows';
@@ -106,6 +106,10 @@ export function registerStandaloneCapacityRetry(
         (state.status === "running" && !active.has(state.sessionId) && !ownedStreams.has(state.streamId) &&
           previous?.automaticStreamId !== state.streamId && !(previous?.due === HELD && !previous.automaticStreamId))
       ) {
+        if (previous) recordPersistentEvent("debug", "standalone-recovery", "Turn recovery retry cancelled", {
+          sessionRef: toLogRef(state.sessionId), reason: state.status === "running" ? "new-turn-started" : state.status,
+          previousDueAt: previous.due === HELD ? undefined : previous.due, attempts: previous.attempts
+        });
         store.set(NAMESPACE, recordKey, undefined);
         return;
       }
@@ -118,7 +122,8 @@ export function registerStandaloneCapacityRetry(
         notice("warning", "Standalone recovery retry limit reached. Review the session before resuming manually.");
         return;
       }
-      const due = kind === 'rate-limit' ? rateLimitDue(failureDetail(state), Date.now()) : Date.now() + retryDelayMs(attempts);
+      const now = Date.now();
+      const due = kind === 'rate-limit' ? rateLimitDue(failureDetail(state), now) : now + retryDelayMs(attempts);
       const saved = store.transaction(() => {
         const runnable = runnableRetryKeys(store, home, HELD - 1);
         if (runnable.length >= MAX_RUNNABLE_RETRIES && !runnable.includes(recordKey)) return false;
@@ -135,6 +140,13 @@ export function registerStandaloneCapacityRetry(
         notice("warning", "Standalone recovery queue is full. Resume this session manually.");
         return;
       }
+      recordPersistentEvent("debug", "standalone-recovery", due === HELD ? "Turn recovery held" : "Turn recovery retry scheduled", {
+        sessionRef: toLogRef(state.sessionId), turnRef: toLogRef(state.turnId), streamRef: toLogRef(state.streamId),
+        trigger: kind, attempt: attempts + 1, limit,
+        reason: due === HELD ? "provider-retry-delay-unverified" : kind !== 'rate-limit' ? "configured-exponential-backoff" :
+          due > now + 5_000 ? "provider-retry-deadline" : "minimum-rate-limit-delay",
+        delayMs: due === HELD ? undefined : due - now, dueAt: due === HELD ? undefined : due
+      });
       notice(
         "info",
         due === HELD ? 'The provider reported a retry delay that could not be verified. Automatic recovery is on hold.' :
@@ -248,14 +260,22 @@ export function registerStandaloneCapacityRetry(
               due: HELD
             });
             active.add(retry.sessionId);
+            const connection = nativeSurface || originalFirst && vscode.env.appHost !== 'node' && vscode.extensions.getExtension('openai.chatgpt') ? 'native' : 'private';
+            const details = {
+              sessionRef: toLogRef(retry.sessionId), failedStreamRef: toLogRef(retry.streamId), trigger: retry.kind,
+              attempt: retry.attempts + 1, dueAt: retry.due, originalRuntime: session.sessionSurface ?? "unknown",
+              mode: originalFirst ? "original-first" : "standalone", connection
+            };
+            recordPersistentEvent("debug", "standalone-recovery", "Turn recovery retry dispatching", details);
             try {
               const outcome = await waitWithin(
                 nativeSurface ? resumeCodexSessionWork(retry.sessionId, runSignal, 'automatic', 'native', nativeSurface)
-                  : resumeCodexSessionWork(retry.sessionId, runSignal, 'automatic', !originalFirst || vscode.env.appHost === 'node' || !vscode.extensions.getExtension('openai.chatgpt') ? 'private' : 'native'),
+                  : resumeCodexSessionWork(retry.sessionId, runSignal, 'automatic', connection),
                 RECOVERY_SESSION_INSPECTION_MS + 30_000,
                 "Capacity retry was not confirmed. Review the session before retrying.",
                 runSignal
               );
+              recordPersistentEvent("debug", "standalone-recovery", "Turn recovery retry settled", { ...details, outcome });
               if (outcome === "idle") {
                 if (store.get<Retry>(NAMESPACE, recordKey)?.streamId === retry.streamId) store.set(NAMESPACE, recordKey, undefined);
               }
@@ -269,7 +289,12 @@ export function registerStandaloneCapacityRetry(
               if (latest?.streamId !== retry.streamId) return;
               const kind = classifyFailure(String(error));
               if (kind && kind !== 'rate-limit') {
-                store.set(NAMESPACE, recordKey, { ...latest, kind, due: Date.now() + retryDelayMs(latest.attempts) });
+                const delayMs = retryDelayMs(latest.attempts);
+                const dueAt = Date.now() + delayMs;
+                store.set(NAMESPACE, recordKey, { ...latest, kind, due: dueAt });
+                recordPersistentEvent("debug", "standalone-recovery", "Turn recovery retry rescheduled", {
+                  ...details, trigger: kind, reason: "retryable-continuation-failure", delayMs, dueAt
+                }, error);
               } else {
                 notice(
                   "warning",

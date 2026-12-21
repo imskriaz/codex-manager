@@ -14,8 +14,10 @@ import {
 import type { CodexManagerAccountRecord } from '../src/core/types';
 import { recordAccountQuotaCheck } from '../src/services/quotaCheckCoordination';
 import { registerStandaloneQuotaRecovery } from '../src/services/standaloneQuotaRecovery';
+import { fireSqliteConfigurationChanges } from '../src/storage/configurationEvents';
+import * as diagnostics from '../src/utils/persistentLog';
 
-const runtime = vi.hoisted(() => ({ home: '', summary: vi.fn(), evidence: vi.fn(), dispatch: vi.fn(), busy: vi.fn() }));
+const runtime = vi.hoisted(() => ({ home: '', delayMinutes: 0, summary: vi.fn(), evidence: vi.fn(), dispatch: vi.fn(), busy: vi.fn() }));
 vi.mock('../src/services/codexSessionResume', () => ({
   resolveCodexHome: () => runtime.home,
   readCodexCliSessionSummary: runtime.summary,
@@ -28,6 +30,7 @@ vi.mock('../src/infrastructure/config/extensionSettings', async original => ({
   ...await original<typeof import('../src/infrastructure/config/extensionSettings')>(),
   isAutoResumeEnabled: () => true,
   isRuntimeModuleEnabled: (provider: string) => provider === 'codex',
+  getAutoSwitchDelayMs: () => runtime.delayMinutes * 60_000,
   getCodexManagerConfiguration: () => ({
     get: (key: string, fallback: unknown) => ['cliIntegrationEnabled', 'standaloneQuotaFastResume'].includes(key) ? true : fallback
   })
@@ -66,7 +69,7 @@ it('warms a backup at the warning threshold without switching or replaying work'
   } finally { disposable.dispose(); }
 });
 
-it.each(['missing credentials', 'expired credentials', 'stale quota proof', 'unreadable credentials'])(
+it.each(['missing credentials', 'expired credentials', 'stale quota proof', 'unreadable credentials', 'configured delay', 'shortened delay'])(
   'resumes with a later verified backup when the first account has %s', async reason => {
     const revision = Date.now();
     const source = { id: 'active', isActive: true, lastQuotaAt: revision } as CodexManagerAccountRecord;
@@ -110,8 +113,28 @@ it.each(['missing credentials', 'expired credentials', 'stale quota proof', 'unr
       })
     };
     const refresh = vi.fn(async () => undefined);
+    const delayed = reason === 'configured delay' || reason === 'shortened delay';
+    runtime.delayMinutes = delayed ? 1 : 0;
+    const now = vi.spyOn(Date, 'now');
+    const log = vi.spyOn(diagnostics, 'recordPersistentEvent');
     const disposable = registerStandaloneQuotaRecovery(repo as never, () => true, refresh, vi.fn());
     try {
+      if (delayed) {
+        const createdAt = standaloneQuotaJobs(home)[0]!.createdAt;
+        for (const offset of [0, 5_000, 10_000, 15_000]) {
+          now.mockReturnValue(createdAt + offset);
+          fireSqliteConfigurationChanges(['autoSwitchDelayMinutes']);
+          await vi.waitFor(() => expect(log).toHaveBeenCalledWith('debug', 'standalone-recovery', 'Quota recovery deferred',
+            expect.objectContaining({ reason: 'configured-auto-switch-delay', remainingMs: 60_000 - offset, attemptsUsed: 0 })));
+          expect(standaloneQuotaJobs(home)[0]).toMatchObject({ phase: 'waiting' });
+          expect(standaloneQuotaJobs(home)[0]?.tries ?? 0).toBe(0);
+          expect(repo.switchAccount).not.toHaveBeenCalled();
+          expect(runtime.dispatch).not.toHaveBeenCalled();
+        }
+        if (reason === 'shortened delay') runtime.delayMinutes = 0;
+        else now.mockReturnValue(createdAt + 60_000);
+        fireSqliteConfigurationChanges(['autoSwitchDelayMinutes']);
+      }
       await vi.waitFor(() => expect(standaloneQuotaJobs(home)[0]).toMatchObject({ phase: 'accepted', acceptedTurnId: 'new-turn' }));
       expect(repo.getTokens.mock.calls.findIndex(([id]) => id === first.id)).toBeLessThan(repo.getTokens.mock.calls.findIndex(([id]) => id === ready.id));
       expect(repo.switchAccount).toHaveBeenCalledOnce();
@@ -119,6 +142,9 @@ it.each(['missing credentials', 'expired credentials', 'stale quota proof', 'unr
       expect(runtime.dispatch).toHaveBeenCalledOnce();
     } finally {
       disposable.dispose();
+      runtime.delayMinutes = 0;
+      now.mockRestore();
+      log.mockRestore();
       runtime.dispatch.mockReset();
     }
   }

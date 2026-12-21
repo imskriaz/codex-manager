@@ -233,7 +233,7 @@ export class AccountsWorkbench {
     await measureStep("registerAutoRefreshScheduler", () => {
       this.context.subscriptions.push(registerModelCapacitySwitch(this.repo, refreshers, id => this.encryptedSync.canAutomateAccount(id)));
       this.context.subscriptions.push(registerQuotaRecoveryAutoResume(this.context, this.repo, id => this.encryptedSync.canAutomateAccount(id), (accountId, onSwitchScheduled) =>
-        maybeAutoSwitchForActiveQuota(this.repo, refreshers, { quotaRejectedAccountId: accountId, onSwitchScheduled, canUseAccount: id => this.encryptedSync.canAutomateAccount(id) })));
+        maybeAutoSwitchForActiveQuota(this.repo, refreshers, { source: "live-turn-quota-rejection", quotaRejectedAccountId: accountId, onSwitchScheduled, canUseAccount: id => this.encryptedSync.canAutomateAccount(id) })));
       registerStandaloneCapacityRetry(this.context, this.repo, id => this.encryptedSync.canAutomateAccount(id));
       registerCodexGoalContinuation(this.context, this.repo, id => this.encryptedSync.canAutomateAccount(id));
       this.context.subscriptions.push(
@@ -294,14 +294,14 @@ export class AccountsWorkbench {
       return measureStep("autoResumeCodexSessions", async () => {
         try {
           if (!(await prepareAccountForAutoResume(this.repo, refreshers, id => this.encryptedSync.canAutomateAccount(id)))) {
-            return true;
+            return "account-not-ready" as const;
           }
           if (signal.aborted) return;
           const result = await resumePersistedCodexSessions(this.context);
           if (signal.aborted) return;
           const message = formatAutoResumeResult(result);
           if (!message) {
-            return result.failed.length > 0;
+            return result.failed.length > 0 ? "saved-session-recovery-incomplete" as const : false;
           }
           void vscode.window.showInformationMessage(message);
           if (result.failed.length) {
@@ -309,14 +309,14 @@ export class AccountsWorkbench {
           } else {
             console.info("[codexManager] automatic session resume complete", message);
           }
-          return result.failed.length > 0;
+          return result.failed.length > 0 ? "saved-session-recovery-incomplete" as const : false;
         } catch (error) {
           if (signal.aborted) return;
           const detail = error instanceof Error ? error.message : String(error);
           console.warn("[codexManager] auto resume failed", error);
           console.warn("[codexManager] automatic session resume could not restore running sessions", detail);
           void vscode.window.showWarningMessage(`Auto Resume could not restore saved sessions. Recovery was kept. ${detail}`);
-          return true;
+          return "recovery-attempt-failed" as const;
         }
       });
     });

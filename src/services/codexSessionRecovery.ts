@@ -2,7 +2,7 @@ import * as fs from "node:fs/promises";
 import * as vscode from "vscode";
 import { CodexNativeOwnerUnavailableError, CodexSessionWriterConflictError, observeRunningCodexSession, readCodexCliSessionSummary, readManuallyStoppedCodexSessionIds, readQuotaInterruptedCodexSessionIds, resolveCodexHome, resumeCodexSessionGoal, sendCodexCliSessionMessage, toSessionLogRef } from "./codexSessionResume";
 import { waitWithin } from "../utils/concurrency";
-import { recordPersistentEvent } from "../utils/persistentLog";
+import { recordPersistentEvent, runWithDebugOperation } from "../utils/persistentLog";
 import { isExplicitSessionGoalPause } from "./codexSessionGoals";
 import { clearCodexSessionManualStop, readCodexSessionPreferences } from "./codexSessionPreferences";
 import { assertRuntimeModuleEnabled } from '../infrastructure/config/extensionSettings';
@@ -22,6 +22,13 @@ export const RECOVERY_SESSION_INSPECTION_MS = 20_000;
 
 /** Recheck after the native editor loads; never replace an active writer or resend after acceptance. */
 export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, origin: "user" | "automatic" | "queue" = "automatic", connection: "native" | "private" = vscode.env.appHost === "node" ? "private" : "native", preferredSurface?: DashboardCliSessionSummary['sessionSurface']): Promise<"running" | "continued" | "goal" | "idle"> {
+  return runWithDebugOperation("session-resume", "Resume conversation",
+    () => resumeCodexSessionWorkInternal(sessionId, signal, origin, connection, preferredSurface),
+    { sessionRef: toSessionLogRef(sessionId), origin, requestedConnection: connection, originalRuntime: preferredSurface ?? "unknown" },
+    outcome => ({ outcome }));
+}
+
+function resumeCodexSessionWorkInternal(sessionId: string, signal: AbortSignal | undefined, origin: "user" | "automatic" | "queue", connection: "native" | "private", preferredSurface?: DashboardCliSessionSummary['sessionSurface']): Promise<"running" | "continued" | "goal" | "idle"> {
   try { assertRuntimeModuleEnabled('codex'); } catch (error) { return Promise.reject(error instanceof Error ? error : new Error(String(error))); }
   const home = resolveCodexHome();
   if (origin !== 'user' && hasPendingStandaloneQuotaRecovery(home, sessionId))
@@ -46,9 +53,15 @@ export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, 
   let title: string | undefined;
   let phase = "state-verification";
   let goalStatus: string | undefined;
+  const route = (runtime: string, reason: string) => recordPersistentEvent("debug", "session-resume", "Continuation runtime selected", {
+    sessionRef: identity.sessionRef, origin, runtime, reason, originalRuntime: preferredSurface ?? "unknown", phase
+  });
   const work = (async () => {
     const restart = origin === 'user' ? undefined : pendingCodexAppRestart();
-    if (restart) await waitWithin(restart, 15_000, 'ChatGPT desktop is still restarting. Saved recovery was retained.', controller.signal);
+    if (restart) {
+      recordPersistentEvent("debug", "session-resume", "Waiting for runtime restart", { sessionRef: identity.sessionRef, reason: "desktop-restart-in-progress", timeoutMs: 15_000 });
+      await waitWithin(restart, 15_000, 'ChatGPT desktop is still restarting. Saved recovery was retained.', controller.signal);
+    }
     const nativeDeadline = Date.now() + ORIGINAL_RUNTIME_GRACE_MS;
     const originalNative = preferredSurface === 'desktop' || preferredSurface === 'vscode';
     let privateFallback = connection === "private";
@@ -66,6 +79,10 @@ export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, 
     }
     // Read-only waiting holds no writer or operation lease; manual actions can cancel it.
     if (originalNative && origin !== 'user' && session?.status !== 'running') {
+      recordPersistentEvent("debug", "session-resume", "Checking original runtime before fallback", {
+        sessionRef: identity.sessionRef, reason: "original-runtime-first", runtime: preferredSurface, timeoutMs: ORIGINAL_RUNTIME_GRACE_MS,
+        remainingMs: Math.max(0, nativeDeadline - Date.now())
+      });
       let nativeRunning: boolean | undefined;
       do {
         const remaining = nativeDeadline - Date.now();
@@ -76,6 +93,9 @@ export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, 
         if (nativeRunning !== undefined || Date.now() >= nativeDeadline) break;
         await delay(Math.max(0, Math.min(250, nativeDeadline - Date.now())), undefined, { signal: controller.signal });
       } while (Date.now() < nativeDeadline);
+      recordPersistentEvent("debug", "session-resume", "Original runtime check finished", {
+        sessionRef: identity.sessionRef, runtime: preferredSurface, observed: nativeRunning === undefined ? "unavailable" : nativeRunning ? "running" : "idle"
+      });
       if (nativeRunning === true && session) session = { ...session, status: 'running' };
       else if (nativeRunning === false) privateFallback = false;
       else if (nativeRunning !== true) {
@@ -117,6 +137,7 @@ export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, 
       ...identity, title: session.title, projectPath: session.projectPath, status: session.status, locked: session.locked, interrupted: session.interrupted, activitySource: "official-native", goalStatus: session.goal?.status ?? (session.goal === null ? "none" : "unavailable")
     });
     if (session.status === "running") {
+      route(session.sessionSurface ?? preferredSurface ?? "official-native", "turn-already-running");
       observeRunningCodexSession(session);
       recordPersistentEvent("info", "session-resume", "Native session already running; no prompt sent", { ...identity, title: session.title, activitySource: "official-native", nativeRunning: true });
       return "running" as const;
@@ -134,9 +155,17 @@ export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, 
     const recoverablePausedGoal = session.goal?.status === "paused" && (origin === "user" || (session.interrupted === true && !explicitPause));
     const eligibleGoal = Boolean(session.goal && (["active", "usage_limited"].includes(session.goal.status) || recoverablePausedGoal));
     const useDesktopQueue = desktopQueue;
+    route(useDesktopQueue ? "desktop-queue" : privateFallback ? "private-app-server" : session.sessionSurface ?? preferredSurface ?? "official-native",
+      useDesktopQueue ? "desktop-writer-retained" : privateFallback ? (connection === "private" ? "private-requested" : "native-runtime-unavailable") : "native-owner-path");
     const verifyFallback = async (allowDesktopWriter = false): Promise<DashboardCliSessionSummary> => {
       phase = 'fallback-verification';
-      if (originalNative && Date.now() < nativeDeadline) await delay(nativeDeadline - Date.now(), undefined, { signal: controller.signal });
+      const remainingMs = nativeDeadline - Date.now();
+      if (originalNative && remainingMs > 0) {
+        recordPersistentEvent("debug", "session-resume", "Waiting before checking runtime fallback", {
+          sessionRef: identity.sessionRef, reason: "original-runtime-grace-period", delayMs: remainingMs, dueAt: nativeDeadline
+        });
+        await delay(remainingMs, undefined, { signal: controller.signal });
+      }
       controller.signal.throwIfAborted();
       const verified = await waitWithin(readCodexCliSessionSummary(sessionId, home, false), RECOVERY_SESSION_INSPECTION_MS, 'Fallback ownership could not be verified.', controller.signal);
       if (resolveCodexHome() !== home || !verified || verified.archived || verified.subAgent || verified.parentSessionId ||
@@ -151,7 +180,7 @@ export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, 
         return 'continued' as const;
       }
       phase = "goal-continuation";
-      recordPersistentEvent("info", "session-resume", "Goal recovery requested", { ...identity, origin, goalStatus, explicitPause, interrupted: session.interrupted === true, reason: recoverablePausedGoal && goalStatus === "paused" ? "interrupted-paused-goal" : "unfinished-goal", promptKind: "none", transport: "official-native" });
+      recordPersistentEvent("info", "session-resume", "Goal recovery requested", { ...identity, origin, goalStatus, explicitPause, interrupted: session.interrupted === true, reason: recoverablePausedGoal && goalStatus === "paused" ? "interrupted-paused-goal" : "unfinished-goal", promptKind: "none", transport: privateFallback ? "private-app-server" : "official-native" });
       let outcome: Awaited<ReturnType<typeof resumeCodexSessionGoal>>;
       try {
         outcome = await waitWithin(resumeCodexSessionGoal(session, controller.signal, origin === "user" ? "user" : "automatic", ...(privateFallback ? [true] as const : [])), 25_000, "Goal resume was not confirmed. Check Codex before retrying.", controller.signal);
@@ -160,6 +189,7 @@ export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, 
         const verified = await verifyFallback();
         if (verified.status === 'running') { observeRunningCodexSession(verified); return 'running' as const; }
         phase = 'goal-continuation';
+        route("private-app-server", "goal-native-owner-unavailable");
         outcome = await waitWithin(resumeCodexSessionGoal(verified, controller.signal, origin === 'user' ? 'user' : 'automatic', true), 25_000, 'Private goal resume was not confirmed. Check Codex before retrying.', controller.signal);
       }
       if (outcome !== "started") return outcome;
@@ -188,12 +218,13 @@ export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, 
       await resumeDesktopConversation(home, sessionId, 'Continue if not completed', controller.signal);
       return 'continued' as const;
     }
-    recordPersistentEvent("info", "session-resume", "Requesting non-goal continuation", { ...identity, title, origin, promptKind: "continue-if-not-completed", transport: "official-native" });
+    recordPersistentEvent("info", "session-resume", "Requesting non-goal continuation", { ...identity, title, origin, promptKind: "continue-if-not-completed", transport: privateFallback ? "private-app-server" : "official-native" });
     let accepted!: () => void;
     let didStart = false;
     const started = new Promise<void>(resolve => { accepted = () => { didStart = true; resolve(); }; });
     const queueAfterDesktopRecheck = async () => {
       phase = 'fallback-verification';
+      route("desktop-queue", "desktop-writer-recheck");
       const outcome = await resumeDesktopConversation(home, sessionId, 'Continue if not completed', controller.signal, async dispatchSignal => {
         const latest = await waitWithin(readCodexCliSessionSummary(sessionId, home, false), RECOVERY_SESSION_INSPECTION_MS,
           'The Desktop conversation could not be rechecked.', dispatchSignal);
@@ -250,8 +281,10 @@ export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, 
         if (verified.status === 'running') { observeRunningCodexSession(verified); return 'running' as const; }
         if (verified.locked || verified.writerLocked) return queueAfterDesktopRecheck();
         phase = 'non-goal-continuation';
+        route("private-app-server", "native-owner-unavailable-and-writer-released");
         return startContinuation(verified, true);
       }
+      route("desktop-queue", "native-owner-unavailable");
       await resumeDesktopConversation(home, sessionId, 'Continue if not completed', controller.signal);
       return 'continued' as const;
     }

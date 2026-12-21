@@ -172,6 +172,8 @@ After an online visit, the browser can show bounded saved read views and keep ta
 
 **Settings → Data & logs** controls usage recording, System Log, and History & backups. Capacity history has its own retention and confirmed Clear action, separate from diagnostic logs and quota graphs. Log downloads are redacted and size-bounded. Background maintenance handles supported expired caches and unreferenced temporary files; it preserves unresolved recovery.
 
+For Auto Switch or Auto Resume issues, enable **System Log** and set its recording level to **Debug** before reproducing the issue. In the log entry details, check the trigger, matched rules, runtime, delay reason, and outcome. Match `traceId` across related events in one host run, and match `sessionRef` across an extension-host reload. `durationMs` shows elapsed time. Export the System Log to inspect or share the full records.
+
 Export accounts/settings/backups before moving PCs. Account credentials and settings use shared host-side storage rather than an extension-version folder. Removing an account deletes its saved credentials while retaining verified historical usage. The active native Codex login can be imported again automatically; removing a Manager entry is not the same as signing out of Codex.
 
 ## Troubleshooting

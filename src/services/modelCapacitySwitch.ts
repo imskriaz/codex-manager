@@ -12,6 +12,7 @@ import { runCrossWindowExclusive } from '../utils/crossWindowOperations';
 import { captureSessionAccount, readRecordedSessionAccount } from './sessionRecording';
 import { onDidInspectRunningCodexSessions, readRecentRunningCodexSessionIds, observeRunningCodexSession, resolveCodexHome } from './codexSessionResume';
 import { publishDashboardRealtime, subscribeDashboardRealtime } from './dashboardRealtime';
+import { recordPersistentEvent, toLogRef } from '../utils/persistentLog';
 
 type CapacityFailures = { accountId: string; count: number; seen: string[]; failures?: number[]; retrying?: string[]; terminalOnly?: true; clearedAt?: number };
 export const CAPACITY_TAG_TTL_MS = 60 * 60_000;
@@ -261,6 +262,11 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
       }
       store.set('model-capacity', counterKey, next);
       const threshold = normalizeModelCapacityFailures(getCodexManagerConfiguration().get<number>('modelCapacityFailureCount', 3));
+      if (capacity || previous?.count) recordPersistentEvent('debug', 'auto-switch', 'Model capacity count evaluated', {
+        sessionRef: toLogRef(state.sessionId), turnRef: toLogRef(state.turnId), accountRef: toLogRef(accountId),
+        capacity, status: state.status, previousCount: previous?.count ?? 0, count: next.count, threshold,
+        switchingEnabled: policyEnabled && enabled(), taggingEnabled, activeAccount
+      });
       if (outcome !== true || disposed || !canUseAccount(accountId) || !next.count) return;
       if (taggingEnabled && capacityTagsEnabled()) try {
         const tags = tagLedger();
@@ -295,7 +301,7 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
       if (!activeAccount) return;
       const reportDeferred = () => warn('Model capacity threshold reached. Automatic switching was deferred by account availability, ownership or lock rules. The capacity failure was saved for recovery.');
       let scheduled = false;
-      const switched = await maybeAutoSwitchForActiveQuota(repo, view, { canUseAccount, modelCapacityAccountId: accountId, capacityStillNeeded: needed,
+      const switched = await maybeAutoSwitchForActiveQuota(repo, view, { source: "terminal-model-capacity-failure", canUseAccount, modelCapacityAccountId: accountId, capacityStillNeeded: needed,
         onSwitchScheduled: completion => { scheduled = true; void completion.then(result => { if (!result && needed()) reportDeferred(); }); }
       });
       if (!switched && !scheduled) reportDeferred();
@@ -321,7 +327,7 @@ export function registerModelCapacitySwitch(repo: AccountsRepository, view: Refr
         if (!needed()) return;
         const reportDeferred = () => warn('The saved capacity count meets the new threshold. Switching was deferred by account availability, ownership, lock or running-session rules.');
         let scheduled = false;
-        const switched = await maybeAutoSwitchForActiveQuota(repo, view, { canUseAccount, modelCapacityAccountId: accountId, capacityStillNeeded: needed,
+        const switched = await maybeAutoSwitchForActiveQuota(repo, view, { source: "capacity-threshold-changed", canUseAccount, modelCapacityAccountId: accountId, capacityStillNeeded: needed,
           onSwitchScheduled: completion => { scheduled = true; void completion.then(result => { if (!result && needed()) reportDeferred(); }); }
         });
         if (!switched && !scheduled) reportDeferred();

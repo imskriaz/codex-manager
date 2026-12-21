@@ -4,7 +4,7 @@ import * as path from "path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as vscode from "vscode";
-import { disposePersistentLogging, PersistentSqliteLogger, registerPersistentLogging, runWithPersistentOperation } from "../src/utils/persistentLog";
+import { disposePersistentLogging, PersistentSqliteLogger, recordPersistentEvent, registerPersistentLogging, runWithDebugOperation, runWithPersistentOperation } from "../src/utils/persistentLog";
 import { configureSqliteStateStore, SqliteStateStore } from "../src/storage/sqliteState";
 import { removeTestDirectory } from "./testFilesystem";
 import { EncryptedSyncManager } from "../src/services/encryptedSync";
@@ -33,9 +33,9 @@ async function records(directory: string) {
   const store = await SqliteStateStore.open(path.join(directory, "manager_logs.sqlite"));
   try { return store.recent<Record<string, any>>("logs", 10_000); } finally { store.close(); }
 }
-async function enable(directory: string) {
+async function enable(directory: string, level: "debug" | "info" = "info") {
   const store = await SqliteStateStore.open(path.join(directory, "manager.sqlite"));
-  store.set("files", "logging-settings.json", { text: JSON.stringify({ enabled: true, retentionDays: 3 }) });
+  store.set("files", "logging-settings.json", { text: JSON.stringify({ enabled: true, retentionDays: 3, level }) });
   store.close();
 }
 async function register(directory: string) {
@@ -243,6 +243,36 @@ describe("SQLite persistent diagnostics", () => {
     expect(failed?.operationId).toBe(child?.operationId);
     expect(failed?.durationMs).toEqual(expect.any(Number));
     expect(failed?.error).toMatchObject({ message: "network unavailable" });
+  });
+
+  it.each(["debug", "info"] as const)("records correlated automation decisions at %s level", async level => {
+    const directory = await root();
+    await enable(directory, level);
+    await register(directory);
+    const result = await runWithPersistentOperation("Account switch", () =>
+      runWithDebugOperation("auto-resume", "Restore saved sessions", async () => {
+        await Promise.resolve();
+        recordPersistentEvent("debug", "auto-resume", "Recovery runtime selected", { runtime: "private-app-server" });
+        return "idle";
+      }, { source: "account-switch", accessToken: "private-value" }, outcome => ({ outcome })));
+    expect(result).toBe("idle");
+    await disposePersistentLogging();
+    const saved = await records(directory);
+    const automation = saved.filter(record => record.scope === "auto-resume");
+    if (level === "info") {
+      expect(automation).toEqual([]);
+      return;
+    }
+    const parent = saved.find(record => record.message === "Account switch started");
+    const start = automation.find(record => record.message === "Restore saved sessions started");
+    expect(start).toMatchObject({ level: "debug", details: { source: "account-switch", accessToken: "[redacted]" } });
+    expect(automation).toHaveLength(3);
+    for (const record of automation) {
+      expect(record).toMatchObject({ traceId: parent?.traceId, parentOperationId: parent?.operationId, operationId: start?.operationId });
+    }
+    expect(automation.find(record => record.message === "Restore saved sessions finished")).toMatchObject({
+      durationMs: expect.any(Number), details: { outcome: "idle" }
+    });
   });
 
   it("keeps logs opt-in and preferences in the manager database", async () => {

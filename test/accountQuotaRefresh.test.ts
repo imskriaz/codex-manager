@@ -7,6 +7,7 @@ import type { CodexManagerAccountRecord, CodexTokens } from "../src/core/types";
 import type { AccountsRepository } from "../src/storage";
 import { clearQuotaCheckCoordination, recordPeerQuotaChecks } from "../src/services/quotaCheckCoordination";
 import { fireSqliteConfigurationChanges } from "../src/storage/configurationEvents";
+import * as diagnostics from "../src/utils/persistentLog";
 
 const { refreshQuotaMock, fetchResetCreditsMock, consumeResetCreditMock, clearTokenAutomationErrorMock, getTokenAutomationSnapshotMock } = vi.hoisted(
   () => ({
@@ -84,13 +85,24 @@ describe("configured Auto Switch delay", () => {
       } as unknown as AccountsRepository;
       const view = { refresh: vi.fn() };
       const scheduled = vi.fn<(completion: Promise<boolean>) => void>();
+      const log = vi.spyOn(diagnostics, "recordPersistentEvent");
       try {
         expect(await maybeAutoSwitchForActiveQuota(repo, view, { onSwitchScheduled: scheduled })).toBe(false);
+        const delayRecord = log.mock.calls.find(([, , message]) => message === "Switch delay scheduled")?.[3] as { scheduledAt: number };
+        expect(delayRecord?.scheduledAt).toEqual(expect.any(Number));
+        const { scheduledAt } = delayRecord;
+        expect(log).toHaveBeenCalledWith("debug", "auto-switch", "Switch delay scheduled", expect.objectContaining({
+          reason: "configured-delay", scheduledAt, delayMs: 60_000, dueAt: scheduledAt + 60_000
+        }));
         await vi.advanceTimersByTimeAsync(30_000);
         expect(await maybeAutoSwitchForActiveQuota(repo, view, { onSwitchScheduled: scheduled })).toBe(false);
         expect(repo.switchAccount).not.toHaveBeenCalled();
         const completion = scheduled.mock.calls[0]![0];
         expect(scheduled.mock.calls[1]![0]).toBe(completion);
+        expect(log).toHaveBeenCalledWith("debug", "auto-switch", "Existing switch delay retained", expect.objectContaining({
+          reason: "same-trigger-and-account", scheduledAt, dueAt: scheduledAt + 60_000
+        }));
+        expect(log.mock.calls.filter(([, , message]) => message === "Switch delay scheduled")).toHaveLength(1);
         if (outcome === "recover") active.quotaSummary = createQuotaSummary({ hourly: 60, weekly: 70 });
         if (outcome === "manual") expect(await maybeAutoSwitchForActiveQuota(repo, view, { userInitiated: true })).toBe(true);
         if (outcome === "manual generation") vi.mocked(repo.readManualAccountSelectionGeneration).mockResolvedValue(2);
@@ -109,6 +121,12 @@ describe("configured Auto Switch delay", () => {
         await vi.advanceTimersByTimeAsync(2);
         const automatic = outcome === "switch" || outcome === "shorten";
         expect(await completion).toBe(automatic);
+        if (outcome === "switch") expect(log).toHaveBeenCalledWith("debug", "auto-switch", "Switch delay elapsed", expect.objectContaining({
+          scheduledAt, durationMs: expect.closeTo(60_000, -3)
+        }));
+        if (outcome === "disable") expect(log).toHaveBeenCalledWith("debug", "auto-switch", "Switch delay cancelled", expect.objectContaining({
+          reason: "auto-switch-disabled", scheduledAt, durationMs: expect.closeTo(30_000, -3)
+        }));
         expect(repo.switchAccount).toHaveBeenCalledTimes(automatic || outcome === "manual" ? 1 : 0);
         if (automatic) expect(repo.switchAccount).toHaveBeenCalledWith(next.id, {
           expectedActiveAccountId: active.id, manualSelectionGeneration: 1
@@ -116,6 +134,7 @@ describe("configured Auto Switch delay", () => {
       } finally {
         settings.autoSwitchEnabled = false;
         fireSqliteConfigurationChanges(["autoSwitchEnabled"]);
+        log.mockRestore();
         config.mockRestore();
         Reflect.deleteProperty(vscode.env, "appHost");
         vi.useRealTimers();

@@ -1,5 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { recordPersistentEvent } from "../utils/persistentLog";
+import { recordPersistentEvent, runWithDebugOperation } from "../utils/persistentLog";
 import { onDidChangeConfiguration } from "../storage/configurationEvents";
 import * as vscode from "vscode";
 import { getCodexManagerConfiguration, isAutoResumeEnabled, isRuntimeModuleEnabled } from "../infrastructure/config/extensionSettings";
@@ -55,6 +55,11 @@ const sessionRecoveryInFlight = new Map<string, Promise<void | Awaited<ReturnTyp
 
 /** Stop optional startup restoration before manual session or account work. */
 export function cancelCodexSessionAutoResume(reason = "Auto Resume was cancelled because the account is changing."): void {
+  if (startupTimers.size || scheduledControllers.size || restoreControllers.size) {
+    recordPersistentEvent("debug", "auto-resume", "Auto Resume cancellation requested", {
+      reason, pendingTimers: startupTimers.size, scheduledAttempts: scheduledControllers.size, restoreAttempts: restoreControllers.size
+    });
+  }
   recoveryCancellation++;
   for (const timer of startupTimers) clearTimeout(timer);
   startupTimers.clear();
@@ -62,28 +67,41 @@ export function cancelCodexSessionAutoResume(reason = "Auto Resume was cancelled
   for (const controller of restoreControllers) controller.abort(new Error(reason));
 }
 
-export function scheduleCodexSessionAutoResume(start: (signal: AbortSignal) => void | Promise<boolean | void>, initialDelayMs = 1_000): vscode.Disposable {
+type StartupRecoveryResult = boolean | "account-not-ready" | "saved-session-recovery-incomplete" | "recovery-attempt-failed" | void;
+
+export function scheduleCodexSessionAutoResume(start: (signal: AbortSignal) => void | Promise<StartupRecoveryResult>, initialDelayMs = 1_000): vscode.Disposable {
   const cancellation = recoveryCancellation;
   const controller = new AbortController();
   let disposed = false, attempts = 0;
   let timer: ReturnType<typeof setTimeout>;
-  const schedule = (ms: number) => {
+  const schedule = (delayMs: number, reason: string) => {
+    const dueAt = Date.now() + delayMs;
+    recordPersistentEvent("debug", "auto-resume", "Startup attempt scheduled", { reason, delayMs, dueAt, attempt: attempts + 1 });
     timer = setTimeout(() => {
       startupTimers.delete(timer);
       if (disposed || cancellation !== recoveryCancellation) return;
       attempts++;
       scheduledControllers.add(controller);
-      void Promise.resolve().then(() => controller.signal.aborted ? undefined : start(controller.signal)).then(retry => {
-        if (retry && attempts < 3 && !disposed && cancellation === recoveryCancellation) schedule(30_000);
+      void runWithDebugOperation("auto-resume", "Scheduled startup attempt",
+        () => Promise.resolve().then(() => controller.signal.aborted ? undefined : start(controller.signal)),
+        { reason, delayMs, dueAt, attempt: attempts }, retry => ({ retryRequested: !!retry, cancelled: controller.signal.aborted })).then(retry => {
+        if (!retry) return;
+        const retryReason = typeof retry === "string" ? retry : "previous-attempt-requested-retry";
+        if (attempts < 3 && !disposed && cancellation === recoveryCancellation) schedule(30_000, retryReason);
+        else if (attempts >= 3) recordPersistentEvent("debug", "auto-resume", "Startup retry limit reached", { attempts, reason: retryReason });
       }).catch(error => {
         if (!controller.signal.aborted) console.warn("[codexManager] scheduled Auto Resume failed; recovery retained", error);
       }).finally(() => scheduledControllers.delete(controller));
-    }, ms);
+    }, delayMs);
     timer.unref?.();
     startupTimers.add(timer);
   };
-  schedule(initialDelayMs);
-  return { dispose: () => { disposed = true; controller.abort(); clearTimeout(timer); startupTimers.delete(timer); } };
+  schedule(initialDelayMs, "host-startup");
+  return { dispose: () => {
+    if (startupTimers.has(timer) || scheduledControllers.has(controller))
+      recordPersistentEvent("debug", "auto-resume", "Scheduled startup recovery stopped", { reason: "scheduler-disposed", attempts });
+    disposed = true; controller.abort(); clearTimeout(timer); startupTimers.delete(timer);
+  } };
 }
 
 // Repeated requests for the same operation join; different operations run in order.
@@ -93,7 +111,10 @@ function serialize<T>(context: AutoResumeContext, kind: OperationKind, operation
     state = { tail: Promise.resolve() };
     operations.set(context.workspaceState, state);
   }
-  if (state[kind]) return state[kind] as Promise<T>;
+  if (state[kind]) {
+    recordPersistentEvent("debug", "auto-resume", "Joining recovery operation already in progress", { kind });
+    return state[kind] as Promise<T>;
+  }
   // SQLite merges are atomic; background snapshots must keep saving during slow editor restoration.
   const independentTracking = kind === "track" && getSqliteMementoStorage(context.workspaceState);
   const next = (independentTracking ? Promise.resolve() : state.tail)
@@ -356,7 +377,7 @@ export function persistRunningCodexSessions(
       normalizeIds([...readPersistedSessionIds(context), ...readPersistedSessionIds(context, true)])),
   signal?: AbortSignal
 ): Promise<string[]> {
-  return serialize(context, "capture", async () => {
+  return serialize(context, "capture", () => runWithDebugOperation("auto-resume", "Capture running sessions", async () => {
     signal?.throwIfAborted();
     const deadline = Date.now() + OPERATION_TIMEOUT_MS;
     if (!isAutoResumeAvailable()) {
@@ -404,7 +425,7 @@ export function persistRunningCodexSessions(
       controller.signal.throwIfAborted();
       await writeIds(context, ids, deadline, false, { titles });
       recordPersistentEvent("info", "auto-resume", "Reload recovery saved", { discovered: running.length, saved: ids.length });
-      recordPersistentEvent("debug", "auto-resume", "Reload recovery session IDs", { ids });
+      recordPersistentEvent("debug", "auto-resume", "Recovery sessions captured", { sessionRefs: ids.map(toSessionLogRef) });
       signal?.throwIfAborted();
       if (controller.signal.aborted || !isAutoResumeAvailable()) {
         await clearIds(context, deadline);
@@ -415,7 +436,7 @@ export function persistRunningCodexSessions(
       changed?.dispose();
       signal?.removeEventListener("abort", abort);
     }
-  });
+  }, { source: "running-session-capture" }, ids => ({ savedCount: ids.length })));
 }
 
 /** Capture running parents and their open tabs before a managed reload. */
@@ -426,17 +447,20 @@ export async function prepareCodexSessionsForExtensionHostRestart(
   readOpenParents?: (signal?: AbortSignal) => Promise<string[]>,
   signal?: AbortSignal
 ): Promise<void> {
-  if (autoResume && !readRunningSessionIds && !readOpenParents) {
-    // Reuse tab/sidebar goal capture; a full history scan cannot fit the reload budget.
-    await persistOpenCodexSessions(context, undefined, signal);
-    return;
-  }
-  const running = await persistRunningCodexSessions(context, readRunningSessionIds, signal);
-  signal?.throwIfAborted();
-  if (autoResume) await persistOpenCodexSessions(context, async signal => {
-    const open = readOpenParents ? await readOpenParents(signal) : readOpenCodexSessionIds();
-    return open.filter(id => running.includes(id));
-  }, signal);
+  return runWithDebugOperation("auto-resume", "Capture before host restart", async () => {
+    if (autoResume && !readRunningSessionIds && !readOpenParents) {
+      // Reuse tab/sidebar goal capture; a full history scan cannot fit the reload budget.
+      const ids = await persistOpenCodexSessions(context, undefined, signal);
+      recordPersistentEvent("debug", "auto-resume", "Host restart capture saved", { sessionRefs: ids.map(toSessionLogRef) });
+      return;
+    }
+    const running = await persistRunningCodexSessions(context, readRunningSessionIds, signal);
+    signal?.throwIfAborted();
+    if (autoResume) await persistOpenCodexSessions(context, async signal => {
+      const open = readOpenParents ? await readOpenParents(signal) : readOpenCodexSessionIds();
+      return open.filter(id => running.includes(id));
+    }, signal);
+  }, { source: "host-restart", autoResume, captureMode: autoResume && !readRunningSessionIds && !readOpenParents ? "open-tabs" : "running-sessions" });
 }
 
 export type AutoResumeResult = {
@@ -523,7 +547,7 @@ export function persistOpenCodexSessions(
         await writeIds(context, ids, deadline, true, { titles });
         if (idsChanged) {
           recordPersistentEvent("info", "auto-resume", "Background recovery snapshot updated", { previousCount: previous.length, savedCount: ids.length });
-          recordPersistentEvent("debug", "auto-resume", "Background recovery session IDs", { ids });
+          recordPersistentEvent("debug", "auto-resume", "Background recovery sessions captured", { sessionRefs: ids.map(toSessionLogRef) });
         }
       }
       if (!isAutoResumeAvailable()) {
@@ -631,13 +655,29 @@ export function registerCodexSessionAutoResumeTracking(context: AutoResumeContex
 
 /** Open the original runtime and confirm that it resumed before consuming the snapshot. */
 async function reopenSavedCodexSession(sessionId: string, signal?: AbortSignal, surface?: CodexSessionRecoveryMetadata['sessionSurface']) {
-  if (getCodexManagerConfiguration().get<string>('autoResumeRuntime', 'original-first') === 'standalone') return resumeCodexSessionWork(sessionId, signal, 'automatic', 'private');
+  const mode = getCodexManagerConfiguration().get<string>('autoResumeRuntime', 'original-first');
+  const choose = (runtime: string, reason: string) => recordPersistentEvent("debug", "auto-resume", "Recovery runtime selected", {
+    sessionRef: toSessionLogRef(sessionId), mode, originalRuntime: surface ?? "unknown", runtime, reason
+  });
+  if (mode === 'standalone') {
+    choose("private-app-server", "standalone-configured");
+    return resumeCodexSessionWork(sessionId, signal, 'automatic', 'private');
+  }
   if (!surface) surface = (await waitWithin(readCodexCliSessionRecoveryMetadata([sessionId]), 2_000, 'Session runtime lookup is still pending.', signal).catch(() => undefined))?.[sessionId]?.sessionSurface;
   signal?.throwIfAborted();
-  if (surface === 'desktop' || surface === 'vscode' && (vscode.env.appHost === 'node' || !vscode.extensions.getExtension('openai.chatgpt')))
+  if (surface === 'desktop' || surface === 'vscode' && (vscode.env.appHost === 'node' || !vscode.extensions.getExtension('openai.chatgpt'))) {
+    choose(surface, "original-runtime-first");
     return resumeCodexSessionWork(sessionId, signal, 'automatic', 'native', surface);
-  if (surface === 'cli' || surface === 'app-server') return resumeCodexSessionWork(sessionId, signal, 'automatic', 'private');
-  if (vscode.env.appHost === "node" || !vscode.extensions.getExtension('openai.chatgpt')) return resumeCodexSessionWork(sessionId, signal, "automatic", "private");
+  }
+  if (surface === 'cli' || surface === 'app-server') {
+    choose("private-app-server", "original-session-cli-or-app-server");
+    return resumeCodexSessionWork(sessionId, signal, 'automatic', 'private');
+  }
+  if (vscode.env.appHost === "node" || !vscode.extensions.getExtension('openai.chatgpt')) {
+    choose("private-app-server", vscode.env.appHost === "node" ? "host-has-no-vscode-editor" : "official-extension-unavailable");
+    return resumeCodexSessionWork(sessionId, signal, "automatic", "private");
+  }
+  choose("vscode", "official-editor-available");
   const startedAt = Date.now();
   const home = resolveCodexHome();
   const details = { sessionRef: toSessionLogRef(sessionId), recoveryPath: "vscode" };
@@ -679,7 +719,13 @@ async function reopenSavedCodexSession(sessionId: string, signal?: AbortSignal, 
   } catch (error) {
     if (phase === 'readiness' && !signal?.aborted && !(error instanceof Error && /cancel|abort/i.test(error.message))) {
       const remaining = (readyDeadline ?? Date.now()) - Date.now();
-      if (remaining > 0) await delay(remaining, undefined, { signal });
+      if (remaining > 0) {
+        recordPersistentEvent("debug", "auto-resume", "Waiting before runtime fallback", {
+          ...details, reason: "original-runtime-grace-period", delayMs: remaining, dueAt: readyDeadline
+        });
+        await delay(remaining, undefined, { signal });
+      }
+      choose("private-app-server", "official-editor-readiness-failed");
       recordPersistentEvent('warning', 'auto-resume', 'Official UI unavailable; checking private recovery fallback', { ...details, phase }, error);
       const outcome = await resumeCodexSessionWork(sessionId, signal, 'automatic', 'private');
       recordPersistentEvent('info', 'auto-resume', 'Private recovery fallback completed', { ...details, outcome, durationMs: Date.now() - startedAt });
@@ -698,7 +744,7 @@ export function resumePersistedCodexSessions(
 ): Promise<AutoResumeResult> {
   const controller = new AbortController();
   restoreControllers.add(controller);
-  const restore = async (): Promise<AutoResumeResult> => {
+  const restore = (): Promise<AutoResumeResult> => runWithDebugOperation("auto-resume", "Restore saved sessions", async () => {
     const deadline = Date.now() + 180_000;
     if (!isAutoResumeAvailable()) {
       recordPersistentEvent("info", "auto-resume", "Startup recovery disabled; saved recovery cleared");
@@ -727,8 +773,9 @@ export function resumePersistedCodexSessions(
           } catch (error) {
             startupVerificationHadError = true;
             if (attempt >= 2 || controller.signal.aborted || !isAutoResumeAvailable()) throw error;
-            recordPersistentEvent("warning", "auto-resume", "Startup verification will retry before opening sessions", { attempt: attempt + 1 }, error);
-            await delay(250 * (attempt + 1), undefined, { signal: controller.signal });
+            const delayMs = 250 * (attempt + 1);
+            recordPersistentEvent("warning", "auto-resume", "Startup verification will retry before opening sessions", { attempt: attempt + 1, delayMs, reason: "verification-failed" }, error);
+            await delay(delayMs, undefined, { signal: controller.signal });
           }
         }
       };
@@ -739,7 +786,9 @@ export function resumePersistedCodexSessions(
         recordPersistentEvent("info", "auto-resume", "Startup recovery included recent native-running sessions", { count: recentRunningIds.length });
       }
       recordPersistentEvent("info", "auto-resume", "Startup recovery loaded", { savedCount: savedIds.length, goalOnly });
-      recordPersistentEvent("debug", "auto-resume", "Startup recovery session IDs", { ids: savedIds });
+      recordPersistentEvent("debug", "auto-resume", "Saved recovery candidates loaded", {
+        sessionRefs: savedIds.map(toSessionLogRef), persistedCount: persistedIds.length, recentlyRunningCount: recentRunningIds.length, goalOnly
+      });
       const savedTitles = readSavedMetadata(context);
       const missingTitles = savedIds.filter(id => !savedTitles[id]);
       if (missingTitles.length) Object.assign(savedTitles, await captureRecoveryMetadata(missingTitles, controller.signal));
@@ -753,6 +802,7 @@ export function resumePersistedCodexSessions(
       // Recheck a successful empty result before treating saved work as stale and consuming it.
       if (savedIds.length && !verifiedIds.length && !startupVerificationHadError) {
         for (const delayMs of EMPTY_STARTUP_RETRY_DELAYS_MS) {
+          recordPersistentEvent("debug", "auto-resume", "Waiting to verify saved sessions again", { reason: "saved-sessions-absent-from-first-snapshot", delayMs });
           await delay(delayMs, undefined, { signal: controller.signal });
           verifiedIds = await bounded(() => verify(savedIds), Math.min(OPERATION_TIMEOUT_MS, deadline - Date.now()),
             "Auto Resume could not verify saved sessions within 30 seconds. Saved recovery was retained.", controller.signal);
@@ -769,6 +819,10 @@ export function resumePersistedCodexSessions(
       }
       if (goalOnly !== isAutoResumeGoalOnlyEnabled()) throw new Error("The goal-only preference changed during discovery. Retry to verify the saved sessions.");
       recordPersistentEvent("info", "auto-resume", "Startup goal filtering completed", { savedCount: savedIds.length, eligibleCount: ids.length });
+      recordPersistentEvent("debug", "auto-resume", "Saved recovery eligibility checked", {
+        savedCount: savedIds.length, verifiedCount: verifiedIds.length, eligibleCount: ids.length,
+        queuedCount: verifiedIds.filter(id => queuedIds.has(id)).length, goalOnly
+      });
       if (savedIds.length || context.workspaceState.get(AUTO_RESUME_METADATA_KEY) !== undefined)
         await writeIds(context, ids, deadline, false, { remove: savedIds, consumeOpen: savedIds, titles: savedTitles });
       if (!ids.length) {
@@ -806,7 +860,10 @@ export function resumePersistedCodexSessions(
           );
         try {
           controller.signal.throwIfAborted();
-          if (canResume && !(await bounded(canResume, Math.min(5_000, deadline - Date.now()), 'Auto Resume could not verify account availability.', controller.signal))) break;
+          if (canResume && !(await bounded(canResume, Math.min(5_000, deadline - Date.now()), 'Auto Resume could not verify account availability.', controller.signal))) {
+            recordPersistentEvent("debug", "auto-resume", "Saved sessions deferred", { reason: "account-not-ready", remainingCount: remaining.length });
+            break;
+          }
           if (!(await bounded(() => verify([id]), Math.min(OPERATION_TIMEOUT_MS,deadline - Date.now()),
             "Auto Resume could not verify this saved session before its deadline.", controller.signal)).length) {
             recordPersistentEvent("info", "auto-resume", "Session skipped because recovery is no longer eligible", { sessionId: id, sessionRef: toSessionLogRef(id) });
@@ -826,7 +883,10 @@ export function resumePersistedCodexSessions(
               recordPersistentEvent("debug", "auto-resume", "Joining recovery already in progress", { sessionId: id, sessionRef: toSessionLogRef(id) });
             } else {
               inFlight = bounded(
-                () => openSession ? openSession(id, sessionController.signal) : reopenSavedCodexSession(id, sessionController.signal, savedTitles[id]?.sessionSurface),
+                () => runWithDebugOperation("auto-resume", "Recover saved conversation",
+                  () => openSession ? openSession(id, sessionController.signal) : reopenSavedCodexSession(id, sessionController.signal, savedTitles[id]?.sessionSurface),
+                  { sessionRef: toSessionLogRef(id), originalRuntime: savedTitles[id]?.sessionSurface ?? "unknown" },
+                  outcome => ({ outcome: outcome ?? "confirmed" })),
               Math.min(PER_SESSION_OPEN_TIMEOUT_MS, remainingMs),
               remainingMs < PER_SESSION_OPEN_TIMEOUT_MS
                 ? "Auto Resume reached its three minute deadline. Remaining sessions will retry on the next activation."
@@ -874,7 +934,11 @@ export function resumePersistedCodexSessions(
       controller.abort();
       changed?.dispose();
     }
-  };
+  }, {
+    mode: getCodexManagerConfiguration().get<string>("autoResumeRuntime", "original-first"),
+    accountVerification: !!canResume,
+    customOpener: !!openSession
+  }, result => ({ attempted: result.attempted, opened: result.opened, failed: result.failed.length }));
   return serialize(context, "restore", () => {
     const storage = getSqliteMementoStorage(context.workspaceState);
     return storage ? runCrossWindowExclusive(`auto-resume:${storage.namespace}`, "Auto Resume in this workspace", restore) : restore();

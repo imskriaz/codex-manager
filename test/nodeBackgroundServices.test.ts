@@ -48,7 +48,7 @@ it("registers the existing queue, recording, recovery, quota and token services"
   fixture.resume.mockResolvedValue({ failed: [] });
   await expect(fixture.recovery!()).resolves.toBe(false);
   fixture.resume.mockResolvedValue({ failed: ["unconfirmed"] });
-  await expect(fixture.recovery!()).resolves.toBe(true);
+  await expect(fixture.recovery!()).resolves.toBe("saved-session-recovery-incomplete");
   expect(fixture.publish).not.toHaveBeenCalled();
   expect(fixture.refreshAll).toHaveBeenCalledWith({ silent: true, forceRefresh: true, respectQuotaCheckGap: false });
   await fixture.handlers.get('codexManager.refreshQuota')!({ id: 'manual' });
@@ -71,7 +71,7 @@ it.each(['none', 'empty', 'exhausted', 'failed-refresh', 'stale', 'disabled', 'f
   const account = { id: 'active', isActive: true, enabled: scenario !== 'disabled', lastQuotaAt: scenario === 'stale' ? 1 : Date.now(), quotaError: scenario === 'failed-refresh' ? { message: 'Offline' } : undefined, resetCreditAttempt: scenario === 'resetting' ? {} : undefined, quotaSummary: scenario === 'empty' ? undefined : { hourlyPercentage: scenario === 'exhausted' ? 0 : 50, hourlyWindowPresent: true, hourlyWindowMinutes: 300 } };
   const update = vi.fn().mockResolvedValue(undefined);
   registerNodeBackgroundServices({ subscriptions: [], workspaceState: { update } } as never, { listAccounts: async () => scenario === 'none' ? [] : [account] } as never, { publishLocalStateChange: vi.fn() } as never, () => scenario !== 'foreign');
-  expect(await fixture.recovery!()).toBe(true);
+  expect(await fixture.recovery!()).toBe("account-not-ready");
   expect(update).toHaveBeenCalledWith('codexManager.quotaRecovery:/node-home', true);
   expect(fixture.resume).not.toHaveBeenCalled(); expect(fixture.publish).not.toHaveBeenCalled();
 });

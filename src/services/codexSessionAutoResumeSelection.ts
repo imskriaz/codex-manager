@@ -1,4 +1,4 @@
-import { recordPersistentEvent } from "../utils/persistentLog";
+import { recordPersistentEvent, toLogRef } from "../utils/persistentLog";
 import { normalizeCodexGoalStatus } from "../domain/codexSessionState";
 import * as fs from "fs/promises";
 import * as path from "path";
@@ -38,24 +38,44 @@ export async function filterAutoResumeGoalSessionIds(
   try {
     const stopped = new Set(await readManuallyStoppedCodexSessionIds(home, ids, signal));
     const preferences = readCodexSessionPreferences(home, ids);
-    ids = ids.filter(id => !stopped.has(id) && preferences.get(id)?.autoResume !== false);
-    if (!ids.length) return [];
+    const excluded = new Map<string, string[]>();
+    const exclude = (reason: string, id: string): false => {
+      const refs = excluded.get(reason) ?? [];
+      refs.push(toLogRef(id));
+      excluded.set(reason, refs);
+      return false;
+    };
+    const logExclusions = () => {
+      if (excluded.size) recordPersistentEvent("debug", "auto-resume", "Session eligibility exclusions", { reasons: Object.fromEntries(excluded) });
+    };
+    ids = ids.filter(id => {
+      if (stopped.has(id)) return exclude("manual-stop", id);
+      if (preferences.get(id)?.autoResume === false) return exclude("session-opt-out", id);
+      return true;
+    });
+    if (!ids.length) { logExclusions(); return []; }
     db = await openGoalDatabase(home);
     if (!db) {
+      if (goalOnly) for (const id of ids) exclude("goal-database-unavailable", id);
+      logExclusions();
       return goalOnly ? [] : ids;
     }
     const interruptedPaused = includeInterruptedPaused
       ? new Set(await readQuotaInterruptedCodexSessionIds(home, ids, signal, [], true))
       : new Set<string>();
     const statement = db.prepare("SELECT status FROM thread_goals WHERE thread_id = ?");
-    return ids.filter((id) => {
+    const eligible = ids.filter((id) => {
       signal?.throwIfAborted();
       const raw = statement.get(id)?.["status"];
       const status = normalizeCodexGoalStatus(raw);
-      if (raw !== undefined && !status) return false;
-      const eligible = status === "active" || status === "usage_limited" || (status === "paused" && interruptedPaused.has(id) && !isExplicitSessionGoalPause(home, id)) || (status === undefined && !goalOnly);
-      return eligible;
+      if (raw !== undefined && !status) return exclude("unrecognized-goal-status", id);
+      if (status === "active" || status === "usage_limited" || (status === undefined && !goalOnly)) return true;
+      if (status === "paused" && interruptedPaused.has(id))
+        return !isExplicitSessionGoalPause(home, id) || exclude("goal-explicitly-paused", id);
+      return exclude(status ? `goal-${status}` : "goal-required", id);
     });
+    logExclusions();
+    return eligible;
   } catch (error) {
     signal?.throwIfAborted();
     recordPersistentEvent("warning", "auto-resume", "Goal verification failed; recovery retained", { count: ids.length }, error);
@@ -141,6 +161,7 @@ export async function readAutoResumeCodexSessionIds(
   if (!running.length) return [];
   if (selection === "recovery") {
     const completed = new Set(await readCompletedCodexSessionIds(home, running, signal));
+    const completedRefs: string[] = [];
     const goals = completed.size ? await openGoalDatabase(home) : undefined;
     try {
       const status = goals?.prepare("SELECT status FROM thread_goals WHERE thread_id = ?");
@@ -149,7 +170,12 @@ export async function readAutoResumeCodexSessionIds(
         if (!completed.has(id)) return true;
         const rawStatus = status?.get(id)?.["status"];
         const goalStatus = normalizeCodexGoalStatus(rawStatus);
-        return goalStatus === "active" || goalStatus === "usage_limited" || (goalStatus === "paused" && !isExplicitSessionGoalPause(home, id));
+        if (goalStatus === "active" || goalStatus === "usage_limited" || (goalStatus === "paused" && !isExplicitSessionGoalPause(home, id))) return true;
+        completedRefs.push(toLogRef(id));
+        return false;
+      });
+      if (completedRefs.length) recordPersistentEvent("debug", "auto-resume", "Completed sessions skipped", {
+        reason: "completed-turn-without-recoverable-goal", sessionRefs: completedRefs
       });
     } finally { goals?.close(); }
     if (!running.length) return [];

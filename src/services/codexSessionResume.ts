@@ -45,7 +45,7 @@ import type {
   DashboardCliSandboxMode, DashboardCodexSessionLiveState
 } from "../domain/dashboard/types";
 import { runCrossWindowExclusive, runCrossWindowSharedRead, sharedResourceKey } from "../utils/crossWindowOperations";
-import { recordPersistentEvent } from "../utils/persistentLog";
+import { recordPersistentEvent, runWithDebugOperation, toLogRef } from "../utils/persistentLog";
 import { recordSessionInitiator, withSessionInitiator } from "./officeAudit";
 import { readSafeFileSnapshot } from "../utils/safeFileReads";
 import { getCodexManagerStorageRoot } from "../utils/storageRoot";
@@ -227,7 +227,9 @@ function canStopSessionTurn(home: string, id: string): boolean {
 function nativeTurnStarted(home: string, id: string, turnId: string, surface: 'vscode' | 'desktop' = 'desktop'): void {
   rememberSessionRuntime(home, id, surface);
   activeNativeTurns.set(id, { home: path.resolve(home), turnId, streamId: randomUUID() });
-  recordPersistentEvent("info", "session-turn", "Official native turn accepted", { sessionRef: toSessionLogRef(id), turnRef: toSessionLogRef(turnId), transport: "official-native" });
+  recordPersistentEvent("info", "session-turn", "Official native turn accepted", {
+    sessionRef: toSessionLogRef(id), turnRef: toSessionLogRef(turnId), runtime: surface, transport: "official-native"
+  });
   publishNativeTurnState(home, id, "running", turnId);
 }
 
@@ -1328,6 +1330,13 @@ async function readLiveCliModels(codexHome: string, identity: string, force = fa
 
 export function startCodexCliSession(options: Parameters<typeof runNewCodexCliSession>[0]): Promise<string> {
   if (!hasApiAccountRuntime()) return withApiAccountRuntime(() => startCodexCliSession(options));
+  const provider = isClaudeModel(options.model) ? "claude" : "codex";
+  return runWithDebugOperation("session-start", "Start conversation", () => startCodexCliSessionInternal(options), {
+    provider, runtime: provider === "claude" ? "claude-cli" : "codex-app-server", source: "new-conversation"
+  }, id => ({ outcome: "started", sessionRef: toSessionLogRef(id) }));
+}
+
+function startCodexCliSessionInternal(options: Parameters<typeof runNewCodexCliSession>[0]): Promise<string> {
   const home = path.resolve(resolveCodexHome());
   if (isClaudeModel(options.model)) return claude.startClaudeSession({ ...options, projectPath: resolveCliProjectPath(options.projectPath) });
   try { assertRuntimeModuleEnabled('codex'); } catch (error) { return Promise.reject(error instanceof Error ? error : new Error(String(error))); }
@@ -1420,7 +1429,7 @@ async function startAppServerSession(options: {
     if (path.resolve(resolveCodexHome()) !== home) throw new Error("The Codex home changed while preparing the CLI. No session was started.");
     const writer = await openSessionWriter(executable, cwd, home);
     rpc = writer.rpc;
-    recordPersistentEvent("info", "session-start", "Official app-server thread/start requested", { transport: appServerTransport.getStore() ?? "stdio" });
+    recordPersistentEvent("info", "session-start", "Official app-server thread/start requested", { transport: rpc.transport });
     const result = await rpc.request<{ thread?: { id?: unknown } }>("thread/start", {
       cwd,
       ...(activeApiAccount('openai') ? { modelProvider: 'manager_api' } : {}),
@@ -2286,9 +2295,18 @@ export async function setCodexSessionAccess(id: string, mode?: DashboardCliSandb
 }
 
 export async function cancelCodexCliSessionTurn(sessionId: string, expectedTurnId?: string): Promise<boolean> {
+  return runWithDebugOperation("session-stop", "Stop turn", () => cancelCodexCliSessionTurnInternal(sessionId, expectedTurnId), {
+    sessionRef: toSessionLogRef(sessionId.toLowerCase()), expectedTurnRef: expectedTurnId ? toSessionLogRef(expectedTurnId) : undefined
+  }, stopped => ({ outcome: stopped ? "confirmed" : "no-stop-confirmed" }));
+}
+
+async function cancelCodexCliSessionTurnInternal(sessionId: string, expectedTurnId?: string): Promise<boolean> {
   sessionId = routedSessionId(sessionId);
   validateSessionId(sessionId);
-  if (claude.isClaudeSession(sessionId)) return claude.stopClaudeSession(sessionId, expectedTurnId);
+  if (claude.isClaudeSession(sessionId)) {
+    recordPersistentEvent("debug", "session-stop", "Stopping Claude turn", { sessionRef: toSessionLogRef(sessionId), transport: "claude-cli" });
+    return claude.stopClaudeSession(sessionId, expectedTurnId);
+  }
   sessionId = sessionId.toLowerCase();
   const home = resolveCodexHome();
   const stopped = (turnId: string) => {
@@ -2343,8 +2361,14 @@ export async function cancelCodexCliSessionTurn(sessionId: string, expectedTurnI
     if (activeAppServer.stop) return activeAppServer.stop;
     suppressRecovery(activeAppServer.turnId);
     activeAppServer.cancelRequested = true;
-    if (!activeAppServer.turnId) { void activeAppServer.rpc.close(); return true; }
-    recordPersistentEvent("info", "session-stop", "Official app-server turn/interrupt requested", { sessionRef: toSessionLogRef(sessionId), transport: appServerTransport.getStore() ?? "stdio" });
+    if (!activeAppServer.turnId) {
+      recordPersistentEvent("debug", "session-stop", "Stopping app-server before turn acceptance", { sessionRef: toSessionLogRef(sessionId), transport: activeAppServer.rpc.transport });
+      void activeAppServer.rpc.close();
+      return true;
+    }
+    recordPersistentEvent("info", "session-stop", "Official app-server turn/interrupt requested", {
+      sessionRef: toSessionLogRef(sessionId), turnRef: toSessionLogRef(activeAppServer.turnId), transport: activeAppServer.rpc.transport
+    });
     activeAppServer.stop = activeAppServer.rpc.request("turn/interrupt", { threadId: sessionId, turnId: activeAppServer.turnId }, 10_000).then(async () => {
       activeAppServer.cancelConfirmed = true;
       cancelCodexAppServerPrompts(sessionId);
@@ -2360,6 +2384,7 @@ export async function cancelCodexCliSessionTurn(sessionId: string, expectedTurnI
     });
     return activeAppServer.stop;
   }
+  recordPersistentEvent("debug", "session-stop", "No stoppable turn found", { sessionRef: toSessionLogRef(sessionId) });
   return false;
 }
 
@@ -4003,7 +4028,7 @@ function isValidPid(value: unknown): value is number {
 }
 
 export function toSessionLogRef(sessionIdOrUri: string): string {
-  return createHash("sha256").update(sessionIdOrUri).digest("hex").slice(0, 12);
+  return toLogRef(sessionIdOrUri);
 }
 
 async function readCliSessionStatus(

@@ -407,7 +407,7 @@ export class AccountsCommandService {
           });
           if (!refreshed) throw new Error('Quota refresh could not be verified.');
           if (vscode.env.appHost === 'node') {
-            await maybeAutoSwitchForActiveQuota(this.repo, this.view, { canUseAccount: this.canAutomateAccount, verifiedOnly: true });
+            await maybeAutoSwitchForActiveQuota(this.repo, this.view, { source: "all-accounts-quota-sweep", canUseAccount: this.canAutomateAccount, verifiedOnly: true });
           }
           return;
         }
@@ -416,7 +416,7 @@ export class AccountsCommandService {
         });
         if (result.error || result.skipped) throw new Error(result.error?.message ?? "Quota refresh was skipped.");
         if (vscode.env.appHost === 'node') {
-          await maybeAutoSwitchForActiveQuota(this.repo, this.view, { canUseAccount: this.canAutomateAccount, verifiedOnly: true });
+          await maybeAutoSwitchForActiveQuota(this.repo, this.view, { source: "all-accounts-quota-sweep", canUseAccount: this.canAutomateAccount, verifiedOnly: true });
         }
       }, {
         kind: "batch_refresh", background: options?.silent,
@@ -438,7 +438,7 @@ export class AccountsCommandService {
     const { successCount: success, failedCount: failed } = batchResult;
     this.view.refresh();
     if (options?.silent) {
-      const switched = await maybeAutoSwitchForActiveQuota(this.repo, this.view, { canUseAccount: this.canAutomateAccount });
+      const switched = await maybeAutoSwitchForActiveQuota(this.repo, this.view, { source: "background-quota-sweep-finished", canUseAccount: this.canAutomateAccount });
       if (!switched) await maybeWarnForActiveQuota(this.repo);
     } else this.evaluateQuotaAutomation();
     if (!options?.silent) {
@@ -454,7 +454,7 @@ export class AccountsCommandService {
   }
 
   private evaluateQuotaAutomation(): void {
-    void maybeAutoSwitchForActiveQuota(this.repo, this.view).then(async (switched) => {
+    void maybeAutoSwitchForActiveQuota(this.repo, this.view, { source: "manual-quota-refresh-finished" }).then(async (switched) => {
       if (!switched) await maybeWarnForActiveQuota(this.repo);
     }).catch((error: unknown) => {
       const message = `Quota refresh finished, but automatic account selection failed: ${getErrorMessage(error)}`;

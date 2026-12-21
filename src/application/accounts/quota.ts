@@ -67,6 +67,7 @@ import {
 } from "./switchEffects";
 import { accountQuotaAvailability } from "../../utils/quotaWindows";
 import { rememberStandaloneQuotaVerification } from "../../services/standaloneQuotaState";
+import { recordPersistentEvent, runWithDebugOperation, toLogRef } from "../../utils/persistentLog";
 
 const AUTO_SWITCH_ENABLED = "autoSwitchEnabled";
 const QUOTA_WARNING_ENABLED = "quotaWarningEnabled";
@@ -76,6 +77,7 @@ const MAX_WARNINGS_PER_CYCLE = 1;
 const quotaWarningCounts = new Map<string, number>();
 let autoSwitchInFlight: Promise<boolean> | undefined;
 type AutoSwitchOptions = {
+  source?: string;
   quotaRejectedAccountId?: string;
   modelCapacityAccountId?: string;
   capacityStillNeeded?: () => boolean;
@@ -92,7 +94,7 @@ type ScheduledAutoSwitch = {
   triggeredAt: number;
   request: { view: RefreshView; options: AutoSwitchOptions };
   completion: Promise<boolean>;
-  cancel(): void;
+  cancel(reason: string): void;
 };
 const scheduledAutoSwitches = new Map<string, ScheduledAutoSwitch>();
 const elapsedAutoSwitchDelays = new Map<string, Pick<ScheduledAutoSwitch, "source" | "triggeredAt">>();
@@ -278,7 +280,7 @@ async function refreshSingleQuotaInternal(
   }
   if (warnQuota && account.isActive) {
     await refreshAllBeforeAutomationIfNeeded(repo, view, updatedAccount, announce, options.canUseAccount);
-    await maybeAutoSwitchForActiveQuota(repo, view, { canUseAccount: options.canUseAccount });
+    await maybeAutoSwitchForActiveQuota(repo, view, { source: "quota-refresh", canUseAccount: options.canUseAccount });
   }
   if (warnQuota) {
     // Keep the warning check independent from auto-switch. If auto-switch
@@ -562,8 +564,10 @@ async function deferAutoSwitchForSessions(userInitiated = false): Promise<boolea
         else manual?.addEventListener("abort", interrupt, { once: true });
       })
     ]);
+    recordPersistentEvent("debug", "auto-switch", "Running sessions checked", { runningCount: running.length, interrupted: manual?.aborted === true });
     if (!manual?.aborted && running.length) { waiting = true; message = `Auto Switch is waiting for ${running.length} running session${running.length === 1 ? "" : "s"} to finish. Manual switching is still available.`; }
   } catch (error) {
+    recordPersistentEvent("debug", "auto-switch", "Running sessions could not be verified", undefined, error);
     waiting = true;
     message = `Running sessions could not be verified. Auto Switch is waiting until session state can be verified. Manual switching is still available. ${error instanceof Error ? error.message : String(error)}`;
   } finally {
@@ -589,16 +593,33 @@ async function deferAutoSwitchForSessions(userInitiated = false): Promise<boolea
   return deferredForSessions;
 }
 
-export async function maybeAutoSwitchForActiveQuota(
+export function maybeAutoSwitchForActiveQuota(
   repo: AccountsRepository,
   view: RefreshView,
   options: AutoSwitchOptions = {}
 ): Promise<boolean> {
+  return runWithDebugOperation("auto-switch", "Account selection", () => runAutoSwitchForActiveQuota(repo, view, options), {
+    source: options.source ?? (options.userInitiated ? "auto-select-command" : "quota-evaluation"),
+    trigger: autoSwitchTrigger(options),
+    retry: options.delayedSource ? "configured-delay" : undefined,
+    verifiedOnly: options.verifiedOnly === true,
+    accountRef: toLogRef(options.modelCapacityAccountId ?? options.quotaRejectedAccountId ?? options.delayedSource?.id)
+  }, switched => ({ outcome: switched ? "applied" : "no-change" }));
+}
+
+async function runAutoSwitchForActiveQuota(
+  repo: AccountsRepository,
+  view: RefreshView,
+  options: AutoSwitchOptions
+): Promise<boolean> {
   if (options.userInitiated) {
-    for (const scheduled of scheduledAutoSwitches.values()) scheduled.cancel();
+    for (const scheduled of scheduledAutoSwitches.values()) scheduled.cancel("manual-selection");
     elapsedAutoSwitchDelays.clear();
   }
   if (autoSwitchInFlight) {
+    recordPersistentEvent("debug", "auto-switch", "Account selection already in progress", {
+      action: options.quotaRejectedAccountId || options.delayedSource ? "wait-and-recheck" : options.userInitiated ? "promote-to-manual" : "join"
+    });
     if (autoSwitchManualOverride && !options.verifiedOnly) autoSwitchManualOverride.options.verifiedOnly = false;
     if (options.quotaRejectedAccountId || options.delayedSource) {
       await autoSwitchInFlight;
@@ -636,7 +657,9 @@ export async function maybeAutoSwitchForActiveQuota(
   try {
     return await task;
   } catch (error) {
-    if (error instanceof CrossWindowOperationBusyError && !runOptions.userInitiated) return false;
+    const busy = error instanceof CrossWindowOperationBusyError;
+    recordPersistentEvent("debug", "auto-switch", busy ? "Account selection busy in another host" : "Account selection failed", undefined, error);
+    if (busy && !runOptions.userInitiated) return false;
     showAutoSwitchFailure(error, runOptions.userInitiated);
     return false;
   } finally {
@@ -652,19 +675,29 @@ function autoSwitchTrigger(options: AutoSwitchOptions): "capacity" | "rejection"
 }
 
 async function deferAutoSwitchForConfiguredDelay(
-  repo: AccountsRepository, view: RefreshView, active: CodexManagerAccountRecord, options: AutoSwitchOptions
+  repo: AccountsRepository, view: RefreshView, active: CodexManagerAccountRecord, options: AutoSwitchOptions,
+  matchedRules: string[]
 ): Promise<boolean> {
-  if (options.userInitiated || options.delayedSource || getAutoSwitchDelayMs() === 0) return false;
-  const home = getCodexHomeStateKey();
   const trigger = autoSwitchTrigger(options);
+  const details = { trigger, matchedRules, accountRef: toLogRef(active.id) };
+  if (options.userInitiated || options.delayedSource || getAutoSwitchDelayMs() === 0) {
+    recordPersistentEvent("debug", "auto-switch", "Configured delay bypassed", {
+      ...details, reason: options.userInitiated ? "manual-selection" : options.delayedSource ? "timer-already-elapsed" : "delay-disabled"
+    });
+    return false;
+  }
+  const home = getCodexHomeStateKey();
   const previous = scheduledAutoSwitches.get(trigger);
   const manualGeneration = await repo.readManualAccountSelectionGeneration();
   if (previous?.source.home === home && previous.source.id === active.id && previous.source.sessionStartedAt === active.sessionStartedAt && previous.source.manualGeneration === manualGeneration) {
     if (!options.verifiedOnly || previous.request.options.verifiedOnly) previous.request = { view, options };
+    recordPersistentEvent("debug", "auto-switch", "Existing switch delay retained", {
+      ...details, reason: "same-trigger-and-account", scheduledAt: previous.triggeredAt, dueAt: previous.triggeredAt + getAutoSwitchDelayMs()
+    });
     options.onSwitchScheduled?.(previous.completion);
     return true;
   }
-  previous?.cancel();
+  previous?.cancel("source-changed");
   const delayMs = getAutoSwitchDelayMs();
   if (options.userInitiated || delayMs === 0) return false;
   const source = { home, id: active.id, sessionStartedAt: active.sessionStartedAt, manualGeneration };
@@ -672,7 +705,9 @@ async function deferAutoSwitchForConfiguredDelay(
   const sameSource = elapsed?.source.home === home && elapsed.source.id === active.id &&
     elapsed.source.sessionStartedAt === active.sessionStartedAt && elapsed.source.manualGeneration === manualGeneration;
   const triggeredAt = sameSource ? elapsed.triggeredAt : Date.now();
+  const scheduleDetails = { ...details, scheduledAt: triggeredAt };
   if (Date.now() >= triggeredAt + delayMs) {
+    recordPersistentEvent("debug", "auto-switch", "Configured delay already satisfied", { ...scheduleDetails, delayMs, durationMs: Date.now() - triggeredAt });
     options.delayedSource = source;
     return false;
   }
@@ -687,13 +722,18 @@ async function deferAutoSwitchForConfiguredDelay(
   };
   const scheduled: ScheduledAutoSwitch = {
     source, triggeredAt, request: { view, options }, completion,
-    cancel() { detach(); resolve(false); }
+    cancel(reason) {
+      detach();
+      recordPersistentEvent("debug", "auto-switch", "Switch delay cancelled", { ...scheduleDetails, reason, durationMs: Date.now() - triggeredAt });
+      resolve(false);
+    }
   };
   const arm = () => {
     clearTimeout(timer);
     timer = setTimeout(() => {
+      if (home !== getCodexHomeStateKey()) { scheduled.cancel("home-changed"); return; }
       detach();
-      if (home !== getCodexHomeStateKey()) { resolve(false); return; }
+      recordPersistentEvent("debug", "auto-switch", "Switch delay elapsed", { ...scheduleDetails, durationMs: Date.now() - triggeredAt });
       elapsedAutoSwitchDelays.set(trigger, { source, triggeredAt });
       void maybeAutoSwitchForActiveQuota(repo, scheduled.request.view, {
         ...scheduled.request.options, onSwitchScheduled: undefined, delayedSource: source
@@ -702,16 +742,24 @@ async function deferAutoSwitchForConfiguredDelay(
     timer.unref?.();
   };
   const configuration = onDidChangeConfiguration(event => {
-    if (event.affectsConfiguration("codexManager.codexHome") && home !== getCodexHomeStateKey() ||
-        event.affectsConfiguration("codexManager.autoSwitchEnabled") &&
+    if (event.affectsConfiguration("codexManager.codexHome") && home !== getCodexHomeStateKey()) {
+      scheduled.cancel("home-changed");
+    } else if (event.affectsConfiguration("codexManager.autoSwitchEnabled") &&
         !getCodexManagerConfiguration().get<boolean>(AUTO_SWITCH_ENABLED, true)) {
-      scheduled.cancel();
+      scheduled.cancel("auto-switch-disabled");
     } else if (event.affectsConfiguration("codexManager.autoSwitchDelayMinutes")) {
+      const updatedDelayMs = getAutoSwitchDelayMs();
+      recordPersistentEvent("debug", "auto-switch", "Switch delay updated", {
+        ...scheduleDetails, reason: "delay-setting-changed", delayMs: updatedDelayMs, dueAt: triggeredAt + updatedDelayMs
+      });
       arm();
     }
   });
   scheduledAutoSwitches.set(trigger, scheduled);
   arm();
+  recordPersistentEvent("debug", "auto-switch", "Switch delay scheduled", {
+    ...scheduleDetails, reason: "configured-delay", delayMs, dueAt: triggeredAt + delayMs
+  });
   options.onSwitchScheduled?.(completion);
   return true;
 }
@@ -724,20 +772,19 @@ export async function prepareAccountForAutoResume(
 ): Promise<boolean> {
   const config = getCodexManagerConfiguration();
   if (config.get<boolean>(AUTO_SWITCH_ENABLED, true)) {
-    await maybeAutoSwitchForActiveQuota(repo, view, { canUseAccount });
+    await maybeAutoSwitchForActiveQuota(repo, view, { source: "auto-resume-account-preparation", canUseAccount });
   }
   const active = (await repo.listAccounts()).find(account => account.isActive);
-  if (
-    !active ||
-    active.enabled === false ||
-    !(canUseAccount?.(active.id) ?? true) ||
-    active.resetCreditAttempt ||
-    needsWindowReloadForAccount(active.id) ||
-    accountQuotaAvailability(active) !== "available"
-  )
-    return false;
-  const policy = getAccountAutoQueuePolicy();
-  return isAutoQueueSnapshotFresh(toAutoQueueOrderValue(active), policy);
+  const reason = !active ? "no-active-account" :
+    active.enabled === false ? "active-account-disabled" :
+    !(canUseAccount?.(active.id) ?? true) ? "active-account-not-owned" :
+    active.resetCreditAttempt ? "reset-pending" :
+    needsWindowReloadForAccount(active.id) ? "host-reload-pending" :
+    accountQuotaAvailability(active) !== "available" ? "quota-unavailable" :
+    !isAutoQueueSnapshotFresh(toAutoQueueOrderValue(active), getAccountAutoQueuePolicy()) ? "quota-stale" : "verified-quota-available";
+  const ready = reason === "verified-quota-available";
+  recordPersistentEvent("debug", "auto-resume", "Recovery account readiness checked", { accountRef: toLogRef(active?.id), ready, reason });
+  return ready;
 }
 
 function needsReauthorization(account: CodexManagerAccountRecord): boolean {
@@ -769,11 +816,15 @@ async function evaluateAutoSwitchForActiveQuota(
   refreshedActive = false
 ): Promise<boolean> {
   const config = getCodexManagerConfiguration();
+  const skip = (reason: string, details?: Record<string, unknown>): false => {
+    recordPersistentEvent("debug", "auto-switch", "Account selection skipped", { reason, ...details });
+    return false;
+  };
   if (!options.ignoreEnabled && !config.get<boolean>(AUTO_SWITCH_ENABLED, true)) {
     lastBlockedAutoSwitchKey = undefined;
     deferredForSessions = false;
     elapsedAutoSwitchDelays.clear();
-    return false;
+    return skip("auto-switch-disabled");
   }
 
   // Keep the runtime fallback aligned with the manifest and settings store.
@@ -783,18 +834,22 @@ async function evaluateAutoSwitchForActiveQuota(
   const quotaRejected = options.quotaRejectedAccountId !== undefined;
   const rejectionAllowed = () => getCodexManagerConfiguration().get<boolean>('autoSwitchEnabled', true) && (options.canUseAccount?.(options.quotaRejectedAccountId!) ?? true);
   const capacityAllowed = () => getCodexManagerConfiguration().get<boolean>('autoSwitchEnabled', true) && getCodexManagerConfiguration().get<boolean>('modelCapacityAutoSwitchEnabled', true) && options.capacityStillNeeded?.() === true;
-  if (modelCapacity && !capacityAllowed()) return false;
+  if (modelCapacity && !capacityAllowed()) return skip("capacity-switch-disabled-or-no-longer-needed");
   const policy = getAccountAutoQueuePolicy();
   const hourlyThreshold = policy.hourlyThreshold;
   const weeklyThreshold = policy.weeklyThreshold;
   const hourlyQuotaControlEnabled = true;
   const accounts = (await repo.listAccounts()).map(applyCoordinatedQuotaSnapshot);
   const active = accounts.find((account) => account.isActive);
+  const accountRef = toLogRef(active?.id);
   const scheduledSource = options.delayedSource;
   if (scheduledSource && (getCodexHomeStateKey() !== scheduledSource.home || active?.id !== scheduledSource.id || active.sessionStartedAt !== scheduledSource.sessionStartedAt ||
-      await repo.readManualAccountSelectionGeneration() !== scheduledSource.manualGeneration)) return false;
-  if (quotaRejected && (!active || active.id !== options.quotaRejectedAccountId || !rejectionAllowed())) return false;
-  if (modelCapacity && (!active || active.id !== options.modelCapacityAccountId || !(options.canUseAccount?.(active.id) ?? true))) return false;
+      await repo.readManualAccountSelectionGeneration() !== scheduledSource.manualGeneration))
+    return skip("delayed-selection-source-changed", { accountRef, scheduledAccountRef: toLogRef(scheduledSource.id) });
+  if (quotaRejected && (!active || active.id !== options.quotaRejectedAccountId || !rejectionAllowed()))
+    return skip("rejected-account-no-longer-active-or-eligible", { accountRef });
+  if (modelCapacity && (!active || active.id !== options.modelCapacityAccountId || !(options.canUseAccount?.(active.id) ?? true)))
+    return skip("capacity-account-no-longer-active-or-eligible", { accountRef });
   const reauthorization = !!active && needsReauthorization(active);
   if (
     active && !modelCapacity && !quotaRejected && !reauthorization &&
@@ -802,6 +857,7 @@ async function evaluateAutoSwitchForActiveQuota(
     (options.ignoreEnabled || active.enabled !== false) &&
     (!hasFreshQuotaSnapshot(active) || active.quotaError || !active.quotaSummary)
   ) {
+    recordPersistentEvent("debug", "auto-switch", "Verifying active account quota", { accountRef });
     const verified = await refreshSingleQuotaSafely(repo, view, active.id, {
       forceRefresh: true,
       skipDisabled: !options.ignoreEnabled,
@@ -825,13 +881,14 @@ async function evaluateAutoSwitchForActiveQuota(
     if (options.userInitiated) {
       void vscode.window.showWarningMessage("Auto Select unavailable — refresh the active account and retry.");
     }
-    return false;
+    return skip(!active ? "no-active-account" : active.enabled === false ? "active-account-disabled" :
+      active.quotaError ? "active-quota-error" : !active.quotaSummary ? "active-quota-missing" : "active-quota-stale", { accountRef });
   }
   if (isAutoSwitchLocked(active.id)) {
     if (options.userInitiated) {
       void vscode.window.showInformationMessage("Auto Select skipped — active account is locked.");
     }
-    return false;
+    return skip("active-account-locked", { accountRef });
   }
 
   const activeHourlyTriggered =
@@ -841,8 +898,17 @@ async function evaluateAutoSwitchForActiveQuota(
   const activeWeeklyTriggered =
     !reauthorization && !!active.quotaSummary && hasComparableWeeklyWindow(active) && active.quotaSummary!.weeklyPercentage <= weeklyThreshold;
   const shouldSwitch = quotaRejected || modelCapacity || reauthorization || activeHourlyTriggered || activeWeeklyTriggered;
+  const matchedRules = quotaRejected ? ["quota-rejected"] : modelCapacity ? ["model-capacity"] : reauthorization ? ["reauthorize"] : [
+    ...(activeHourlyTriggered ? ["hourly-threshold"] : []), ...(activeWeeklyTriggered ? ["weekly-threshold"] : [])
+  ];
+  recordPersistentEvent("debug", "auto-switch", "Switch rules evaluated", {
+    accountRef, matchedRules, hourlyThreshold, weeklyThreshold,
+    hourlyRemaining: active.quotaSummary?.hourlyPercentage, weeklyRemaining: active.quotaSummary?.weeklyPercentage,
+    delayMs: getAutoSwitchDelayMs(), waitForSessions: config.get<boolean>("autoSwitchWaitForSessionsEnabled", false),
+    autoResetEnabled: policy.autoResetEnabled, manual: options.userInitiated === true
+  });
   if (!shouldSwitch) {
-    if (!options.delayedSource) scheduledAutoSwitches.get(autoSwitchTrigger(options))?.cancel();
+    if (!options.delayedSource) scheduledAutoSwitches.get(autoSwitchTrigger(options))?.cancel("switch-rule-no-longer-matches");
     elapsedAutoSwitchDelays.delete(autoSwitchTrigger(options));
     lastBlockedAutoSwitchKey = undefined;
     deferredForSessions = false;
@@ -850,12 +916,12 @@ async function evaluateAutoSwitchForActiveQuota(
     if (options.userInitiated) {
       void vscode.window.showInformationMessage("No switch needed — active account has enough quota.");
     }
-    return false;
+    return skip("no-matching-switch-rule", { accountRef });
   }
 
-  if (await deferAutoSwitchForConfiguredDelay(repo, view, active, options)) return false;
+  if (await deferAutoSwitchForConfiguredDelay(repo, view, active, options, matchedRules)) return skip("configured-delay", { accountRef });
   const delayedSource = options.delayedSource;
-  if (!reauthorization && await deferAutoSwitchForSessions(options.userInitiated)) return false;
+  if (!reauthorization && await deferAutoSwitchForSessions(options.userInitiated)) return skip("waiting-for-sessions", { accountRef });
 
   const candidates = accounts
     .filter(account => isAutoSwitchCandidate(account, options))
@@ -863,7 +929,7 @@ async function evaluateAutoSwitchForActiveQuota(
 
   const next = candidates[0];
   if (!next) {
-    if (options.verifiedOnly) return false;
+    if (options.verifiedOnly) return skip("no-verified-candidate-during-quota-sweep", { accountRef, accountCount: accounts.length });
     // The dashboard can show usable quota from the last snapshot while Auto
     // Select correctly refuses to switch on a stale or pre-session snapshot.
     // Refresh those otherwise eligible accounts once before reporting that no
@@ -877,6 +943,7 @@ async function evaluateAutoSwitchForActiveQuota(
         (!account.quotaSummary || account.quotaError || !hasFreshQuotaSnapshot(account))
     );
     if (unverifiedCandidates.length && !refreshedStaleCandidates) {
+      recordPersistentEvent("debug", "auto-switch", "Verifying replacement quota", { accountRef, candidateCount: unverifiedCandidates.length });
       let verificationFailed = false;
       for (const candidate of unverifiedCandidates) {
         const refreshed = await refreshSingleQuotaSafely(repo, view, candidate.id, {
@@ -896,7 +963,7 @@ async function evaluateAutoSwitchForActiveQuota(
 
     if (modelCapacity || quotaRejected) {
       recordAutoSwitchDashboardNotice(`${quotaRejected ? 'Quota rejection' : 'Model capacity'} switch deferred: no verified capable account is available.`, 'warning', { accountId: active.id });
-      return false;
+      return skip("no-verified-candidate", { accountRef, matchedRules });
     }
 
     if (reauthorization) {
@@ -905,9 +972,9 @@ async function evaluateAutoSwitchForActiveQuota(
         lastBlockedAutoSwitchKey = key;
         recordAutoSwitchDashboardNotice('The active account needs reauthorization. No verified replacement account is available; session recovery is retained.', 'warning', { accountId: active.id });
       }
-      return false;
+      return skip("no-verified-reauthorization-replacement", { accountRef });
     }
-    if (!active.quotaSummary) return false;
+    if (!active.quotaSummary) return skip("reset-requires-active-quota", { accountRef });
     const ownedAccounts = accounts.filter(account => options.canUseAccount?.(account.id) ?? true);
     const optedInReset = getAccountAutoQueuePolicy().autoResetEnabled ? undefined : selectAccountResetOverride(ownedAccounts);
     if (optedInReset) {
@@ -1060,15 +1127,17 @@ async function evaluateAutoSwitchForActiveQuota(
       lastBlockedAutoSwitchKey = blockedKey;
       console.info("[codexManager] automatic account switch deferred until a safe candidate is available", { blockedKey });
     }
-    return false;
+    return skip("no-eligible-replacement-or-reset", { accountRef, accountCount: accounts.length, unverifiedCount: unverifiedCandidates.length, failedCandidateVerification });
   }
 
   lastBlockedAutoSwitchKey = undefined;
-  const matchedRules = quotaRejected ? ['quota-rejected'] : modelCapacity ? ['model-capacity'] : reauthorization ? ['reauthorize'] : buildMatchedRules();
+  const recordedRules = quotaRejected || modelCapacity || reauthorization ? matchedRules : buildMatchedRules();
+  const selection = { fromAccountRef: accountRef, toAccountRef: toLogRef(next.id), candidateCount: candidates.length };
+  recordPersistentEvent("debug", "auto-switch", "Replacement account selected", { ...selection, matchedRules });
   // Session inspection can await native process checks. Complete it before
   // reading the state used to authorize the switch, since the user can switch
   // accounts or change automation settings while that inspection is pending.
-  if (!reauthorization && await deferAutoSwitchForSessions(options.userInitiated)) return false;
+  if (!reauthorization && await deferAutoSwitchForSessions(options.userInitiated)) return skip("waiting-for-sessions-before-commit", selection);
   // Revalidate the active identity immediately before mutating auth state. A
   // manual/dashboard switch may have won a race while candidate selection was
   // running; never switch based on that stale list snapshot.
@@ -1098,8 +1167,11 @@ async function evaluateAutoSwitchForActiveQuota(
     if (options.userInitiated) {
       void vscode.window.showWarningMessage("Auto Select cancelled — account state changed. Refresh and try again.");
     }
-    return false;
+    return skip("active-account-or-replacement-failed-revalidation", {
+      ...selection, latestActiveRef: toLogRef(latestActive?.id), replacementPresent: !!latestNext
+    });
   }
+  recordPersistentEvent("debug", "auto-switch", "Committing account switch", selection);
   await repo.switchAccount(latestNext.id, {
     expectedActiveAccountId: active.id,
     ...(delayedSource ? { manualSelectionGeneration: delayedSource.manualGeneration } : {}),
@@ -1109,6 +1181,7 @@ async function evaluateAutoSwitchForActiveQuota(
       }
     } } : {})
   });
+  recordPersistentEvent("debug", "auto-switch", "Account switch committed", { ...selection, reloadNeeded: needsWindowReloadForAccount(latestNext.id) });
   console.info("[codexManager] auto switch completed", {
     trigger: quotaRejected ? 'quota_rejected' : modelCapacity ? "model_capacity" : reauthorization ? "reauthorize" :
       activeHourlyTriggered && activeWeeklyTriggered
@@ -1130,7 +1203,7 @@ async function evaluateAutoSwitchForActiveQuota(
         : activeHourlyTriggered
           ? "hourly"
           : "weekly",
-    matchedRules,
+    matchedRules: recordedRules,
     hourlyThreshold,
     weeklyThreshold,
     createdAt: Date.now()
@@ -1226,7 +1299,7 @@ async function refreshAllBeforeAutoSwitchIfDue(
       if (refreshed && vscode.env.appHost === 'node') {
         const verified = await repo.getAccount(account.id);
         if (verified && isAutoSwitchCandidate(verified, { canUseAccount })) {
-          await maybeAutoSwitchForActiveQuota(repo, view, { canUseAccount, verifiedOnly: true });
+          await maybeAutoSwitchForActiveQuota(repo, view, { source: "pre-switch-quota-verification", canUseAccount, verifiedOnly: true });
         }
       }
     }
@@ -1253,6 +1326,8 @@ async function executeActiveResetPlan(
   userInitiated = false,
   accountOverride = false
 ): Promise<boolean> {
+  const details = { accountRef: toLogRef(active.id), resetThreshold, accountOverride };
+  recordPersistentEvent("debug", "auto-switch", "Current account reset selected", details);
   if (await deferAutoSwitchForSessions(userInitiated)) return false;
   if (!(await isExpectedActiveAccount(repo, active.id))) {
     return false;
@@ -1265,6 +1340,7 @@ async function executeActiveResetPlan(
       (!accountOverride || allAccountsWeeklyExhausted((await repo.listAccounts()).filter(candidate => canUseAccount?.(candidate.id) ?? true))),
     () => refreshResetQuota(repo, view, active.id)
   );
+  recordPersistentEvent("debug", "auto-switch", "Current account reset settled", { ...details, redeemed });
   if (!redeemed) return false;
   if (!(await isExpectedActiveAccount(repo, active.id))) {
     return false;
@@ -1301,6 +1377,8 @@ async function executeResetPlan(
   accountOverride = false,
   manualSelectionGeneration?: number
 ): Promise<boolean> {
+  const details = { fromAccountRef: toLogRef(active.id), toAccountRef: toLogRef(next.id), resetThreshold, accountOverride };
+  recordPersistentEvent("debug", "auto-switch", "Replacement account reset selected", details);
   if (await deferAutoSwitchForSessions(userInitiated)) return false;
   if (!(await isExpectedActiveAccount(repo, active.id))) {
     return false;
@@ -1317,6 +1395,7 @@ async function executeResetPlan(
       isAutoSelectionStillNeeded((await repo.getAccount(active.id)) ?? active),
     () => refreshResetQuota(repo, view, next.id)
   );
+  recordPersistentEvent("debug", "auto-switch", "Replacement account reset settled", { ...details, redeemed });
   if (!redeemed) return false;
   if (await deferAutoSwitchForSessions(userInitiated)) return false;
   if (!(await isExpectedActiveAccount(repo, active.id))) {
@@ -1336,6 +1415,7 @@ async function executeResetPlan(
     expectedActiveAccountId: active.id,
     ...(manualSelectionGeneration !== undefined ? { manualSelectionGeneration } : {})
   });
+  recordPersistentEvent("debug", "auto-switch", "Switch after reset committed", details);
   clearAutoSwitchLock(active.id);
   recordAutoSwitchReason({
     fromAccountId: active.id,
@@ -1398,6 +1478,9 @@ async function executeResetFailureFallbackSwitch(
   userInitiated = false,
   manualSelectionGeneration?: number
 ): Promise<boolean> {
+  recordPersistentEvent("debug", "auto-switch", "Fallback switch after reset failure selected", {
+    fromAccountRef: toLogRef(active.id), toAccountRef: toLogRef(next.id), resetAccountRef: toLogRef(resetAccount.id)
+  }, resetError);
   if (await deferAutoSwitchForSessions(userInitiated)) return false;
   if (!(await isExpectedActiveAccount(repo, active.id))) {
     return false;
@@ -1449,6 +1532,10 @@ async function finishAutoSwitchReload(
   level: "info" | "warning" = "info",
   deferHostReload = false
 ): Promise<void> {
+  recordPersistentEvent("debug", "auto-switch", "Switch follow-up evaluated", {
+    accountRef: toLogRef(account.id), reloadDeferred: deferHostReload, reloadNeeded: needsWindowReloadForAccount(account.id),
+    host: vscode.env.appHost === "node" ? "standalone" : "vscode", userInitiated
+  });
   recordAutoSwitchDashboardNotice(message, level, { accountId: account.id, switchResult: "switched" });
   if (deferHostReload) return;
   void handleCodexAppRestartPreference({ allowManualPrompt: false });

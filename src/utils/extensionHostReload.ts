@@ -3,6 +3,7 @@ import { getCodexManagerConfiguration } from "../infrastructure/config/extension
 import { flushNotificationDelivery } from "./notificationMirror";
 import { publishDashboardRealtime } from "../services/dashboardRealtime";
 import { getQueuedAccountSwitch } from "../presentation/workbench/windowRuntimeAccount";
+import { recordPersistentEvent, runWithDebugOperation, toLogRef } from "./persistentLog";
 
 let inFlight: Promise<void> | undefined;
 let inFlightAutomatic = false;
@@ -65,6 +66,7 @@ export function reloadExtensionHostWithSessionCapture(
   automatic = false
 ): Promise<void> {
   if (inFlight) {
+    recordPersistentEvent("debug", "host-reload", "Joining reload in progress", { automatic });
     inFlightAutomatic &&= automatic;
     if (!automatic) manualReload?.abort();
     return inFlight;
@@ -75,19 +77,21 @@ export function reloadExtensionHostWithSessionCapture(
   const manual = new AbortController();
   manualReload = manual;
   const queued = getQueuedAccountSwitch();
+  const accountRefs = { fromAccountRef: toLogRef(queued?.fromAccountId), toAccountRef: toLogRef(queued?.toAccountId) };
   const reload = { type: "dashboard:host-reload" as const, startedAt: Date.now(), fromAccountId: queued?.fromAccountId, toAccountId: queued?.toAccountId };
   const verifyAutomaticContext = (): void => {
     if (inFlightAutomatic && (vscode.env.appHost === 'node' || vscode.extensions.getExtension('openai.chatgpt')?.isActive !== true)) {
       throw new AutomaticReloadCancelledError();
     }
   };
-  const work = (async () => {
+  const work = runWithDebugOperation("host-reload", "Reload extension host", async () => {
     verifyAutomaticContext();
     publishDashboardRealtime({ ...reload, phase: "reloading" });
     const deadline = Date.now() + 45_000;
     const preparationDeadline = Date.now() + 500;
     const capture = new AbortController();
     const preserveSessions = autoResume || getCodexManagerConfiguration().get<boolean>("autoResumeEnabled", true);
+    recordPersistentEvent("debug", "host-reload", "Preparing session capture", { ...accountRefs, preserveSessions, timeoutMs: 500 });
     let captureCompleted = false;
     let captureWarning: string | undefined;
     if (!inFlightAutomatic) void vscode.window.showInformationMessage("Preparing to reload Codex Manager.");
@@ -99,6 +103,7 @@ export function reloadExtensionHostWithSessionCapture(
         { autoResume: preserveSessions, signal: capture.signal }
       ], false, manual.signal);
       captureCompleted = true;
+      recordPersistentEvent("debug", "host-reload", "Session capture command completed", { ...accountRefs, preserveSessions });
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       console.warn("[codexManager] session capture did not complete before reload", error);
@@ -146,10 +151,12 @@ export function reloadExtensionHostWithSessionCapture(
     // Codex webviews need a fresh window context to reconnect their native owner.
     if (vscode.extensions?.getExtension?.("openai.chatgpt") ||
         (typeof config.inspect === "function" && ["autoSwitchWaitForSessionsEnabled", "encryptedSyncClaimAllAccountsEnabled"].some(key => !config.inspect(key)))) {
+      recordPersistentEvent("debug", "host-reload", "Reload command dispatched", { ...accountRefs, command: "workbench.action.reloadWindow", captureCompleted });
       await command("workbench.action.reloadWindow", deadline - Date.now());
       return;
     }
     try {
+      recordPersistentEvent("debug", "host-reload", "Reload command dispatched", { ...accountRefs, command: "workbench.action.restartExtensionHost", captureCompleted });
       await command("workbench.action.restartExtensionHost", deadline - Date.now());
     } catch (error) {
       // A timed-out command may already have restarted VS Code. Never issue a
@@ -157,9 +164,10 @@ export function reloadExtensionHostWithSessionCapture(
       if (error instanceof ReloadCommandTimeoutError) throw error;
       verifyAutomaticContext();
       console.warn("[codexManager] extension host restart failed; reloading the window", error);
+      recordPersistentEvent("debug", "host-reload", "Reload fallback dispatched", { ...accountRefs, command: "workbench.action.reloadWindow", captureCompleted }, error);
       await command("workbench.action.reloadWindow", deadline - Date.now());
     }
-  })().catch(async (error: unknown) => {
+  }, { ...accountRefs, automatic, autoResume }).catch(async (error: unknown) => {
     publishDashboardRealtime({ ...reload, phase: error instanceof AutomaticReloadCancelledError ? "cancelled" : "failed" });
     // Failed or cancelled reloads must not leave the dashboard closed.
     try {

@@ -3,7 +3,7 @@ import { waitWithin } from "./concurrency";
 import { fireSqliteConfigurationChanges } from "../storage/configurationEvents";
 import { AsyncLocalStorage } from "async_hooks";
 import { currentOfficeActor, type OfficeActor } from "../services/officeAudit";
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import * as path from "path";
 import * as vscode from "vscode";
 import { redactDebugText } from "./debug";
@@ -25,6 +25,7 @@ type OperationResult = { status: OperationStatus; errorMessage?: string };
 type OperationContext = {
   operationId: string;
   traceId: string;
+  parentOperationId?: string;
 };
 
 type PersistentLogRecord = {
@@ -159,7 +160,7 @@ export class PersistentSqliteLogger {
         message: redactDebugText(message),
         operationId: correlation?.operationId ?? context?.operationId,
         traceId: correlation?.traceId ?? context?.traceId,
-        parentOperationId: correlation?.parentOperationId,
+        parentOperationId: correlation?.parentOperationId ?? context?.parentOperationId,
         durationMs: correlation?.durationMs,
         details: details === undefined ? undefined : sanitizeLogValue(details),
         error: error === undefined ? undefined : serializeError(error)
@@ -538,6 +539,45 @@ export function recordPersistentEvent(
   persistentLogger?.write(level, scope, message, details, error);
 }
 
+/** Stable references for matching records without logging raw IDs. */
+export function toLogRef(id: string): string;
+export function toLogRef(id: string | undefined): string | undefined;
+export function toLogRef(id: string | undefined): string | undefined {
+  return id === undefined ? undefined : createHash("sha256").update(id).digest("hex").slice(0, 12);
+}
+
+export function runWithDebugOperation<T>(
+  scope: string,
+  name: string,
+  action: () => Promise<T>,
+  details: Record<string, unknown>,
+  summarize?: (result: T) => Record<string, unknown>
+): Promise<T> {
+  if (!persistentLogger || persistentLogLevel !== "debug") return action();
+  const operationId = randomUUID();
+  const parent = operationContext.getStore();
+  const correlation = { operationId, traceId: parent?.traceId ?? operationId, parentOperationId: parent?.operationId };
+  const context = { ...details, host: vscode.env.appHost === "node" ? "standalone" : "vscode" };
+  const startedAt = performance.now();
+  const write = (status: string, outcome?: Record<string, unknown>, error?: unknown) => {
+    persistentLogger?.write("debug", scope, `${name} ${status}`, { ...context, ...outcome }, error, {
+      ...correlation, durationMs: status === "started" ? undefined : Math.round(performance.now() - startedAt)
+    });
+  };
+  write("started");
+  return operationContext.run(correlation, async () => {
+    try {
+      const result = await action();
+      write("finished", summarize?.(result));
+      return result;
+    } catch (error) {
+      const cancelled = error instanceof Error && (error.name === "AbortError" || /cancelled|aborted/i.test(error.message));
+      write(cancelled ? "cancelled" : "failed", undefined, error);
+      throw error;
+    }
+  });
+}
+
 export async function runWithPersistentOperation<T>(
   name: string,
   action: () => T | Thenable<T>,
@@ -555,7 +595,7 @@ export async function runWithPersistentOperation<T>(
   };
   persistentLogger?.write("info", "operation", `${name} started`, details, undefined, correlation);
 
-  return operationContext.run({ operationId, traceId }, async () => {
+  return operationContext.run(correlation, async () => {
     try {
       const result = await action();
       const outcome = classifyResult?.(result) ?? { status: "completed" as const };

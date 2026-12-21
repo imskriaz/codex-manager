@@ -225,6 +225,7 @@ export function registerAutoRefreshScheduler(params: {
           params.repo,
           { refresh: params.onRefresh },
           {
+            source: "quota-reset-timer",
             canUseAccount: params.canRefreshAccount
           }
         );
@@ -317,7 +318,7 @@ export function registerAutoRefreshScheduler(params: {
               failed = true;
               const account = await params.repo.getAccount(current.id);
               if (!disposed && scheduleVersion === currentScheduleVersion && account?.isActive && getQuotaIssueKind(account.quotaError) === 'auth')
-                await maybeAutoSwitchForActiveQuota(params.repo, { refresh: params.onRefresh }, { canUseAccount: params.canRefreshAccount });
+                await maybeAutoSwitchForActiveQuota(params.repo, { refresh: params.onRefresh }, { source: "current-account-refresh-auth-error", canUseAccount: params.canRefreshAccount });
               return;
             }
             if (disposed || scheduleVersion !== currentScheduleVersion || getAutoRefreshCurrentMinutes() <= 0) return;
@@ -325,6 +326,7 @@ export function registerAutoRefreshScheduler(params: {
               params.repo,
               { refresh: params.onRefresh },
               {
+                source: "current-account-refresh-timer",
                 canUseAccount: params.canRefreshAccount
               }
             );
@@ -410,7 +412,7 @@ export function registerAutoRefreshScheduler(params: {
     const lockReleased = consumeAutoSwitchLockRelease();
     if (!lockReleased && !isAutoSwitchWaitingForSessions()) return;
     sessionWaitInFlight = true;
-    void maybeAutoSwitchForActiveQuota(params.repo, { refresh: params.onRefresh }, { canUseAccount: params.canRefreshAccount })
+    void maybeAutoSwitchForActiveQuota(params.repo, { refresh: params.onRefresh }, { source: lockReleased ? "switch-lock-released" : "running-session-recheck", canUseAccount: params.canRefreshAccount })
       .catch((error) => { console.warn("[codexManager] deferred auto switch failed", error); })
       .finally(() => {
         sessionWaitInFlight = false;
@@ -446,7 +448,7 @@ export function registerAutoRefreshScheduler(params: {
       void maybeAutoSwitchForActiveQuota(
         params.repo,
         { refresh: params.onRefresh },
-        { canUseAccount: params.canRefreshAccount }
+        { source: "switch-settings-changed", canUseAccount: params.canRefreshAccount }
       ).catch((error) => {
         console.warn("[codexManager] settings-triggered auto switch failed:", error);
       });
@@ -548,7 +550,7 @@ export function registerTokenRefreshScheduler(params: {
             if (!disposed && version === scheduleVersion) {
               markTokenAutomationRefreshFailure(account.id, lastFailureMessage);
               if (account.isActive && isCredentialRejection(lastFailureMessage))
-                await maybeAutoSwitchForActiveQuota(params.repo, params.view, { canUseAccount: params.canRefreshAccount });
+                await maybeAutoSwitchForActiveQuota(params.repo, params.view, { source: "credential-refresh-rejected", canUseAccount: params.canRefreshAccount });
             }
             console.warn(`[codexManager] background token refresh failed for ${account.email}:`, error);
           }

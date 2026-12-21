@@ -11,6 +11,7 @@ import { getCodexHome } from "../codex/authFile";
 import { referenceSessionImages } from './codexSessionImages';
 import { activeApiAccount } from './apiAccounts';
 import { readNativeCapacityRetry } from './codexNativeCapacityLog';
+import { recordPersistentEvent, toLogRef } from '../utils/persistentLog';
 
 const MAX_STREAMS = 30;
 const TERMINAL_TTL_MS = 5 * 60_000;
@@ -54,6 +55,7 @@ export function reserveCodexSessionLive(provider: 'codex' | 'claude' = 'codex') 
   prune();
   if (activeSlots.size >= MAX_STREAMS) throw new Error("Codex Manager is already managing 30 turns. Stop a turn or wait for it to finish before starting another.");
   const streamId = randomUUID();
+  const reservedAt = performance.now();
   const accountId = provider === 'claude' ? activeApiAccount('anthropic')?.id : captureSessionAccount();
   activeSlots.add(streamId);
   let sessionId: string | undefined;
@@ -65,11 +67,24 @@ export function reserveCodexSessionLive(provider: 'codex' | 'claude' = 'codex') 
   let capacityCursor = 0;
   let capacityChecking = false;
   let capacityFound = false;
+  let transport: string | undefined;
+  let loggedStatus: DashboardCodexSessionLiveState['status'] | undefined;
+  let turnStartedAt: number | undefined;
   const flush = () => {
     if (!entry) return;
     if (entry.timer) clearTimeout(entry.timer);
     entry.timer = undefined;
     const state = entry.reducer.snapshot();
+    if (state.status !== loggedStatus) {
+      const now = performance.now();
+      if (state.status === "running") turnStartedAt = now;
+      recordPersistentEvent("debug", "session-turn", `Managed turn ${state.status}`, {
+        provider, transport, sessionRef: toLogRef(state.sessionId), turnRef: toLogRef(state.turnId), streamRef: toLogRef(streamId),
+        accountRef: toLogRef(accountId), status: state.status, previousStatus: loggedStatus,
+        durationMs: Math.round(now - reservedAt), runningMs: turnStartedAt === undefined ? undefined : Math.round(now - turnStartedAt)
+      });
+      loggedStatus = state.status;
+    }
     recordSessionLive(state,accountId);
     publishDashboardRealtime({ type: "dashboard:codex-session-live", state });
   };
@@ -92,10 +107,11 @@ export function reserveCodexSessionLive(provider: 'codex' | 'claude' = 'codex') 
   };
   return {
     streamId,
-    attach(id: string, rpc: Pick<CodexAppServerRpc, 'onNotification' | 'onDisconnect'>, parseItems: (value: unknown) => DashboardCliSessionMessage[], isCancelled = () => false) {
+    attach(id: string, rpc: Pick<CodexAppServerRpc, 'onNotification' | 'onDisconnect'> & Partial<Pick<CodexAppServerRpc, 'transport'>>, parseItems: (value: unknown) => DashboardCliSessionMessage[], isCancelled = () => false) {
       if (entry) throw new Error("The live Codex stream is already attached.");
       if (disposed) throw new Error("The live Codex stream reservation has expired.");
       sessionId = id.toLowerCase();
+      transport = provider === 'claude' ? 'claude-cli' : rpc.transport;
       while (streams.size >= MAX_STREAMS && !streams.has(sessionId)) {
         const oldestTerminal = [...streams.entries()].find(([, value]) => value.finishedAt !== undefined);
         if (!oldestTerminal) throw new Error("No live Codex session slot is available.");

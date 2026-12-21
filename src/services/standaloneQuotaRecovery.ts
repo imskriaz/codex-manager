@@ -8,9 +8,10 @@ import { getAutoSwitchDelayMs, getCodexManagerConfiguration, getQuotaWarningThre
 import { isAutoSwitchLocked } from '../presentation/workbench/autoSwitchState';
 import type { AccountsRepository } from '../storage';
 import { getSqliteStateStore } from '../storage/sqliteState';
+import { onDidChangeConfiguration } from '../storage/configurationEvents';
 import { waitWithin } from '../utils/concurrency';
 import { runCrossWindowExclusive } from '../utils/crossWindowOperations';
-import { recordPersistentEvent } from '../utils/persistentLog';
+import { recordPersistentEvent, runWithDebugOperation, toLogRef } from '../utils/persistentLog';
 import { activeApiAccount } from './apiAccounts';
 import { readCodexSessionPreferences } from './codexSessionPreferences';
 import { isExplicitSessionGoalPause } from './codexSessionGoals';
@@ -97,7 +98,14 @@ export function registerStandaloneQuotaRecovery(
   const run = async (home: string, receipt: StandaloneQuotaJob) => {
     let job = receipt;
     let accepted = false;
+    let deferReason: string | undefined;
+    let waitingForSwitchDelay = false;
     const fast = standaloneQuotaFastPathEnabled();
+    const details = { sessionRef: toLogRef(receipt.sessionId), failedTurnRef: toLogRef(receipt.failedTurnId), fastPath: fast, phase: receipt.phase };
+    const defer = (reason: string, extra?: Record<string, unknown>) => {
+      deferReason = reason;
+      recordPersistentEvent('debug', 'standalone-recovery', 'Quota recovery deferred', { ...details, phase: job.phase, reason, ...extra });
+    };
     const attempt = new AbortController();
     const deadline = setTimeout(() => attempt.abort(new Error('Standalone quota recovery timed out.')), 12_000);
     const signal = AbortSignal.any([controller.signal, attempt.signal]);
@@ -112,7 +120,12 @@ export function registerStandaloneQuotaRecovery(
         throw new Error('The conversation was stopped, paused, queued, or is awaiting an answer.');
     };
     const save = (phase: StandaloneQuotaJob['phase'], values?: Partial<StandaloneQuotaJob>) => {
+      const previous = job.phase;
       job = updateStandaloneQuotaJob(home, job, phase, values);
+      if (previous !== phase)
+        recordPersistentEvent('debug', 'standalone-recovery', 'Quota recovery phase changed', {
+          ...details, previousPhase: previous, phase, acceptedTurnRef: toLogRef(job.acceptedTurnId), reason: values?.reason
+        });
     };
     try {
       if (job.phase === 'accepted') {
@@ -137,10 +150,16 @@ export function registerStandaloneQuotaRecovery(
       const session = await waitWithin(readCodexCliSessionSummary(job.sessionId, home, false), 4_000, 'Conversation verification timed out.', signal);
       assertCurrent();
       if (!session || session.status !== 'idle' || session.locked || session.writerLocked || session.archived || session.subAgent ||
-        session.parentSessionId || session.interrupted !== true || session.provider === 'claude') return;
+        session.parentSessionId || session.interrupted !== true || session.provider === 'claude') {
+        defer('session-not-eligible', { status: session?.status, locked: session?.locked, writerLocked: session?.writerLocked, interrupted: session?.interrupted });
+        return;
+      }
       const turn = await readStandaloneQuotaTurnEvidence(home, job.sessionId, signal);
       if (turn.turnId && turn.turnId !== job.failedTurnId) { save('done'); return; }
-      if (turn.turnId !== job.failedTurnId || !['failed', 'quota-paused'].includes(turn.status)) return;
+      if (turn.turnId !== job.failedTurnId || !['failed', 'quota-paused'].includes(turn.status)) {
+        defer('failed-turn-could-not-be-confirmed', { turnStatus: turn.status });
+        return;
+      }
       const accounts = await repo.listAccounts();
       const source = accounts.find(item => item.isActive);
       const homeAuth = await readStandaloneQuotaAuth(home);
@@ -149,19 +168,33 @@ export function registerStandaloneQuotaRecovery(
       const generation = await repo.readManualAccountSelectionGeneration();
       let replacement = source;
       if (homeAuth === job.auth) {
-        if (Date.now() < job.createdAt + getAutoSwitchDelayMs()) return;
+        const delayMs = getAutoSwitchDelayMs();
+        const dueAt = job.createdAt + delayMs;
+        const remainingMs = dueAt - Date.now();
+        if (remainingMs > 0) {
+          waitingForSwitchDelay = true;
+          defer('configured-auto-switch-delay', { delayMs, dueAt, remainingMs, attemptsUsed: job.tries ?? 0, limit: maxAttempts });
+          return;
+        }
+        if (delayMs > 0) recordPersistentEvent('debug', 'standalone-recovery', 'Configured switch delay elapsed', {
+          ...details, delayMs, dueAt, durationMs: Date.now() - job.createdAt, attemptsUsed: job.tries ?? 0
+        });
         const busy = async () => await hasStandaloneQuotaWriters(home, signal) ||
           getCodexManagerConfiguration().get<boolean>('autoSwitchWaitForSessionsEnabled', false) &&
           (await readRunningCodexSessionIds(home, signal)).length > 0;
         if (!available(source) || isAutoSwitchLocked(source.id)) throw new Error('The exhausted account is locked or unavailable for automatic switching.');
-        if (await busy()) return;
+        if (await busy()) { defer('running-session-or-writer'); return; }
         const { verified, unchecked } = await findBackup(home, accounts, signal);
         assertCurrent();
         if (!verified) {
+          defer(unchecked ? 'backup-quota-needs-verification' : 'no-verified-backup');
           if (unchecked && available(unchecked)) await waitWithin(refreshAccount(unchecked), 5_000, 'Backup quota verification is pending.', signal);
           return;
         }
         const { account: backup, binding } = verified;
+        recordPersistentEvent('debug', 'auto-switch', 'Standalone quota replacement selected', {
+          ...details, trigger: 'quota-rejection', fromAccountRef: toLogRef(source.id), toAccountRef: toLogRef(backup.id)
+        });
         save('switching', { replacement: backup.id, replacementAuth: binding, replacementQuotaAt: backup.lastQuotaAt, replacementQuota: JSON.stringify(backup.quotaSummary) });
         replacement = await repo.switchAccount(backup.id, {
           expectedActiveAccountId: source.id, manualSelectionGeneration: generation,
@@ -180,6 +213,9 @@ export function registerStandaloneQuotaRecovery(
             assertCurrent();
           }
         });
+        recordPersistentEvent('debug', 'auto-switch', 'Standalone quota switch committed', {
+          ...details, fromAccountRef: toLogRef(source.id), toAccountRef: toLogRef(replacement.id)
+        });
         save('waiting');
         queueMicrotask(refreshDashboard);
       }
@@ -187,14 +223,21 @@ export function registerStandaloneQuotaRecovery(
       const carriedQuota = fast && job.replacement === replacement.id && job.replacementAuth === binding &&
         replacement.lastQuotaAt === job.replacementQuotaAt && JSON.stringify(replacement.quotaSummary) === job.replacementQuota &&
         quotaUsable(replacement, true);
-      if (!carriedQuota && !quotaUsable(replacement)) {
+      const requiresQuotaRefresh = !carriedQuota && !quotaUsable(replacement);
+      recordPersistentEvent('debug', 'standalone-recovery', 'Replacement quota checked', {
+        ...details, accountRef: toLogRef(replacement.id), carriedQuota, requiresQuotaRefresh
+      });
+      if (requiresQuotaRefresh) {
         await waitWithin(refreshAccount(replacement), 5_000, 'Replacement quota verification is pending.', signal);
         const updated = await repo.getAccount(replacement.id);
-        if (!updated?.isActive || !quotaUsable(updated)) return;
+        if (!updated?.isActive || !quotaUsable(updated)) { defer('replacement-quota-still-unverified'); return; }
         replacement = updated;
         binding = standaloneQuotaTokenBinding(await repo.getTokens(replacement.id, { bypassCache: true }));
       }
-      if (!binding || binding === job.auth || !available(replacement) || !hasStandaloneQuotaVerification(home, replacement, binding)) return;
+      if (!binding || binding === job.auth || !available(replacement) || !hasStandaloneQuotaVerification(home, replacement, binding)) {
+        defer('replacement-credentials-or-quota-unverified', { accountRef: toLogRef(replacement.id) });
+        return;
+      }
       const selected = replacement;
       const expectedAuth = binding;
       const verify = async (auth: string) => {
@@ -210,6 +253,9 @@ export function registerStandaloneQuotaRecovery(
         assertCurrent();
       };
       await runCodexHomeOperation('Standalone quota continuation', async () => {
+        recordPersistentEvent('debug', 'standalone-recovery', 'Standalone quota continuation dispatching', {
+          ...details, runtime: 'private-app-server', accountRef: toLogRef(selected.id)
+        });
         await verify(expectedAuth);
         const turnId = await waitWithin(dispatchStandaloneQuotaContinuation(home, session, job.failedTurnId, {
           verify,
@@ -229,19 +275,33 @@ export function registerStandaloneQuotaRecovery(
       });
     } catch (error) {
       if (accepted || controller.signal.aborted) return;
+      deferReason = 'verification-or-dispatch-failed';
       if (job.phase === 'starting' || job.phase === 'switching') save('held', { reason: message(error) });
       else retryAt.set(job.dispatchId, Date.now() + retryMs);
       if (job.phase === 'held') notice('warning', 'Standalone recovery is on hold. Check the account and conversation before retrying.');
       recordPersistentEvent('warning', 'auto-resume', 'Standalone quota recovery was deferred', { reason: message(error) });
     } finally {
       clearTimeout(deadline);
-      if (job.phase === 'waiting' && !controller.signal.aborted) {
-        retryAt.set(job.dispatchId, Date.now() + retryMs);
+      // The configured delay postpones selection before any recovery attempt.
+      if (job.phase === 'waiting' && !controller.signal.aborted && !waitingForSwitchDelay) {
+        const dueAt = Date.now() + retryMs;
+        retryAt.set(job.dispatchId, dueAt);
         if ((job.tries ?? 0) + 1 >= maxAttempts) {
           save('held', { reason: 'No verified account or released writer became available.' });
+          recordPersistentEvent('debug', 'standalone-recovery', 'Quota recovery retry limit reached', {
+            ...details, reason: deferReason, attempts: (job.tries ?? 0) + 1, limit: maxAttempts
+          });
           notice('warning', 'Standalone could not confirm a safe quota recovery. Your work is saved in the conversation.');
-        } else save('waiting', { tries: (job.tries ?? 0) + 1 });
+        } else {
+          save('waiting', { tries: (job.tries ?? 0) + 1 });
+          recordPersistentEvent('debug', 'standalone-recovery', 'Quota recovery retry scheduled', {
+            ...details, reason: deferReason, delayMs: retryMs, dueAt, tries: job.tries
+          });
+        }
       } else retryAt.delete(job.dispatchId);
+      recordPersistentEvent('debug', 'standalone-recovery', 'Quota recovery attempt outcome', {
+        ...details, phase: job.phase, accepted, cancelled: controller.signal.aborted, reason: deferReason
+      });
     }
   };
   const check = async () => {
@@ -256,7 +316,12 @@ export function registerStandaloneQuotaRecovery(
         for (const job of standaloneQuotaJobs(home)) {
           if (controller.signal.aborted) break;
           if (job.phase === 'waiting' && Math.max(retryAt.get(job.dispatchId) ?? 0, standaloneQuotaFastPathEnabled() ? 0 : job.createdAt + retryMs) <= Date.now() ||
-              job.phase === 'starting' || job.phase === 'switching' || job.phase === 'accepted') await run(home, job);
+              job.phase === 'starting' || job.phase === 'switching' || job.phase === 'accepted') {
+            await runWithDebugOperation('standalone-recovery', 'Standalone quota recovery', () => run(home, job), {
+              trigger: 'quota-rejection', sessionRef: toLogRef(job.sessionId), phase: job.phase,
+              fastPath: standaloneQuotaFastPathEnabled(), queuedMs: Date.now() - job.createdAt
+            });
+          }
         }
       }, { background: true });
     } catch (error) {
@@ -274,8 +339,11 @@ export function registerStandaloneQuotaRecovery(
   const unsubscribe = store?.subscribe(['state', 'accounts', 'sessions'], wake);
   const release = onDidReleaseCodexSessionLiveSlot(wake);
   const onQuota = onDidRecordAccountQuotaCheck(account => { if (account.isActive) void prepareBackup(); });
+  const configuration = onDidChangeConfiguration(event => {
+    if (event.affectsConfiguration('codexManager.autoSwitchDelayMinutes')) wake();
+  });
   const timer = setInterval(() => { wake(); void prepareBackup(); }, retryMs);
   timer.unref?.();
   wake();
-  return { dispose() { controller.abort(); preparation?.abort(); clearInterval(timer); clearTimeout(wakeTimer); unsubscribe?.(); release(); onQuota(); } };
+  return { dispose() { controller.abort(); preparation?.abort(); clearInterval(timer); clearTimeout(wakeTimer); unsubscribe?.(); release(); onQuota(); configuration.dispose(); } };
 }

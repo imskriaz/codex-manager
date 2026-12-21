@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import type { AccountsRepository } from "../storage";
 import { accountQuotaAvailability } from "../utils/quotaWindows";
 import { waitWithin } from "../utils/concurrency";
-import { recordPersistentEvent } from "../utils/persistentLog";
+import { recordPersistentEvent, runWithDebugOperation, toLogRef } from "../utils/persistentLog";
 import { getAccountAutoQueuePolicy, toAutoQueueOrderValue } from "../application/accounts/autoQueueOrder";
 import { isAutoQueueSnapshotFresh } from "../domain/autoQueuePolicy";
 import { needsWindowReloadForAccount } from "../presentation/workbench/windowRuntimeAccount";
@@ -55,10 +55,16 @@ export function registerQuotaRecoveryAutoResume(
     const onSwitchScheduled = (completion: Promise<boolean>) => {
       if (scheduledSelection === completion) return;
       scheduledSelection = completion;
+      recordPersistentEvent("debug", "auto-resume", "Waiting for quota rejection switch", {
+        reason: "auto-switch-delay", accountRef: toLogRef(accountId)
+      });
       void completion.then(switched => {
         if (scheduledSelection !== completion) return;
         scheduledSelection = undefined;
         if (disposed || home !== resolveCodexHome() || lastFailureAccountId !== accountId) return;
+        recordPersistentEvent("debug", "auto-resume", "Delayed quota rejection switch settled", {
+          accountRef: toLogRef(accountId), switched
+        });
         selectionAccepted = switched;
         void check();
       });
@@ -75,13 +81,22 @@ export function registerQuotaRecoveryAutoResume(
     if (retryTimer) clearTimeout(retryTimer);
     retryTimer = undefined;
   };
-  const scheduleRetry = (count = attempts) => {
+  const scheduleRetry = (reason: string, count = attempts) => {
     if (retryTimer) clearTimeout(retryTimer);
     retryTimer = undefined;
-    if (disposed || count >= MAX_RECOVERY_ATTEMPTS) return;
+    if (disposed || count >= MAX_RECOVERY_ATTEMPTS) {
+      if (!disposed) recordPersistentEvent("debug", "auto-resume", "Quota recovery retry limit reached", { reason, attempts: count });
+      return;
+    }
     const delay = (vscode.env.appHost === 'node' ? 5_000 : 60_000) * 2 ** Math.max(0, count - 1);
     retryAt = Date.now() + delay;
-    retryTimer = setTimeout(() => { retryTimer = undefined; void check(); }, delay);
+    const details = { reason, delayMs: delay, dueAt: retryAt, attempts: count, accountRef: toLogRef(observedAccountId) };
+    recordPersistentEvent("debug", "auto-resume", "Quota recovery retry scheduled", details);
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined;
+      recordPersistentEvent("debug", "auto-resume", "Quota recovery retry timer elapsed", details);
+      void check();
+    }, delay);
     retryTimer.unref?.();
   };
   const check = async () => {
@@ -132,12 +147,23 @@ export function registerQuotaRecoveryAutoResume(
       const accounts = await waitWithin(repo.listAccounts(), 5_000, "Quota recovery could not read accounts.");
       if (disposed || home !== resolveCodexHome()) return;
       const active = accounts.find((account) => account.isActive);
-      if (!active || active.enabled === false || !canUseAccount(active.id)) return;
+      if (!active || active.enabled === false || !canUseAccount(active.id)) {
+        if (pending) recordPersistentEvent("debug", "auto-resume", "Quota recovery waiting for an active account", {
+          reason: !active ? "no-active-account" : active.enabled === false ? "active-account-disabled" : "active-account-not-owned",
+          accountRef: toLogRef(active?.id)
+        });
+        return;
+      }
       const switched = observedAccountId !== undefined && observedAccountId !== active.id;
       observedAccountId = active.id;
       // A replacement account must not inherit the failed account's retry delay.
       if (Date.now() < retryAt && !switched) return;
-      if (switched) { scheduledSelection = undefined; resetRetry(); }
+      if (switched) {
+        recordPersistentEvent("debug", "auto-resume", "Quota recovery delay cleared", {
+          reason: "active-account-changed", accountRef: toLogRef(active.id), previousDueAt: retryAt || undefined
+        });
+        scheduledSelection = undefined; resetRetry();
+      }
       if (switched && isAutoResumeAvailable()) {
         await waitWithin(Promise.resolve(context.workspaceState.update(key, true)), 5_000, 'Account switch recovery could not be saved.');
         pending = true;
@@ -146,7 +172,7 @@ export function registerQuotaRecoveryAutoResume(
       if (!scheduledSelection && (pending || !isAutoResumeAvailable()) && lastFailureAt > 0 && lastFailureAccountId === active.id && selectAfterRejection && switchEnabled() && !selectionAccepted && !quotaRefresh) {
         if (attempts >= MAX_RECOVERY_ATTEMPTS) return;
         attempts++;
-        scheduleRetry();
+        scheduleRetry("quota-rejection-selection-pending");
         if (await waitWithin(requestSelection(active.id), 30_000, 'Automatic quota selection is still pending. Saved recovery was retained.')) { selectionAccepted = true; dirty = true; }
         else if (!scheduledSelection && attempts >= MAX_RECOVERY_ATTEMPTS)
           publishDashboardRealtime({ type: 'dashboard:notice', level: 'warning', message: 'Automatic quota switching paused after 3 attempts. Saved work was kept. Check account availability and resume manually.' });
@@ -172,7 +198,7 @@ export function registerQuotaRecoveryAutoResume(
       if (pending && needsReplacementCheck && !fresh && !quotaRefresh &&
           !active.resetCreditAttempt && !needsWindowReloadForAccount(active.id) && verificationAttempts < MAX_RECOVERY_ATTEMPTS) {
         verificationAttempts++;
-        scheduleRetry(verificationAttempts);
+        scheduleRetry("replacement-quota-verification", verificationAttempts);
         await waitWithin(Promise.resolve(vscode.commands.executeCommand('codexManager.refreshQuota', active)), 30_000,
           'Replacement quota verification timed out. Saved recovery was retained.');
         if (!observeRejectedTurns && await canResume()) resetRetry();
@@ -199,22 +225,36 @@ export function registerQuotaRecoveryAutoResume(
         active.resetCreditAttempt ||
         needsWindowReloadForAccount(active.id) ||
         !fresh
-      )
-        return;
-      attempts++;
-      scheduleRetry();
-      await persistRunningCodexSessions(context).catch(error => {
-        if (observeRejectedTurns) throw error;
-        recordPersistentEvent('warning', 'auto-resume', 'Account switch capture deferred; checking saved recovery', undefined, error);
-      });
-      if (!await canResume()) return;
-      let deferred = false;
-      const result = observeRejectedTurns ? await resumePersistedCodexSessions(context) :
-        await resumePersistedCodexSessions(context, undefined, undefined, async () => {
-          const ready = await canResume();
-          deferred ||= !ready;
-          return ready;
+      ) {
+        if (pending) recordPersistentEvent("debug", "auto-resume", "Quota recovery waiting for verified quota", {
+          accountRef: toLogRef(active.id), availability, fresh, attempts,
+          switchPending: !!scheduledSelection, quotaRefreshPending: !!quotaRefresh,
+          lastFailureAt: lastFailureAt || undefined, lastQuotaAt: active.lastQuotaAt,
+          resetPending: !!active.resetCreditAttempt, reloadPending: needsWindowReloadForAccount(active.id)
         });
+        return;
+      }
+      attempts++;
+      scheduleRetry("continuation-result-pending");
+      let deferred = false;
+      const result = await runWithDebugOperation("auto-resume", "Recover after quota or account change", async () => {
+        await persistRunningCodexSessions(context).catch(error => {
+          if (observeRejectedTurns) throw error;
+          recordPersistentEvent('warning', 'auto-resume', 'Account switch capture deferred; checking saved recovery', undefined, error);
+        });
+        if (!await canResume()) return undefined;
+        return observeRejectedTurns ? resumePersistedCodexSessions(context) :
+          resumePersistedCodexSessions(context, undefined, undefined, async () => {
+            const ready = await canResume();
+            deferred ||= !ready;
+            return ready;
+          });
+      }, {
+        reason: switched ? "active-account-changed" : "verified-quota-available",
+        accountRef: toLogRef(active.id), attempt: attempts, observeRejectedTurns
+      }, recovery => recovery ? { attempted: recovery.attempted, opened: recovery.opened, failed: recovery.failed.length, deferred } :
+        { outcome: "deferred", reason: "account-no-longer-ready" });
+      if (!result) return;
       const message = result.failed.length && attempts >= MAX_RECOVERY_ATTEMPTS
         ? `Automatic quota recovery paused after ${attempts} attempts. Saved work was kept. Review the conversation before resuming. ${result.failed[0]!.message}`
         : formatAutoResumeResult(result);
@@ -233,12 +273,15 @@ export function registerQuotaRecoveryAutoResume(
           5_000,
           "Quota recovery completion could not be saved."
         );
-        if (retryTimer) clearTimeout(retryTimer);
+        if (retryTimer) {
+          clearTimeout(retryTimer);
+          recordPersistentEvent("debug", "auto-resume", "Quota recovery retry cancelled", { reason: "recovery-confirmed", attempts, dueAt: retryAt });
+        }
         retryTimer = undefined;
       }
     } catch (error) {
       if (attempts < MAX_RECOVERY_ATTEMPTS && Date.now() >= retryAt) {
-        scheduleRetry();
+        scheduleRetry("recovery-check-failed");
         console.warn("[codexManager] quota recovery deferred; saved work retained", error);
       }
     } finally {
@@ -271,7 +314,11 @@ export function registerQuotaRecoveryAutoResume(
     lastFailureAt = Date.now();
     selectionAccepted = false;
     lastFailureAccountId = readRecordedSessionAccount(message.state.streamId) ?? observedAccountId;
-    if (attempts > 0 && attempts < MAX_RECOVERY_ATTEMPTS && !retryTimer) scheduleRetry();
+    recordPersistentEvent("debug", "auto-resume", "Turn rejection triggered quota recovery", {
+      reason: isCodexQuotaInterruption(detail) ? "quota-rejection" : "credential-rejection",
+      sessionRef: toLogRef(message.state.sessionId), accountRef: toLogRef(lastFailureAccountId), status: message.state.status
+    });
+    if (attempts > 0 && attempts < MAX_RECOVERY_ATTEMPTS && !retryTimer) scheduleRetry("another-turn-rejected");
     if (attempts >= MAX_RECOVERY_ATTEMPTS && lastFailureAccountId === observedAccountId)
       publishDashboardRealtime({ type: 'dashboard:notice', level: 'warning', message: `Automatic quota recovery paused after ${attempts} attempts. Saved work was kept. Review the conversation before resuming.` });
     if (!quotaRefresh || quotaRefresh.accountId !== observedAccountId) {

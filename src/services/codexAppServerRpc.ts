@@ -76,7 +76,7 @@ export class CodexAppServerRpc {
   private closed = false;
   private transportError?: Error;
   private stderr = "";
-  private readonly transport: AppServerTransport;
+  readonly transport: AppServerTransport;
   private childExited = false;
   private teardown?: Promise<void>;
 

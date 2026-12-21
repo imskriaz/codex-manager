@@ -134,6 +134,7 @@ describe("auto refresh scheduler", () => {
     );
     await vi.waitFor(() =>
       expect(maybeAutoSwitchForActiveQuotaMock).toHaveBeenCalledWith(repo, expect.anything(), {
+        source: "current-account-refresh-timer",
         canUseAccount: expect.any(Function)
       })
     );
@@ -208,7 +209,7 @@ describe("auto refresh scheduler", () => {
     await vi.waitFor(() => expect(maybeAutoSwitchForActiveQuotaMock).toHaveBeenCalledWith(
       repo,
       expect.anything(),
-      { canUseAccount: expect.any(Function) }
+      { source: "switch-settings-changed", canUseAccount: expect.any(Function) }
     ));
     disposable.dispose();
   });
