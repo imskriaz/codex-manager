@@ -79,7 +79,12 @@ function portIsOpen(port) {
   return new Promise((resolve, reject) => {
     const socket = net.connect(port, '127.0.0.1');
     socket.once('connect', () => { socket.destroy(); resolve(true); });
-    socket.once('error', error => error.code === 'ECONNREFUSED' ? resolve(false) : reject(error));
+    socket.once('error', error => {
+      if (error.code === 'ECONNREFUSED') resolve(false);
+      // A closing listener can reset a loopback probe before releasing the port.
+      else if (error.code === 'ECONNRESET') resolve(true);
+      else reject(error);
+    });
     socket.setTimeout(500, () => { socket.destroy(); resolve(true); });
   });
 }
