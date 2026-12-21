@@ -29,7 +29,7 @@ beforeEach(() => {
   host = Object.assign(Object.create(WebDashboardServer.prototype), {
     pushWatching: true, emailWatching: false, peerStopped: false,
     questionPushDueAt: 0, questionPushRunning: false,
-    questionPushSessions: new Set<string>(), questionPushRetry: new Map(),
+    questionPushSessions: new Set<string>(), questionPushRetry: new Map(), questionHistoryReads: new Map(),
     notifyAsyncQuestions: vi.fn()
   }) as QuestionHost;
 });
@@ -63,6 +63,19 @@ it('backs off unreadable question history and recovers without another filesyste
   expect(host.notifyAsyncQuestions).toHaveBeenCalledWith(busy, []);
   expect(host.questionPushRetry.size).toBe(0);
   expect(host.questionPushSessions.size).toBe(0);
+});
+
+it('reuses a slow history read when the notification check retries', async () => {
+  let finish!: (messages: []) => void;
+  mocks.messages.mockReturnValueOnce(new Promise<[]>(resolve => { finish = resolve; }));
+  host.scheduleQuestionPush(`${busy}.jsonl`);
+  await vi.advanceTimersByTimeAsync(1500 + 5000 + 3000);
+  expect(mocks.messages).toHaveBeenCalledOnce();
+  expect(host.questionPushRetry.get(busy)?.attempts).toBe(1);
+  finish([]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(host.notifyAsyncQuestions).toHaveBeenCalledWith(busy, []);
+  expect(host.questionPushRetry.size).toBe(0);
 });
 
 it('checks another session promptly while a busy transcript is backing off', async () => {

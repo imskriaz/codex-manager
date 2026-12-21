@@ -4214,7 +4214,7 @@ async function isWriterLockHeld(lockPath: string, targetOwners?: Map<string, num
               inspect(false, locksOnly);
               return;
             }
-            entry.expiresAt = error ? Date.now() + 5_000 : targetOwners ? 0 : Date.now() + 2_000;
+            entry.expiresAt = error || targetOwners ? 0 : Date.now() + 2_000;
             if (error) {
               const reason = timedOut ? 'The inspection timed out.' :
                 (Number(code) >>> 0) === 0xc0000142 ? 'Windows could not initialize PowerShell.' :
@@ -4242,7 +4242,7 @@ async function isWriterLockHeld(lockPath: string, targetOwners?: Map<string, num
               }
               resolve(paths);
             } catch {
-              entry.expiresAt = Date.now() + 5_000;
+              entry.expiresAt = 0;
               recordPersistentEvent("warning", "session-writer", "Windows session writer inspection returned incomplete data", {
                 reason: "invalid-probe-output", locksOnly, targeted: !!targetOwners, durationMs: Date.now() - startedAt
               });

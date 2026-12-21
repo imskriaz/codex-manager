@@ -8,7 +8,7 @@ import { promisify } from "util";
 import * as vscode from "vscode";
 import { fetch as undiciFetch } from "undici";
 import { runWithConcurrencyLimit, waitWithin } from "../utils/concurrency";
-import { recordPersistentEvent } from "../utils/persistentLog";
+import { isPersistentLoggingEnabled, recordPersistentEvent } from "../utils/persistentLog";
 import { readSafeFileSnapshot } from "../utils/safeFileReads";
 import { publishDashboardRealtime } from "./dashboardRealtime";
 import { getCodexHomeStateKey } from "../codex/authFile";
@@ -292,7 +292,9 @@ export class EncryptedSyncManager implements vscode.Disposable {
         const reason = error instanceof Error ? error.message : String(error);
         if (reason !== this.lastClaimFailure) {
           this.lastClaimFailure = reason;
-          recordPersistentEvent("warning", "account-claim", "Shared account ownership could not be confirmed", { reason, lastVerifiedAt: this.lastClaimVerifiedAt, retryMs: 30_000 });
+          if (isPersistentLoggingEnabled())
+            recordPersistentEvent("warning", "account-claim", "Shared account ownership could not be confirmed", { reason, lastVerifiedAt: this.lastClaimVerifiedAt, retryMs: 30_000 });
+          else console.warn("[codexManager]", "Shared account ownership could not be confirmed. Local operations remain available and confirmation and cleanup will retry.");
         }
         this.queueCurrentAccountReconciliation(30_000);
       });

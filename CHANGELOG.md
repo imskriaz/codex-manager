@@ -1,4 +1,7 @@
 # Changelog
+## 3.2.3
+- Retry fresh Windows writer inspections after a failure, verify question notification retries, and retain account-claim warnings when System Log is disabled.
+
 ## 3.2.2
 - Record why Auto Resume waits, cancels a retry, or rechecks a held session. Keep quota-interrupted work with its verified owner and give native turns time to record completion.
 - Share concurrent Windows writer checks, reduce repeated history and maintenance warnings, and use session references in recovery logs.
@@ -9,16 +12,13 @@
 - Keep standalone quota recovery waiting through a configured switch delay without using up its recovery attempts. Let a restart wait out connection resets while the previous host releases its port.
 - Make the desktop Accounts dashboard more compact and keep the header status badge inside the viewport.
 - Canonicalize workspace and session paths on Windows short names and macOS symlinks, and stabilize cross-platform CI tests.
-
 ## 3.2.0
 - Add first-run feature guidance and a local setup modal for a custom dashboard username and password.
 - Give hook discovery more time at startup, recheck quiet turns and Windows writer locks, and keep quota recovery with the original runtime.
-
 ## 3.1.2
 Released December 14, 2026.
 - Show retry attempts, capacity countdowns, and last activity. Refresh active conversations every three seconds and clear stale running indicators.
 - Improve older-message loading on mobile and cache loaded pages across refreshes. Load viewed images on demand without a preview size cap.
-
 ## 3.1.1
 Released December 14, 2026.
 - Enable the local web dashboard automatically on direct standalone launches when no VS Code handoff disabled it.
@@ -27,7 +27,6 @@ Released December 14, 2026.
 - Check only the selected Windows conversation during manual sends and avoid duplicate background account renewals during outages.
 - Steer queued messages across local Manager windows and find active conversations on later pages in connected desktop and VS Code sessions.
 - Retry unsent guidance when the owner reconnects and hold unconfirmed deliveries for review.
-
 ## 3.1.0
 Released December 13, 2026.
 - Use a consistent compatibility client identity in Codex App Server and direct OpenAI-facing requests.
@@ -44,25 +43,21 @@ Released December 13, 2026.
 - Preflight standalone updates, restore a verified compatible prior build after startup failure, and preserve confirmed desktop turns.
 - Keep recent history, saved task boards, account confirmations, and queue admission responsive during background work.
 - Consolidate setup and feature documentation for standalone, VS Code, browser/mobile, API, and MCP use; exclude internal notes from distribution.
-
 ## 3.0.9
 - Restore model-switch notices and improve session/agent activity, artifacts, and queued-follow-up feedback.
 - Add connected ChatGPT desktop steering on Windows and preserve native runtime ownership during Auto Resume.
 - Separate capacity tags from switching, expose account issue history, and preserve history when counters are cleared.
 - Confirm desktop continuations from recorded progress, prevent duplicate dispatch, and retain manual runtime choices.
-
 ## 3.0.8
 - Rebuild account sign-in/reconnect for ChatGPT OAuth, API keys, JSON import, and current-login import.
 - Repair Windows owner launchers and recover interrupted desktop work through verified native or standalone routes.
 - Continue eligible idle goals, retain queue/recovery guards, and avoid VS Code reloads in standalone mode.
-
 ## 3.0.7
 - Keep runtime module controls on one row. Show numbered capacity tags with a one-hour failure window, preserve capacity ordering and switch guards, and limit the switch threshold slider to 1–10.
 - Use compact icon controls for file downloads, editing, and saving.
 - Simplify session headers by removing the app-install shortcut and hiding the workspace-tools toggle in VS Code.
 - Rename right-panel tabs to Info and Accounts and remove the duplicate Information heading.
 - Wait for delayed VS Code Workspace sidebar initialization and allow retrying without a window reload.
-
 ## 3.0.6
 - Add a Codex-free Workspace sidebar, independently update and verify Codex and Claude runtimes, merge system and session details into Information, and prefer live model catalogs over unverified fallbacks.
 - Preserve runtime selections changed during updates, verify versions before saving readiness atomically, and refresh status after disconnects or uncertain updates. Keep Queue text-only.
