@@ -778,9 +778,12 @@ describe("native App Server new sessions", () => {
       return true;
     });
     const accepted = vi.fn();
-    const sending = expect(sendCodexCliSessionMessage({ sessionId: id, text: "Continue", onStarted: accepted })).rejects.toThrow("stopped");
+    const sending = sendCodexCliSessionMessage({ sessionId: id, text: "Continue", onStarted: accepted });
     try {
-      await vi.waitFor(() => expect(accepted).toHaveBeenCalledOnce());
+      await Promise.race([
+        vi.waitFor(() => expect(accepted).toHaveBeenCalledOnce(), { timeout: 5_000 }),
+        sending.then(() => { throw new Error("The native turn ended before it was accepted."); })
+      ]);
       expect(await readCodexCliSessionSummary(id)).toMatchObject({ locked: true, status: "running" });
       vi.mocked(getNativeCodexSessionTurnId).mockReturnValue('owned-native-turn');
       await expect(steerCodexCliSessionTurn({sessionId:id,expectedTurnId:'another-turn',text:'Follow up'})).rejects.toThrow('turn changed');
@@ -795,7 +798,8 @@ describe("native App Server new sessions", () => {
       await vi.waitFor(() => expect(cancelNativeCodexSessionTurn).toHaveBeenCalledOnce());
       expect(readCodexSessionPreferences(root, [id]).get(id)?.manualStop).toBe(true);
       stopped();
-      await results; await sending;
+      await results;
+      await expect(sending).rejects.toThrow("stopped");
       expect(await readCodexCliSessionSummary(id)).toMatchObject({ locked: false, status: "idle" });
       expect(cancelNativeCodexSessionTurn).toHaveBeenCalledWith(root, id, "owned-native-turn", expect.any(Function));
       expect(cancelled).toHaveBeenCalledWith(expect.objectContaining({ sessionId: id, turnId: "owned-native-turn", status: "cancelled" }));
