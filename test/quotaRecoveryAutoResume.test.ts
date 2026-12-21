@@ -48,6 +48,7 @@ import { registerQuotaRecoveryAutoResume } from "../src/services/quotaRecoveryAu
 import { recordAccountQuotaCheck } from "../src/services/quotaCheckCoordination";
 import { readRecordedSessionAccount } from '../src/services/sessionRecording';
 import * as diagnostics from "../src/utils/persistentLog";
+import * as standaloneQuota from "../src/services/standaloneQuotaState";
 
 let account: CodexManagerAccountRecord, saved: Map<string, unknown>, context: ExtensionContext;
 let read: ReturnType<typeof vi.fn>, write: ReturnType<typeof vi.fn>, allowed: ReturnType<typeof vi.fn>;
@@ -77,6 +78,34 @@ const recover = () => {
     }
   };
 };
+
+it('supplies the current-runtime fallback only with fresh quota and matching account credentials', async () => {
+  const original = Object.getOwnPropertyDescriptor(vscode.env, 'appHost');
+  Object.defineProperty(vscode.env, 'appHost', { configurable: true, value: 'node' });
+  const tokens = { accessToken: 'access', idToken: 'identity' };
+  const auth = vi.spyOn(standaloneQuota, 'readStandaloneQuotaAuth').mockResolvedValue(standaloneQuota.standaloneQuotaTokenBinding(tokens));
+  try {
+    saved.set('codexManager.quotaRecovery:test-home', true);
+    recover();
+    const getTokens = vi.fn(async () => tokens);
+    mocks.resume.mockImplementationOnce(async (_context, _open, _close, ready, verifyQuotaFallback) => {
+      expect(await ready()).toBe(true);
+      expect(await verifyQuotaFallback()).toBe(true);
+      auth.mockResolvedValue('another-auth');
+      expect(await verifyQuotaFallback()).toBe(false);
+      return { attempted: 1, opened: 1, failed: [] };
+    });
+    services.push(registerQuotaRecoveryAutoResume(context, { listAccounts: read, getTokens } as unknown as AccountsRepository,
+      allowed, undefined, { observeRejectedTurns: false }));
+    await flush();
+    expect(getTokens).toHaveBeenCalledWith('active', { bypassCache: true });
+    expect(saved.get('codexManager.quotaRecovery:test-home')).toBeUndefined();
+  } finally {
+    auth.mockRestore();
+    if (original) Object.defineProperty(vscode.env, 'appHost', original);
+    else Reflect.deleteProperty(vscode.env, 'appHost');
+  }
+});
 
 it("holds an original-runtime recovery once despite repeated storage changes and rechecks after new turn evidence", async () => {
   const key = "codexManager.quotaRecovery:test-home";

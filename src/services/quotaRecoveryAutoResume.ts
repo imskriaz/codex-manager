@@ -22,6 +22,7 @@ import { getSqliteStateStore } from "../storage/sqliteState";
 import { onDidChangeConfiguration } from "../storage/configurationEvents";
 import { readRecordedSessionAccount } from './sessionRecording';
 import { getCodexManagerConfiguration } from '../infrastructure/config/extensionSettings';
+import { readStandaloneQuotaAuth, standaloneQuotaTokenBinding } from './standaloneQuotaState';
 
 const MAX_RECOVERY_ATTEMPTS = 3;
 
@@ -247,12 +248,23 @@ export function registerQuotaRecoveryAutoResume(
           recordPersistentEvent('warning', 'auto-resume', 'Account switch capture deferred; checking saved recovery', undefined, error);
         });
         if (!await canResume()) return undefined;
+        let replacementAuth: string | undefined;
+        const verifyQuotaFallback = async () => {
+          if (!await canResume()) return false;
+          const [savedAuth, tokens] = await Promise.all([
+            readStandaloneQuotaAuth(home),
+            waitWithin(repo.getTokens(active.id, { bypassCache: true }), 5_000, 'The replacement account credentials could not be verified.')
+          ]);
+          if (!savedAuth || savedAuth !== standaloneQuotaTokenBinding(tokens) || replacementAuth && replacementAuth !== savedAuth) return false;
+          replacementAuth = savedAuth;
+          return canResume();
+        };
         return observeRejectedTurns ? resumePersistedCodexSessions(context) :
           resumePersistedCodexSessions(context, undefined, undefined, async () => {
             const ready = await canResume();
             deferred ||= !ready;
             return ready;
-          });
+          }, vscode.env.appHost === 'node' ? verifyQuotaFallback : undefined);
       }, {
         reason: switched ? "active-account-changed" : "verified-quota-available",
         accountRef: toLogRef(active.id), attempt: attempts, observeRejectedTurns
@@ -274,7 +286,8 @@ export function registerQuotaRecoveryAutoResume(
         : formatAutoResumeResult(result);
       if (vscode.env.appHost === 'node') {
         if (message) recordPersistentEvent(result.failed.length ? 'warning' : 'info', 'auto-resume', "Quota recovery outcome", {
-          attempted: result.attempted, opened: result.opened, failed: result.failed.length, held: heldSessions.size
+          attempted: result.attempted, opened: result.opened, started: result.started ?? 0, alreadyRunning: result.alreadyRunning ?? 0,
+          failed: result.failed.length, held: heldSessions.size
         });
         if (message && result.failed.length && (heldSessions.size || attempts >= MAX_RECOVERY_ATTEMPTS))
           publishDashboardRealtime({ type: 'dashboard:notice', level: 'warning', message });

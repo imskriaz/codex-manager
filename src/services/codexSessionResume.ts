@@ -153,7 +153,13 @@ async function openCodexAppServer(executable: Parameters<typeof CodexAppServerRp
   }
 }
 
-async function openSessionWriter(executable: Parameters<typeof CodexAppServerRpc.open>[0], cwd: string, home: string, signal?: AbortSignal) {
+async function openSessionWriter(executable: Parameters<typeof CodexAppServerRpc.open>[0], cwd: string, home: string, signal?: AbortSignal, currentQuotaFallback = false) {
+  if (currentQuotaFallback) {
+    const configured = { ...executable, prefixArgs: [...executable.prefixArgs, '-c', 'cli_auth_credentials_store=file'] };
+    const transport = process.platform === 'win32' ? 'websocket' : 'stdio';
+    const rpc = await withCodexAppServerTransport(transport, () => openCodexAppServer(configured, cwd, signal));
+    return { rpc, auth: undefined };
+  }
   if (activeApiAccount('openai') || !await isDedicatedStandaloneQuotaHome(home))
     return { rpc: await openCodexAppServer(executable, cwd, signal), auth: undefined };
   const auth = await readStandaloneQuotaAuth(home).catch(() => undefined);
@@ -1498,8 +1504,9 @@ async function waitForCancelledTurnRelease(home: string, sessionId: string, time
 
 type StandaloneQuotaDispatch = {
   settings: NonNullable<ReturnType<typeof readSavedCodexSessionAccess>>['settings'];
-  verify(auth: string): Promise<void>;
-  beforeDispatch(auth: string): Promise<void>;
+  currentAccountFallback?: boolean;
+  verify(auth: string | undefined): Promise<void>;
+  beforeDispatch(auth: string | undefined): Promise<void>;
   onAccepted(turnId: string): void;
 };
 
@@ -1533,7 +1540,8 @@ async function sendAppServerSessionMessage(options: {
     return 'steered';
   }
   return runCliSessionMutation(options.sessionId, "Codex turn", async (leaseSignal): Promise<'steered' | void> => {
-  if (options.claimGoalContinuation) options.signal = options.signal ? AbortSignal.any([options.signal, leaseSignal]) : leaseSignal;
+  if (options.claimGoalContinuation || options.quotaRecovery?.currentAccountFallback)
+    options.signal = options.signal ? AbortSignal.any([options.signal, leaseSignal]) : leaseSignal;
   options.signal?.throwIfAborted();
   if (readCodexSessionPreferences(resolveCodexHome(), [options.sessionId]).get(options.sessionId)?.manualStop)
     throw new Error('This session was explicitly stopped. Resume it or send a new message to continue.');
@@ -1552,7 +1560,7 @@ async function sendAppServerSessionMessage(options: {
   if (resolveCodexHome() !== activeHome) throw new Error('The Codex home changed. Your message was not sent.');
   recordNativeSessionStatus(activeHome,options.sessionId,running);
   if (running) {
-    if (options.quotaRecovery) throw new Error('Another turn is already running in this conversation.');
+    if (options.quotaRecovery) throw new CodexSessionWriterConflictError('Another turn is already running in this conversation.');
     const nativeRunning = await readNativeCodexSessionRunning(activeHome, options.sessionId, options.signal, true);
     options.signal?.throwIfAborted();
     if (resolveCodexHome() !== home) throw new Error('The Codex home changed. Your message was not sent.');
@@ -1657,9 +1665,10 @@ async function sendAppServerSessionMessage(options: {
     const executable = await resolveCodexCliExecutable();
     options.signal?.throwIfAborted();
     if (resolveCodexHome() !== home) throw new Error("The Codex home changed while preparing the CLI. No message was sent.");
-    const writer = await openSessionWriter(executable, cwd, home, options.signal);
+    const writer = await openSessionWriter(executable, cwd, home, options.signal, options.quotaRecovery?.currentAccountFallback);
     rpc = writer.rpc;
-    if (options.quotaRecovery && !writer.auth) throw new Error('Standalone could not verify the replacement credentials for this turn.');
+    if (options.quotaRecovery && !options.quotaRecovery.currentAccountFallback && !writer.auth)
+      throw new Error('Standalone could not verify the replacement credentials for this turn.');
     options.signal?.throwIfAborted();
     detachPrompts = attachSessionSettingsAndPrompts(rpc, home, options.sessionId);
     const owner: NonNullable<ReturnType<typeof activeAppServerTurns.get>> = { home: path.resolve(home), rpc };
@@ -1675,7 +1684,7 @@ async function sendAppServerSessionMessage(options: {
     });
     const resumeStandalone = async () => {
       const settings = options.quotaRecovery?.settings ?? { permissions: ':danger-full-access', approvalPolicy: standaloneApproval };
-      if (options.quotaRecovery) await options.quotaRecovery.verify(writer.auth!);
+      if (options.quotaRecovery) await options.quotaRecovery.verify(writer.auth);
       const current = await resumeThread(settings);
       const applied = await syncCodexSessionAccess(owner.rpc, options.sessionId, settings, current);
       if (!rememberSessionAccess(home, options.sessionId, applied.access, applied.settings)) throw new Error('Codex applied Full access, but recovery storage could not save it.');
@@ -1693,14 +1702,14 @@ async function sendAppServerSessionMessage(options: {
       dispatchAuth = await bindStandaloneQuotaDispatch(home, options.sessionId, writer.auth);
       if (options.quotaRecovery) {
         Object.assign(params, options.quotaRecovery.settings);
-        await options.quotaRecovery.beforeDispatch(writer.auth!);
+        await options.quotaRecovery.beforeDispatch(writer.auth);
       }
       onAttempt?.(true);
       let started = false;
       const lastCompleted = await rpc.followGoalTurns(options.sessionId, resumeStandalone,
         status !== "active" || origin === "user" ? async stillWaitingForStart => {
           if (!await needsContinuation() || !stillWaitingForStart()) return;
-          await options.quotaRecovery?.verify(writer.auth!);
+          await options.quotaRecovery?.verify(writer.auth);
           const result = await owner.rpc.request<{ goal?: { status?: string } }>("thread/goal/set", { threadId: options.sessionId, status: "active", origin }, 10_000);
           if (result.goal?.status !== "active") throw new Error("Codex did not confirm goal activation. Refresh before retrying.");
         } : undefined, CLI_TURN_TIMEOUT_MS,
@@ -1794,7 +1803,7 @@ async function sendAppServerSessionMessage(options: {
     dispatchAuth = await bindStandaloneQuotaDispatch(home, options.sessionId, writer.auth);
     if (options.quotaRecovery) {
       Object.assign(params, options.quotaRecovery.settings);
-      await options.quotaRecovery.beforeDispatch(writer.auth!);
+      await options.quotaRecovery.beforeDispatch(writer.auth);
     }
     onAttempt?.(true);
     await rpc.startAndWaitForTurn(options.sessionId, params, CLI_TURN_TIMEOUT_MS, (turnId) => {
@@ -1847,7 +1856,9 @@ export async function hasStandaloneQuotaWriters(home: string, signal: AbortSigna
 /** Start only through the private writer and return on the provider's accepted turn. */
 export async function dispatchStandaloneQuotaContinuation(
   home: string, session: DashboardCliSessionSummary, failedTurnId: string | undefined,
-  dispatch: Omit<StandaloneQuotaDispatch, 'settings'>, signal: AbortSignal
+  dispatch: { verify(auth: string): Promise<void>; beforeDispatch(auth: string): Promise<void>; onAccepted(turnId: string): void }
+    | { currentAccountFallback: true; verify(): Promise<void>; beforeDispatch(): void; onAccepted(turnId: string): void },
+  signal: AbortSignal
 ): Promise<string | undefined> {
   assertRuntimeModuleEnabled('codex');
   const id = session.id;
@@ -1859,10 +1870,12 @@ export async function dispatchStandaloneQuotaContinuation(
   if (goal && !['active', 'usage_limited', 'paused'].includes(goal)) return;
   if (goal === 'paused' && isExplicitSessionGoalPause(home, id)) return;
   const cwd = await resolveRecordedSessionProject(id, session.projectPath);
-  const verify = async (auth: string) => {
+  const currentAccountFallback = 'currentAccountFallback' in dispatch;
+  const verify = async (auth: string | undefined) => {
     signal.throwIfAborted();
     const preference = readCodexSessionPreferences(home, [id]).get(id);
-    if (resolveCodexHome() !== home || preference?.manualStop || preference?.autoResume === false ||
+    if (resolveCodexHome() !== home || (currentAccountFallback && hasPendingStandaloneQuotaRecovery(home, id)) ||
+      preference?.manualStop || preference?.autoResume === false ||
       preference?.queue || preference?.queueClaimId || preference?.queueClaimedAt || preference?.queueError ||
       isExplicitSessionGoalPause(home, id) || listPendingCodexAppServerPrompts().some(prompt => prompt.threadId === id))
       throw new Error('This conversation was stopped, queued, paused, or is awaiting an answer.');
@@ -1875,7 +1888,13 @@ export async function dispatchStandaloneQuotaContinuation(
     const latest = await readStandaloneQuotaTurnEvidence(home, id, signal);
     if (!failedTurnId || latest.turnId !== failedTurnId || !['failed', 'quota-paused'].includes(latest.status))
       throw new Error('The original failed turn could not be verified as the latest turn.');
-    await dispatch.verify(auth);
+    if (currentAccountFallback && !goal) {
+      const goals = await readCodexSessionGoals(home, [id]);
+      if (!goals || goals.has(id)) throw new Error('Goal state changed before the quota continuation could start.');
+    }
+    if (currentAccountFallback) await dispatch.verify();
+    else if (auth) await dispatch.verify(auth);
+    else throw new Error('Standalone could not verify the replacement credentials for this turn.');
   };
   let accept!: (id: string) => void;
   const accepted = new Promise<string>(resolve => { accept = resolve; });
@@ -1883,13 +1902,54 @@ export async function dispatchStandaloneQuotaContinuation(
     sessionId: id, text: 'Continue if not completed', signal, preferPrivate: true, interruptedOnly: !goal,
     ...(goal ? { goalContinuation: true, nativeGoalResume: { status: goal, origin: 'automatic' as const } } : {}),
     quotaRecovery: {
-      settings: access.settings, verify,
-      beforeDispatch: async auth => { await verify(auth); await dispatch.beforeDispatch(auth); },
+      settings: access.settings, verify, currentAccountFallback,
+      beforeDispatch: async auth => {
+        await verify(auth);
+        if (currentAccountFallback) dispatch.beforeDispatch();
+        else if (auth) await dispatch.beforeDispatch(auth);
+      },
       onAccepted: turnId => { dispatch.onAccepted(turnId); accept(turnId); }
     }
   }, cwd, undefined, home);
   const finished = work.then(() => undefined);
   return Promise.race([accepted, finished]);
+}
+
+/** Recover an interrupted turn under the existing writer and permission checks after a verified account switch. */
+export async function resumeQuotaInterruptedSessionInCurrentRuntime(
+  home: string, session: DashboardCliSessionSummary, verifyQuota: () => Promise<boolean>, signal: AbortSignal
+): Promise<"goal" | "continued" | "idle"> {
+  const { id } = session;
+  const evidence = await readStandaloneQuotaTurnEvidence(home, id, signal);
+  if (!evidence.turnId || !['quota-paused', 'failed'].includes(evidence.status))
+    throw new Error('The latest quota-interrupted turn could not be verified.');
+  const store = getSqliteStateStore();
+  if (!store) throw new Error('Recovery storage is unavailable.');
+  const key = `${getCodexHomeStateKey(home)}:${id.toLowerCase()}`;
+  const namespace = 'current-runtime-quota-continuation';
+  const verify = async () => {
+    if (!await verifyQuota()) throw new Error('The replacement account or its quota changed. Recovery was kept.');
+    signal.throwIfAborted();
+  };
+  await verify();
+  const accepted = await dispatchStandaloneQuotaContinuation(home, session, evidence.turnId, {
+    currentAccountFallback: true,
+    verify,
+    beforeDispatch: () => {
+      if (store.get<string>(namespace, key) === evidence.turnId)
+        throw new Error('A continuation was already requested for this failed turn. Open the conversation to confirm its latest turn.');
+      store.set(namespace, key, evidence.turnId);
+      recordPersistentEvent('debug', 'session-resume', 'Current runtime quota dispatch verified', {
+        sessionRef: toSessionLogRef(id), failedTurnRef: toSessionLogRef(evidence.turnId!), reason: 'replacement-account-and-interrupted-turn-confirmed'
+      });
+    },
+    onAccepted: turnId => {
+      recordPersistentEvent('info', 'session-resume', 'Current runtime quota continuation accepted', {
+        sessionRef: toSessionLogRef(id), turnRef: toSessionLogRef(turnId), failedTurnRef: toSessionLogRef(evidence.turnId!)
+      });
+    }
+  }, signal);
+  return accepted ? session.goal ? "goal" : "continued" : "idle";
 }
 
 export class CodexNativeOwnerUnavailableError extends Error {}

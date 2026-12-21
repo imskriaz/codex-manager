@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as vscode from "vscode";
-import { CodexNativeOwnerUnavailableError, CodexSessionWriterConflictError, observeRunningCodexSession, readCodexCliSessionSummary, readManuallyStoppedCodexSessionIds, readQuotaInterruptedCodexSessionIds, resolveCodexHome, resumeCodexSessionGoal, sendCodexCliSessionMessage, toSessionLogRef } from "./codexSessionResume";
+import { CodexNativeOwnerUnavailableError, CodexSessionWriterConflictError, observeRunningCodexSession, readCodexCliSessionSummary, readManuallyStoppedCodexSessionIds, readQuotaInterruptedCodexSessionIds, resolveCodexHome, resumeCodexSessionGoal, resumeQuotaInterruptedSessionInCurrentRuntime, sendCodexCliSessionMessage, toSessionLogRef } from "./codexSessionResume";
 import { waitWithin } from "../utils/concurrency";
 import { recordPersistentEvent, runWithDebugOperation } from "../utils/persistentLog";
 import { isExplicitSessionGoalPause } from "./codexSessionGoals";
@@ -30,14 +30,14 @@ export class CodexRecoveryHeldError extends Error {
 }
 
 /** Recheck after the native editor loads; never replace an active writer or resend after acceptance. */
-export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, origin: "user" | "automatic" | "queue" = "automatic", connection: "native" | "private" = vscode.env.appHost === "node" ? "private" : "native", preferredSurface?: DashboardCliSessionSummary['sessionSurface']): Promise<"running" | "continued" | "goal" | "idle"> {
+export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, origin: "user" | "automatic" | "queue" = "automatic", connection: "native" | "private" = vscode.env.appHost === "node" ? "private" : "native", preferredSurface?: DashboardCliSessionSummary['sessionSurface'], verifyQuotaFallback?: () => Promise<boolean>): Promise<"running" | "continued" | "goal" | "idle"> {
   return runWithDebugOperation("session-resume", "Resume conversation",
-    () => resumeCodexSessionWorkInternal(sessionId, signal, origin, connection, preferredSurface),
+    () => resumeCodexSessionWorkInternal(sessionId, signal, origin, connection, preferredSurface, verifyQuotaFallback),
     { sessionRef: toSessionLogRef(sessionId), origin, requestedConnection: connection, originalRuntime: preferredSurface ?? "unknown" },
     outcome => ({ outcome }));
 }
 
-function resumeCodexSessionWorkInternal(sessionId: string, signal: AbortSignal | undefined, origin: "user" | "automatic" | "queue", connection: "native" | "private", preferredSurface?: DashboardCliSessionSummary['sessionSurface']): Promise<"running" | "continued" | "goal" | "idle"> {
+function resumeCodexSessionWorkInternal(sessionId: string, signal: AbortSignal | undefined, origin: "user" | "automatic" | "queue", connection: "native" | "private", preferredSurface?: DashboardCliSessionSummary['sessionSurface'], verifyQuotaFallback?: () => Promise<boolean>): Promise<"running" | "continued" | "goal" | "idle"> {
   try { assertRuntimeModuleEnabled('codex'); } catch (error) { return Promise.reject(error instanceof Error ? error : new Error(String(error))); }
   const home = resolveCodexHome();
   if (origin !== 'user' && hasPendingStandaloneQuotaRecovery(home, sessionId))
@@ -51,7 +51,10 @@ function resumeCodexSessionWorkInternal(sessionId: string, signal: AbortSignal |
       return pending.then(() => resumeCodexSessionWork(sessionId, signal, 'user', connection), () => resumeCodexSessionWork(sessionId, signal, 'user', connection));
     }
     recordPersistentEvent("debug", "session-resume", "Joining pending recovery", identity);
-    return pending;
+    return verifyQuotaFallback ? pending.catch(error => {
+      if (!(error instanceof CodexRecoveryHeldError) || error.reason !== 'original-runtime-required') throw error;
+      return resumeCodexSessionWorkInternal(sessionId, signal, origin, connection, preferredSurface, verifyQuotaFallback);
+    }) : pending;
   }
   recordPersistentEvent("info", "session-resume", "Post-load recovery check started", { ...identity, origin });
   const controller = new AbortController();
@@ -141,9 +144,12 @@ function resumeCodexSessionWorkInternal(sessionId: string, signal: AbortSignal |
       ...identity, status: session.status, locked: session.locked, interrupted: session.interrupted, originalRuntime: session.sessionSurface ?? preferredSurface ?? "unknown", goalStatus
     });
     if (session.status === "running") {
-      route(session.sessionSurface ?? preferredSurface ?? "official-native", "turn-already-running");
+      const observedRuntime = session.sessionSurface ?? preferredSurface ?? "official-native";
+      route(observedRuntime, "turn-already-running");
       observeRunningCodexSession(session);
-      recordPersistentEvent("info", "session-resume", "Native session already running; no prompt sent", { ...identity, activitySource: "official-native", nativeRunning: true });
+      if (observedRuntime === 'app-server')
+        recordPersistentEvent("info", "session-resume", "App Server session already running; no prompt sent", { ...identity, activitySource: observedRuntime });
+      else recordPersistentEvent("info", "session-resume", "Native session already running; no prompt sent", { ...identity, activitySource: "official-native", nativeRunning: true });
       return "running" as const;
     }
     if (session.status === "unknown") throw new Error("Running state could not be verified. Recovery was kept; refresh before retrying.");
@@ -156,7 +162,14 @@ function resumeCodexSessionWorkInternal(sessionId: string, signal: AbortSignal |
     }
     if (origin !== "user" && vscode.env.appHost === "node" && session.interrupted &&
         (await readQuotaInterruptedCodexSessionIds(home, [sessionId], controller.signal)).includes(sessionId)) {
-      throw new CodexRecoveryHeldError("original-runtime-required");
+      if (origin !== 'automatic' || !verifyQuotaFallback || !privateFallback || desktopQueue || session.locked || session.writerLocked)
+        throw new CodexRecoveryHeldError("original-runtime-required");
+      phase = 'quota-runtime-fallback';
+      route('private-app-server', 'quota-interruption-check-current-runtime');
+      const result = await waitWithin(resumeQuotaInterruptedSessionInCurrentRuntime(home, session, verifyQuotaFallback, controller.signal),
+        75_000, 'The quota continuation was not confirmed. Check the conversation before retrying.', controller.signal);
+      recordPersistentEvent('info', 'session-resume', 'Current runtime quota recovery checked', { ...identity, outcome: result, goalStatus });
+      return result;
     }
     const explicitPause = session.goal?.status === "paused" && origin !== "user" ? isExplicitSessionGoalPause(home, session.id) : undefined;
     const recoverablePausedGoal = session.goal?.status === "paused" && (origin === "user" || (session.interrupted === true && !explicitPause));

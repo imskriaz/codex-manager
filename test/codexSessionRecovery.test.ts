@@ -3,9 +3,9 @@ import { readNativeCodexSessionRunning } from '../src/services/codexNativeSessio
 import { reconcileDesktopRecoveryDispatch, resumeDesktopConversation } from '../src/services/codexDesktopRecovery';
 import * as vscode from "vscode";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ summary: vi.fn(), stopped: vi.fn(), quotaInterrupted: vi.fn(), send: vi.fn(), goal: vi.fn(), observe: vi.fn(), files: vi.fn(), log: vi.fn() }));
+const mocks = vi.hoisted(() => ({ summary: vi.fn(), stopped: vi.fn(), quotaInterrupted: vi.fn(), quotaFallback: vi.fn(), send: vi.fn(), goal: vi.fn(), observe: vi.fn(), files: vi.fn(), log: vi.fn() }));
 vi.mock('../src/services/codexDesktopRecovery', () => ({ reconcileDesktopRecoveryDispatch: vi.fn(), resumeDesktopConversation: vi.fn(async () => { throw new Error('Another Codex writer is unavailable.'); }) }));
-vi.mock("../src/services/codexSessionResume", () => ({ CodexNativeOwnerUnavailableError: class extends Error {}, CodexSessionWriterConflictError: class extends Error {}, observeRunningCodexSession: mocks.observe, readManuallyStoppedCodexSessionIds: mocks.stopped, readQuotaInterruptedCodexSessionIds: mocks.quotaInterrupted, readCodexCliSessionSummary: mocks.summary, sendCodexCliSessionMessage: mocks.send, resumeCodexSessionGoal: mocks.goal, resolveCodexHome: () => "recovery-test", toSessionLogRef: () => "session-ref" }));
+vi.mock("../src/services/codexSessionResume", () => ({ CodexNativeOwnerUnavailableError: class extends Error {}, CodexSessionWriterConflictError: class extends Error {}, observeRunningCodexSession: mocks.observe, readManuallyStoppedCodexSessionIds: mocks.stopped, readQuotaInterruptedCodexSessionIds: mocks.quotaInterrupted, readCodexCliSessionSummary: mocks.summary, sendCodexCliSessionMessage: mocks.send, resumeCodexSessionGoal: mocks.goal, resumeQuotaInterruptedSessionInCurrentRuntime: mocks.quotaFallback, resolveCodexHome: () => "recovery-test", toSessionLogRef: () => "session-ref" }));
 vi.mock("node:fs/promises", () => ({ readdir: mocks.files }));
 vi.mock("../src/utils/persistentLog", async importOriginal => ({
   ...await importOriginal<typeof import("../src/utils/persistentLog")>(),
@@ -53,6 +53,31 @@ describe("post-load session recovery", () => {
     await vi.advanceTimersByTimeAsync(4999); expect(mocks.send).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(2); expect(await work).toBe('continued');
     expect(mocks.send).toHaveBeenCalledWith(expect.objectContaining({ preferPrivate: true }));
+  });
+  it.each(['continued', 'goal', 'locked'] as const)('checks quota recovery in the current App Server runtime (%s)', async outcome => {
+    const original = Object.getOwnPropertyDescriptor(vscode.env, 'appHost');
+    Object.defineProperty(vscode.env, 'appHost', { configurable: true, value: 'node' });
+    const session = { id: 'session', status: 'idle', sessionSurface: 'app-server', interrupted: true,
+      locked: outcome === 'locked', goal: outcome === 'goal' ? { status: 'usage_limited' } : null };
+    mocks.summary.mockResolvedValue(session);
+    mocks.quotaInterrupted.mockResolvedValue(['session']);
+    mocks.quotaFallback.mockResolvedValue(outcome);
+    const verifyQuota = vi.fn(async () => true);
+    try {
+      const work = resumeCodexSessionWork('session', undefined, 'automatic', 'private', 'app-server', verifyQuota);
+      if (outcome === 'locked') {
+        await expect(work).rejects.toMatchObject({ reason: 'original-runtime-required' });
+        expect(mocks.quotaFallback).not.toHaveBeenCalled();
+      } else {
+        await expect(work).resolves.toBe(outcome);
+        expect(mocks.quotaFallback).toHaveBeenCalledWith('recovery-test', session, verifyQuota, expect.any(AbortSignal));
+      }
+      expect(mocks.send).not.toHaveBeenCalled();
+      expect(mocks.goal).not.toHaveBeenCalled();
+    } finally {
+      if (original) Object.defineProperty(vscode.env, 'appHost', original);
+      else Reflect.deleteProperty(vscode.env, 'appHost');
+    }
   });
   it('rechecks the latest turn after clearing an older delivered desktop dispatch', async () => {
     vi.mocked(reconcileDesktopRecoveryDispatch).mockResolvedValueOnce('superseded');

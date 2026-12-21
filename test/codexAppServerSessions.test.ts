@@ -22,6 +22,7 @@ import { readCodexSessionPreferences, readCodexSessionTitleOverrides, writeCodex
 import { configureSqliteStateStore, SqliteStateStore } from '../src/storage/sqliteState';
 import { loadCodexModels, testCodexModel, readCodexSkills, setCodexSessionAutoResume, setCodexSessionQueue } from '../src/services/codexSessionResume';
 import { CodexSessionWriterConflictError, moveCodexCliSession, resolveRecordedSessionProject } from '../src/services/codexSessionResume';
+import { saveCodexSessionAccess } from '../src/services/codexSessionAccessState';
 import { sessionQuestionReply } from '../src/domain/sessionQuestions';
 import { saveSessionStatus } from '../src/storage/sqliteSessions';
 
@@ -460,6 +461,54 @@ describe("native App Server new sessions", () => {
     } finally {
       Reflect.deleteProperty(vscode.env, 'appHost');
     }
+  });
+
+  it.each(['goal', 'message', 'unconfirmed', 'account-changed'] as const)('recovers only once through the verified current runtime (%s)', async scenario => {
+    Object.defineProperty(vscode.env, 'appHost', { configurable: true, value: 'node' });
+    await mkdir(path.join(root, 'sessions'));
+    await writeFile(path.join(root, 'session_index.jsonl'), JSON.stringify({ id, thread_name: 'Quota task', updated_at: new Date().toISOString() }) + '\n');
+    await writeFile(path.join(root, 'sessions', `rollout-${id}.jsonl`), [
+      { type: 'session_meta', payload: { id, cwd: root, source: 'app-server' } },
+      { type: 'event_msg', payload: { type: 'task_failed', turn_id: 'failed-turn', message: 'usage limit reached' } }
+    ].map(entry => JSON.stringify(entry)).join('\n') + '\n');
+    seedGoal('usage_limited');
+    if (scenario !== 'goal') {
+      const db = new DatabaseSync(path.join(root, 'goals_1.sqlite'));
+      try { db.exec('DELETE FROM thread_goals'); } finally { db.close(); }
+    }
+    expect(saveCodexSessionAccess(root, id, { mode: 'danger-full-access', profile: ':danger-full-access', approvalPolicy: 'never', updatedAt: Date.now() }, {})).toBe(true);
+    const verify = vi.fn(async () => true);
+    if (scenario === 'account-changed') verify.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const rpc = {
+      request: vi.fn(async (method: string) => method === 'thread/goal/set' ? { goal: { status: 'active' } } :
+        { sandbox: { type: 'dangerFullAccess' }, activePermissionProfile: { id: ':danger-full-access' }, approvalPolicy: 'never' }),
+      onNotification: () => () => undefined, onServerRequest: () => () => undefined, close: vi.fn(),
+      startAndWaitForTurn: vi.fn(async (_id: string, _params: unknown, _timeout: number, started: (turn: string) => void) => {
+        if (scenario === 'unconfirmed') throw new CodexAppServerDisconnectedError('connection lost');
+        started('continued-turn');
+      }),
+      followGoalTurns: vi.fn(async (_id: string, resume: () => Promise<void>, activate: (pending: () => boolean) => Promise<void>,
+        _timeout: number, started: (turn: string) => void) => {
+        await resume();
+        await activate(() => true);
+        started('continued-goal-turn');
+      })
+    };
+    mocks.open.mockResolvedValue(rpc);
+    const resume = () => resumeCodexSessionWork(id, undefined, 'automatic', 'private', 'app-server', verify);
+    if (scenario === 'account-changed') {
+      await expect(resume()).rejects.toThrow('replacement account or its quota changed');
+      expect(rpc.request).not.toHaveBeenCalled();
+      expect(rpc.startAndWaitForTurn).not.toHaveBeenCalled();
+      return;
+    }
+    if (scenario === 'unconfirmed') await expect(resume()).rejects.toThrow('connection lost');
+    else await expect(resume()).resolves.toBe(scenario === 'goal' ? 'goal' : 'continued');
+    await vi.waitFor(() => expect(rpc.close).toHaveBeenCalledOnce());
+    await expect(resume()).rejects.toThrow('already requested for this failed turn');
+    expect(rpc.followGoalTurns).toHaveBeenCalledTimes(scenario === 'goal' ? 1 : 0);
+    expect(rpc.startAndWaitForTurn).toHaveBeenCalledTimes(scenario === 'goal' ? 0 : 1);
+    expect(startNativeCodexSessionTurn).not.toHaveBeenCalled();
   });
 
   it.each(["active", "paused", "blocked", "usage_limited", "idle"])("uses the same standalone connection for native goal recovery (%s)", async status => {

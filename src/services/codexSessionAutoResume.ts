@@ -29,8 +29,8 @@ const PER_SESSION_OPEN_TIMEOUT_MS = 135_000;
 const STORAGE_TIMEOUT_MS = 5_000;
 const EMPTY_STARTUP_RETRY_DELAYS_MS = [1_000, 2_000] as const;
 type AutoResumeContext = Pick<vscode.ExtensionContext, "workspaceState">;
-type OperationKind = "capture" | "restore" | "track" | "close";
-type Operations = { tail: Promise<unknown>; capture?: Promise<unknown>; restore?: Promise<unknown>; track?: Promise<unknown>; close?: Promise<unknown> };
+type OperationKind = "capture" | "restore" | "quotaRestore" | "track" | "close";
+type Operations = { tail: Promise<unknown> } & Partial<Record<OperationKind, Promise<unknown>>>;
 const operations = new WeakMap<object, Operations>();
 const pendingWrites = new WeakMap<object, Promise<void>>();
 const recoveryIds = new WeakMap<object, string[]>();
@@ -130,7 +130,7 @@ function serialize<T>(context: AutoResumeContext, kind: OperationKind, operation
   void next
     .finally(() => {
       delete owner[kind];
-      if (!owner.capture && !owner.restore && !owner.track && !owner.close) operations.delete(context.workspaceState);
+      if (!owner.capture && !owner.restore && !owner.quotaRestore && !owner.track && !owner.close) operations.delete(context.workspaceState);
     })
     .catch(() => undefined);
   return next;
@@ -466,6 +466,8 @@ export async function prepareCodexSessionsForExtensionHostRestart(
 export type AutoResumeResult = {
   attempted: number;
   opened: number;
+  started?: number;
+  alreadyRunning?: number;
   failed: Array<{ sessionId: string; message: string; held?: CodexRecoveryHeldError["reason"] }>;
 };
 
@@ -654,28 +656,28 @@ export function registerCodexSessionAutoResumeTracking(context: AutoResumeContex
 }
 
 /** Open the original runtime and confirm that it resumed before consuming the snapshot. */
-async function reopenSavedCodexSession(sessionId: string, signal?: AbortSignal, surface?: CodexSessionRecoveryMetadata['sessionSurface']) {
+async function reopenSavedCodexSession(sessionId: string, signal?: AbortSignal, surface?: CodexSessionRecoveryMetadata['sessionSurface'], verifyQuotaFallback?: () => Promise<boolean>) {
   const mode = getCodexManagerConfiguration().get<string>('autoResumeRuntime', 'original-first');
   const choose = (runtime: string, reason: string) => recordPersistentEvent("debug", "auto-resume", "Recovery runtime requested for verification", {
     sessionRef: toSessionLogRef(sessionId), mode, originalRuntime: surface ?? "unknown", runtime, reason
   });
   if (mode === 'standalone') {
     choose("private-app-server", "standalone-configured");
-    return resumeCodexSessionWork(sessionId, signal, 'automatic', 'private');
+    return resumeCodexSessionWork(sessionId, signal, 'automatic', 'private', undefined, verifyQuotaFallback);
   }
   if (!surface) surface = (await waitWithin(readCodexCliSessionRecoveryMetadata([sessionId]), 2_000, 'Session runtime lookup is still pending.', signal).catch(() => undefined))?.[sessionId]?.sessionSurface;
   signal?.throwIfAborted();
   if (surface === 'desktop' || surface === 'vscode' && (vscode.env.appHost === 'node' || !vscode.extensions.getExtension('openai.chatgpt'))) {
     choose(surface, "original-runtime-first");
-    return resumeCodexSessionWork(sessionId, signal, 'automatic', 'native', surface);
+    return resumeCodexSessionWork(sessionId, signal, 'automatic', 'native', surface, verifyQuotaFallback);
   }
   if (surface === 'cli' || surface === 'app-server') {
     choose("private-app-server", "original-session-cli-or-app-server");
-    return resumeCodexSessionWork(sessionId, signal, 'automatic', 'private');
+    return resumeCodexSessionWork(sessionId, signal, 'automatic', 'private', surface, verifyQuotaFallback);
   }
   if (vscode.env.appHost === "node" || !vscode.extensions.getExtension('openai.chatgpt')) {
     choose("private-app-server", vscode.env.appHost === "node" ? "host-has-no-vscode-editor" : "official-extension-unavailable");
-    return resumeCodexSessionWork(sessionId, signal, "automatic", "private");
+    return resumeCodexSessionWork(sessionId, signal, "automatic", "private", undefined, verifyQuotaFallback);
   }
   choose("vscode", "official-editor-available");
   const startedAt = Date.now();
@@ -740,7 +742,8 @@ export function resumePersistedCodexSessions(
   context: AutoResumeContext,
   openSession?: (sessionId: string, signal?: AbortSignal) => Promise<void | Awaited<ReturnType<typeof resumeCodexSessionWork>>>,
   closeSessions: (signal?: AbortSignal) => Promise<void> = () => Promise.resolve(),
-  canResume?: () => Promise<boolean>
+  canResume?: () => Promise<boolean>,
+  verifyQuotaFallback?: () => Promise<boolean>
 ): Promise<AutoResumeResult> {
   const controller = new AbortController();
   restoreControllers.add(controller);
@@ -884,7 +887,7 @@ export function resumePersistedCodexSessions(
             } else {
               inFlight = bounded(
                 () => runWithDebugOperation("auto-resume", "Recover saved conversation",
-                  () => openSession ? openSession(id, sessionController.signal) : reopenSavedCodexSession(id, sessionController.signal, savedTitles[id]?.sessionSurface),
+                  () => openSession ? openSession(id, sessionController.signal) : reopenSavedCodexSession(id, sessionController.signal, savedTitles[id]?.sessionSurface, verifyQuotaFallback),
                   { sessionRef: toSessionLogRef(id), originalRuntime: savedTitles[id]?.sessionSurface ?? "unknown" },
                   outcome => ({ outcome: outcome ?? "confirmed" })),
               Math.min(PER_SESSION_OPEN_TIMEOUT_MS, remainingMs),
@@ -917,6 +920,8 @@ export function resumePersistedCodexSessions(
           continue;
         }
         recordPersistentEvent("info", "auto-resume", "Conversation recovery confirmed", { sessionRef: toSessionLogRef(id), outcome: outcome ?? "confirmed" });
+        if (outcome === "running") result.alreadyRunning = (result.alreadyRunning ?? 0) + 1;
+        if (outcome === "continued" || outcome === "goal") result.started = (result.started ?? 0) + 1;
         if (outcome !== "idle") {
           if (title) titleRecords.push({ sessionId: id, title, status: "opened" });
           result.opened += 1;
@@ -925,7 +930,10 @@ export function resumePersistedCodexSessions(
         await writeIds(context, remaining, deadline, false, { remove: [id] });
       }
       if (!isAutoResumeAvailable()) await clearIds(context, Date.now() + STORAGE_TIMEOUT_MS);
-      recordPersistentEvent("info", "auto-resume", "Startup recovery finished", { attempted: result.attempted, opened: result.opened, failed: result.failed.length, remaining: remaining.length });
+      recordPersistentEvent("info", "auto-resume", "Saved conversation recovery finished", {
+        attempted: result.attempted, opened: result.opened, started: result.started ?? 0,
+        alreadyRunning: result.alreadyRunning ?? 0, failed: result.failed.length, remaining: remaining.length
+      });
       return result;
     } catch (error) {
       if (!isAutoResumeAvailable()) {
@@ -942,7 +950,7 @@ export function resumePersistedCodexSessions(
     accountVerification: !!canResume,
     customOpener: !!openSession
   }, result => ({ attempted: result.attempted, opened: result.opened, failed: result.failed.length }));
-  return serialize(context, "restore", () => {
+  return serialize(context, verifyQuotaFallback ? "quotaRestore" : "restore", () => {
     const storage = getSqliteMementoStorage(context.workspaceState);
     return storage ? runCrossWindowExclusive(`auto-resume:${storage.namespace}`, "Auto Resume in this workspace", restore) : restore();
   }).finally(() => restoreControllers.delete(controller));

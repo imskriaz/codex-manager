@@ -59,7 +59,7 @@ it.each(['node', 'desktop'])("restores work through the private app-server witho
   try {
     expect(await resumePersistedCodexSessions(state.context)).toMatchObject({ opened: 1, failed: [] });
     expect(open).not.toHaveBeenCalled();
-    expect(resume).toHaveBeenCalledWith(id, expect.any(AbortSignal), "automatic", "private");
+    expect(resume).toHaveBeenCalledWith(id, expect.any(AbortSignal), "automatic", "private", undefined, undefined);
   } finally { resume.mockRestore(); open.mockRestore(); Reflect.deleteProperty(vscode.env, "appHost"); }
 });
 
