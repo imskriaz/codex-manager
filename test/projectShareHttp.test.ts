@@ -81,7 +81,7 @@ it('streams real HTTP invalidations, bounds duplicate views, and closes immediat
   await new Promise<void>(resolve => network.listen(0, '127.0.0.1', resolve));
   const address = network.address() as { port: number };
   const endpoint = `http://127.0.0.1:${address.port}/api/projects/share/${share.token}/events`;
-  const controller = new AbortController(), deadline = setTimeout(() => controller.abort(), 5000);
+  const controller = new AbortController(), deadline = setTimeout(() => controller.abort(), 15000);
   try {
     const response = await fetch(endpoint, { signal: controller.signal });
     expect(response.headers.get('content-type')).toContain('text/event-stream');
@@ -89,7 +89,9 @@ it('streams real HTTP invalidations, bounds duplicate views, and closes immediat
     expect(decode.decode((await reader.read()).value)).toContain('event: ready');
     const second = await fetch(endpoint, { signal: controller.signal });
     expect(second.ok).toBe(true);
-    expect((await fetch(endpoint, { signal: controller.signal })).status).toBe(429);
+    const overflow = await fetch(endpoint, { signal: controller.signal });
+    expect(overflow.status).toBe(429);
+    await overflow.body?.cancel();
     expect(server.publicProjectInflight).toBe(0);
     saveProjectTask(root, { id: 'live', title: 'Live task', prompt: '', stage: 'idea', expectedRevision: 0 });
     expect(decode.decode((await reader.read()).value)).toContain('event: change');

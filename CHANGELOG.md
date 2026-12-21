@@ -1,8 +1,7 @@
 # Changelog
 ## 3.2.1
 - Record Auto Switch and Auto Resume triggers, runtime choices, delay decisions, and session start and stop outcomes at Debug level.
-- Keep standalone quota recovery waiting through a configured switch delay without using up its recovery attempts.
-- Let standalone restarts wait out transient connection resets while the previous host releases its port.
+- Keep standalone quota recovery waiting through a configured switch delay without using up its recovery attempts. Let a restart wait out connection resets while the previous host releases its port.
 - Make the desktop Accounts dashboard more compact and keep the header status badge inside the viewport.
 - Canonicalize workspace and session paths on Windows short names and macOS symlinks, and stabilize cross-platform CI tests.
 
