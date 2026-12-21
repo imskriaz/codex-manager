@@ -157,7 +157,15 @@ function resumeCodexSessionWorkInternal(sessionId: string, signal: AbortSignal |
       else recordPersistentEvent("info", "session-resume", "Native session already running; no prompt sent", { ...identity, activitySource: "official-native", nativeRunning: true });
       return "running" as const;
     }
-    if (session.status === "unknown") throw new Error("Running state could not be verified. Recovery was kept; refresh before retrying.");
+    if (session.status === "unknown") {
+      // An automatic quota recovery must keep progressing when the original
+      // owner cannot be inspected yet. The recovery coordinator will retry on
+      // the short writer-release timer and use the current runtime once the
+      // ownership check is confirmed.
+      if (origin === "automatic" && verifyQuotaFallback)
+        throw new CodexRecoveryHeldError("writer-release-pending");
+      throw new Error("Running state could not be verified. Recovery was kept; refresh before retrying.");
+    }
     const stopped = origin !== 'user' ? await readManuallyStoppedCodexSessionIds(home, [sessionId], controller.signal) : [];
     if (origin === "user") clearCodexSessionManualStop(home, sessionId);
     else if (readCodexSessionPreferences(home, [sessionId]).get(sessionId)?.manualStop ||

@@ -417,6 +417,10 @@ function App() {
   };
   const [notice, setNotice] = useState<DashboardToast>();
   const recentBrowserPushes = useRef(new Map<string, number>());
+  // A notice can arrive twice when the same event is delivered through the
+  // realtime socket and the host's recovery/replay path. Keep the UI from
+  // showing the same event twice while still allowing a later occurrence.
+  const recentDashboardNotices = useRef(new Map<string, number>());
   const noticeControllerRef = useRef<ReturnType<typeof createDashboardToastController>>();
   noticeControllerRef.current ??= createDashboardToastController(setNotice);
   useEffect(() => () => noticeControllerRef.current?.dispose(), []);
@@ -971,8 +975,19 @@ function App() {
           message = { ...message, state: scoped };
         }
       }
-      if (message.type === 'dashboard:notice' && message.actionPrompt) pushBrowserNotification(message);
+      if (message.type === 'dashboard:notice') {
+        const noticeKey = message.notificationId
+          ? `id:${message.notificationId}`
+          : JSON.stringify([message.level, message.systemName ?? '', message.message.trim().replace(/\s+/g, ' '), message.actions ?? [], message.actionPrompt ?? null]);
+        const now = Date.now();
+        for (const [key, expiresAt] of recentDashboardNotices.current) if (expiresAt <= now) recentDashboardNotices.current.delete(key);
+        if (recentDashboardNotices.current.has(noticeKey)) return;
+        recentDashboardNotices.current.set(noticeKey, now + 5_000);
+        if (recentDashboardNotices.current.size > 256) recentDashboardNotices.current.delete(recentDashboardNotices.current.keys().next().value!);
+        if (message.actionPrompt) pushBrowserNotification(message);
+      }
       else modals.handleHostMessage(message);
+      if (message.type === 'dashboard:notice') modals.handleHostMessage(message);
       if (message.type === 'dashboard:action-result' && message.action === 'manageAccountTag') {
         const target = tagManagementRequests.current.get(message.requestId);
         if (target) {
