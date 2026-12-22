@@ -330,7 +330,43 @@ function bounded(value: unknown, depth = 0, onTruncated: () => void = () => unde
 }
 
 /** Replace the current turn suffix instead of accumulating duplicate streamed/transcript items. */
+function sameVisibleAssistantMessage(left: DashboardCliSessionMessage, right: DashboardCliSessionMessage): boolean {
+  return left.role === "assistant" && right.role === "assistant" &&
+    (!left.kind || left.kind === "message") && (!right.kind || right.kind === "message") &&
+    (!left.turnId || !right.turnId || left.turnId === right.turnId) &&
+    left.text.trim() === right.text.trim() &&
+    JSON.stringify(left.images ?? []) === JSON.stringify(right.images ?? []) &&
+    JSON.stringify(left.textAttachments ?? []) === JSON.stringify(right.textAttachments ?? []) &&
+    JSON.stringify(left.questions ?? []) === JSON.stringify(right.questions ?? []);
+}
+
+/** Remove only adjacent assistant echoes. Repeated answers separated by activity are valid history. */
+export function dedupeAdjacentCliSessionMessages(messages: DashboardCliSessionMessage[]): DashboardCliSessionMessage[] {
+  if (messages.length < 2) return messages;
+  const result = [messages[0]!];
+  let changed = false;
+  for (const message of messages.slice(1)) {
+    const previous = result[result.length - 1]!;
+    if (sameVisibleAssistantMessage(previous, message)) {
+      changed = true;
+      result[result.length - 1] = {
+        ...previous,
+        ...message,
+        id: previous.id,
+        timestamp: previous.timestamp ?? message.timestamp,
+        images: previous.images?.length ? previous.images : message.images,
+        textAttachments: previous.textAttachments?.length ? previous.textAttachments : message.textAttachments,
+        questions: previous.questions?.length ? previous.questions : message.questions
+      };
+      continue;
+    }
+    result.push(message);
+  }
+  return changed ? result : messages;
+}
+
 export function combineCliLiveMessages(history: DashboardCliSessionMessage[], live: DashboardCodexSessionLiveState | undefined): DashboardCliSessionMessage[] {
+  history = dedupeAdjacentCliSessionMessages(history);
   if (!live) return coalesceSessionQuestionMessages(history);
   // A merged task snapshot must not retain a transient retry after recovery.
   history = history.filter(item => !(item.kind === "error" && item.status === "inProgress" && item.id.startsWith("retry-") && UUID.test(item.id.slice(6))) || live.messages.some(current => current.id === item.id));
@@ -411,7 +447,7 @@ export function combineCliLiveMessages(history: DashboardCliSessionMessage[], li
       }
       nextId = item.id;
     }
-    return coalesceSessionQuestionMessages(combined);
+    return coalesceSessionQuestionMessages(dedupeAdjacentCliSessionMessages(combined));
   }
   let boundary = exactTurn >= 0 ? exactTurn : exactItem;
   if (boundary < 0) {
@@ -427,5 +463,5 @@ export function combineCliLiveMessages(history: DashboardCliSessionMessage[], li
       }
     }
   }
-  return coalesceSessionQuestionMessages([...(boundary >= 0 ? history.slice(0, boundary) : history), ...messages]);
+  return coalesceSessionQuestionMessages(dedupeAdjacentCliSessionMessages([...(boundary >= 0 ? history.slice(0, boundary) : history), ...messages]));
 }

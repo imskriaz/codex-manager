@@ -9,6 +9,7 @@ import type {
 import { sameCliSessionTarget } from "./cliSessionRoute";
 import { normalizeCliComposerDraft, type CliComposerDraft } from "./cliSessionComposerState";
 import type { CliHistorySnapshot } from "./cliSessionHistory";
+import { dedupeAdjacentCliSessionMessages } from "../../src/domain/codexSessionLive";
 
 const workspaceUser = typeof document !== "undefined" ? document.documentElement.dataset["dashboardUser"] : undefined;
 const DB_NAME = workspaceUser && /^[a-zA-Z0-9-]{1,80}$/.test(workspaceUser) ? `codex-manager-cache-user-${workspaceUser}` : "codex-manager-cache";
@@ -333,13 +334,13 @@ export async function readCliSessionMessagesCache(
   if (!systemId) return undefined;
   const key = `messages:${JSON.stringify([systemId, sessionId])}`;
   const memory = peekBrowserCache<DashboardCliSessionMessage[]>(key);
-  if (memory) return memory;
+  if (memory) return dedupeAdjacentCliSessionMessages(memory);
   let pending = browserReadLoads.get(key);
   if (!pending) {
     pending = readFreshRecord<unknown>(key, MAX_CACHE_AGE_MS).then(cached => {
       if (browserReadLoads.get(key) !== pending) return peekBrowserCache<DashboardCliSessionMessage[]>(key);
       if (!cached || !Array.isArray(cached.value)) return undefined;
-      const messages = cached.value as DashboardCliSessionMessage[];
+      const messages = dedupeAdjacentCliSessionMessages(cached.value as DashboardCliSessionMessage[]);
       rememberBrowserRead(key, messages, Date.now() - cached.ageMs);
       return messages;
     }).finally(() => { if (browserReadLoads.get(key) === pending) browserReadLoads.delete(key); });
@@ -350,7 +351,8 @@ export async function readCliSessionMessagesCache(
 
 export function peekCliSessionMessagesCache(sessionId: string, deviceId?: string): DashboardCliSessionMessage[] | undefined {
   const systemId = cacheSystemId(deviceId);
-  return systemId ? peekBrowserCache<DashboardCliSessionMessage[]>(`messages:${JSON.stringify([systemId, sessionId])}`) : undefined;
+  const messages = systemId ? peekBrowserCache<DashboardCliSessionMessage[]>(`messages:${JSON.stringify([systemId, sessionId])}`) : undefined;
+  return messages ? dedupeAdjacentCliSessionMessages(messages) : undefined;
 }
 
 function cliHistoryCacheKey(sessionId: string, deviceId?: string): string | undefined {
@@ -360,17 +362,23 @@ function cliHistoryCacheKey(sessionId: string, deviceId?: string): string | unde
 
 export function peekCliHistoryCache(sessionId: string, deviceId?: string): CliHistorySnapshot | undefined {
   const key = cliHistoryCacheKey(sessionId, deviceId);
-  return key ? peekBrowserCache<CliHistorySnapshot>(key) : undefined;
+  const history = key ? peekBrowserCache<CliHistorySnapshot>(key) : undefined;
+  return history ? { ...history, recent: dedupeAdjacentCliSessionMessages(history.recent), older: dedupeAdjacentCliSessionMessages(history.older) } : undefined;
 }
 
 export async function readCliHistoryCache(sessionId: string, deviceId?: string): Promise<CliHistorySnapshot | undefined> {
   const key = cliHistoryCacheKey(sessionId, deviceId);
-  return key ? readBrowserCache<CliHistorySnapshot>(key) : undefined;
+  const history = key ? await readBrowserCache<CliHistorySnapshot>(key) : undefined;
+  return history ? { ...history, recent: dedupeAdjacentCliSessionMessages(history.recent), older: dedupeAdjacentCliSessionMessages(history.older) } : undefined;
 }
 
 export async function writeCliHistoryCache(sessionId: string, deviceId: string | undefined, history: CliHistorySnapshot): Promise<void> {
   const key = cliHistoryCacheKey(sessionId, deviceId);
-  if (key) await writeBrowserCache(key, history);
+  if (key) await writeBrowserCache(key, {
+    ...history,
+    recent: dedupeAdjacentCliSessionMessages(history.recent),
+    older: dedupeAdjacentCliSessionMessages(history.older)
+  });
 }
 
 export async function invalidateCliHistoryCache(sessionId: string, deviceId?: string): Promise<void> {
@@ -403,6 +411,7 @@ export async function writeCliSessionMessagesCache(
   const systemId = cacheSystemId(deviceId);
   if (!systemId) return;
   const key = `messages:${JSON.stringify([systemId, sessionId])}`;
+  messages = dedupeAdjacentCliSessionMessages(messages);
   browserReadLoads.delete(key);
   rememberBrowserRead(key, messages);
   await writeRecord({ key, updatedAt: Date.now(), value: messages });
@@ -507,8 +516,13 @@ async function readRecord(key: string): Promise<CacheRecord | undefined> {
 }
 
 async function writeRecord(record: CacheRecord): Promise<void> {
-  return writeRecords([record]);
+  const previous = recordWrites.get(record.key) ?? Promise.resolve();
+  const work = previous.catch(() => undefined).then(() => writeRecords([record]));
+  recordWrites.set(record.key, work);
+  try { await work; } finally { if (recordWrites.get(record.key) === work) recordWrites.delete(record.key); }
 }
+
+const recordWrites = new Map<string, Promise<void>>();
 
 async function writeRecords(input: CacheRecord[]): Promise<void> {
   const records = input.filter(record => { record.sizeBytes = JSON.stringify(record).length * 2; return record.sizeBytes <= 4 * 1024 * 1024; });
@@ -589,7 +603,7 @@ export async function readBrowserCache<T>(key: string, maxAgeMs = MAX_CACHE_AGE_
   }
   return structuredClone(await pending) as T | undefined;
 }
-export async function writeBrowserCache(key: string, value: unknown): Promise<boolean> {
+async function writeBrowserCacheNow(key: string, value: unknown): Promise<boolean> {
   if (key.startsWith('message-queue:') || key.startsWith('workspace-drafts:')) {
     if (writeRecoveryRecord(`browser:${key}`, value)) {
       // The journal is the durable send fence; database maintenance never blocks dispatch.
@@ -599,7 +613,7 @@ export async function writeBrowserCache(key: string, value: unknown): Promise<bo
     await recoveryWrites.get(key);
     let journal: string | null = null;
     try { journal = localStorage.getItem(`${DB_NAME}:recovery:browser:${key}`); } catch { /* database-only storage */ }
-    const saved = key.startsWith('message-queue:') && Array.isArray(value) && !value.length ? await deleteBrowserCache(key) : await persistBrowserCache(key, value);
+    const saved = key.startsWith('message-queue:') && Array.isArray(value) && !value.length ? await deleteBrowserCacheNow(key) : await persistBrowserCache(key, value);
     if (saved) {
       try { if (localStorage.getItem(`${DB_NAME}:recovery:browser:${key}`) === journal) localStorage.removeItem(`${DB_NAME}:recovery:browser:${key}`); } catch { /* database-only storage */ }
     }
@@ -616,11 +630,27 @@ export async function writeBrowserCache(key: string, value: unknown): Promise<bo
   if (saved && next && browserReadMemory.get(key) === next) next.persistedAt = Date.now();
   return saved;
 }
+// IndexedDB transactions for the same cache key can complete out of order.
+// Serialize them so a late response cannot restore an older conversation or draft.
+const cacheWrites = new Map<string, Promise<boolean>>();
+export function writeBrowserCache(key: string, value: unknown): Promise<boolean> {
+  let snapshot: unknown;
+  try { snapshot = structuredClone(value); } catch { return Promise.resolve(false); }
+  const previous = cacheWrites.get(key) ?? Promise.resolve(true);
+  const work = previous.catch(() => false).then(() => writeBrowserCacheNow(key, snapshot));
+  cacheWrites.set(key, work);
+  void work.then(() => {
+    if (cacheWrites.get(key) === work) cacheWrites.delete(key);
+  }, () => {
+    if (cacheWrites.get(key) === work) cacheWrites.delete(key);
+  });
+  return work;
+}
 const recoveryWrites = new Map<string, Promise<unknown>>();
 function queueRecoveryWrite(key: string, value: unknown): void {
   const snapshot = structuredClone(value);
   const work = (recoveryWrites.get(key) ?? Promise.resolve()).catch(() => undefined)
-    .then(() => key.startsWith('message-queue:') && Array.isArray(snapshot) && !snapshot.length ? deleteBrowserCache(key) : persistBrowserCache(key, snapshot)).finally(() => { if (recoveryWrites.get(key) === work) recoveryWrites.delete(key); });
+    .then(() => key.startsWith('message-queue:') && Array.isArray(snapshot) && !snapshot.length ? deleteBrowserCacheNow(key) : persistBrowserCache(key, snapshot)).finally(() => { if (recoveryWrites.get(key) === work) recoveryWrites.delete(key); });
   recoveryWrites.set(key, work);
 }
 function writeRecoveryRecord(key: string, value: unknown): boolean {
@@ -726,7 +756,7 @@ export async function listBrowserMessageQueues(): Promise<Array<{ scope: string;
   if (!complete) throw new Error('Saved queues could not be fully inspected. No blanket clear or repair was performed; retry when browser storage is available.');
   return [...records].filter(([, value]) => !Array.isArray(value) || value.length > 0).map(([scope, value]) => ({ scope, value }));
 }
-export async function deleteBrowserCache(key: string): Promise<boolean> {
+async function deleteBrowserCacheNow(key: string): Promise<boolean> {
   browserReadMemory.delete(key);
   browserReadLoads.delete(key);
   const tx = await openCacheTransaction('readwrite'); if (!tx) return false;
@@ -736,4 +766,16 @@ export async function deleteBrowserCache(key: string): Promise<boolean> {
     tx.oncomplete = () => { clearTimeout(timer); resolve(true); };
     tx.onerror = tx.onabort = () => { clearTimeout(timer); resolve(false); };
   }).catch(() => false);
+}
+
+export function deleteBrowserCache(key: string): Promise<boolean> {
+  const previous = cacheWrites.get(key) ?? Promise.resolve(true);
+  const work = previous.catch(() => false).then(() => deleteBrowserCacheNow(key));
+  cacheWrites.set(key, work);
+  void work.then(() => {
+    if (cacheWrites.get(key) === work) cacheWrites.delete(key);
+  }, () => {
+    if (cacheWrites.get(key) === work) cacheWrites.delete(key);
+  });
+  return work;
 }

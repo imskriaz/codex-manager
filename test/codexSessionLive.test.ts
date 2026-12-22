@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CodexSessionLiveReducer, combineCliLiveMessages, isCodexSessionLiveState, isNewerCodexSessionLiveState, MAX_CODEX_LIVE_STATE_BYTES } from "../src/domain/codexSessionLive";
+import { CodexSessionLiveReducer, combineCliLiveMessages, dedupeAdjacentCliSessionMessages, isCodexSessionLiveState, isNewerCodexSessionLiveState, MAX_CODEX_LIVE_STATE_BYTES } from "../src/domain/codexSessionLive";
 import { parseCodexAppServerThreadItems } from "../src/services/codexSessionResume";
 import { availableCodexSessionLiveSlots, onDidReleaseCodexSessionLiveSlot, getCodexSessionLiveState, listCodexSessionLiveStates, reserveCodexSessionLive } from "../src/services/codexSessionLive";
 import { subscribeDashboardRealtime } from "../src/services/dashboardRealtime";
@@ -12,6 +12,12 @@ const params = (values: Record<string, unknown>) => ({ threadId: sessionId, turn
 afterEach(() => vi.useRealTimers());
 
 describe("Codex live current turn", () => {
+  it("removes adjacent assistant echoes while retaining repeated answers from separate turns", () => {
+    const first = { id: "first", role: "assistant" as const, text: "Checking startup.", turnId: "turn-1" };
+    const replay = { ...first, id: "replayed" };
+    const later = { ...first, id: "later", turnId: "turn-2" };
+    expect(dedupeAdjacentCliSessionMessages([first, replay, later])).toEqual([first, later]);
+  });
   it.each([false, true])('retains recorded model changes when live messages replace current-turn history (mirror %s)', mirror => {
     const change = { id: 'context-model-1', kind: 'model-change' as const, turnId: 'turn-1', text: 'Model changed from fast to quality.', status: 'completed' as const };
     const reply = { id: 'live-reply', role: 'assistant' as const, turnId: 'turn-1', text: 'Working' };
