@@ -20,6 +20,7 @@ import { waitWithin } from '../utils/concurrency';
 import { resolveCodexHome } from './codexSessionResume';
 import { prepareAccountForAutoResume, refreshSingleQuota } from '../application/accounts/quota';
 import { setupCodexManagerMcp } from './codexManagerMcpSetup';
+import { recordPersistentEvent, toLogRef } from '../utils/persistentLog';
 
 /** Start only after this host owns the port, so a rejected competing host cannot automate accounts. */
 export function registerNodeBackgroundServices(context: vscode.ExtensionContext, repo: AccountsRepository, dashboard: WebDashboardServer,
@@ -31,6 +32,17 @@ export function registerNodeBackgroundServices(context: vscode.ExtensionContext,
   const commands = new AccountsCommandService(context, repo, view, canUseAccount, undefined, canUseAccount);
   const canResume = async () => {
     if (await prepareAccountForAutoResume(repo, view, canUseAccount)) return true;
+    // Account ownership is required for switching and quota mutations, but it
+    // must not prevent an existing conversation from continuing in its current
+    // runtime. The recovery path verifies the runtime owner and credentials
+    // before sending, then falls back only when that verification succeeds.
+    const active = (await repo.listAccounts()).find(account => account.isActive);
+    if (active && active.enabled !== false && !canUseAccount(active.id)) {
+      recordPersistentEvent('debug', 'auto-resume', 'Using current runtime while account ownership is unverified', {
+        accountRef: toLogRef(active.id), reason: 'active-account-not-owned', fallback: 'current-runtime'
+      });
+      return true;
+    }
     await waitWithin(Promise.resolve(context.workspaceState.update(`codexManager.quotaRecovery:${resolveCodexHome()}`, true)), 5000, 'Startup recovery could not save deferred work.');
     return false;
   };

@@ -35,6 +35,7 @@ vi.mock("../src/services/codexSessionAutoResume", () => ({
   formatAutoResumeResult: () => "Recovery checked."
 }));
 vi.mock("../src/services/dashboardRealtime", () => ({ publishDashboardRealtime: fixture.publish }));
+vi.mock("../src/utils/persistentLog", () => ({ recordPersistentEvent: vi.fn(), toLogRef: (value: string | undefined) => value ? `ref:${value}` : undefined }));
 vi.mock("../src/application/accounts/commandService", () => ({ AccountsCommandService: class { refreshQuota = fixture.refreshQuota; refreshAllQuotas = fixture.refreshAll; } }));
 vi.mock("../src/services/codexSessionResume", () => ({ resolveCodexHome: () => "/node-home" }));
 import { registerNodeBackgroundServices } from "../src/services/nodeBackgroundServices";
@@ -67,11 +68,21 @@ it('retains shared claim checks instead of disabling all accounts in standalone'
   expect(fixture.canUse!('foreign')).toBe(false);
 });
 
-it.each(['none', 'empty', 'exhausted', 'failed-refresh', 'stale', 'disabled', 'foreign', 'resetting'])('silently retains startup recovery while account quota is unavailable: %s', async scenario => {
+it.each(['none', 'empty', 'exhausted', 'failed-refresh', 'stale', 'disabled', 'resetting'])('silently retains startup recovery while account quota is unavailable: %s', async scenario => {
   const account = { id: 'active', isActive: true, enabled: scenario !== 'disabled', lastQuotaAt: scenario === 'stale' ? 1 : Date.now(), quotaError: scenario === 'failed-refresh' ? { message: 'Offline' } : undefined, resetCreditAttempt: scenario === 'resetting' ? {} : undefined, quotaSummary: scenario === 'empty' ? undefined : { hourlyPercentage: scenario === 'exhausted' ? 0 : 50, hourlyWindowPresent: true, hourlyWindowMinutes: 300 } };
   const update = vi.fn().mockResolvedValue(undefined);
   registerNodeBackgroundServices({ subscriptions: [], workspaceState: { update } } as never, { listAccounts: async () => scenario === 'none' ? [] : [account] } as never, { publishLocalStateChange: vi.fn() } as never, () => scenario !== 'foreign');
   expect(await fixture.recovery!()).toBe("account-not-ready");
   expect(update).toHaveBeenCalledWith('codexManager.quotaRecovery:/node-home', true);
   expect(fixture.resume).not.toHaveBeenCalled(); expect(fixture.publish).not.toHaveBeenCalled();
+});
+
+it('continues saved sessions in the current runtime while account ownership is unverified', async () => {
+  const account = { id: 'foreign-active', isActive: true, enabled: true, lastQuotaAt: Date.now(), quotaSummary: { hourlyPercentage: 50, hourlyWindowPresent: true, hourlyWindowMinutes: 300 } };
+  const update = vi.fn().mockResolvedValue(undefined);
+  registerNodeBackgroundServices({ subscriptions: [], workspaceState: { update } } as never, { listAccounts: async () => [account] } as never, { publishLocalStateChange: vi.fn() } as never, () => false);
+  fixture.resume.mockResolvedValue({ failed: [] });
+  await expect(fixture.recovery!()).resolves.toBe(false);
+  expect(fixture.resume).toHaveBeenCalled();
+  expect(update).not.toHaveBeenCalledWith('codexManager.quotaRecovery:/node-home', true);
 });

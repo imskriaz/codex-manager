@@ -4,6 +4,7 @@
 - Continue quota-interrupted conversations in the current runtime after a verified account switch when the original writer has released the session.
 - Record why Auto Resume waits, cancels a retry, or rechecks a held session. Keep quota-interrupted work with its verified owner and give native turns time to record completion.
 - Keep automatic recovery retrying when the original runtime is temporarily unverifiable, and suppress duplicate dashboard notices delivered through replay and realtime paths.
+- Continue an existing runtime during temporary account-ownership verification gaps instead of deferring all startup recovery.
 - Share concurrent Windows writer checks and retry failed inspections. Reuse slow question history reads, reduce repeated maintenance warnings, and use session references in recovery logs.
 - Keep verified Daily Usage and attachment data during unavailable reads. Report HTTP status and last verified state for peer and account claim failures.
 - Keep account claim warnings visible when System Log is disabled.
