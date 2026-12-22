@@ -191,6 +191,19 @@ it('updates a pending post-switch delay when the user changes the setting', asyn
   expect(mocks.resume).toHaveBeenCalledOnce();
 });
 
+it('honors the resumption delay when storage sees the new account before the switch event', async () => {
+  mocks.switchEnabled.mockImplementation((key, fallback) => key === 'autoResumeDelaySeconds' ? 3 : fallback);
+  recover();
+  start();
+  await flush();
+  account = { ...account, id: 'replacement', sessionStartedAt: Date.now(), lastQuotaAt: Date.now() };
+  recordAccountQuotaCheck(account);
+  await vi.advanceTimersByTimeAsync(2_999);
+  expect(mocks.resume).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(mocks.resume).toHaveBeenCalledOnce();
+});
+
 it('rechecks retained recovery when account claims become ready', async () => {
   let finish!: (ready: boolean) => void;
   const accountClaimsReady = new Promise<boolean>(resolve => { finish = resolve; });

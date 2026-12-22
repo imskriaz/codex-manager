@@ -171,6 +171,14 @@ export function registerQuotaRecoveryAutoResume(
       }
       const accounts = await waitWithin(repo.listAccounts(), 5_000, "Quota recovery could not read accounts.");
       if (disposed || home !== resolveCodexHome()) return;
+      const active = accounts.find((account) => account.isActive);
+      // SQLite can publish the new selection before the switch callback runs.
+      if (active?.sessionStartedAt && observedAccountId && observedAccountId !== active.id &&
+          (committedSwitch?.home !== home || committedSwitch.accountId !== active.id) &&
+          Date.now() < active.sessionStartedAt + getAutoResumeDelayMs(getCodexManagerConfiguration())) {
+        cancelSwitchDelayTimer();
+        committedSwitch = { home, accountId: active.id, committedAt: active.sessionStartedAt };
+      }
       if (committedSwitch && isSwitchDelayed(home)) {
         reportBlocker('post-switch-delay', committedSwitch.accountId);
         if (!switchDelayTimer) {
@@ -187,7 +195,6 @@ export function registerQuotaRecoveryAutoResume(
         }
         return;
       }
-      const active = accounts.find((account) => account.isActive);
       if (!active || active.enabled === false || !canUseAccount(active.id)) {
         if (pending) reportBlocker(!active ? "no-active-account" : active.enabled === false ? "active-account-disabled" : "active-account-not-owned", active?.id);
         return;
