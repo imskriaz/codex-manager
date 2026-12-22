@@ -18,6 +18,7 @@ import { createError } from "../../core";
 import { CodexManagerAccountRecord, CodexTokens } from "../../core/types";
 import {
   getCodexManagerConfiguration,
+  getAutoResumeDelayMs,
   getAutoSwitchDelayMs,
   getAutoRefreshMinutes,
   getQuotaWarningThresholds
@@ -34,6 +35,7 @@ import { needsWindowReloadForAccount } from "../../presentation/workbench/window
 import {
   clearAutoSwitchLock,
   consumeAutoSwitchNotice,
+  getAutoSwitchRuntimeSnapshot,
   isAutoSwitchLocked,
   queueAutoSwitchNotice,
   recordAutoSwitchDashboardNotice,
@@ -775,15 +777,22 @@ export async function prepareAccountForAutoResume(
     await maybeAutoSwitchForActiveQuota(repo, view, { source: "auto-resume-account-preparation", canUseAccount });
   }
   const active = (await repo.listAccounts()).find(account => account.isActive);
+  const lastSwitch = getAutoSwitchRuntimeSnapshot().lastReason;
+  const delayMs = getAutoResumeDelayMs(config);
+  const dueAt = delayMs && lastSwitch?.fromAccountId !== lastSwitch?.toAccountId &&
+    lastSwitch?.toAccountId === active?.id ? (lastSwitch?.createdAt ?? 0) + delayMs : 0;
   const reason = !active ? "no-active-account" :
     active.enabled === false ? "active-account-disabled" :
     !(canUseAccount?.(active.id) ?? true) ? "active-account-not-owned" :
     active.resetCreditAttempt ? "reset-pending" :
     needsWindowReloadForAccount(active.id) ? "host-reload-pending" :
+    dueAt > Date.now() ? "post-switch-delay" :
     accountQuotaAvailability(active) !== "available" ? "quota-unavailable" :
     !isAutoQueueSnapshotFresh(toAutoQueueOrderValue(active), getAccountAutoQueuePolicy()) ? "quota-stale" : "verified-quota-available";
   const ready = reason === "verified-quota-available";
-  recordPersistentEvent("debug", "auto-resume", "Recovery account readiness checked", { accountRef: toLogRef(active?.id), ready, reason });
+  recordPersistentEvent("debug", "auto-resume", "Recovery account readiness checked", {
+    accountRef: toLogRef(active?.id), ready, reason, ...(reason === "post-switch-delay" ? { delayMs, dueAt } : {})
+  });
   return ready;
 }
 

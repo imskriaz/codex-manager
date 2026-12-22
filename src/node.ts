@@ -134,10 +134,17 @@ export async function startNodeHost(): Promise<void> {
     }
     if (!preflight) {
       let syncReady = false;
-      void sync.start().then(() => { if (!closing) { syncReady = true; dashboard.publishLocalStateChange(); } })
-        .catch(error => console.warn("[codexManager] standalone account claims could not initialize:", error));
+      const accountClaimsReady = sync.start().then(() => {
+        if (closing) return false;
+        syncReady = true;
+        dashboard.publishLocalStateChange();
+        return true;
+      }).catch(error => {
+        recordPersistentEvent("warning", "node-host", "Standalone account claims could not initialize", undefined, error);
+        return false;
+      });
       registerNodeBackgroundServices(context, repo, dashboard, id =>
-        !getCodexManagerConfiguration().get<boolean>("encryptedSyncEnabled", false) || syncReady && sync.canAutomateAccount(id));
+        !getCodexManagerConfiguration().get<boolean>("encryptedSyncEnabled", false) || syncReady && sync.canAutomateAccount(id), accountClaimsReady);
       try { observeSavedDesktopRecovery(getCodexHome()); }
       catch (error) { recordPersistentEvent("warning", "desktop-recovery", "Saved desktop monitoring could not restart", undefined, error); }
     }

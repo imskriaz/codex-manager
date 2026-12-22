@@ -20,30 +20,24 @@ import { waitWithin } from '../utils/concurrency';
 import { resolveCodexHome } from './codexSessionResume';
 import { prepareAccountForAutoResume, refreshSingleQuota } from '../application/accounts/quota';
 import { setupCodexManagerMcp } from './codexManagerMcpSetup';
-import { recordPersistentEvent, toLogRef } from '../utils/persistentLog';
+import { recordPersistentEvent } from '../utils/persistentLog';
 
 /** Start only after this host owns the port, so a rejected competing host cannot automate accounts. */
 export function registerNodeBackgroundServices(context: vscode.ExtensionContext, repo: AccountsRepository, dashboard: WebDashboardServer,
-  canUseAccount: (accountId: string) => boolean = () => !getCodexManagerConfiguration().get<boolean>("encryptedSyncEnabled", false)): void {
+  canUseAccount: (accountId: string) => boolean = () => !getCodexManagerConfiguration().get<boolean>("encryptedSyncEnabled", false),
+  accountClaimsReady?: Promise<boolean>): void {
   initAutoSwitchRuntimeState(context);
   void setupCodexManagerMcp(context, true).catch(error => console.warn('[codexManager] automatic local MCP setup failed:', error));
   const refresh = () => dashboard.publishLocalStateChange();
   const view = { refresh };
   const commands = new AccountsCommandService(context, repo, view, canUseAccount, undefined, canUseAccount);
+  const deferRecovery = (signal?: AbortSignal) => waitWithin(
+    Promise.resolve(context.workspaceState.update(`codexManager.quotaRecovery:${resolveCodexHome()}`, true)),
+    5_000, "Startup recovery could not save deferred work.", signal
+  );
   const canResume = async () => {
     if (await prepareAccountForAutoResume(repo, view, canUseAccount)) return true;
-    // Account ownership is required for switching and quota mutations, but it
-    // must not prevent an existing conversation from continuing in its current
-    // runtime. The recovery path verifies the runtime owner and credentials
-    // before sending, then falls back only when that verification succeeds.
-    const active = (await repo.listAccounts()).find(account => account.isActive);
-    if (active && active.enabled !== false && !canUseAccount(active.id)) {
-      recordPersistentEvent('debug', 'auto-resume', 'Using current runtime while account ownership is unverified', {
-        accountRef: toLogRef(active.id), reason: 'active-account-not-owned', fallback: 'current-runtime'
-      });
-      return true;
-    }
-    await waitWithin(Promise.resolve(context.workspaceState.update(`codexManager.quotaRecovery:${resolveCodexHome()}`, true)), 5000, 'Startup recovery could not save deferred work.');
+    await deferRecovery();
     return false;
   };
   context.subscriptions.push(
@@ -63,13 +57,26 @@ export function registerNodeBackgroundServices(context: vscode.ExtensionContext,
     registerStandaloneQuotaRecovery(repo, canUseAccount, account => refreshSingleQuota(repo, view, account.id, {
       announce: false, warnQuota: false, forceRefresh: true, skipDisabled: true, allowTokenRefresh: false, canUseAccount
     }), refresh),
-    registerQuotaRecoveryAutoResume(context, repo, canUseAccount, undefined, { observeRejectedTurns: false }),
+    registerQuotaRecoveryAutoResume(context, repo, canUseAccount, undefined, { observeRejectedTurns: false, accountClaimsReady }),
     registerAutoRefreshScheduler({ context, repo, onRefresh: refresh, canRefreshAccount: canUseAccount }),
     registerTokenRefreshScheduler({ context, repo, view, checkIntervalMs: 15 * 60_000, skewSeconds: 5 * 60, canRefreshAccount: canUseAccount }),
     scheduleCodexSessionAutoResume(async signal => {
+      if (accountClaimsReady && getCodexManagerConfiguration().get<boolean>("encryptedSyncEnabled", false)) {
+        recordPersistentEvent("debug", "auto-resume", "Checking account claim readiness before startup recovery");
+        const ready = await waitWithin(accountClaimsReady, 10_000, "Account claims are still initializing.", signal).catch(error => {
+          if (!signal.aborted) recordPersistentEvent("debug", "auto-resume", "Account claim initialization deferred startup recovery", undefined, error);
+          return false;
+        });
+        if (signal.aborted) return;
+        if (!ready) {
+          await deferRecovery(signal);
+          return "account-not-ready";
+        }
+      }
       if (!(await canResume())) return "account-not-ready";
       if (signal.aborted) return;
       const result = await resumePersistedCodexSessions(context, undefined, undefined, canResume);
+      if (!signal.aborted && result.failed.some(failure => failure.held)) await deferRecovery(signal);
       // Automatic standalone recovery is reflected by live session/account state; it must not block the UI with a toast.
       return result.failed.some(failure => !failure.held) ? "saved-session-recovery-incomplete" : false;
     }, 0)

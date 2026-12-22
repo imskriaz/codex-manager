@@ -409,7 +409,8 @@ async function executeDashboardActionMessageCore(
         : "failed";
     if (error instanceof WorkspaceTerminalCommandError) payload = { terminalResult: error.result };
     errorMessage = toFailureMessage(error);
-    if (!["viewLogs", "downloadLogs", "clearLogs"].includes(message.action))
+    if (!["viewLogs", "downloadLogs", "clearLogs"].includes(message.action) &&
+        !(message.action === "getDailyUsage" && message.payload?.automatic === true))
       console.error(`[codexManager] dashboard action failed: ${message.action}`, error);
     if (!shouldSuppressDashboardNotifications() && (message.action === "switch" || message.action === "refreshToken")) {
       void vscode.window.showErrorMessage(

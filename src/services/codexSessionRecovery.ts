@@ -110,9 +110,14 @@ function resumeCodexSessionWorkInternal(sessionId: string, signal: AbortSignal |
       if (nativeRunning === true && session) session = { ...session, status: 'running' };
       else if (nativeRunning === false) privateFallback = false;
       else if (nativeRunning !== true) {
-        session = await waitWithin(readCodexCliSessionSummary(sessionId, home, false), RECOVERY_SESSION_INSPECTION_MS, 'Fallback ownership could not be verified.', controller.signal);
+        session = await waitWithin(readCodexCliSessionSummary(sessionId, home, false), RECOVERY_SESSION_INSPECTION_MS, 'Fallback ownership could not be verified.', controller.signal).catch(error => {
+          if (origin !== 'automatic' || !verifyQuotaFallback || controller.signal.aborted) throw error;
+          recordPersistentEvent('debug', 'session-resume', 'Fallback writer verification deferred', identity, error);
+          throw new CodexRecoveryHeldError('writer-release-pending');
+        });
         if (preferredSurface === 'desktop' && session?.status === 'idle' && (session.locked || session.writerLocked)) desktopQueue = true;
-        else if (session?.status === 'idle' && verifyQuotaFallback && (session.locked || session.writerLocked))
+        else if (origin === 'automatic' && verifyQuotaFallback && session &&
+          (session.status === 'unknown' || session.status === 'idle' && (session.locked || session.writerLocked)))
           throw new CodexRecoveryHeldError('writer-release-pending');
         else if (session?.status !== 'running' && (!session || session.status !== 'idle' || session.locked || session.writerLocked))
           throw new Error('The original runtime did not resume within 5 seconds and ownership is not released. Recovery was kept; manual actions remain available.');

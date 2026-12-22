@@ -99,6 +99,20 @@ describe("post-load session recovery", () => {
     const result = expect(resumeCodexSessionWork('session', undefined, 'automatic', 'native', 'vscode')).rejects.toThrow('ownership is not released');
     await vi.advanceTimersByTimeAsync(5001); await result; expect(mocks.send).not.toHaveBeenCalled();
   });
+  it.each(['unknown', 'unreadable'])('keeps automatic quota recovery pending when the original writer is %s', async state => {
+    vi.useFakeTimers();
+    vi.mocked(readNativeCodexSessionRunning).mockResolvedValue(undefined);
+    const summary = { id: 'session', status: 'unknown', interrupted: true, goal: null };
+    mocks.summary.mockResolvedValueOnce(summary);
+    if (state === 'unreadable') mocks.summary.mockRejectedValueOnce(new Error('Writer probe failed'));
+    else mocks.summary.mockResolvedValueOnce(summary);
+    const work = resumeCodexSessionWork('session', undefined, 'automatic', 'native', 'vscode', async () => true);
+    const held = expect(work).rejects.toMatchObject({ reason: 'writer-release-pending' });
+    await vi.advanceTimersByTimeAsync(5_001);
+    await held;
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.quotaFallback).not.toHaveBeenCalled();
+  });
   it('can use the desktop daemon when Desktop still holds the original chat after the grace period', async () => {
     vi.useFakeTimers();
     vi.mocked(readNativeCodexSessionRunning).mockResolvedValue(undefined);

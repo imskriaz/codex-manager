@@ -4,7 +4,7 @@ import { needsTokenRefresh } from '../auth/oauth';
 import { compareCodexManagerAccountAutoQueueOrder, getAccountAutoQueuePolicy, toAutoQueueOrderValue } from '../application/accounts/autoQueueOrder';
 import type { CodexManagerAccountRecord } from '../core/types';
 import { hasAutoQueueCapability, isAutoQueueCandidateEligible } from '../domain/autoQueuePolicy';
-import { getAutoSwitchDelayMs, getCodexManagerConfiguration, getQuotaWarningThresholds, isAutoResumeEnabled, isRuntimeModuleEnabled } from '../infrastructure/config/extensionSettings';
+import { getAutoResumeDelayMs, getAutoSwitchDelayMs, getCodexManagerConfiguration, getQuotaWarningThresholds, isAutoResumeEnabled, isRuntimeModuleEnabled } from '../infrastructure/config/extensionSettings';
 import { isAutoSwitchLocked } from '../presentation/workbench/autoSwitchState';
 import type { AccountsRepository } from '../storage';
 import { getSqliteStateStore } from '../storage/sqliteState';
@@ -48,6 +48,8 @@ export function registerStandaloneQuotaRecovery(
   let running = false;
   let wakeAgain = false;
   let wakeTimer: ReturnType<typeof setTimeout> | undefined;
+  let configuredDelayTimer: ReturnType<typeof setTimeout> | undefined;
+  let configuredDelayDueAt = 0;
   const retryAt = new Map<string, number>();
   let preparation: AbortController | undefined;
   let lastPreparationAt: number | undefined;
@@ -99,12 +101,28 @@ export function registerStandaloneQuotaRecovery(
     let job = receipt;
     let accepted = false;
     let deferReason: string | undefined;
-    let waitingForSwitchDelay = false;
+    let waitingForConfiguredDelay = false;
     const fast = standaloneQuotaFastPathEnabled();
     const details = { sessionRef: toLogRef(receipt.sessionId), failedTurnRef: toLogRef(receipt.failedTurnId), fastPath: fast, phase: receipt.phase };
     const defer = (reason: string, extra?: Record<string, unknown>) => {
       deferReason = reason;
       recordPersistentEvent('debug', 'standalone-recovery', 'Quota recovery deferred', { ...details, phase: job.phase, reason, ...extra });
+    };
+    const waitForConfiguredDelay = (reason: string, delayMs: number, dueAt: number) => {
+      const remainingMs = dueAt - Date.now();
+      if (remainingMs <= 0) return false;
+      waitingForConfiguredDelay = true;
+      defer(reason, { delayMs, dueAt, remainingMs, attemptsUsed: job.tries ?? 0, limit: maxAttempts });
+      if (!configuredDelayTimer || dueAt < configuredDelayDueAt) {
+        clearTimeout(configuredDelayTimer);
+        configuredDelayDueAt = dueAt;
+        configuredDelayTimer = setTimeout(() => {
+          configuredDelayTimer = undefined;
+          wake();
+        }, remainingMs);
+        configuredDelayTimer.unref?.();
+      }
+      return true;
     };
     const attempt = new AbortController();
     const deadline = setTimeout(() => attempt.abort(new Error('Standalone quota recovery timed out.')), 12_000);
@@ -172,12 +190,7 @@ export function registerStandaloneQuotaRecovery(
         if (!switchEnabled()) { defer('auto-switch-disabled'); return; }
         const delayMs = getAutoSwitchDelayMs();
         const dueAt = job.createdAt + delayMs;
-        const remainingMs = dueAt - Date.now();
-        if (remainingMs > 0) {
-          waitingForSwitchDelay = true;
-          defer('configured-auto-switch-delay', { delayMs, dueAt, remainingMs, attemptsUsed: job.tries ?? 0, limit: maxAttempts });
-          return;
-        }
+        if (waitForConfiguredDelay('configured-auto-switch-delay', delayMs, dueAt)) return;
         if (delayMs > 0) recordPersistentEvent('debug', 'standalone-recovery', 'Configured switch delay elapsed', {
           ...details, delayMs, dueAt, durationMs: Date.now() - job.createdAt, attemptsUsed: job.tries ?? 0
         });
@@ -218,9 +231,15 @@ export function registerStandaloneQuotaRecovery(
         recordPersistentEvent('debug', 'auto-switch', 'Standalone quota switch committed', {
           ...details, fromAccountRef: toLogRef(source.id), toAccountRef: toLogRef(replacement.id)
         });
-        save('waiting');
+        save('waiting', { replacementSwitchedAt: Date.now() });
         queueMicrotask(refreshDashboard);
       }
+      const postSwitchDelay = (account: CodexManagerAccountRecord) => {
+        const switchedAt = Math.max(account.sessionStartedAt ?? 0, job.replacement === account.id ? job.replacementSwitchedAt ?? 0 : 0);
+        const delayMs = getAutoResumeDelayMs(getCodexManagerConfiguration());
+        return delayMs > 0 && switchedAt > 0 && waitForConfiguredDelay('configured-post-switch-delay', delayMs, switchedAt + delayMs);
+      };
+      if (postSwitchDelay(replacement)) return;
       let binding = standaloneQuotaTokenBinding(await repo.getTokens(replacement.id, { bypassCache: true }));
       const carriedQuota = fast && job.replacement === replacement.id && job.replacementAuth === binding &&
         replacement.lastQuotaAt === job.replacementQuotaAt && JSON.stringify(replacement.quotaSummary) === job.replacementQuota &&
@@ -245,6 +264,7 @@ export function registerStandaloneQuotaRecovery(
       const verify = async (auth: string) => {
         assertCurrent();
         const current = await repo.getAccount(selected.id);
+        if (current?.isActive && postSwitchDelay(current)) throw new Error('The configured delay after the account switch is still pending.');
         const tokens = await repo.getTokens(selected.id, { bypassCache: true });
         if (!current?.isActive || !available(current) || !tokens || needsTokenRefresh(tokens, 0) ||
           standaloneQuotaTokenBinding(tokens) !== expectedAuth || auth !== expectedAuth || !hasStandaloneQuotaVerification(home, current, expectedAuth) ||
@@ -276,7 +296,7 @@ export function registerStandaloneQuotaRecovery(
         if (!turnId && job.phase === 'waiting') save('done');
       });
     } catch (error) {
-      if (accepted || controller.signal.aborted) return;
+      if (accepted || controller.signal.aborted || waitingForConfiguredDelay) return;
       deferReason = 'verification-or-dispatch-failed';
       if (job.phase === 'starting' || job.phase === 'switching') save('held', { reason: message(error) });
       else retryAt.set(job.dispatchId, Date.now() + retryMs);
@@ -284,8 +304,8 @@ export function registerStandaloneQuotaRecovery(
       recordPersistentEvent('warning', 'auto-resume', 'Standalone quota recovery was deferred', { reason: message(error) });
     } finally {
       clearTimeout(deadline);
-      // The configured delay postpones selection before any recovery attempt.
-      if (job.phase === 'waiting' && !controller.signal.aborted && !waitingForSwitchDelay) {
+      // Waiting for a configured gap does not consume a recovery attempt.
+      if (job.phase === 'waiting' && !controller.signal.aborted && !waitingForConfiguredDelay) {
         const dueAt = Date.now() + retryMs;
         retryAt.set(job.dispatchId, dueAt);
         if ((job.tries ?? 0) + 1 >= maxAttempts) {
@@ -342,10 +362,14 @@ export function registerStandaloneQuotaRecovery(
   const release = onDidReleaseCodexSessionLiveSlot(wake);
   const onQuota = onDidRecordAccountQuotaCheck(account => { if (account.isActive) void prepareBackup(); });
   const configuration = onDidChangeConfiguration(event => {
-    if (event.affectsConfiguration('codexManager.autoSwitchDelayMinutes')) wake();
+    if (event.affectsConfiguration('codexManager.autoSwitchDelayMinutes') || event.affectsConfiguration('codexManager.autoResumeDelaySeconds')) {
+      clearTimeout(configuredDelayTimer);
+      configuredDelayTimer = undefined;
+      wake();
+    }
   });
   const timer = setInterval(() => { wake(); void prepareBackup(); }, retryMs);
   timer.unref?.();
   wake();
-  return { dispose() { controller.abort(); preparation?.abort(); clearInterval(timer); clearTimeout(wakeTimer); unsubscribe?.(); release(); onQuota(); configuration.dispose(); } };
+  return { dispose() { controller.abort(); preparation?.abort(); clearInterval(timer); clearTimeout(wakeTimer); clearTimeout(configuredDelayTimer); unsubscribe?.(); release(); onQuota(); configuration.dispose(); } };
 }

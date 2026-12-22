@@ -19,7 +19,10 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('../src/storage/sqliteState', () => ({ getSqliteStateStore: () => ({ subscribe: mocks.subscribe }) }));
 vi.mock('../src/services/sessionRecording', () => ({ readRecordedSessionAccount: vi.fn() }));
-vi.mock("../src/infrastructure/config/extensionSettings", () => ({ isRuntimeModuleEnabled: () => true, assertRuntimeModuleEnabled: () => undefined, isAutoResumeEnabled: mocks.enabled, getCodexManagerConfiguration: () => ({ get: mocks.switchEnabled }) }));
+vi.mock("../src/infrastructure/config/extensionSettings", async original => ({
+  ...await original<typeof import("../src/infrastructure/config/extensionSettings")>(),
+  isRuntimeModuleEnabled: () => true, assertRuntimeModuleEnabled: () => undefined, isAutoResumeEnabled: mocks.enabled, getCodexManagerConfiguration: () => ({ get: mocks.switchEnabled })
+}));
 vi.mock("../src/services/codexSessionResume", () => ({ resolveCodexHome: mocks.home }));
 vi.mock("../src/services/codexSessionAutoResume", () => ({
   isAutoResumeAvailable: mocks.enabled,
@@ -50,6 +53,7 @@ import { readRecordedSessionAccount } from '../src/services/sessionRecording';
 import * as diagnostics from "../src/utils/persistentLog";
 import * as standaloneQuota from "../src/services/standaloneQuotaState";
 import { recordAutoSwitchReason } from "../src/presentation/workbench/autoSwitchState";
+import { fireSqliteConfigurationChanges } from "../src/storage/configurationEvents";
 
 let account: CodexManagerAccountRecord, saved: Map<string, unknown>, context: ExtensionContext;
 let read: ReturnType<typeof vi.fn>, write: ReturnType<typeof vi.fn>, allowed: ReturnType<typeof vi.fn>;
@@ -164,6 +168,43 @@ it.each([true, false])('checks a committed switch before an account poll and res
     expect(mocks.resume).toHaveBeenCalledTimes(enabled ? 1 : 0);
     if (!enabled) expect(log).toHaveBeenCalledWith('debug', 'auto-resume', 'Quota recovery blocked', expect.objectContaining({ reason: 'auto-resume-disabled' }));
   } finally { log.mockRestore(); }
+});
+
+it('updates a pending post-switch delay when the user changes the setting', async () => {
+  let delaySeconds = 30;
+  mocks.switchEnabled.mockImplementation((key, fallback) => key === 'autoResumeDelaySeconds' ? delaySeconds : fallback);
+  recover();
+  start();
+  await flush();
+  account = { ...account, id: 'replacement' };
+  recordAutoSwitchReason({
+    fromAccountId: 'active', toAccountId: 'replacement', fromEmail: '', toEmail: '',
+    trigger: 'hourly', matchedRules: ['quota'], hourlyThreshold: 10, weeklyThreshold: 10, createdAt: Date.now()
+  });
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(mocks.resume).not.toHaveBeenCalled();
+  delaySeconds = 3;
+  fireSqliteConfigurationChanges(['autoResumeDelaySeconds']);
+  await vi.advanceTimersByTimeAsync(999);
+  expect(mocks.resume).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(mocks.resume).toHaveBeenCalledOnce();
+});
+
+it('rechecks retained recovery when account claims become ready', async () => {
+  let finish!: (ready: boolean) => void;
+  const accountClaimsReady = new Promise<boolean>(resolve => { finish = resolve; });
+  allowed.mockReturnValue(false);
+  recover();
+  saved.set('codexManager.quotaRecovery:test-home', true);
+  services.push(registerQuotaRecoveryAutoResume(context, { listAccounts: read } as unknown as AccountsRepository,
+    allowed, undefined, { accountClaimsReady }));
+  await flush();
+  expect(mocks.resume).not.toHaveBeenCalled();
+  allowed.mockReturnValue(true);
+  finish(true);
+  await flush();
+  expect(mocks.resume).toHaveBeenCalledOnce();
 });
 
 it("holds an original-runtime recovery once despite repeated storage changes and rechecks after new turn evidence", async () => {

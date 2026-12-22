@@ -1,10 +1,8 @@
 # Changelog
 ## 3.2.2
-- Trigger Auto Resume when a switch commits, save quota failures when they occur, and recheck busy writers. Auto Resume has its own setting, and native monitoring follows newer turns.
-- Continue quota-interrupted conversations in the current runtime after a verified account switch when the original writer has released the session.
-- Record why Auto Resume waits, cancels a retry, or rechecks a held session. Keep quota-interrupted work with its verified owner and give native turns time to record completion.
-- Keep automatic recovery retrying when the original runtime is temporarily unverifiable, and suppress duplicate dashboard notices delivered through replay and realtime paths.
-- Continue an existing runtime during temporary account-ownership verification gaps instead of deferring all startup recovery.
+- Give Auto Resume its own setting and configurable post-switch delay. Recalculate pending delays on settings changes, and wake saved recovery when an account switch commits or startup claims become ready.
+- Continue quota-interrupted conversations in the current runtime when the shared account is eligible and the original writer releases the session. Follow newer native turns and recheck temporarily unverified writers.
+- Log why recovery waits, retries, or stops. Suppress duplicate dashboard notices and keep automatic Daily Usage failures in a single operation record.
 - Share concurrent Windows writer checks and retry failed inspections. Reuse slow question history reads, reduce repeated maintenance warnings, and use session references in recovery logs.
 - Keep verified Daily Usage and attachment data during unavailable reads. Report HTTP status and last verified state for peer and account claim failures.
 - Keep account claim warnings visible when System Log is disabled.

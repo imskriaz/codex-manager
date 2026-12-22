@@ -311,7 +311,8 @@ describe("auto resume selection", () => {
   it("explains session recovery without storage details", () => {
     const copy = getDashboardCopy("en").autoResumeSub;
     expect(copy).toContain("unfinished chats");
-    expect(copy).toContain("VS Code restart");
+    expect(copy).toContain("host restart");
+    expect(copy).toContain("Paused goals stay paused");
     expect(copy).not.toContain("SQLite");
   });
 });

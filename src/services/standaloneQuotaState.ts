@@ -22,6 +22,7 @@ export type StandaloneQuotaJob = {
   createdAt: number;
   phase: 'waiting' | 'switching' | 'starting' | 'accepted' | 'held' | 'done';
   replacement?: string;
+  replacementSwitchedAt?: number;
   replacementAuth?: string;
   replacementQuotaAt?: number;
   replacementQuota?: string;

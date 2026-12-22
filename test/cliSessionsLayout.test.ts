@@ -471,26 +471,29 @@ describe("sessions sidebar layout", () => {
     expect(workbench).not.toContain("Open Sessions and retry");
   });
 
-  it("keeps reload under Automatic Account Switching and shows resume only while it is on", () => {
+  it("keeps Auto Resume and its delay independent of Automatic Account Switching", () => {
     const settings = readFileSync("webview-src/dashboard/settingsOverlay.tsx", "utf8");
     const switchStart = settings.indexOf("title={props.copy.autoSwitchTitle}");
     const reloadStart = settings.indexOf("title={props.copy.autoSwitchReloadTitle}");
     const resumeStart = settings.indexOf("title={props.copy.autoResumeTitle}");
-    const outerSwitchEnd = settings.indexOf("title={props.copy.warningTitle}", resumeStart);
+    const resumeBlock = settings.lastIndexOf("<SettingsToggleBlock", resumeStart);
+    const switchEnd = settings.lastIndexOf("</SettingsToggleBlock>", resumeBlock);
     expect(reloadStart).toBe(-1);
     expect(resumeStart).toBeGreaterThan(switchStart);
-    expect(resumeStart).toBeLessThan(outerSwitchEnd);
-    const switchContent = settings.slice(switchStart, outerSwitchEnd);
+    expect(settings.slice(switchEnd, resumeBlock).trim()).toBe("</SettingsToggleBlock>");
+    const switchContent = settings.slice(switchStart, switchEnd);
     expect(switchContent).toContain('enabled={props.settings.autoSwitchEnabled}');
     expect(switchContent).toContain('class="settings-integration-grid settings-switch-options"');
-    for (const title of ["autoResetTitle", "autoResumeTitle", "autoSwitchRefreshAllTitle"]) {
+    for (const title of ["autoResetTitle", "autoSwitchRefreshAllTitle"]) {
       expect(switchContent).toContain(`props.copy.${title}`);
     }
     expect(switchContent).toContain('title="Wait for running sessions"');
     expect(switchContent).not.toContain("autoSwitchReloadTitle");
-    expect(settings.slice(resumeStart, settings.indexOf("/>", resumeStart))).not.toContain(
-      'className="settings-block-wide"'
-    );
+    expect(switchContent).not.toContain("autoResumeEnabled");
+    const resumeContent = settings.slice(resumeBlock, settings.indexOf("settingKey=\"modelCapacityTagsEnabled\"", resumeStart));
+    expect(resumeContent).toContain('enabled={props.settings.autoResumeEnabled === true}');
+    expect(resumeContent).toContain("autoResumeDelaySeconds");
+    expect(resumeContent).not.toContain("autoSwitchEnabled");
   });
 
   it("returns to the workspace list after archive or delete", () => {

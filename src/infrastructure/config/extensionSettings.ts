@@ -32,6 +32,11 @@ export function getAutoSwitchDelayMs(config = getCodexManagerConfiguration()): n
   return normalizeAutoSwitchDelayMinutes(config.get<number>("autoSwitchDelayMinutes", 0)) * 60_000;
 }
 
+export function getAutoResumeDelayMs(config = getCodexManagerConfiguration()): number {
+  const seconds = config.get<number>("autoResumeDelaySeconds", 0);
+  return Number.isFinite(seconds) ? Math.max(0, Math.min(60, Math.round(seconds))) * 1_000 : 0;
+}
+
 export class ExtensionSettingsStore {
   getDashboardSettings(): DashboardSettings {
     const config = getCodexManagerConfiguration();
@@ -79,7 +84,7 @@ export class ExtensionSettingsStore {
       hourlyQuotaControlEnabled: true,
       autoResumeEnabled: isAutoResumeEnabled(config),
       autoResumeRuntime: config.get<string>('autoResumeRuntime', 'original-first') === 'standalone' ? 'standalone' : 'original-first',
-      autoResumeDelaySeconds: Math.max(0, Math.min(60, Math.round(config.get<number>('autoResumeDelaySeconds', 0)))),
+      autoResumeDelaySeconds: getAutoResumeDelayMs(config) / 1_000,
       ...(vscode.env.appHost === 'node' && process.env['CODEX_MANAGER_STANDALONE_QUOTA_HOME']
         ? { standaloneQuotaFastResume: config.get<boolean>('standaloneQuotaFastResume', false) } : {}),
       crossWindowAccountModeEnabled: config.get<boolean>("crossWindowAccountModeEnabled", false),

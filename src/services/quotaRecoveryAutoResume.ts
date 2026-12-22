@@ -22,7 +22,7 @@ import type { CodexManagerAccountRecord } from "../core/types";
 import { getSqliteStateStore } from "../storage/sqliteState";
 import { onDidChangeConfiguration } from "../storage/configurationEvents";
 import { readRecordedSessionAccount } from './sessionRecording';
-import { getCodexManagerConfiguration } from '../infrastructure/config/extensionSettings';
+import { getAutoResumeDelayMs, getCodexManagerConfiguration } from '../infrastructure/config/extensionSettings';
 import { hasPendingStandaloneQuotaRecovery, readStandaloneQuotaAuth, standaloneQuotaTokenBinding } from './standaloneQuotaState';
 
 const MAX_RECOVERY_ATTEMPTS = 3;
@@ -33,7 +33,7 @@ export function registerQuotaRecoveryAutoResume(
   repo: AccountsRepository,
   canUseAccount: (id: string) => boolean,
   selectAfterRejection?: (accountId: string, onSwitchScheduled?: (completion: Promise<boolean>) => void) => Promise<boolean>,
-  { observeRejectedTurns = true }: { observeRejectedTurns?: boolean } = {}
+  { observeRejectedTurns = true, accountClaimsReady }: { observeRejectedTurns?: boolean; accountClaimsReady?: Promise<boolean> } = {}
 ): vscode.Disposable {
   let disposed = false,
     running = false,
@@ -41,7 +41,8 @@ export function registerQuotaRecoveryAutoResume(
     retryAt = 0;
   let exhaustionHome: string | undefined;
   let observedAccountId: string | undefined;
-  let committedSwitch: { home: string; accountId: string; dueAt: number } | undefined;
+  let committedSwitch: { home: string; accountId: string; committedAt: number } | undefined;
+  let switchDelayTimer: ReturnType<typeof setTimeout> | undefined;
   const interrupted = new Set<string>();
   const observedFailures = new Set<string>();
   let quotaRefresh: { accountId?: string } | undefined, lastFailureAt = 0;
@@ -62,6 +63,12 @@ export function registerQuotaRecoveryAutoResume(
     recordPersistentEvent("debug", "auto-resume", "Quota recovery blocked", { reason, accountRef: toLogRef(accountId), attempts });
   };
   const switchEnabled = () => Boolean(selectAfterRejection) && getCodexManagerConfiguration().get<boolean>('autoSwitchEnabled', true);
+  const cancelSwitchDelayTimer = () => {
+    if (switchDelayTimer) clearTimeout(switchDelayTimer);
+    switchDelayTimer = undefined;
+  };
+  const isSwitchDelayed = (home: string) =>
+    committedSwitch?.home === home && Date.now() < committedSwitch.committedAt + getAutoResumeDelayMs(getCodexManagerConfiguration());
   const requestSelection = (accountId: string) => {
     const home = resolveCodexHome();
     const onSwitchScheduled = (completion: Promise<boolean>) => {
@@ -132,6 +139,7 @@ export function registerQuotaRecoveryAutoResume(
       if (!isAutoResumeAvailable()) {
         if (pending || committedSwitch?.home === home) reportBlocker("auto-resume-disabled", committedSwitch?.accountId);
         committedSwitch = undefined;
+        cancelSwitchDelayTimer();
         const needsSelection = switchEnabled() && lastFailureAccountId && !selectionAccepted;
         if (!needsSelection) resetRetry();
         exhaustionHome = undefined;
@@ -144,15 +152,6 @@ export function registerQuotaRecoveryAutoResume(
           );
         pending = false;
         if (!needsSelection) return;
-      }
-      if (committedSwitch?.home === home && Date.now() < committedSwitch.dueAt) {
-        const delayMs = committedSwitch.dueAt - Date.now();
-        reportBlocker('post-switch-delay', committedSwitch.accountId);
-        if (!retryTimer) {
-          retryTimer = setTimeout(() => { retryTimer = undefined; void check(); }, delayMs);
-          retryTimer.unref?.();
-        }
-        return;
       }
       if (exhaustionHome === home) {
         await waitWithin(
@@ -172,14 +171,30 @@ export function registerQuotaRecoveryAutoResume(
       }
       const accounts = await waitWithin(repo.listAccounts(), 5_000, "Quota recovery could not read accounts.");
       if (disposed || home !== resolveCodexHome()) return;
+      if (committedSwitch && isSwitchDelayed(home)) {
+        reportBlocker('post-switch-delay', committedSwitch.accountId);
+        if (!switchDelayTimer) {
+          const configuredDelayMs = getAutoResumeDelayMs(getCodexManagerConfiguration());
+          const dueAt = committedSwitch.committedAt + configuredDelayMs;
+          const details = { reason: 'configured-post-switch-delay', delayMs: configuredDelayMs, dueAt, accountRef: toLogRef(committedSwitch.accountId) };
+          recordPersistentEvent('debug', 'auto-resume', 'Post-switch recovery timer scheduled', details);
+          switchDelayTimer = setTimeout(() => {
+            switchDelayTimer = undefined;
+            recordPersistentEvent('debug', 'auto-resume', 'Post-switch recovery timer elapsed', details);
+            void check();
+          }, Math.max(0, dueAt - Date.now()));
+          switchDelayTimer.unref?.();
+        }
+        return;
+      }
       const active = accounts.find((account) => account.isActive);
       if (!active || active.enabled === false || !canUseAccount(active.id)) {
         if (pending) reportBlocker(!active ? "no-active-account" : active.enabled === false ? "active-account-disabled" : "active-account-not-owned", active?.id);
         return;
       }
-      const switchWasCommitted = committedSwitch?.home === home && committedSwitch.accountId === active.id;
+      const switchToApply = committedSwitch?.home === home && committedSwitch.accountId === active.id ? committedSwitch : undefined;
+      const switchWasCommitted = switchToApply !== undefined;
       const switched = switchWasCommitted || observedAccountId !== undefined && observedAccountId !== active.id;
-      if (switchWasCommitted) committedSwitch = undefined;
       observedAccountId = active.id;
       // A replacement account must not inherit the failed account's retry delay.
       if (Date.now() < retryAt && !switched) return;
@@ -191,6 +206,7 @@ export function registerQuotaRecoveryAutoResume(
       }
       if (switched && isAutoResumeAvailable()) {
         await waitWithin(Promise.resolve(context.workspaceState.update(key, true)), 5_000, 'Account switch recovery could not be saved.');
+        if (switchToApply && committedSwitch === switchToApply) committedSwitch = undefined;
         pending = true;
       }
       // Failure notifications can arrive before the rejected writer releases its turn.
@@ -212,7 +228,7 @@ export function registerQuotaRecoveryAutoResume(
         const latest = (await waitWithin(repo.listAccounts(), 5_000, 'Quota recovery could not verify the active account.'))
           .find(account => account.isActive);
         return !disposed && home === resolveCodexHome() && isAutoResumeAvailable() && latest?.id === active.id &&
-          latest.enabled !== false && !latest.resetCreditAttempt && !scheduledSelection && canUseAccount(latest.id) && !needsWindowReloadForAccount(latest.id) &&
+          latest.enabled !== false && !latest.resetCreditAttempt && !scheduledSelection && !isSwitchDelayed(home) && canUseAccount(latest.id) && !needsWindowReloadForAccount(latest.id) &&
           (!quotaRefresh || Boolean(quotaRefresh.accountId && quotaRefresh.accountId !== latest.id)) &&
           (lastFailureAt === 0 || Boolean(lastFailureAccountId && lastFailureAccountId !== latest.id) || (latest.lastQuotaAt ?? 0) >= lastFailureAt) &&
           accountQuotaAvailability(latest) === 'available' && isAutoQueueSnapshotFresh(toAutoQueueOrderValue(latest), getAccountAutoQueuePolicy());
@@ -356,10 +372,10 @@ export function registerQuotaRecoveryAutoResume(
   };
   const stopSwitches = onDidCommitAutoSwitch(accountId => {
     if (observedAccountId === accountId) return;
-    const configuredDelay = getCodexManagerConfiguration().get<number>('autoResumeDelaySeconds', 0);
-    const delayMs = (typeof configuredDelay === 'number' ? Math.max(0, Math.min(60, Math.round(configuredDelay))) : 0) * 1000;
-    committedSwitch = { accountId, home: resolveCodexHome(), dueAt: Date.now() + delayMs };
-    recordPersistentEvent('debug', 'auto-resume', 'Account switch triggered recovery check', { accountRef: toLogRef(accountId), delayMs, dueAt: committedSwitch.dueAt });
+    cancelSwitchDelayTimer();
+    const delayMs = getAutoResumeDelayMs(getCodexManagerConfiguration());
+    committedSwitch = { accountId, home: resolveCodexHome(), committedAt: Date.now() };
+    recordPersistentEvent('debug', 'auto-resume', 'Account switch triggered recovery check', { accountRef: toLogRef(accountId), delayMs, dueAt: committedSwitch.committedAt + delayMs });
     void check();
   });
   const stopQuotaChecks = onDidRecordAccountQuotaCheck((account) => {
@@ -374,7 +390,7 @@ export function registerQuotaRecoveryAutoResume(
   });
   const stopLive = subscribeDashboardRealtime(message => {
     if (message.type !== 'dashboard:codex-session-live' || message.state.deviceId || message.state.provider === 'claude') return;
-    if (heldSessions.has(message.state.sessionId) && ['running', 'completed', 'failed', 'disconnected'].includes(message.state.status)) {
+    if (heldSessions.has(message.state.sessionId) && ['running', 'completed', 'failed', 'cancelled', 'disconnected'].includes(message.state.status)) {
       recordPersistentEvent("debug", "auto-resume", "Held quota recovery will recheck", {
         reason: "live-turn-changed", sessionRef: toLogRef(message.state.sessionId), status: message.state.status,
         action: "recheck-after-owner-event"
@@ -433,9 +449,18 @@ export function registerQuotaRecoveryAutoResume(
     void check();
   });
   const stopConfiguration = onDidChangeConfiguration(event => {
-    if (event.affectsConfiguration('codexManager.autoSwitchEnabled')) { resetRetry(); void check(); }
+    if (event.affectsConfiguration('codexManager.autoResumeDelaySeconds')) {
+      cancelSwitchDelayTimer();
+      void check();
+    }
+    else if (event.affectsConfiguration('codexManager.autoSwitchEnabled')) { resetRetry(); void check(); }
     else if (event.affectsConfiguration('codexManager.autoResumeEnabled') || event.affectsConfiguration('codexManager.autoResumeRuntime') ||
         event.affectsConfiguration('codexManager.codexHome')) { resetRetry(); void check(); }
+  });
+  void accountClaimsReady?.then(ready => {
+    if (!ready || disposed) return;
+    recordPersistentEvent("debug", "auto-resume", "Account claims ready; rechecking saved recovery");
+    void check();
   });
   void check();
   const timer = setInterval(() => {
@@ -445,6 +470,7 @@ export function registerQuotaRecoveryAutoResume(
   return {
     dispose() {
       disposed = true;
+      cancelSwitchDelayTimer();
       stopQuotaChecks();
       stopSwitches();
       stopLive();
