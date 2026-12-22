@@ -104,6 +104,17 @@ describe("Codex live current turn", () => {
       expect(repeated.filter(item => item.kind === kind)).toHaveLength(3);
     }
   });
+  it.each([false, true])('merges assistant commentary with generated rollout IDs once (truncated %s)', truncated => {
+    const text = "I’ll verify the startup logs before continuing.";
+    const saved = { id: '17-2026-12-22T02:30:00Z', turnId: 'turn-1', role: 'assistant' as const, text };
+    const earlier = { ...saved, id: '4-2026-12-22T02:29:00Z', turnId: 'earlier-turn' };
+    const command = { id: 'tool', turnId: 'turn-1', kind: 'command' as const, text: 'Check logs' };
+    const distinct = { ...saved, id: 'another-provider-item' };
+    const state = { ...reducer().snapshot(), turnId: 'turn-1', truncated, messages: [{ ...saved, id: 'provider-item' }, command, distinct] };
+    const history = [earlier, saved, command, distinct];
+    expect(combineCliLiveMessages(history, state)).toEqual(history);
+    expect(combineCliLiveMessages(combineCliLiveMessages(history, state), state)).toEqual(history);
+  });
   it.each([false, true])("merges image mirrors with different IDs and missing previews (truncated %s)", truncated => {
     const images = [{ src: 'data:image/png;base64,AA==', alt: 'Attached image' }];
     const prompt = { id: 'saved-image', role: 'user' as const, text: 'Review this', turnId: 'turn-1', images };

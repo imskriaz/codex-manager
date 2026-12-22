@@ -762,6 +762,22 @@ describe("Codex session integration", () => {
     ]);
   });
 
+  it("keeps one assistant message when the same provider item is replayed after tool activity", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "codex-cli-commentary-replay-"));
+    roots.push(root);
+    await mkdir(path.join(root, "sessions"));
+    const rows = [
+      { type: "event_msg", payload: { type: "task_started", turn_id: "turn-1" } },
+      { type: "event_msg", payload: { type: "item_completed", item: { type: "AgentMessage", id: "comment", text: "Checking startup." } } },
+      ...Array.from({ length: 4 }, (_, index) => ({ type: "response_item", payload: { type: "function_call", name: "log", call_id: `tool-${index}` } })),
+      { type: "response_item", payload: { type: "message", id: "comment", role: "assistant", phase: "commentary", content: [{ type: "output_text", text: "Checking startup." }] } },
+    ];
+    await writeFile(path.join(root, "sessions", `rollout-${sessionId}.jsonl`), rows.map(row => JSON.stringify(row)).join("\n") + "\n");
+    const messages = await readCodexCliSessionMessages(sessionId, root, true);
+    expect(messages.filter(message => message.role === "assistant")).toMatchObject([{ id: "comment", text: "Checking startup." }]);
+    expect(messages.filter(message => message.kind === "tool-call")).toHaveLength(4);
+  });
+
   it.each([false, undefined, true])("uses official activity %s for recovery despite a recent orphaned turn and writer lock", async running => {
     const root = await mkdtemp(path.join(os.tmpdir(), "codex-cli-recovery-runtime-")); roots.push(root);
     await mkdir(path.join(root, "sessions")); await mkdir(path.join(root, "thread-writer-locks"));

@@ -4995,6 +4995,12 @@ function mergeCliTranscriptMessage(
             (candidate.kind === message.kind || message.kind === "image" || message.kind === "tool-call")
         )
       : -1;
+  if (existingIndex < 0 && message.role && (!message.kind || message.kind === "message")) {
+    existingIndex = messages.findIndex(candidate =>
+      candidate.id === message.id && candidate.turnId === message.turnId && candidate.role === message.role &&
+      (!candidate.kind || candidate.kind === "message") && candidate.text === message.text
+    );
+  }
   // Native replacement history and its completion event may arrive in either order.
   if (existingIndex < 0 && message.kind === "compaction" &&
     messages.at(-1)?.kind === "compaction" && messages.at(-1)?.turnId === message.turnId &&

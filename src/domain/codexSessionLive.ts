@@ -361,22 +361,31 @@ export function combineCliLiveMessages(history: DashboardCliSessionMessage[], li
         /^\d+-/.test(candidate.id) && !!item.images?.length && (JSON.stringify(candidate.images?.map(image => image.src)) === JSON.stringify(item.images.map(image => image.src)) || candidate.text === item.text && candidate.title === item.title)));
     if (echo) { matchedActivities.add(echo.id); messages[index] = { ...echo, ...item, id: echo.id }; }
   }
-  // Native transcripts can assign a different ID to the accepted steering echo.
-  const matchedUsers = new Set<string>();
-  // A bounded live snapshot is a suffix, so match repeated prompts from the end.
+  // Match steering echoes and older rollout messages that lack a provider item ID.
+  const matchedMessages = new Set<string>();
+  // A bounded live snapshot is a suffix, so match repeated messages from the end.
   for (const [index, item] of live.truncated ? [...messages.entries()].reverse() : messages.entries()) {
-    if (saved.has(item.id) || item.role !== "user" || item.kind && item.kind !== "message" || !live.turnId) continue;
+    if (saved.has(item.id) || !item.role || item.kind && item.kind !== "message" || !live.turnId ||
+        item.turnId && item.turnId !== live.turnId) continue;
     const before = messages.slice(0, index).reverse().find(candidate => saved.has(candidate.id));
     const after = messages.slice(index + 1).find(candidate => saved.has(candidate.id));
     const start = before ? history.findIndex(candidate => candidate.id === before.id) + 1 : 0;
     const end = after ? history.findIndex(candidate => candidate.id === after.id) : history.length;
     const candidates = history.slice(start, end);
-    const echo = (live.truncated ? candidates.reverse() : candidates).find(candidate => candidate.role === "user" && (!candidate.kind || candidate.kind === "message") &&
-      candidate.turnId === live.turnId && !matchedUsers.has(candidate.id) && !messages.some(other => other.id === candidate.id) &&
-      candidate.text.replace(/^[ \t]*\[Image unavailable\][ \t]*$/gm, '').trim() === item.text.replace(/^[ \t]*\[Image unavailable\][ \t]*$/gm, '').trim() &&
-      (!candidate.images?.length || !item.images?.length || JSON.stringify(candidate.images.map(image => image.src)) === JSON.stringify(item.images.map(image => image.src))) &&
-      (!item.textAttachments?.length || JSON.stringify(candidate.textAttachments ?? []) === JSON.stringify(item.textAttachments)));
-    if (echo) { matchedUsers.add(echo.id); messages[index] = { ...item, id: before || after || live.truncated ? echo.id : item.id,
+    const echo = (live.truncated ? candidates.reverse() : candidates).find(candidate => {
+      if (candidate.role !== item.role || candidate.kind && candidate.kind !== "message" ||
+          candidate.turnId !== live.turnId || matchedMessages.has(candidate.id) || messages.some(other => other.id === candidate.id)) return false;
+      if (item.role === "assistant") {
+        return /^\d+-(?:\d{4}-\d{2}-\d{2}T|activity$|message$)/.test(candidate.id) &&
+          Boolean(item.text.trim()) && candidate.text.trim() === item.text.trim() &&
+          !candidate.questions?.length && !item.questions?.length && !candidate.images?.length && !item.images?.length;
+      }
+      return candidate.text.replace(/^[ \t]*\[Image unavailable\][ \t]*$/gm, '').trim() === item.text.replace(/^[ \t]*\[Image unavailable\][ \t]*$/gm, '').trim() &&
+        (!candidate.images?.length || !item.images?.length || JSON.stringify(candidate.images.map(image => image.src)) === JSON.stringify(item.images.map(image => image.src))) &&
+        (!item.textAttachments?.length || JSON.stringify(candidate.textAttachments ?? []) === JSON.stringify(item.textAttachments));
+    });
+    if (echo) { matchedMessages.add(echo.id); messages[index] = { ...item, id: before || after || live.truncated ? echo.id : item.id,
+      timestamp: echo.timestamp ?? item.timestamp,
       text: echo.images?.length ? echo.text.replace(/^[ \t]*\[Image unavailable\][ \t]*$/gm, '').trim() : item.text,
       images: item.images?.length ? item.images : echo.images,
       textAttachments: item.textAttachments?.length ? item.textAttachments : echo.textAttachments }; }
