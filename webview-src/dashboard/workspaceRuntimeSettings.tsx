@@ -5,6 +5,12 @@ import { ModalShell } from './primitives';
 import type { SendAction } from './hookTypes';
 import { DownloadIcon, renderRefreshIcon } from './icons';
 
+function runtimeFailureMessage(error: unknown, fallback = 'Runtime setup could not be confirmed.'): string {
+  const text = error instanceof Error ? error.message : typeof error === 'string' ? error : fallback;
+  if (/timed? ?out|aborted due to timeout|operation was aborted/i.test(text)) return 'Runtime download timed out. Check your connection and retry.';
+  return text.length > 220 ? `${text.slice(0, 217)}...` : text;
+}
+
 export function requestWorkspaceRuntime(send: SendAction, request: NonNullable<DashboardActionPayload['runtimeRequest']>, signal?: AbortSignal): Promise<WorkspaceRuntime> {
   return new Promise((resolve, reject) => {
     let id: string;
@@ -14,10 +20,10 @@ export function requestWorkspaceRuntime(send: SendAction, request: NonNullable<D
       const message = event.data;
       if (message?.type !== 'dashboard:action-result' || message.action !== 'manageWorkspaceRuntime' || message.requestId !== id) return;
       finish();
-      if (message.status !== 'completed' || message.payload?.workspaceRuntime?.provider !== request.provider) reject(new Error(message.error || 'Runtime setup was not confirmed. Check the host before retrying.'));
+      if (message.status !== 'completed' || message.payload?.workspaceRuntime?.provider !== request.provider) reject(new Error(runtimeFailureMessage(message.error, 'Runtime setup was not confirmed. Check the host before retrying.')));
       else resolve(message.payload.workspaceRuntime);
     };
-    const timer = setTimeout(() => { finish(); reject(new Error('Runtime setup timed out. Its outcome is unconfirmed; check the host before retrying.')); }, request.operation === 'check' || request.operation === 'checkUpdate' ? 20_000 : 120_000);
+    const timer = setTimeout(() => { finish(); reject(new Error('Runtime setup timed out. Check the host; outcome is unconfirmed.')); }, request.operation === 'check' || request.operation === 'checkUpdate' ? 20_000 : 600_000);
     if (signal?.aborted) { cancel(); return; }
     signal?.addEventListener('abort', cancel, { once: true });
     window.addEventListener('message', receive);
@@ -53,29 +59,29 @@ function RuntimeModule(props: { provider: 'codex' | 'claude'; enabled: boolean; 
     setOpen(true); setRuntime(undefined);
     if (!props.connected) { setNotice({ error: true, message: 'Reconnect to this host before enabling this module.' }); return; }
     const active = new AbortController(); controller.current = active;
-    setBusy(true); setNotice({ error: false, message: `Checking ${label}. If missing, its runtime will be downloaded separately and verified. This may take up to two minutes...` });
+    setBusy(true); setNotice({ error: false, message: `Checking ${label}. Downloading if needed...` });
     try {
       const detected = await requestWorkspaceRuntime(props.sendAction, { provider: props.provider, operation: 'check' }, active.signal);
       if (active.signal.aborted) return;
-      setNotice({ error: false, message: detected.available ? `Existing ${label} verified. Enabling module...` : `${label} is missing. Downloading and verifying its runtime...` });
+      setNotice({ error: false, message: detected.available ? `${label} found. Enabling...` : `${label} missing. Downloading...` });
       const result = await requestWorkspaceRuntime(props.sendAction, { provider: props.provider, operation: 'enable' }, active.signal);
       if (active.signal.aborted) return;
       if (!result.enabled) throw new Error('The host did not confirm the module was enabled. Check Settings before retrying.');
       setRuntime(result); setNotice({ error: false, message: result.message }); props.onEnabled();
     } catch (error) {
-      if (!active.signal.aborted) setNotice({ error: true, message: error instanceof Error ? error.message : 'Module setup could not be confirmed.' });
+      if (!active.signal.aborted) setNotice({ error: true, message: runtimeFailureMessage(error) });
     } finally { if (!active.signal.aborted) setBusy(false); }
   };
   const update = async () => {
     if (busy || !props.connected) return;
     setOpen(true); setRuntime(undefined); setBusy(true); setUpdating(true);
     const active = new AbortController(); controller.current = active;
-    setNotice({ error: false, message: `Downloading the latest official ${label} CLI separately. The existing runtime is kept until verification succeeds...` });
+    setNotice({ error: false, message: `Updating ${label}. Current runtime stays active until verified...` });
     try {
       const result = await requestWorkspaceRuntime(props.sendAction, { provider: props.provider, operation: 'update' }, active.signal);
       if (!active.signal.aborted) { setRuntime(result); setUpdateAvailable(false); setLatestVersion(result.latestVersion); setNotice({ error: false, message: result.message }); }
     } catch (error) {
-      if (!active.signal.aborted) { setUpdateAvailable(false); setNotice({ error: true, message: error instanceof Error ? error.message : 'Runtime update could not be confirmed.' }); }
+      if (!active.signal.aborted) { setUpdateAvailable(false); setNotice({ error: true, message: runtimeFailureMessage(error, 'Runtime update could not be confirmed.') }); }
     } finally { if (!active.signal.aborted) setBusy(false); }
   };
   const checkUpdate = async () => {
@@ -93,10 +99,10 @@ function RuntimeModule(props: { provider: 'codex' | 'claude'; enabled: boolean; 
   const close = () => {
     if (busy) return;
     setOpen(false);
-    if (!runtime?.enabled && !updating) setNotice({ error: false, message: `${label} setup closed. The module was not confirmed enabled. Check its switch before retrying.` });
+    if (!runtime?.enabled && !updating) setNotice({ error: false, message: `${label} setup closed. Check the switch before retrying.` });
   };
   return <>
-    <SettingsToggleBlock className="settings-runtime-module" title={label} sub={`Optional ${label} sessions. Enabling checks for an existing runtime and installs it separately if missing. Requires Node.js with npm, internet access and free disk space on the host PC.`} enabled={props.enabled} disabled={busy || !props.connected}
+    <SettingsToggleBlock className="settings-runtime-module" title={label} sub={`Optional ${label} sessions. Uses an existing runtime or downloads one separately. Requires Node.js, npm, internet and disk space.`} enabled={props.enabled} disabled={busy || !props.connected}
       action={<button type="button" class={`settings-runtime-update${updateAvailable ? ' is-available' : ''}`} title={updateLabel} aria-label={updateLabel} aria-busy={busy} disabled={busy || !props.connected} onClick={() => void (updateAvailable ? update() : checkUpdate())}>{updateAvailable ? <DownloadIcon /> : renderRefreshIcon()}</button>}
       onToggle={enabled => { if (enabled) void enable(); else props.onDisable(); }} />
     {!open && notice ? <p class="settings-note" role={notice.error ? 'alert' : 'status'}>{notice.message}</p> : null}
@@ -134,7 +140,7 @@ function RuntimeDetails(props: { provider: 'codex' | 'claude'; enabled: boolean;
     try {
       const result = await requestWorkspaceRuntime(props.sendAction, { provider: props.provider, operation }, active.signal);
       if (!active.signal.aborted) setRuntime(result);
-    } catch (failure) { if (!active.signal.aborted) { setRuntime(current => current ? { ...current, updateAvailable: undefined } : current); setError(failure instanceof Error ? failure.message : 'Runtime details could not be confirmed.'); } }
+    } catch (failure) { if (!active.signal.aborted) { setRuntime(current => current ? { ...current, updateAvailable: undefined } : current); setError(runtimeFailureMessage(failure, 'Runtime details could not be confirmed.')); } }
     finally { if (!active.signal.aborted) setBusy(false); }
   };
   useEffect(() => {

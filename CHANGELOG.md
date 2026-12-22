@@ -1,6 +1,8 @@
 # Changelog
 ## 3.2.3
 - Retry fresh Windows writer inspections after a failure, verify question notification retries, and retain account-claim warnings when System Log is disabled.
+- Prevent duplicate streamed/transcript messages, serialize browser cache writes, and keep recovery notices concise.
+- Extend runtime setup and update deadlines, retry slow npm downloads, and fall back to npm metadata when a scoped registry lookup returns 404.
 
 ## 3.2.2
 - Record why Auto Resume waits, cancels a retry, or rechecks a held session. Keep quota-interrupted work with its verified owner and give native turns time to record completion.

@@ -2438,10 +2438,17 @@ async function handleResumeCodexSessions(context: vscode.ExtensionContext, sessi
     } finally { controller.abort(); }
   }
   const standalone = vscode.env.appHost === "node" || !vscode.extensions.getExtension('openai.chatgpt') || sessions.every(session => session.provider === 'claude');
+  const shortFailure = failures[0] ? failures[0]
+    .replace(/^.*?:\s*/, '')
+    .replace(/A desktop continuation was already dispatched, but its start is unconfirmed\. Check the original ChatGPT chat\. Recovery was kept to avoid sending a second prompt\.?/i, 'Desktop continuation was sent. Check the original ChatGPT chat.')
+    .replace(/Recovery was kept[^.]*\.?/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+    .slice(0, 180) : '';
     const cliSessionLive = sessionId ? getCodexSessionLiveState(sessionId) : undefined;
     const cliSession = sessionId ? await waitWithin(readCodexCliSessionSummary(sessionId), 500, 'Session details are still refreshing.').catch(() => undefined) : undefined;
     return { cliSession, cliSessionLive, notice: { level: failures.length ? "warning" as const : "info" as const,
-      message: `${!opened && !failures.length ? 'No unfinished work was found. No continuation was sent.' : `${opened} conversation${opened === 1 ? "" : "s"} ${standalone ? "recovered in the background" : sessions.some(session => session.provider === 'claude') ? "recovered" : "opened in VS Code"}.`}${continuationPrompts ? ` ${continuationPrompts} continuation prompt${continuationPrompts === 1 ? " was" : "s were"} sent for interrupted non-goal session${continuationPrompts === 1 ? "" : "s"}.` : ""}${failures.length ? ` Some could not recover; recovery was kept. ${failures[0]}` : ""}` } };
+      message: `${!opened && !failures.length ? 'No unfinished work found.' : `${opened} conversation${opened === 1 ? "" : "s"} ${standalone ? "recovered in the background" : sessions.some(session => session.provider === 'claude') ? "recovered" : "opened in VS Code"}.`}${continuationPrompts ? ` ${continuationPrompts} continuation prompt${continuationPrompts === 1 ? " was" : "s were"} sent.` : ""}${failures.length ? ` ${failures.length} needs review. recovery was kept. ${shortFailure}` : ""}` } };
 }
 
 async function handleSetCodexSessionGoalStatus(payload?: DashboardActionPayload) {

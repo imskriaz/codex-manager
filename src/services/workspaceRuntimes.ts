@@ -15,6 +15,21 @@ const pending = new Map<Provider, { operation: 'enable' | 'update'; task: Promis
 const label = (provider: Provider) => provider === 'codex' ? 'Codex' : 'Claude Code';
 const quote = (value: string) => process.platform === 'win32' ? "'" + value.replace(/'/g, "''") + "'" : "'" + value.replace(/'/g, "'\\''") + "'";
 
+async function readLatestPackageVersion(packageName: string): Promise<string> {
+  const command = process.platform === 'win32' ? (process.env['ComSpec'] ?? 'cmd.exe') : 'npm';
+  const args = process.platform === 'win32'
+    ? ['/d', '/s', '/c', 'npm.cmd', 'view', packageName, 'version', '--json']
+    : ['view', packageName, 'version', '--json'];
+  return new Promise((resolve, reject) => execFile(command, args, {
+    windowsHide: true, timeout: 20_000, maxBuffer: 32 * 1024
+  }, (error, stdout) => {
+    if (error) return reject(new Error('The npm registry could not be reached. Check your connection and retry.', { cause: error }));
+    const value = String(stdout).trim().replace(/^['"]|['"]$/g, '');
+    if (!/^\d+\.\d+\.\d+$/.test(value)) return reject(new Error('The registry returned no valid runtime version. Retry the update check.'));
+    resolve(value);
+  }));
+}
+
 /** Preserve previously working providers without installing anything at startup. */
 export async function migrateWorkspaceRuntimeModules(providers: Provider[]): Promise<void> {
   const store = getSqliteStateStore();
@@ -34,22 +49,30 @@ export async function manageWorkspaceRuntime(provider: Provider, operation: 'che
     const runtime = await inspectRuntime(provider);
     const packageName = provider === 'codex' ? '@openai/codex' : '@anthropic-ai/claude-code';
     const response = await fetch(`https://registry.npmjs.org/${encodeURIComponent(packageName)}/dist-tags`, { signal: AbortSignal.timeout(5_000), redirect: 'error' });
-    if (!response.ok) throw new Error(`Update check failed (${response.status}). Check your connection and retry.`);
-    const raw = await response.text();
-    if (raw.length > 16_000) throw new Error('The update registry response was too large. Retry the update check.');
-    const tags = JSON.parse(raw) as { latest?: unknown };
-    if (typeof tags.latest !== 'string' || !/^\d+\.\d+\.\d+$/.test(tags.latest)) throw new Error('The registry returned no valid latest runtime version. Retry the update check.');
+    let latest: string;
+    if (response.status === 404) {
+      // Some npm-compatible registries reject scoped dist-tags URLs while npm
+      // itself can still resolve the package. Use npm's resolver as a fallback.
+      latest = await readLatestPackageVersion(packageName);
+    } else {
+      if (!response.ok) throw new Error(`Update check failed (${response.status}). Check your connection and retry.`);
+      const raw = await response.text();
+      if (raw.length > 16_000) throw new Error('The update registry response was too large. Retry the update check.');
+      const tags = JSON.parse(raw) as { latest?: unknown };
+      if (typeof tags.latest !== 'string' || !/^\d+\.\d+\.\d+$/.test(tags.latest)) throw new Error('The registry returned no valid latest runtime version. Retry the update check.');
+      latest = tags.latest;
+    }
     const current = runtime.version?.match(/\b(\d+)\.(\d+)\.(\d+)(-[\w.-]+)?/);
-    const latest = tags.latest.split('.').map(Number);
+    const latestParts = latest.split('.').map(Number);
     let updateAvailable = !current;
     if (current) {
       updateAvailable = !!current[4];
       for (let index = 0; index < 3; index++) {
         const installed = Number(current[index + 1]);
-        if (latest[index] !== installed) { updateAvailable = latest[index]! > installed; break; }
+        if (latestParts[index] !== installed) { updateAvailable = latestParts[index]! > installed; break; }
       }
     }
-    return { ...runtime, latestVersion: tags.latest, updateAvailable, message: updateAvailable ? `${label(provider)} ${tags.latest} is available. Select the download icon to update.` : `${label(provider)} is up to date (${runtime.version}).` };
+    return { ...runtime, latestVersion: latest, updateAvailable, message: updateAvailable ? `${label(provider)} ${latest} is available. Select the download icon to update.` : `${label(provider)} is up to date (${runtime.version}).` };
   }
   const existing = pending.get(provider);
   if (existing) {

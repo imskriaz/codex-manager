@@ -24,7 +24,7 @@ it.each(['failed', 'cancelled'])('preserves a %s result from setup', async statu
 });
 it('reports an unconfirmed timeout without replaying the installation', async () => {
   const result = requestWorkspaceRuntime(send, { provider: 'codex', operation: 'enable' });
-  const check = expect(result).rejects.toThrow('outcome is unconfirmed'); await vi.advanceTimersByTimeAsync(120_000); await check;
+  const check = expect(result).rejects.toThrow('outcome is unconfirmed'); await vi.advanceTimersByTimeAsync(600_000); await check;
   reply('completed', { provider: 'codex', enabled: true }); expect(send).toHaveBeenCalledOnce();
 });
 it('cleans up a waiter when its view closes', async () => {

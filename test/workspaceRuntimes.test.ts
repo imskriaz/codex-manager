@@ -102,6 +102,15 @@ it.each(['codex', 'claude'] as const)('checks %s against its official package wi
   expect(fixture.update).not.toHaveBeenCalled();
 });
 
+it('falls back to npm metadata when the scoped dist-tags endpoint returns 404', async () => {
+  vi.mocked(fetch).mockResolvedValueOnce({ ok: false, status: 404, text: async () => '' } as never);
+  fixture.exec.mockImplementation((command, args, _options, callback) => queueMicrotask(() => callback(null, command === 'npm' || command === 'npm.cmd' || (Array.isArray(args) && args.includes('npm.cmd')) ? '2.1.331' : '2.1.330')));
+  const result = await manageWorkspaceRuntime('codex', 'checkUpdate');
+  expect(result.latestVersion).toBe('2.1.331');
+  expect(result.updateAvailable).toBe(true);
+  expect(fixture.installCodex).not.toHaveBeenCalled();
+});
+
 it.each(['2.1.330', '2.0.999', '1.99.999'])('does not offer a downgrade or reinstall for registry version %s', async latest => {
   vi.mocked(fetch).mockResolvedValue({ ok: true, text: async () => JSON.stringify({ latest }) } as never);
   expect(await manageWorkspaceRuntime('codex', 'checkUpdate')).toMatchObject({ updateAvailable: false });

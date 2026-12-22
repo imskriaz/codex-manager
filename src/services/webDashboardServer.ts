@@ -193,7 +193,7 @@ function sendDashboardSocketMessage(socket: WebSocket | UndiciWebSocket, message
 }
 
 export function getPeerActionTimeoutMs(action: DashboardActionName, accountCount = 1): number {
-  if (action === 'manageWorkspaceRuntime') return 120_000;
+  if (action === 'manageWorkspaceRuntime') return 600_000;
   if (action === 'manageCodexModels') return 35_000;
   if (action === "batchSetAccountAutoResetAllowed") return 30_000 * Math.max(1, accountCount);
   if (action === "refreshAll" || action === "batchRefresh") return 240_000 * Math.max(1, accountCount);

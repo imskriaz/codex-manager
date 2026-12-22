@@ -148,7 +148,10 @@ function installManagedCli(provider: 'codex' | 'claude', update = false, beforeS
     if (!update) store.set('runtime', `${provider}-cli-ready`, undefined);
     recordPersistentEvent('info', `${provider}-cli`, `Installing the official ${label} runtime`);
     try {
-      await run(node, [npmScript, "install", "--prefix", prefix, "--no-audit", "--no-fund", "--ignore-scripts", "--include=optional", "--registry=https://registry.npmjs.org", "--fetch-retries=0", "--fetch-timeout=30000", update ? `${packageName}@latest` : packageName], 60_000, prefix, signal);
+      // Runtime updates can download platform-specific packages. npm owns the
+      // network retry timing. The operation signal remains the cancellation
+      // fence, so a slow download is not killed by a shorter child timeout.
+      await run(node, [npmScript, "install", "--prefix", prefix, "--no-audit", "--no-fund", "--ignore-scripts", "--include=optional", "--registry=https://registry.npmjs.org", "--fetch-retries=2", "--fetch-timeout=60000", update ? `${packageName}@latest` : packageName], update ? 0 : 60_000, prefix, signal);
       // The official Claude installer links its platform dependency into bin/claude.exe.
       if (provider === 'claude') await run(node, [path.join(packageRoot, 'install.cjs')], 10_000, prefix, signal);
       await launch(script, prefix);
