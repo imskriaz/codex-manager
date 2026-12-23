@@ -5,7 +5,6 @@ import { retainOfflineAccounts } from './offlinePolicy';
 import { API_VIEW_PATHS, apiViewFromPath } from '../../src/domain/dashboard/apiRoutes';
 import { retainConfirmedValue } from '../../src/domain/confirmedSnapshot';
 import { sessionFailureMessage } from '../../src/domain/sessionFailure';
-import { WorkspaceMenu } from './workspaceMenu';
 import { getAccountShortcut } from './accountShortcuts';
 import { dashboardPageTitle } from './pageTitle';
 import { codexModelLabel } from "./helpers";
@@ -18,6 +17,7 @@ import { SessionQueueControl } from './sessionQueueControl';
 import { SystemLogConsole } from "./systemLogConsole";
 import { ClearLogsButton } from "./clearLogsButton";
 import { useTokenHistoryRefresh } from "./tokenHistoryRefresh";
+import { WorkspaceMenu } from "./workspaceMenu";
 import { render } from "preact";
 import { BrowserNotifications } from "./browserNotifications";
 import { createPortal } from "preact/compat";
@@ -141,7 +141,6 @@ import { initializePublicMessages } from './publicMessages';
 import { isAccountTagResult, isAccountTagUpdate } from '../../src/domain/accountTags';
 import { ConnectionRecovery, receiveReload, reconcileReloads, reloadStage, type Reloads, type ConnectionStage } from './connectionRecovery';
 
-
 const ACCOUNT_SORT_STORAGE_KEY = "codexManager.dashboardAccountSort.v3";
 type AccountSort =
   | "auto-queue"
@@ -259,7 +258,6 @@ function App() {
 
   const [apiTokens, setApiTokens] = useState<import('../../src/domain/dashboard/apiActions').DashboardApiToken[]>([]);
   const [dashboardTarget, setDashboardTarget] = useState<HTMLElement | null>(null);
-  const [accountCenterView, setAccountCenterView] = useState<'cards' | 'list'>('cards');
   const [accountSort, setAccountSort] = useState<AccountSort>(() => {
     try {
       const stored = window.localStorage.getItem(ACCOUNT_SORT_STORAGE_KEY);
@@ -848,9 +846,10 @@ function App() {
     (sessionId: string, targetDeviceId?: string, force = false, automatic = true, page?: DashboardActionPayload['sessionHistory']): void => {
       const target = { id: sessionId, deviceId: targetDeviceId };
       const session = cliSessionsRef.current.find(row => sameCliSessionTarget(row, target));
+      const cachedMessages = peekCliSessionMessagesCache(sessionId, targetDeviceId);
       if (!force && session && session.status !== 'running' &&
         confirmedHistoryVersions.current.get(cliSessionTargetKey(target)) === JSON.stringify([session.updatedAt, session.projectPath]) &&
-        peekCliSessionMessagesCache(sessionId, targetDeviceId) !== undefined) return;
+        cachedMessages !== undefined && cachedMessages.length > 0) return;
       const owner = targetDeviceId ?? localCacheSystemId;
       const older = page?.before !== undefined;
       if ([...messageRequests.current.values()].some(pending =>
@@ -884,7 +883,7 @@ function App() {
     setCliHistoryPage(history ? { ...history, view } : undefined);
     setCliSessionMessagesError(undefined);
     const revision = ++messageViewRevision.current;
-    if (history || initialMessages?.length) return;
+    if ((history && history.recent.length > 0) || (initialMessages && initialMessages.length > 0)) return;
     void readCliHistoryCache(target.id, target.deviceId).then(cached => {
       if (!cached || openHistoryView.current !== view || !sameCliSessionTarget(target, currentSessionTarget())) return;
       const current = currentCliHistory.current;
@@ -1874,7 +1873,6 @@ function App() {
     replaceDashboardPath(`${url.pathname}${url.search}`, setBrowserPath);
   }, [isBrowserDashboard, browserPath, selectedPeerId, selectedPeer?.local]);
 
-
   const workspaceShellVisible = !isBrowserDashboard || hasBrowserWorkspaceShell(browserPath);
   useLayoutEffect(() => {
     if (!snapshot?.settings.cliIntegrationEnabled) return;
@@ -2053,14 +2051,18 @@ function App() {
   };
   const transition = hostReload?.toAccountId && hostReload.toAccountId !== hostReload.fromAccountId
     ? `Switching from ${accountLabel(hostReload.fromAccountId)} to ${accountLabel(hostReload.toAccountId)}.` : undefined;
+  const reloadDashboard = () => {
+    if (isBrowserDashboard) window.location.reload();
+    else postMessageToHost({ type: 'dashboard:retry-connection' });
+  };
   const connectionBannerStage: ConnectionStage | undefined = reloadStatus ?? connectionIssue ?? (selectedPeerOffline ? 'system-offline' : browserHostStage === 'offline' ? 'offline' : browserHostStage === 'unreachable' ? 'unreachable' : undefined);
   const dashboardUnavailable = reloadInProgress || selectedPeerOffline || isBrowserDashboard && (browserHostStage === "offline" || browserHostStage === "unreachable");
   offlineNoticeMode.current = dashboardUnavailable;
   const dismissReload = () => setHostReloads(current => Object.fromEntries(Object.entries(current).filter(([, reload]) => reload !== hostReload)));
-  const recovery = connectionBannerStage ? <ConnectionRecovery compact stage={connectionBannerStage} transition={transition}
+  const floatingRecovery = connectionBannerStage ? <ConnectionRecovery compact floating stage={connectionBannerStage} transition={transition}
     system={getSensitiveDisplayValue(selectedPeer?.name, state.privacyMode, 'name', 'Selected system')}
     status={browserHostStatus} lastSyncAt={browserLastSyncAt}
-    onRetry={() => postMessageToHost({ type: 'dashboard:retry-connection' })}
+    onRetry={isBrowserDashboard ? reloadDashboard : () => postMessageToHost({ type: 'dashboard:retry-connection' })}
     onDismiss={hostReload && !reloadInProgress ? dismissReload : undefined} /> : null;
   useEffect(() => { if (dashboardUnavailable) document.querySelectorAll<HTMLElement>(':popover-open').forEach(element => element.hidePopover?.()); }, [dashboardUnavailable]);
   useEffect(() => { if (selectedPeer?.connected) noticeControllerRef.current?.connectionRestored(true); }, [selectedPeer?.id, selectedPeer?.connected]);
@@ -2077,7 +2079,7 @@ function App() {
         id="dashboard-main"
       >
         <section class="section loading-section">
-          {connectionFailed ? <ConnectionRecovery stage={reloadStatus ?? (browserHostStage === 'offline' ? 'offline' : 'unreachable')} transition={transition} status={browserHostStatus} onRetry={() => postMessageToHost({ type: 'dashboard:retry-connection' })} /> : <div class="loading-screen" role="status" aria-live="polite" aria-label="Loading…">
+          {connectionFailed ? <ConnectionRecovery compact floating stage={reloadStatus ?? (browserHostStage === 'offline' ? 'offline' : 'unreachable')} transition={transition} status={browserHostStatus} onRetry={reloadDashboard} /> : <div class="loading-screen" role="status" aria-live="polite" aria-label="Loading…">
             <div class="loading-logo-wrap" aria-hidden="true">
               {isBrowserDashboard ? (
                 <img class="loading-logo" src="/assets/codex.svg" alt="" width="72" height="72" />
@@ -2104,6 +2106,9 @@ function App() {
   const displayedAccounts =
     selectedPeer && !selectedPeer.local ? (snapshot.peerAccounts?.[selectedPeer.id] ?? []) : snapshot.accounts;
   const overviewAccount = resolveOverviewAccount(displayedAccounts);
+  const workspaceAccount = selectedCliSession?.provider
+    ? displayedAccounts.find(account => account.provider === selectedCliSession.provider) ?? overviewAccount
+    : overviewAccount;
   const accountInfoAccounts = accountInfo?.deviceId ? snapshot.peerAccounts?.[accountInfo.deviceId] : snapshot.accounts;
   const accountInfoAccount = accountInfoAccounts?.find(account => account.id === accountInfo?.id);
   const capacityHistory = snapshot.capacityHistory;
@@ -2674,8 +2679,8 @@ function App() {
     ? <p class="account-sync-feedback" role="status">{syncPending ? "Syncing account claims…" : syncNotice?.message}</p>
     : null;
 
-  const renderAccountSection = (compact = false) => {
-    const view = compact ? accountCenterView : uiPreferences.view;
+  const renderAccountSection = () => {
+    const view = uiPreferences.view;
     const tagFilter = availableTags.length || uiPreferences.accountTag ? <label class="dashboard-select-control account-tag-filter" title={`Filter by tag: ${uiPreferences.accountTag || 'All tags'}`}><span class="account-filter-icon"><TagIcon /></span><select aria-label="Filter by tag" value={uiPreferences.accountTag ?? ''} onChange={event => setUiPreferences(current => ({ ...current, accountTag: event.currentTarget.value }))}><option value="">All tags</option>{uiPreferences.accountTag && !availableTags.some(tag => tag.toLowerCase() === uiPreferences.accountTag!.toLowerCase()) ? <option value={uiPreferences.accountTag}>{uiPreferences.accountTag}</option> : null}{availableTags.map(tag => <option key={tag.toLowerCase()} value={tag.toLowerCase()}>{tag}</option>)}</select></label> : null;
     const statusOptions: Array<{ value: AccountFilter; label: string; count: number }> = [
       { value: 'all', label: resolveUiText('total', snapshot.lang), count: searchedAccounts.length },
@@ -2723,7 +2728,7 @@ function App() {
             ))}
           </select>
         </label>
-        {!compact ? tagFilter : null}
+        {tagFilter}
         <label class="dashboard-select-control metric-priority-control" title={`${resolveUiText('metric', snapshot.lang)}: ${availableMetrics.find(metric => metric.key === uiPreferences.metricPriority)?.label ?? uiPreferences.metricPriority}`}>
           <span class="account-filter-icon"><MetricIcon /></span>
           <select
@@ -2753,8 +2758,7 @@ function App() {
         title={resolveUiText(view === "cards" ? "tableView" : "gridView", snapshot.lang)}
         aria-label={resolveUiText(view === "cards" ? "tableView" : "gridView", snapshot.lang)}
         onClick={() => {
-          if (compact) setAccountCenterView(current => current === 'cards' ? 'list' : 'cards');
-          else setUiPreferences((current) => ({
+          setUiPreferences((current) => ({
             ...current,
             view: current.view === "cards" ? "list" : "cards"
           }));
@@ -2764,107 +2768,27 @@ function App() {
       </button>
     );
     return (
-          <section class={`section ${compact ? "cli-account-dashboard" : ""} dashboard-view-${view}`}>
+          <section class={`section dashboard-view-${view}`}>
             <div class="header accounts-section-header">
-              <div>
-                {compact ? <div class="account-filters" role="group" aria-label={snapshot.copy.savedAccounts}>
-                  <span class="account-count-badges">
-                    <button
-                      class={`header-count-badge header-count-link ${uiPreferences.filter === "all" ? "is-selected" : ""}`}
-                      type="button"
-                      aria-pressed={uiPreferences.filter === "all"}
-                      onClick={() => setUiPreferences((current) => ({ ...current, filter: "all" }))}
-                    >
-                      {resolveUiText("total", snapshot.lang)} {searchedAccounts.length}
-                    </button>
-                    {shouldShowAccountCountFilter(accountEnablement.enabled, searchedAccounts.length) ? (
-                      <button
-                        class={`header-count-badge is-enabled header-count-link ${uiPreferences.filter === "enabled" ? "is-selected" : ""}`}
-                        type="button"
-                        aria-pressed={uiPreferences.filter === "enabled"}
-                        onClick={() => setUiPreferences((current) => ({ ...current, filter: "enabled" }))}
-                      >
-                        {resolveUiText("enabled", snapshot.lang)} {accountEnablement.enabled}
-                      </button>
-                    ) : null}
-                    {shouldShowAccountCountFilter(accountEnablement.disabled, searchedAccounts.length) ? (
-                      <button
-                        class={`header-count-badge is-disabled header-count-link ${uiPreferences.filter === "disabled" ? "is-selected" : ""}`}
-                        type="button"
-                        aria-pressed={uiPreferences.filter === "disabled"}
-                        onClick={() => setUiPreferences((current) => ({ ...current, filter: "disabled" }))}
-                      >
-                        {resolveUiText("disabled", snapshot.lang)} {accountEnablement.disabled}
-                      </button>
-                    ) : null}
-                    {shouldShowAccountCountFilter(claimedAccountCount, searchedAccounts.length) ? (
-                      <button
-                        class={`header-count-badge is-claimed header-count-link ${uiPreferences.filter === "claimed" ? "is-selected" : ""}`}
-                        type="button"
-                        aria-pressed={uiPreferences.filter === "claimed"}
-                        onClick={() => setUiPreferences((current) => ({ ...current, filter: "claimed" }))}
-                      >
-                        {resolveUiText("claimed", snapshot.lang)} {claimedAccountCount}
-                      </button>
-                    ) : null}
-                    {shouldShowAccountCountFilter(validAccountCount, searchedAccounts.length) ? (
-                      <button
-                        class={`header-count-badge is-valid header-count-link ${uiPreferences.filter === "healthy" ? "is-selected" : ""}`}
-                        type="button"
-                        aria-pressed={uiPreferences.filter === "healthy"}
-                        onClick={() => setUiPreferences((current) => ({ ...current, filter: "healthy" }))}
-                      >
-                        {resolveUiText("valid", snapshot.lang)} {validAccountCount}
-                      </button>
-                    ) : null}
-                    {shouldShowAccountCountFilter(invalidAccountCount, searchedAccounts.length) ? (
-                      <button
-                        class={`header-count-badge header-count-link ${invalidAccountCount ? "is-invalid" : ""} ${uiPreferences.filter === "attention" ? "is-selected" : ""}`}
-                        type="button"
-                        aria-pressed={uiPreferences.filter === "attention"}
-                        onClick={() => setUiPreferences((current) => ({ ...current, filter: "attention" }))}
-                      >
-                        {resolveUiText("invalid", snapshot.lang)} {invalidAccountCount}
-                      </button>
-                    ) : null}
-                    {shouldShowAccountCountFilter(capableAccountCount, searchedAccounts.length) ? (
-                      <button
-                        class={`header-count-badge is-capable header-count-link ${uiPreferences.filter === "capable" ? "is-selected" : ""}`}
-                        type="button"
-                        aria-pressed={uiPreferences.filter === "capable"}
-                        onClick={() => setUiPreferences((current) => ({ ...current, filter: "capable" }))}
-                      >
-                        {resolveUiText("capable", snapshot.lang)} {capableAccountCount}
-                      </button>
-                    ) : null}
-                    {shouldShowAccountCountFilter(incapableAccountCount, searchedAccounts.length) ? (
-                      <button
-                        class={`header-count-badge header-count-link ${incapableAccountCount ? "is-incapable" : ""} ${uiPreferences.filter === "incapable" ? "is-selected" : ""}`}
-                        type="button"
-                        aria-pressed={uiPreferences.filter === "incapable"}
-                        onClick={() => setUiPreferences((current) => ({ ...current, filter: "incapable" }))}
-                      >
-                        {resolveUiText("incapable", snapshot.lang)} {incapableAccountCount}
-                      </button>
-                    ) : null}
-                  </span>
-                </div> : null}
+              <div class="account-filters" role="group" aria-label={snapshot.copy.savedAccounts}>
+                <span class="account-count-badges">
+                  {statusOptions.filter(option => option.value === 'all' || shouldShowAccountCountFilter(option.count, searchedAccounts.length)).map(option => <button key={option.value} type="button" class={`header-count-badge header-count-link ${uiPreferences.filter === option.value ? 'is-selected' : ''}`} aria-pressed={uiPreferences.filter === option.value} onClick={() => setUiPreferences(current => ({ ...current, filter: option.value }))}>{option.label} {option.count}</button>)}
+                </span>
               </div>
-              {compact ? <div class="account-center-actions" role="group" aria-label="Account actions">
+              <div class="account-center-actions" role="group" aria-label="Account actions">
                 <WorkspaceMenu label="More account actions" icon={<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8" fill="currentColor" /><circle cx="12" cy="12" r="1.8" fill="currentColor" /><circle cx="19" cy="12" r="1.8" fill="currentColor" /></svg>}>
                   <button type="button" role="menuitem" disabled={isActionPending('refreshAll')} onClick={() => sendAction('refreshAll')}>{renderRefreshIcon()} Refresh all quotas</button>
                   <button type="button" role="menuitem" disabled={syncPending} onClick={handleSyncNow}>Sync now</button>
                   <button type="button" role="menuitem" onClick={() => setTagManager({ deviceId: selectedPeer?.local ? undefined : selectedPeer?.id })}>Manage tags</button>
                   <button type="button" role="menuitem" onClick={modals.openImportModal}>Import accounts</button>
-                  {tagFilter ? <div class="account-center-options" role="group" aria-label="Account display options">{tagFilter}</div> : null}
                 </WorkspaceMenu>
-              </div> : null}
+              </div>
             </div>
             <div class="dashboard-account-toolbar">
               <label class="account-search-control">
                 <SearchIcon />
                 <input
-                  ref={compact ? undefined : searchInputRef}
+                  ref={searchInputRef}
                   name="account-search"
                   type="text"
                   role="searchbox"
@@ -2914,14 +2838,13 @@ function App() {
                   onShare={handleShareTokens}
                 />
               ) : <>
-                {!compact ? statusFilter : null}
+                {statusFilter}
                 {displayFilters}
                 <div class="dashboard-view-controls">
                   {viewToggle}
                 </div>
               </>}
             </div>
-            {compact ? syncFeedback : null}
             <div class="accounts-grid">
               {sortedAccounts.map((account) => (
                 renderSavedAccount(account, view === "list")
@@ -3162,7 +3085,7 @@ function App() {
         id="dashboard-main"
         class={`panel dashboard-density-compact dashboard-view-${uiPreferences.view} ${state.privacyMode ? "privacy-hidden" : ""} ${isWorkspaceHost && isCliSessionsPath(browserPath) ? "workspace-route-dashboard-hidden" : ""}`}
       >
-        {!hasBrowserWorkspaceShell(browserPath) ? recovery : null}
+
         <fieldset class="dashboard-action-scope dashboard-content" aria-label="Dashboard actions">
         <div hidden={!apiTokenOpen} class="api-page-container">
       <ApiWorkspace
@@ -3273,9 +3196,7 @@ function App() {
         <SystemLogConsole open={logConsoleOpen} records={logConsoleRecords} loading={isActionPending("viewLogs")} emptyMessage={logConsoleError && !logConsoleRecords.length ? "No records loaded." : undefined} />
       </ModalShell>
 
-
-
-      {isBrowserDashboard && !isCliSessionsPath(browserPath) && !state.settingsOpen && <BrowserNotifications offerOnLoad />}
+      {floatingRecovery ?? (!connectionBannerStage && isBrowserDashboard && !isCliSessionsPath(browserPath) && !state.settingsOpen ? <BrowserNotifications offerOnLoad /> : null)}
       <OnboardingModal
         open={onboardingOpen}
         lang={snapshot.lang}
@@ -3450,13 +3371,10 @@ function App() {
               })}
               workspaceFileSaving={isWorkspaceActionPending("saveWorkspaceFile")}
               logoUri={snapshot.logoUri}
-              account={overviewAccount}
+              account={workspaceAccount}
               localAccounts={snapshot.accounts}
-              onSwitchAccount={openBrowserSwitchPicker}
               onDashboardTarget={setDashboardTarget}
-              renderAccounts={() => renderAccountSection(true)}
               onSettings={() => dispatch({ type: "open-settings" })}
-              switchingAccount={state.pendingActions.some(request => request.action === "switch")}
               peers={pcOptions}
               selectedPeerId={selectedPeer?.id ?? selectedPeerId}
               peerAccounts={snapshot.peerAccounts}

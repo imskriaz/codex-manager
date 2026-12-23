@@ -70,6 +70,7 @@ export function buildDashboardStateSignature(state: DashboardState): string {
     state.settings.cliIntegrationEnabled ? "1" : "0",
     state.settings.codexModuleEnabled ? "1" : "0",
     state.settings.claudeModuleEnabled ? "1" : "0",
+    state.settings.antigravityModuleEnabled ? "1" : "0",
     state.settings.apiAccessEnabled === true ? "1" : "0",
     state.settings.workspaceTextFileLimitMb ?? 10,
     state.settings.workspaceFileLimitMb ?? 100,

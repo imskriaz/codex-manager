@@ -654,28 +654,28 @@ export function registerCodexSessionAutoResumeTracking(context: AutoResumeContex
 }
 
 /** Open the original runtime and confirm that it resumed before consuming the snapshot. */
-async function reopenSavedCodexSession(sessionId: string, signal?: AbortSignal, surface?: CodexSessionRecoveryMetadata['sessionSurface']) {
+async function reopenSavedCodexSession(sessionId: string, signal?: AbortSignal, surface?: CodexSessionRecoveryMetadata['sessionSurface'], verifyRecoveredQuota?: () => Promise<boolean>) {
   const mode = getCodexManagerConfiguration().get<string>('autoResumeRuntime', 'original-first');
   const choose = (runtime: string, reason: string) => recordPersistentEvent("debug", "auto-resume", "Recovery runtime requested for verification", {
     sessionRef: toSessionLogRef(sessionId), mode, originalRuntime: surface ?? "unknown", runtime, reason
   });
   if (mode === 'standalone') {
     choose("private-app-server", "standalone-configured");
-    return resumeCodexSessionWork(sessionId, signal, 'automatic', 'private');
+    return resumeCodexSessionWork(sessionId, signal, 'automatic', 'private', undefined, verifyRecoveredQuota);
   }
   if (!surface) surface = (await waitWithin(readCodexCliSessionRecoveryMetadata([sessionId]), 2_000, 'Session runtime lookup is still pending.', signal).catch(() => undefined))?.[sessionId]?.sessionSurface;
   signal?.throwIfAborted();
   if (surface === 'desktop' || surface === 'vscode' && (vscode.env.appHost === 'node' || !vscode.extensions.getExtension('openai.chatgpt'))) {
     choose(surface, "original-runtime-first");
-    return resumeCodexSessionWork(sessionId, signal, 'automatic', 'native', surface);
+    return resumeCodexSessionWork(sessionId, signal, 'automatic', 'native', surface, verifyRecoveredQuota);
   }
   if (surface === 'cli' || surface === 'app-server') {
     choose("private-app-server", "original-session-cli-or-app-server");
-    return resumeCodexSessionWork(sessionId, signal, 'automatic', 'private');
+    return resumeCodexSessionWork(sessionId, signal, 'automatic', 'private', undefined, verifyRecoveredQuota);
   }
   if (vscode.env.appHost === "node" || !vscode.extensions.getExtension('openai.chatgpt')) {
     choose("private-app-server", vscode.env.appHost === "node" ? "host-has-no-vscode-editor" : "official-extension-unavailable");
-    return resumeCodexSessionWork(sessionId, signal, "automatic", "private");
+    return resumeCodexSessionWork(sessionId, signal, "automatic", "private", undefined, verifyRecoveredQuota);
   }
   choose("vscode", "official-editor-available");
   const startedAt = Date.now();
@@ -884,7 +884,7 @@ export function resumePersistedCodexSessions(
             } else {
               inFlight = bounded(
                 () => runWithDebugOperation("auto-resume", "Recover saved conversation",
-                  () => openSession ? openSession(id, sessionController.signal) : reopenSavedCodexSession(id, sessionController.signal, savedTitles[id]?.sessionSurface),
+                  () => openSession ? openSession(id, sessionController.signal) : reopenSavedCodexSession(id, sessionController.signal, savedTitles[id]?.sessionSurface, canResume),
                   { sessionRef: toSessionLogRef(id), originalRuntime: savedTitles[id]?.sessionSurface ?? "unknown" },
                   outcome => ({ outcome: outcome ?? "confirmed" })),
               Math.min(PER_SESSION_OPEN_TIMEOUT_MS, remainingMs),
@@ -949,7 +949,8 @@ export function resumePersistedCodexSessions(
 }
 
 export function isAutoResumeAvailable(): boolean {
-  return isRuntimeModuleEnabled('codex') && (isAutoResumeEnabled() || hasCodexSessionAutoResumeOptIn(resolveCodexHome()));
+  return (isRuntimeModuleEnabled('codex') || isRuntimeModuleEnabled('claude') || isRuntimeModuleEnabled('antigravity')) &&
+    (isAutoResumeEnabled() || hasCodexSessionAutoResumeOptIn(resolveCodexHome()));
 }
 
 export function formatAutoResumeResult(result: AutoResumeResult): string | undefined {

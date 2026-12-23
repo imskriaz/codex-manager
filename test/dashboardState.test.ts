@@ -24,6 +24,8 @@ import {
 } from "../src/application/dashboard/buildDashboardState";
 import { formatPlanType, getDashboardCopy } from "../src/application/dashboard/copy";
 
+vi.mock("../src/application/dashboard/antigravityAccount", () => ({ antigravityDashboardAccount: vi.fn().mockResolvedValue(undefined) }));
+
 beforeEach(() => {
   needsTokenRefreshMock.mockReset();
   refreshTokensMock.mockReset();

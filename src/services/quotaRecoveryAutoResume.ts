@@ -6,7 +6,7 @@ import { recordPersistentEvent, runWithDebugOperation, toLogRef } from "../utils
 import { getAccountAutoQueuePolicy, toAutoQueueOrderValue } from "../application/accounts/autoQueueOrder";
 import { isAutoQueueSnapshotFresh } from "../domain/autoQueuePolicy";
 import { needsWindowReloadForAccount } from "../presentation/workbench/windowRuntimeAccount";
-import { resolveCodexHome } from "./codexSessionResume";
+import { autoSwitchSessionProviderForQuota, resolveCodexHome } from "./codexSessionResume";
 import {
   formatAutoResumeResult,
   isAutoResumeAvailable,
@@ -22,6 +22,7 @@ import { getSqliteStateStore } from "../storage/sqliteState";
 import { onDidChangeConfiguration } from "../storage/configurationEvents";
 import { readRecordedSessionAccount } from './sessionRecording';
 import { getCodexManagerConfiguration } from '../infrastructure/config/extensionSettings';
+import { hasPendingStandaloneQuotaRecovery } from './standaloneQuotaState';
 
 const MAX_RECOVERY_ATTEMPTS = 3;
 
@@ -50,7 +51,10 @@ export function registerQuotaRecoveryAutoResume(
   let verificationAttempts = 0;
   let retryHome: string | undefined;
   let lastBlocker: string | undefined;
+  let exhaustedAccountId: string | undefined;
   const heldSessions = new Set<string>();
+  const providerRecoveryAttempts = new Map<string, number>();
+  const providerRecoveryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const reportBlocker = (reason: string, accountId?: string) => {
     const key = JSON.stringify([reason, accountId, attempts]);
     if (key === lastBlocker) return;
@@ -120,6 +124,7 @@ export function registerQuotaRecoveryAutoResume(
       if (retryHome !== home) {
         if (retryHome !== undefined) {
           interrupted.clear(); lastFailureAt = 0; lastFailureAccountId = undefined; selectionAccepted = false; scheduledSelection = undefined;
+          exhaustedAccountId = undefined;
         }
         retryHome = home; observedAccountId = undefined; resetRetry();
       }
@@ -163,6 +168,16 @@ export function registerQuotaRecoveryAutoResume(
       }
       const switched = observedAccountId !== undefined && observedAccountId !== active.id;
       observedAccountId = active.id;
+      const availability = accountQuotaAvailability(active);
+      const exhausted = availability === "exhausted" || accountQuotaAvailability({ ...active, quotaError: undefined }) === "exhausted";
+      if (exhausted) exhaustedAccountId = active.id;
+      else if (availability === "available" && exhaustedAccountId === active.id && !quotaRefresh &&
+          (lastFailureAccountId !== active.id || (active.lastQuotaAt ?? 0) >= lastFailureAt) &&
+          isAutoQueueSnapshotFresh(toAutoQueueOrderValue(active), getAccountAutoQueuePolicy())) {
+        exhaustedAccountId = undefined;
+        resetRetry();
+        selectionAccepted = true;
+      }
       // A replacement account must not inherit the failed account's retry delay.
       if (Date.now() < retryAt && !switched) return;
       if (switched) {
@@ -186,7 +201,6 @@ export function registerQuotaRecoveryAutoResume(
         return;
       }
       if (!isAutoResumeAvailable()) return;
-      const availability = accountQuotaAvailability(active);
       const activePolicy = getAccountAutoQueuePolicy();
       const activeQueue = toAutoQueueOrderValue(active);
       const fresh = isAutoQueueSnapshotFresh(activeQueue, activePolicy);
@@ -213,7 +227,7 @@ export function registerQuotaRecoveryAutoResume(
         return;
       }
       // A failed refresh does not erase previously confirmed exhaustion.
-      if (availability === "exhausted" || accountQuotaAvailability({ ...active, quotaError: undefined }) === "exhausted") {
+      if (exhausted) {
         reportBlocker("quota-exhausted", active.id);
         if (!pending)
           await waitWithin(
@@ -247,8 +261,7 @@ export function registerQuotaRecoveryAutoResume(
           recordPersistentEvent('warning', 'auto-resume', 'Account switch capture deferred; checking saved recovery', undefined, error);
         });
         if (!await canResume()) return undefined;
-        return observeRejectedTurns ? resumePersistedCodexSessions(context) :
-          resumePersistedCodexSessions(context, undefined, undefined, async () => {
+        return resumePersistedCodexSessions(context, undefined, undefined, async () => {
             const ready = await canResume();
             deferred ||= !ready;
             return ready;
@@ -307,8 +320,10 @@ export function registerQuotaRecoveryAutoResume(
   };
   const stopQuotaChecks = onDidRecordAccountQuotaCheck((account) => {
     if (!account.isActive || !isAutoResumeAvailable() || !canUseAccount(account.id)) return;
-    if (accountQuotaAvailability(account as CodexManagerAccountRecord) === "exhausted")
+    if (accountQuotaAvailability(account as CodexManagerAccountRecord) === "exhausted") {
+      exhaustedAccountId = account.id;
       exhaustionHome = resolveCodexHome();
+    }
     void check();
   });
   const stopStorage = getSqliteStateStore()?.subscribe(["accounts", "usage", "state"], topics => {
@@ -316,7 +331,24 @@ export function registerQuotaRecoveryAutoResume(
     void check();
   });
   const stopLive = subscribeDashboardRealtime(message => {
-    if (message.type !== 'dashboard:codex-session-live' || message.state.deviceId || message.state.provider === 'claude') return;
+    if (message.type !== 'dashboard:codex-session-live' || message.state.deviceId) return;
+    if (message.state.provider !== undefined && message.state.provider !== 'codex' && ['failed', 'disconnected'].includes(message.state.status)) {
+      const detail = JSON.stringify([message.state.error, message.state.messages?.filter(item => item.kind === 'error')]);
+      if (isCodexQuotaInterruption(detail) && isAutoResumeAvailable() && !providerRecoveryTimers.has(message.state.sessionId)) {
+        const attempts = providerRecoveryAttempts.get(message.state.sessionId) ?? 0;
+        if (attempts < 3) {
+          providerRecoveryAttempts.set(message.state.sessionId, attempts + 1);
+          const timer = setTimeout(() => {
+            providerRecoveryTimers.delete(message.state.sessionId);
+            void autoSwitchSessionProviderForQuota(message.state.sessionId).catch(error => console.warn('[codexManager] provider quota recovery deferred', error));
+          }, 5_000);
+          timer.unref?.();
+          providerRecoveryTimers.set(message.state.sessionId, timer);
+        }
+      }
+      return;
+    }
+    if (message.state.provider === 'claude') return;
     if (heldSessions.has(message.state.sessionId) && (message.state.status === 'running' || message.state.status === 'completed')) {
       recordPersistentEvent("debug", "auto-resume", "Held quota recovery will recheck", {
         reason: "live-turn-changed", sessionRef: toLogRef(message.state.sessionId), status: message.state.status
@@ -328,9 +360,11 @@ export function registerQuotaRecoveryAutoResume(
       if (observedAccountId && readRecordedSessionAccount(message.state.streamId) === observedAccountId) resetRetry();
       return;
     }
-    if (!observeRejectedTurns || !['failed', 'disconnected'].includes(message.state.status) || (!isAutoResumeAvailable() && !selectAfterRejection)) return;
+    if (!['failed', 'disconnected'].includes(message.state.status) || (!isAutoResumeAvailable() && !selectAfterRejection)) return;
     const detail = JSON.stringify([message.state.error, message.state.messages?.filter(item => item.kind === 'error')]);
-    if (!isCodexQuotaInterruption(detail) && getQuotaIssueKind({ message: detail, timestamp: Date.now() }) !== 'auth') return;
+    const quotaRejected = isCodexQuotaInterruption(detail);
+    if (!quotaRejected && (!observeRejectedTurns || getQuotaIssueKind({ message: detail, timestamp: Date.now() }) !== 'auth')) return;
+    if (!observeRejectedTurns && hasPendingStandaloneQuotaRecovery(resolveCodexHome(), message.state.sessionId)) return;
     if (observedFailures.has(message.state.streamId)) return;
     observedFailures.add(message.state.streamId);
     if (observedFailures.size > 256) observedFailures.delete(observedFailures.values().next().value!);

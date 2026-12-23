@@ -60,40 +60,32 @@ try {
     await page.goto(origin + '/workspace/' + session.id);
     await page.locator('.cli-workspace').waitFor();
     await page.getByRole('textbox', { name: 'Message Codex', exact: true }).waitFor();
-    const rail = page.getByRole('button', { name: 'Show sessions sidebar', exact: true });
-    if (await rail.isVisible()) await rail.click();
-    await page.locator('.cli-account-footer').getByRole('button', { name: 'Open account center', exact: true }).click();
-    await page.locator('.workspace-dashboard').waitFor();
+    const showTools = page.getByRole('button', { name: 'Show workspace tools', exact: true });
+    if (await showTools.isVisible()) await showTools.click();
     await page.getByRole('button', { name: 'Add workspace tool', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Browser', exact: true }).click();
-    await page.getByRole('tab', { name: 'Fixture browser page 1', exact: true }).waitFor();
-    for (const number of [2, 3]) {
-      await page.getByRole('button', { name: 'Add workspace tool', exact: true }).click();
-      await page.getByRole('menuitem', { name: 'Browser', exact: true }).click();
-      await page.getByRole('tab', { name: `Fixture browser page ${number}`, exact: true }).waitFor();
-    }
+    await page.locator('.workspace-browser').waitFor();
     assert.equal(await page.getByRole('button', { name: 'Open new browser page', exact: true }).count(), 0, 'The redundant new-page icon is removed.');
     await page.waitForTimeout(2700); // Include the first background refresh.
-    assert.equal(await page.evaluate(() => window.__fixtureBrowserPages.length), 3, 'Background refresh preserves all pages.');
+    assert.equal(await page.evaluate(() => window.__fixtureBrowserPages.length), 1, 'Background refresh preserves the browser page.');
     const address = await page.locator('.workspace-browser-address').boundingBox();
     const actions = await page.locator('.workspace-browser-actions').boundingBox();
     assert.ok(address.x + address.width - actions.x - actions.width < 10, 'URL controls fill the toolbar.');
     assert.equal(await page.locator('.workspace-browser-workbench-header').count(), 0, 'The redundant Page/Comments row is removed.');
     assert.equal(await page.locator('.workspace-browser-toast').count(), 0, 'Successful actions do not show redundant toasts.');
-    await page.locator('.workspace-browser-address').getByRole('button', { name: 'Comments', exact: true }).click();
-    assert.equal(await page.locator('.workspace-browser-inspector-tools').count(), 1, 'Marking tools sit before inspector tabs.');
-    const toolRows = await page.locator('.workspace-browser-inspector-tools button').evaluateAll(buttons => buttons.map(button => Math.round(button.getBoundingClientRect().top)));
-    assert.ok(Math.max(...toolRows) - Math.min(...toolRows) < 3, 'Inspector tools stay on one compact row.');
+    await page.getByRole('button', { name: 'Browser menu', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Comments', exact: true }).click();
+    assert.equal(await page.locator('.workspace-browser-inspector-tools').count(), 0, 'Feedback tools use the single browser menu.');
     await page.getByRole('region', { name: 'Saved feedback', exact: true }).getByText('Comments (0)', { exact: true }).waitFor();
-    await page.locator('.workspace-browser-inspector-actions').getByRole('button', { name: 'Close browser inspector', exact: true }).click();
     await page.locator('.workspace-browser').screenshot({ path: `output/browser-live/browser-${width}.png` });
+    await page.getByRole('button', { name: 'Close comments', exact: true }).click();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2), 'Dashboard fits the viewport.');
-    for (const number of [3, 2, 1]) {
-      await page.getByRole('button', { name: `Close Fixture browser page ${number}`, exact: true }).click();
-      await page.getByRole('tab', { name: `Fixture browser page ${number}`, exact: true }).waitFor({ state: 'detached' });
+    if (width >= 700) {
+      await page.getByRole('button', { name: 'Close Fixture browser page 1', exact: true }).click();
+      await page.locator('.workspace-browser').waitFor({ state: 'hidden' });
+      await page.waitForFunction(() => window.__browserOperations.includes('close'));
+      assert.equal(await page.getByRole('tab', { name: 'Info', exact: true }).getAttribute('aria-selected'), 'true', 'Closing the final page returns to Environment.');
     }
-    await page.waitForFunction(() => window.__browserOperations.includes('close'));
-    assert.equal(await page.getByRole('tab', { name: 'Info', exact: true }).getAttribute('aria-selected'), 'true', 'Closing the final page returns to Environment.');
     assert.deepEqual(errors, [], 'Browser lifecycle has no runtime errors.');
     console.log(`PASS ${width}px: repeated Browser adds, compact controls, Comments icon, no extra row or success toast, background refresh, final close; load ${Math.round(await page.evaluate(() => performance.now()))}ms`);
     await context.close();

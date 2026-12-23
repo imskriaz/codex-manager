@@ -144,18 +144,10 @@ it('keeps task agent views mounted and cached messages available through refresh
   expect(source).not.toContain('Agent messages updated.');
 });
 
-it('keeps account center resize success and cancellation silent while reporting storage failure', () => {
-  const source = readFileSync('webview-src/dashboard/cliSessionsModal.tsx', 'utf8');
-  expect(source.match(/<SessionAccountFooter [^>]*onFeedback={props.onActionFeedback}/g)).toHaveLength(2);
-  expect(source).not.toContain('sizeNotice');
-  expect(source).not.toContain('Size saved');
-  expect(source).not.toContain('Resize cancelled');
-  expect(source).toContain("props.onFeedback({ level: 'warning', message: 'Size changed for this tab. Browser storage could not remember it.' })");
-});
 
 it('keeps startup recovery available without a floating interruption banner', () => {
   const source = readFileSync('webview-src/dashboard/main.tsx', 'utf8');
-  expect(source).toContain("onRetry={() => postMessageToHost({ type: 'dashboard:retry-connection' })}");
+  expect(source).toContain("postMessageToHost({ type: 'dashboard:retry-connection' })");
   expect(source).not.toContain('<WorkspaceConnectionBanner');
   expect(source).toContain('if (!snapshot)');
 });

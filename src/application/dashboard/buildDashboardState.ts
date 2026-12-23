@@ -49,6 +49,7 @@ import {
 } from "../../services/encryptedSync";
 import { waitWithin } from "../../utils/concurrency";
 import { claudeDashboardAccount } from './claudeAccount';
+import { antigravityDashboardAccount } from './antigravityAccount';
 import { apiDashboardAccounts } from './apiAccounts';
 import { getSqliteStateStore } from '../../storage/sqliteState';
 import { readCapacityHistory } from '../../storage/sqliteCapacityHistory';
@@ -68,10 +69,11 @@ export async function buildDashboardState(
 ): Promise<DashboardState> {
   const lang = settingsStore.resolveLanguage();
   const baseSettings = settingsStore.getDashboardSettings();
-  const [resolvedCodexAppPath, indexHealth, accounts] = await Promise.all([
+  const [resolvedCodexAppPath, indexHealth, accounts, antigravityAccount] = await Promise.all([
     waitWithin(resolveCodexAppLaunchPath(baseSettings.codexAppPath), 500, "Desktop app discovery is still loading").catch(() => undefined),
     waitWithin(repo.getIndexHealthSummary(), 4_000, "Account storage did not respond within 4 seconds. Saved accounts were preserved; retry shortly."),
-    waitWithin(repo.listAccounts(), 4_000, "Account storage did not respond within 4 seconds. Saved accounts were preserved; retry shortly.")
+    waitWithin(repo.listAccounts(), 4_000, "Account storage did not respond within 4 seconds. Saved accounts were preserved; retry shortly."),
+    antigravityDashboardAccount()
   ]);
   const settings = {
     ...baseSettings,
@@ -204,7 +206,7 @@ export async function buildDashboardState(
         queuedSwitch,
         pendingEnablementAccountIds.has(account.id)
       )
-    ).map(account => apiAccounts.some(api => api.provider === 'codex' && api.isActive) ? { ...account, isActive: false, isCurrentWindowAccount: false } : account), ...(claudeAccount ? [claudeAccount] : []), ...apiAccounts],
+    ).map(account => apiAccounts.some(api => api.provider === 'codex' && api.isActive) ? { ...account, isActive: false, isCurrentWindowAccount: false } : account), ...(claudeAccount ? [claudeAccount] : []), ...(antigravityAccount ? [antigravityAccount] : []), ...apiAccounts],
     connectedPeers
   };
 }

@@ -18,11 +18,11 @@ export function claudeDashboardAccount(): DashboardAccountViewModel | undefined 
     .sort((a, b) => b.checkedAt - a.checkedAt)[0];
   const metrics = (quota?.limits ?? []).map(limit => ({ key: limit.kind, label: limit.kind === 'five_hour' ? '5h' : limit.kind === 'seven_day' ? 'Weekly' : limit.kind.replace(/_/g, ' '),
     percentage: limit.resetsAt && limit.resetsAt * 1000 <= Date.now() || limit.usedPercent === undefined ? undefined : Math.max(0, 100 - limit.usedPercent),
-    resetAt: limit.resetsAt === undefined ? undefined : limit.resetsAt * 1000, visible: true }));
+    resetAt: limit.resetsAt, visible: true }));
   return { id: accountId(), provider: 'claude', displayName: 'Claude Code', email: nativeAccount.email,
     authProviderLabel: 'Claude', accountStructureLabel: 'Native Claude Code login', workspaceLabel: '', isTeamWorkspace: false,
-    subscriptionText: nativeAccount?.subscriptionType ?? 'Native login', subscriptionTitle: 'Managed by Claude Code',
-    addMethodLabel: 'Native Claude Code', addedAtLabel: '', planTypeLabel: nativeAccount?.subscriptionType ?? 'Claude',
+    subscriptionText: nativeAccount?.subscriptionType ?? 'Claude', subscriptionTitle: nativeAccount?.subscriptionType ?? 'Claude',
+    addMethodLabel: 'Claude', addedAtLabel: '', planTypeLabel: nativeAccount?.subscriptionType ?? 'Claude',
     isActive: false, switchQueued: false, isCurrentWindowAccount: false, enabled: false, queuePriority: false,
     tokenRefreshEnabled: false, canRefreshToken: false, showInStatusBar: false, canToggleStatusBar: false,
     statusToggleTitle: 'Choose a Claude model to use this native login', hasQuota402: false, healthKind: 'healthy',

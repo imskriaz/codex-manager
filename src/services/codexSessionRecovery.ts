@@ -30,14 +30,14 @@ export class CodexRecoveryHeldError extends Error {
 }
 
 /** Recheck after the native editor loads; never replace an active writer or resend after acceptance. */
-export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, origin: "user" | "automatic" | "queue" = "automatic", connection: "native" | "private" = vscode.env.appHost === "node" ? "private" : "native", preferredSurface?: DashboardCliSessionSummary['sessionSurface']): Promise<"running" | "continued" | "goal" | "idle"> {
+export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, origin: "user" | "automatic" | "queue" = "automatic", connection: "native" | "private" = vscode.env.appHost === "node" ? "private" : "native", preferredSurface?: DashboardCliSessionSummary['sessionSurface'], verifyRecoveredQuota?: () => Promise<boolean>): Promise<"running" | "continued" | "goal" | "idle"> {
   return runWithDebugOperation("session-resume", "Resume conversation",
-    () => resumeCodexSessionWorkInternal(sessionId, signal, origin, connection, preferredSurface),
+    () => resumeCodexSessionWorkInternal(sessionId, signal, origin, connection, preferredSurface, verifyRecoveredQuota),
     { sessionRef: toSessionLogRef(sessionId), origin, requestedConnection: connection, originalRuntime: preferredSurface ?? "unknown" },
     outcome => ({ outcome }));
 }
 
-function resumeCodexSessionWorkInternal(sessionId: string, signal: AbortSignal | undefined, origin: "user" | "automatic" | "queue", connection: "native" | "private", preferredSurface?: DashboardCliSessionSummary['sessionSurface']): Promise<"running" | "continued" | "goal" | "idle"> {
+function resumeCodexSessionWorkInternal(sessionId: string, signal: AbortSignal | undefined, origin: "user" | "automatic" | "queue", connection: "native" | "private", preferredSurface?: DashboardCliSessionSummary['sessionSurface'], verifyRecoveredQuota?: () => Promise<boolean>): Promise<"running" | "continued" | "goal" | "idle"> {
   try { assertRuntimeModuleEnabled('codex'); } catch (error) { return Promise.reject(error instanceof Error ? error : new Error(String(error))); }
   const home = resolveCodexHome();
   if (origin !== 'user' && hasPendingStandaloneQuotaRecovery(home, sessionId))
@@ -154,8 +154,14 @@ function resumeCodexSessionWorkInternal(sessionId: string, signal: AbortSignal |
       recordPersistentEvent("info", "session-resume", "Recovery skipped", { ...identity, origin, reason: "manual-stop", goalStatus });
       return "idle" as const;
     }
-    if (origin !== "user" && vscode.env.appHost === "node" && session.interrupted &&
-        (await readQuotaInterruptedCodexSessionIds(home, [sessionId], controller.signal)).includes(sessionId)) {
+    const quotaInterrupted = origin !== "user" && vscode.env.appHost === "node" && session.interrupted &&
+      (await readQuotaInterruptedCodexSessionIds(home, [sessionId], controller.signal)).includes(sessionId);
+    const verifyQuota = quotaInterrupted && verifyRecoveredQuota ? async () => {
+      const ready = await verifyRecoveredQuota();
+      controller.signal.throwIfAborted();
+      return ready && resolveCodexHome() === home && !hasPendingStandaloneQuotaRecovery(home, sessionId);
+    } : undefined;
+    if (quotaInterrupted && !verifyQuota) {
       throw new CodexRecoveryHeldError("original-runtime-required");
     }
     const explicitPause = session.goal?.status === "paused" && origin !== "user" ? isExplicitSessionGoalPause(home, session.id) : undefined;
@@ -183,21 +189,24 @@ function resumeCodexSessionWorkInternal(sessionId: string, signal: AbortSignal |
     };
     if (eligibleGoal) {
       if (useDesktopQueue) {
-        await resumeDesktopConversation(home, sessionId, CODEX_GOAL_CONTINUE_PROMPT, controller.signal);
+        await resumeDesktopConversation(home, sessionId, CODEX_GOAL_CONTINUE_PROMPT, controller.signal, verifyQuota ? async () => {
+          if (!await verifyQuota()) throw new Error("Quota is no longer verified. Recovery was retained.");
+          return undefined;
+        } : undefined);
         return 'continued' as const;
       }
       phase = "goal-continuation";
       recordPersistentEvent("info", "session-resume", "Goal recovery requested", { ...identity, origin, goalStatus, explicitPause, interrupted: session.interrupted === true, reason: recoverablePausedGoal && goalStatus === "paused" ? "interrupted-paused-goal" : "unfinished-goal", promptKind: "none", transport: privateFallback ? "private-app-server" : "official-native" });
       let outcome: Awaited<ReturnType<typeof resumeCodexSessionGoal>>;
       try {
-        outcome = await waitWithin(resumeCodexSessionGoal(session, controller.signal, origin === "user" ? "user" : "automatic", ...(privateFallback ? [true] as const : [])), 25_000, "Goal resume was not confirmed. Check Codex before retrying.", controller.signal);
+        outcome = await waitWithin(resumeCodexSessionGoal(session, controller.signal, origin === "user" ? "user" : "automatic", privateFallback, undefined, verifyQuota), 25_000, "Goal resume was not confirmed. Check Codex before retrying.", controller.signal);
       } catch (error) {
         if (privateFallback || controller.signal.aborted || !(error instanceof CodexNativeOwnerUnavailableError)) throw error;
         const verified = await verifyFallback();
         if (verified.status === 'running') { observeRunningCodexSession(verified); return 'running' as const; }
         phase = 'goal-continuation';
         route("private-app-server", "goal-native-owner-unavailable");
-        outcome = await waitWithin(resumeCodexSessionGoal(verified, controller.signal, origin === 'user' ? 'user' : 'automatic', true), 25_000, 'Private goal resume was not confirmed. Check Codex before retrying.', controller.signal);
+        outcome = await waitWithin(resumeCodexSessionGoal(verified, controller.signal, origin === 'user' ? 'user' : 'automatic', true, undefined, verifyQuota), 25_000, 'Private goal resume was not confirmed. Check Codex before retrying.', controller.signal);
       }
       if (outcome !== "started") return outcome;
       recordPersistentEvent("info", "session-resume", "Goal continuation accepted", identity);
@@ -221,10 +230,6 @@ function resumeCodexSessionWorkInternal(sessionId: string, signal: AbortSignal |
       return "idle" as const;
     }
     phase = "non-goal-continuation";
-    if (useDesktopQueue) {
-      await resumeDesktopConversation(home, sessionId, 'Continue if not completed', controller.signal);
-      return 'continued' as const;
-    }
     recordPersistentEvent("info", "session-resume", "Requesting non-goal continuation", { ...identity, origin, promptKind: "continue-if-not-completed", transport: privateFallback ? "private-app-server" : "official-native" });
     let accepted!: () => void;
     let didStart = false;
@@ -249,12 +254,14 @@ function resumeCodexSessionWorkInternal(sessionId: string, signal: AbortSignal |
         await verifyNoGoal(latest);
         const preference = readCodexSessionPreferences(home, [sessionId]).get(sessionId);
         if (preference?.manualStop || (origin === 'automatic' && (preference?.autoResume === false || preference?.queue))) return 'idle';
+        if (verifyQuota && !await verifyQuota()) throw new Error("Quota is no longer verified. Recovery was retained.");
         phase = 'non-goal-continuation';
         return undefined;
       });
       return outcome ?? 'continued' as const;
     };
     const startContinuation = async (current: DashboardCliSessionSummary, preferPrivate: boolean) => {
+      if (verifyQuota && !await verifyQuota()) throw new Error("Quota is no longer verified. Recovery was retained.");
       const turn = sendCodexCliSessionMessage({
         sessionId, text: "Continue if not completed", projectPath: current.projectPath,
         signal: controller.signal, onStarted: accepted, clearManualStop: origin === "user", interruptedOnly: true,
@@ -278,6 +285,11 @@ function resumeCodexSessionWorkInternal(sessionId: string, signal: AbortSignal |
       recordPersistentEvent("info", "session-resume", "Session completed before continuation; no prompt sent", identity);
       return "idle" as const;
     };
+    if (useDesktopQueue) {
+      if (verifyQuota) return queueAfterDesktopRecheck();
+      await resumeDesktopConversation(home, sessionId, 'Continue if not completed', controller.signal);
+      return 'continued' as const;
+    }
     try {
       return await startContinuation(session, privateFallback);
     } catch (error) {
@@ -292,6 +304,7 @@ function resumeCodexSessionWorkInternal(sessionId: string, signal: AbortSignal |
         return startContinuation(verified, true);
       }
       route("desktop-queue", "native-owner-unavailable");
+      if (verifyQuota) return queueAfterDesktopRecheck();
       await resumeDesktopConversation(home, sessionId, 'Continue if not completed', controller.signal);
       return 'continued' as const;
     }

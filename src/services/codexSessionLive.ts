@@ -1,6 +1,6 @@
 import { routedSessionId, presentProviderLive, providerRoutingSuppressed } from './sessionProviders';
 import { randomUUID } from "node:crypto";
-import type { DashboardCliSessionMessage, DashboardCodexSessionLiveState } from "../domain/dashboard/types";
+import type { DashboardCliSessionMessage, DashboardCodexSessionLiveState, WorkspaceSessionProvider } from "../domain/dashboard/types";
 import { CodexSessionLiveReducer, isNewerCodexSessionLiveState } from "../domain/codexSessionLive";
 import type { CodexAppServerRpc } from "./codexAppServerRpc";
 import { publishDashboardRealtime } from "./dashboardRealtime";
@@ -51,7 +51,7 @@ export function availableCodexSessionLiveSlots(): number {
 }
 
 /** Reserve capacity before thread/start or turn/start can mutate the provider. */
-export function reserveCodexSessionLive(provider: 'codex' | 'claude' = 'codex') {
+export function reserveCodexSessionLive(provider: WorkspaceSessionProvider = 'codex') {
   prune();
   if (activeSlots.size >= MAX_STREAMS) throw new Error("Codex Manager is already managing 30 turns. Stop a turn or wait for it to finish before starting another.");
   const streamId = randomUUID();

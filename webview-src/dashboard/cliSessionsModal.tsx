@@ -19,7 +19,7 @@ import { quotaOfflineMessage } from '../../src/domain/quotaAvailability';
 import { messageSessionPlan, sessionPlanMessage } from '../../src/domain/sessionPlan';
 import { SessionPlanChecklist } from './sessionPlan';
 import { ProjectPicker, isNamedProject } from './projectPicker';
-import { SystemPicker, SystemStatusRows, StatusIcon } from './systemPicker';
+import { SystemStatusRows, StatusIcon } from './systemPicker';
 import { userProjectLabel, userWorkspaceNotice, userSessionActivity, userCommandSummary, currentUserWorkspacePlan, currentUserWorkspaceQuestion, userToolSummary } from './userWorkspacePresentation';
 import { downloadWorkspaceFile, readWorkspaceFileBlob } from "./workspaceDownload";
 import { isSessionImageReference, isPreviewableSessionImage } from '../../src/domain/sessionImageSource';
@@ -29,7 +29,6 @@ import { WORKSPACE_TOOL_KINDS, type WorkspaceToolKind } from '../../src/domain/w
 import { readBrowserCache, writeBrowserCache } from './cliSessionCache';
 import { outsideWorkspaceFile, workspaceDocumentLink, workspaceRelativePath } from './workspaceFileLink';
 import { readCliSessionStarts, writeCliSessionStarts } from './cliSessionStarts';
-import { ACCOUNT_CENTER_SIZE_KEY, loadAccountCenterSize, type AccountCenterSize } from './preferences';
 import { CreateProjectModal } from './createProjectModal';
 import { EditProjectModal } from './editProjectModal';
 import { sessionQuestionText } from '../../src/domain/sessionQuestions';
@@ -90,6 +89,11 @@ import { ShareAccessReview, ShareLinkField } from "./shareControls";
 import type { ArtifactManagerRequest } from './sessionArtifacts';
 import { getSensitiveDisplayValue } from "./helpers";
 import { readCliComposerDraft, readLegacyCliComposerDraft, writeCliComposerDraft } from "./cliSessionCache";
+
+const SESSION_ACTIVITY_KINDS = new Set(['reasoning', 'plan', 'command', 'file-change', 'tool-call', 'collaboration', 'web-search', 'image', 'review', 'compaction', 'model-change', 'error']);
+function isPlainSessionMessage(message: Pick<DashboardCliSessionMessage, 'kind'>): boolean {
+  return !message.kind || message.kind === 'message' || !SESSION_ACTIVITY_KINDS.has(String(message.kind));
+}
 import { acknowledgeCliComposerDraft, canRestoreCliComposerDraft, cliComposerDraftKey, cliContextUsage, cliDraftChangesActiveTurnSettings, isCliSubmissionEcho, sameCliComposerDraft, resolveCliComposerSettings, restoreFailedCliComposerDraft, type CliComposerDraft, type CliSubmissionResult } from "./cliSessionComposerState";
 
 import type { DashboardLocalNotice } from './toast';
@@ -97,7 +101,7 @@ export type CliSessionFeedback = DashboardLocalNotice & { key: number };
 
 export function sessionQuotaWaitingMessage(session: DashboardCliSessionSummary | undefined, messages: DashboardCliSessionMessage[], live: DashboardCodexSessionLiveState | undefined, _accounts: DashboardAccountViewModel[], automatic: boolean, connected: boolean, running: boolean): string | undefined {
   if (!automatic || !session || session.archived || session.autoResumeEnabled === false || session.subAgent || session.parentSessionId || session.queueEnabled || session.queueError || running || session.status === 'unknown' || session.goal && !['active', 'usage_limited'].includes(session.goal.status)) return;
-  const latest = [...messages].reverse().find(message => message.role === 'user' || message.kind === 'error' || message.role === 'assistant' && (!message.kind || message.kind === 'message'));
+  const latest = [...messages].reverse().find(message => message.role === 'user' || message.kind === 'error' || message.role === 'assistant' && isPlainSessionMessage(message));
   const quotaFailure = live ? (live.status === 'failed' || live.status === 'disconnected') && isCodexQuotaInterruption(live.error ?? '') : latest?.kind === 'error' && isCodexQuotaInterruption(latest.text);
   if (!quotaFailure && session.goal?.status !== 'usage_limited') return;
   if (!connected) return 'Waiting for connection to check quota and resume automatically.';
@@ -107,7 +111,7 @@ type WorkspaceTab = WorkspaceToolTab | `agent:${string}` | `file:${string}` | `r
 type WorkspaceToolTab = "accounts" | "browser" | "env" | "git" | "terminal" | "files" | "reviews" | "agents";
 type WorkspaceFileDraft = { text: string; revision: string };
 type BrowserWorkspacePage = { id: string; url: string; title: string; revision: string; openedBy?: 'ai' | 'user' };
-type WorkspaceProjectState = { tabs: WorkspaceTab[]; active: WorkspaceTab; draft?: string; browserPages?: BrowserWorkspacePage[]; browserClosePageId?: string; browserPreviewPath?: string; browserUrl?: string; browserDownloadUrl?: string; browserActionNonce?: number; browserOpenNonce?: number; fileNotice?: DashboardNotice; fileDrafts?: Record<string, WorkspaceFileDraft>; commitDraft?: string; workspaceGitPending?: boolean; workspaceGitNotice?: string; gitPending?: { requestId: string; kind: 'commit' | 'push' }; gitNotice?: DashboardNotice };
+type WorkspaceProjectState = { tabs: WorkspaceTab[]; active: WorkspaceTab; activeAgentId?: string; activeAgentNonce?: number; draft?: string; browserPages?: BrowserWorkspacePage[]; browserClosePageId?: string; browserPreviewPath?: string; browserUrl?: string; browserDownloadUrl?: string; browserActionNonce?: number; browserOpenNonce?: number; fileNotice?: DashboardNotice; fileDrafts?: Record<string, WorkspaceFileDraft>; commitDraft?: string; workspaceGitPending?: boolean; workspaceGitNotice?: string; gitPending?: { requestId: string; kind: 'commit' | 'push' }; gitNotice?: DashboardNotice };
 const emptyWorkspaceProject = (): WorkspaceProjectState => ({ tabs: ['env'], active: 'env' });
 export type CliSessionSection = "active" | "archived";
 import { isCodexQuotaInterruption, canConfigureCodexSessionAutoResume, canResumeCodexSession, filterCliSessionsBySection, isCodexSessionInspectionNotice, isCodexCapacityInterruption, isCodexSessionRunning, isCodexSessionRunningForDisplay, codexGoalActivityLabel, normalizeCodexGoalStatus, normalizeCodexSessionGoal, stabilizeCliSessionOrder } from "../../src/domain/codexSessionState";
@@ -117,7 +121,7 @@ const CLI_DUPLICATE_SUBMISSION_WINDOW_MS = 15_000;
 
 export function getMessagePrompt(messages: DashboardCliSessionMessage[], id: string): string | undefined {
   const index = messages.findIndex((message) => message.id === id);
-  return index < 0 ? undefined : messages.slice(0, index + 1).reverse().find((message) => message.role === "user" && (!message.kind || message.kind === "message"))?.text;
+  return index < 0 ? undefined : messages.slice(0, index + 1).reverse().find((message) => message.role === "user" && isPlainSessionMessage(message))?.text;
 }
 
 export function getSessionGoal(messages: DashboardCliSessionMessage[]) {
@@ -279,12 +283,9 @@ export type CliSessionsPageProps = {
   logoUri?: string;
   onDashboard: () => void;
   onSettings: () => void;
-  switchingAccount: boolean;
   account?: DashboardAccountViewModel;
   localAccounts?: DashboardAccountViewModel[];
-  onSwitchAccount: (targetDeviceId?: string, accountId?: string) => void;
   onDashboardTarget?: (target: HTMLElement | null) => void;
-  renderAccounts?: () => preact.ComponentChildren;
   peers?: Array<{ id: string; name: string; connected: boolean; local?: boolean; sessionCount?: number; systemStatus?: import("../../src/domain/systemStatus").SystemStatus }>;
   selectedPeerId?: string;
   peerAccounts?: Record<string, DashboardAccountViewModel[]>;
@@ -469,7 +470,6 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     window.addEventListener('storage', changed);
     return () => window.removeEventListener('storage', changed);
   }, []);
-  const [accountCenterOpen, setAccountCenterOpen] = useState(false);
   const recoveryRead = useRef(props.onRefreshMessages); recoveryRead.current = props.onRefreshMessages;
   const connectionInterrupted = props.liveState?.status === 'disconnected' || isSessionConnectionFailure(props.messagesError ?? '') || isSessionConnectionFailure(props.messages.at(-1)?.kind === 'error' ? props.messages.at(-1)!.text : '');
   useEffect(() => {
@@ -716,7 +716,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
       const durable = pending && !value.text && !value.attachments.length ? { ...value, text: pending.text, attachments: pending.attachments } : value;
       void writeCliComposerDraft(key, durable).then((saved) => {
         if (saved || !durable.text && !durable.attachments.length) setDraftStorageError(previous => previous?.key === key ? undefined : previous);
-        else console.warn('Composer draft recovery storage is unavailable; the draft remains in this tab.');
+        else setDraftStorageError({ key, notice: { level: 'warning', message: 'Browser storage could not save your draft. Keep this tab open or copy your draft before closing.' } });
       });
     }
   }, [composerDrafts, draftReadyKeys]);
@@ -911,7 +911,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
         event.preventDefault();
         setRailCollapsed(true);
       } else if (event.key === "Tab") {
-        const controls = [...new Set([sidebarToggleRef.current, ...Array.from(sidebar?.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), a[href], [tabindex="0"]') ?? []), ...Array.from(document.querySelectorAll<HTMLElement>('.cli-account-menu button:not([disabled]), .cli-account-menu input, .cli-account-menu select, .cli-account-menu a[href]'))])]
+        const controls = [...new Set([sidebarToggleRef.current, ...Array.from(sidebar?.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), a[href], [tabindex="0"]') ?? [])])]
           .filter((element): element is HTMLElement => Boolean(element && element.getClientRects().length && getComputedStyle(element).visibility !== "hidden"));
         const first = controls[0];
         const last = controls[controls.length - 1];
@@ -980,7 +980,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
   const currentTurnRunning = Boolean(props.sending || ownedLiveTurn || isCodexSessionRunning(props.selectedSession));
   const transcriptRunning = isCliTranscriptRunning(props.selectedSession, props.liveState, props.sending);
   const composerPlan = useMemo(() => {
-    const fromEnd = [...props.messages].reverse().findIndex(message => message.role === 'user' && (!message.kind || message.kind === 'message'));
+    const fromEnd = [...props.messages].reverse().findIndex(message => message.role === 'user' && isPlainSessionMessage(message));
     const prompt = fromEnd < 0 ? 0 : props.messages.length - 1 - fromEnd;
     let message = props.messages.slice(prompt).reverse().find(message => messageSessionPlan(message));
     if(props.officeUser)message=currentUserWorkspacePlan(props.messages,props.liveState?.turnId,currentTurnRunning);
@@ -1058,10 +1058,18 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     if (kind === "accounts" || kind === "agents") return false;
     return officeFeatures.has("tasks");
   };
-  const contextTabs = contextProjectState.tabs.filter(contextTabAllowed);
-  const activeContextTab = contextTabAllowed(contextProjectState.active)
-    ? contextProjectState.active
+  const normalizedContextTabs: WorkspaceTab[] = [];
+  for (const tab of contextProjectState.tabs) {
+    const nextTab: WorkspaceTab = workspaceTabKind(tab) === 'agents' ? 'agents' : tab;
+    if (contextTabAllowed(nextTab) && !normalizedContextTabs.includes(nextTab)) normalizedContextTabs.push(nextTab);
+  }
+  const contextTabs = normalizedContextTabs;
+  const legacyActiveAgentId = workspaceTabKind(contextProjectState.active) === 'agents' ? workspaceTabPath(contextProjectState.active) : undefined;
+  const normalizedActiveTab: WorkspaceTab = workspaceTabKind(contextProjectState.active) === 'agents' ? 'agents' : contextProjectState.active;
+  const activeContextTab = contextTabAllowed(normalizedActiveTab)
+    ? normalizedActiveTab
     : contextTabs[0] ?? (officeFeatures?.has("files") ? "files" : officeFeatures?.has("browser") ? "browser" : "accounts");
+  const activeAgentId = contextProjectState.activeAgentId ?? legacyActiveAgentId;
   const toolsCollapsed = props.nativeWorkspace || contextCollapsed || (props.officeUser && !hasUserProjectContext) || (activeContextTab !== 'accounts' && ((!props.selectedSession && !(props.officeUser && userView==='library')) || props.dashboardMode === true));
   useLayoutEffect(() => {
     if (props.dashboardMode || props.taskBoardActive) return;
@@ -1228,10 +1236,32 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
       setContextAddOpen(false);
       return;
     }
+    if (tab === 'agents') {
+      setContextTabsByProject(current => {
+        const entry = current[contextProjectKey] ?? contextDefaults();
+        const tabs: WorkspaceTab[] = [...entry.tabs.filter(item => workspaceTabKind(item) !== 'agents'), 'agents'];
+        return {
+          ...current,
+          [contextProjectKey]: {
+            ...entry,
+            tabs,
+            active: 'agents',
+            ...(filePath ? { activeAgentId: filePath, activeAgentNonce: (entry.activeAgentNonce ?? 0) + 1 } : {})
+          }
+        };
+      });
+      if (filePath) {
+        const agent = relatedAgents.find(session => session.id === filePath);
+        if (agent) props.onReadAgent?.(agent);
+      }
+      setContextCollapsed(false);
+      setContextAddOpen(false);
+      return;
+    }
     const resolvedFilePath = filePath && tab === "files" ? workspaceRelativePath(filePath, toolProjectPath) : filePath;
-    const tabId: WorkspaceTab = resolvedFilePath ? `${tab === "agents" ? "agent" : tab === "files" ? "file" : "review"}:${resolvedFilePath}` : tab;
+    const tabId: WorkspaceTab = resolvedFilePath ? `${tab === "files" ? "file" : "review"}:${resolvedFilePath}` : tab;
     setContextTabs((current) => {
-      const withBase = current.includes(tab) || resolvedFilePath && tab !== 'agents' ? current : [...current, tab];
+      const withBase = current.includes(tab) || resolvedFilePath ? current : [...current, tab];
       return withBase.includes(tabId) ? withBase : [...withBase, tabId];
     });
     if (tab === "browser" && (browserUrl || browserDownloadUrl)) setContextTabsByProject(current => ({
@@ -1778,7 +1808,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                   return matches;
                 });
                 return { project, sessions };
-              }).filter(({ sessions }) => sessions.length > 0);
+               });
               const unassigned = pc.sessions.filter((session) => !assigned.has(session.id));
                if (unassigned.length > 0) projectGroups.push({ project: { id: `${pc.id}:recents`, label: "My Workspace", path: "" }, sessions: unassigned });
                return <section class="cli-pc-group" key={pc.id}>
@@ -1809,25 +1839,17 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
             <div class="workspace-dialog-fields"><p>Future work in this conversation will use the destination project folder.</p><div>Destination project<ProjectPicker label="Destination project" value={moveDestination} projects={composerProjects.filter(project => canonicalWebPath(project.path) !== canonicalWebPath(moveTarget?.projectPath ?? ''))} scope={moveTarget?.deviceId} disabled={props.connected === false} onChange={setMoveDestination} /></div><footer class="workspace-dialog-footer"><button type="button" disabled={!moveDestination || props.connected === false} onClick={() => { if (moveTarget) props.onMoveSession?.(moveTarget, moveDestination); setMoveTarget(undefined); }}>Move session</button></footer></div>
           </ModalShell>
           </div>
-          {props.officeUser ? <UserWorkspaceFooter user={props.officeUser} onSettings={()=>{if(mobileLayout)setRailCollapsed(true);props.onSettings();}} /> : <SessionAccountFooter hostConnected={props.hostConnected} systemInfoEnabled={props.systemInfoEnabled} onFeedback={props.onActionFeedback} onOpenPanel={() => openContextTab("accounts")} connected={props.connected} artifactRequest={artifactRequest}
+          {props.officeUser ? <UserWorkspaceFooter user={props.officeUser} onSettings={()=>{if(mobileLayout)setRailCollapsed(true);props.onSettings();}} /> : <SessionAccountFooter hostConnected={props.hostConnected} onOpenPanel={() => openContextTab("accounts")} connected={props.connected} artifactRequest={artifactRequest}
 
             account={props.account}
             privacyMode={props.privacyMode}
             showLogout={props.showLogout}
-            accounts={props.selectedPeerId && props.selectedPeerId !== localPeerId ? (props.peerAccounts?.[props.selectedPeerId] ?? []) : undefined}
-            localAccounts={props.localAccounts}
             peers={props.peers}
-            peerAccounts={props.peerAccounts}
             selectedPeerId={props.selectedPeerId}
-            onPeerChange={props.onPeerChange}
-            switching={props.switchingAccount}
             onDashboard={() => { if (mobileLayout) setRailCollapsed(true); props.onDashboard(); }}
             onSettings={() => { if (mobileLayout) setRailCollapsed(true); props.onSettings(); }}
-            renderAccounts={props.renderAccounts}
-            onSwitchAccount={(peerId, accountId) => { if (mobileLayout) setRailCollapsed(true); props.onSwitchAccount(peerId, accountId); }}
           />}
         </aside>
-        {accountCenterOpen && !props.officeUser ? <SessionAccountFooter hostConnected={props.hostConnected} systemInfoEnabled={props.systemInfoEnabled} onFeedback={props.onActionFeedback} connected={props.connected} artifactRequest={artifactRequest} standalone onClose={() => setAccountCenterOpen(false)}  account={props.account} privacyMode={props.privacyMode} showLogout={props.showLogout} accounts={props.selectedPeerId && props.selectedPeerId !== localPeerId ? (props.peerAccounts?.[props.selectedPeerId] ?? []) : undefined} localAccounts={props.localAccounts} peers={props.peers} peerAccounts={props.peerAccounts} selectedPeerId={props.selectedPeerId} onPeerChange={props.onPeerChange} switching={props.switchingAccount} onDashboard={props.onDashboard} onSettings={props.onSettings} onSwitchAccount={props.onSwitchAccount} renderAccounts={props.renderAccounts} /> : null}
         <PanelResizeHandle
           label="Resize sessions sidebar"
           value={layout.railWidth}
@@ -1856,7 +1878,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                 onBack={returnToSessionList}
                 onRename={props.onRename}
                 onFork={props.onFork}
-                onOpenInCodex={props.nativeWorkspace || props.standalone || props.selectedSession?.provider === 'claude' ? undefined : () => props.onOpenInCodex(props.selectedSession!)}
+                onOpenInCodex={props.nativeWorkspace || props.standalone || props.selectedSession?.provider === 'claude' || props.selectedSession?.provider === 'antigravity' ? undefined : () => props.onOpenInCodex(props.selectedSession!)}
                 onCopyLink={props.onCopyLink}
                 onOpenInBrowser={props.onOpenInBrowser}
                 onShare={() => setShareOpen(true)}
@@ -1960,7 +1982,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                   permissionProfile={access.profile}
                   autoApprove={access.autoApprove} onAutoApprove={enabled => access.change(undefined, enabled)}
                   followUpMode={followUpMode} onFollowUpMode={mode => updateDraftSettings({ followUpMode: mode })}
-                  sessionSettings={!props.officeUser && props.selectedSession?.provider !== 'claude' ? <ComposerSessionSettings session={props.selectedSession} autoResume={props.autoResumeEnabled ? props.selectedSession.autoResumeEnabled !== false : props.selectedSession.autoResumeEnabled === true} disabled={props.connected === false || (props.isSessionPending?.(props.selectedSession) ?? props.mutating)} running={currentTurnRunning} onAutoResume={props.onAutoResume} onQueue={props.onQueue} /> : undefined}
+                  sessionSettings={!props.officeUser && props.selectedSession?.provider !== 'claude' && props.selectedSession?.provider !== 'antigravity' ? <ComposerSessionSettings session={props.selectedSession} autoResume={props.autoResumeEnabled ? props.selectedSession.autoResumeEnabled !== false : props.selectedSession.autoResumeEnabled === true} disabled={props.connected === false || (props.isSessionPending?.(props.selectedSession) ?? props.mutating)} running={currentTurnRunning} onAutoResume={props.onAutoResume} onQueue={props.onQueue} /> : undefined}
                   fullAccessOnly={standaloneLocal}
                   accessDisabled={props.connected === false || access.pending || props.selectedSession.status === "unknown"}
                   accessStatus={access.status ?? (standaloneLocal ? 'Standalone uses Full access. Auto approve applies to the next turn.' : undefined)}
@@ -2094,6 +2116,8 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
           onCompareBranch={() => props.onRefreshEnvironment(toolProjectPath, true)}
           onShowTurnReview={() => setBranchReview(false)}
           agentSessions={relatedAgents}
+          activeAgentId={activeAgentId}
+          activeAgentNonce={contextProjectState.activeAgentNonce}
           agentMessages={props.agentMessages ?? {}}
           onReadAgent={props.onReadAgent}
           readError={props.workspaceReadErrors?.[workspaceTabPath(activeContextTab) ? `file:${workspaceTabPath(activeContextTab)}` : 'listWorkspaceFiles:']}
@@ -2122,6 +2146,11 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
             }
             if (tab.startsWith('browser:')) {
               setContextTabsByProject(current => ({ ...current, [contextProjectKey]: { ...(current[contextProjectKey] ?? contextDefaults()), browserClosePageId: workspaceTabPath(tab) } }));
+              return;
+            }
+            if (tab === 'agents') {
+              const next = contextTabs.filter((item) => workspaceTabKind(item) !== 'agents');
+              setContextTabsByProject(current => ({ ...current, [contextProjectKey]: { ...(current[contextProjectKey] ?? contextDefaults()), tabs: next, active: activeContextTab === tab ? 'env' : activeContextTab, activeAgentId: undefined } }));
               return;
             }
             const next = contextTabs.filter((item) => item !== tab); setContextTabs(next); if (activeContextTab === tab) setActiveContextTab('env');
@@ -2309,8 +2338,9 @@ export function Composer(props: {
   const modelChoices = props.models.length > 0 ? props.models : [{ id: props.model ?? "", label: props.model ?? "Default model", reasoningEfforts: props.reasoningOptions }];
   const selectedModel = modelChoices.find((option) => option.id === props.model) ?? modelChoices[0];
   const hasClaudeModels = modelChoices.some((option) => option.provider === "claude");
-  const runtimeName = selectedModel?.provider === 'claude' || props.model?.startsWith('claude-code/') ? 'Claude' : 'Codex';
-  const modelOption = (option: typeof modelChoices[number]) => <option value={option.id} key={option.id}>{codexModelLabel(option.label)}</option>;
+  const hasAntigravityModels = modelChoices.some((option) => option.provider === "antigravity");
+  const runtimeName = selectedModel?.provider === 'claude' || props.model?.startsWith('claude-code/') ? 'Claude' : selectedModel?.provider === 'antigravity' || props.model?.startsWith('antigravity/') ? 'Antigravity' : 'Codex';
+  const modelOption = (option: typeof modelChoices[number]) => <option value={option.id} key={option.id}>{option.label}</option>;
   const supportedReasoningChoices = selectedModel?.provider === 'claude' && !selectedModel.reasoningEfforts.length ? ['auto'] : selectedModel?.reasoningEfforts.length ? selectedModel.reasoningEfforts : props.reasoningOptions.length ? props.reasoningOptions : ["medium"];
   const reasoningChoices = props.reasoningEffort && !supportedReasoningChoices.includes(props.reasoningEffort) ? [...supportedReasoningChoices, props.reasoningEffort] : supportedReasoningChoices;
   const selectedReasoning = reasoningChoices.includes(props.reasoningEffort ?? "")
@@ -2355,7 +2385,7 @@ export function Composer(props: {
         {optionsOpen ? <div ref={optionsPanelRef} id={optionsId} class="cli-composer-options is-compact" popover="manual" role="group" aria-label="Message settings">
           <header><strong>{props.simple ? "Assistant settings" : "Message settings"}</strong><button type="button" aria-label="Close message settings" onClick={closeOptions}><CloseIcon /></button></header>
           <div class="cli-options-grid">
-            <label title={props.sending ? "Changes apply to the next turn" : props.modelDisabled ? "Stop the active turn before changing model or provider" : undefined}><span>Model</span><select name="model" value={props.simple?props.model??"":selectedModel?.id??""} aria-label="Model" disabled={props.modelDisabled === true && !props.sending} title={props.sending ? "Changes apply to the next turn" : props.modelDisabled ? props.simple?"Stop the active turn before changing mode":"Stop the active turn before changing provider or model" : undefined} onChange={(event) => props.onModel(event.currentTarget.value)}>{props.simple&&!props.model?<option value="" disabled>Choose a model</option>:null}{props.simple ? modelChoices.map(option => <option key={option.id} value={option.id}>{props.automaticModels?(presentation.profileLabels[option.id as keyof typeof presentation.profileLabels]??option.label):(codexModelLabel(option.label)??option.id)}</option>) : hasClaudeModels ? <><optgroup label="OpenAI">{modelChoices.filter(option => option.provider !== "claude").map(modelOption)}</optgroup><optgroup label="Claude">{modelChoices.filter(option => option.provider === "claude").map(modelOption)}</optgroup></> : modelChoices.map(modelOption)}</select></label>
+            <label title={props.sending ? "Changes apply to the next turn" : props.modelDisabled ? "Stop the active turn before changing model or provider" : undefined}><span>Model</span><select name="model" value={props.simple?props.model??"":selectedModel?.id??""} aria-label="Model" disabled={props.modelDisabled === true && !props.sending} title={props.sending ? "Changes apply to the next turn" : props.modelDisabled ? props.simple?"Stop the active turn before changing mode":"Stop the active turn before changing provider or model" : undefined} onChange={(event) => props.onModel(event.currentTarget.value)}>{props.simple&&!props.model?<option value="" disabled>Choose a model</option>:null}{props.simple ? modelChoices.map(option => <option key={option.id} value={option.id}>{props.automaticModels?(presentation.profileLabels[option.id as keyof typeof presentation.profileLabels]??option.label):(codexModelLabel(option.label)??option.id)}</option>) : hasClaudeModels || hasAntigravityModels ? <><optgroup label="OpenAI">{modelChoices.filter(option => option.provider !== "claude" && option.provider !== "antigravity").map(modelOption)}</optgroup>{hasClaudeModels ? <optgroup label="Claude">{modelChoices.filter(option => option.provider === "claude").map(modelOption)}</optgroup> : null}{hasAntigravityModels ? <optgroup label="Antigravity">{modelChoices.filter(option => option.provider === "antigravity").map(modelOption)}</optgroup> : null}</> : modelChoices.map(modelOption)}</select></label>
             <label title={props.sending ? "Changes apply to the next turn" : undefined}><span>{props.simple?'Thinking':'Reasoning'}</span><select name="reasoning-effort" value={props.automaticModels&&props.model==='auto'?'auto':selectedReasoning??''} aria-label={props.simple?'Thinking':'Reasoning'} disabled={props.automaticModels&&props.model==='auto'||selectedModel?.provider==='claude'&&!selectedModel.reasoningEfforts.length} title={props.sending ? "Changes apply to the next turn" : undefined} onChange={event=>props.onReasoning(event.currentTarget.value)}>{props.automaticModels&&props.model==='auto'?<option value="auto">{presentation.thinkingLabels['auto']}</option>:reasoningChoices.map(effort=><option value={effort} key={effort}>{props.simple?presentation.thinkingLabels[effort]??effort:effort==='xhigh'?'Extra high':capitalize(effort)}{!supportedReasoningChoices.includes(effort) ? ' (not supported)' : ''}</option>)}</select></label>
             {props.simple && props.projects.some(project=>project.localFolder && project.path===props.projectPath) ? <LocalFolderPermissionControl key={props.projectPath} project={props.projectPath!} onPermission={setFolderPermission} onFeedback={props.onFeedback}/> : null}
             {!props.simple?<>
@@ -2418,10 +2448,10 @@ export function SessionMessage({ message, logoUri, turnCopyText, onActionFeedbac
   const inheritedFeedback = useContext(SessionFeedbackContext);
   const feedback = onActionFeedback ?? inheritedFeedback;
   const text = questionContent ? sessionQuestionText(message) : message.text;
-  const renderedText = (!message.kind || message.kind === 'message') && message.role !== 'user' ? <MarkdownMessage text={text} onOpenFile={onOpenFile} onFeedback={feedback} /> : text;
+  const renderedText = isPlainSessionMessage(message) && message.role !== 'user' ? <MarkdownMessage text={text} onOpenFile={onOpenFile} onFeedback={feedback} /> : text;
   const images = uniqueMessageImages(message);
   const questionReplies = useMemo(() => message.role === "user" ? parseQuestionReply(message.text) : undefined, [message.text, message.role]);
-  if (!message.kind || message.kind === "message") {
+  if (isPlainSessionMessage(message)) {
     const isUser = message.role === "user";
     return <article tabIndex={0} onPointerDown={(event) => { if (event.pointerType === "touch" && !(event.target as Element).closest("button,a,input,textarea,select")) event.currentTarget.focus({ preventScroll: true }); }} aria-label={`${isUser ? "Your" : privateWorkspace ? "Assistant" : "Codex"} message; focus for actions`} class={`cli-session-message is-${message.role ?? "assistant"} ${turnCopyText ? "has-turn-copy" : ""}`}><div class="cli-session-avatar">{isUser ? "Y" : logoUri ? <img src={logoUri} alt="" aria-hidden="true" /> : <CodexSessionIcon />}</div><div class="cli-session-message-body"><div class="cli-session-message-head"><strong>{isUser ? "You" : privateWorkspace ? "Assistant" : "Codex"}</strong><time>{formatTime(message.timestamp)}</time></div>{questionReplies ? <div class="cli-question-replies" aria-label="Answered questions">{questionReplies.map((reply, index) => <div class="cli-question-reply" key={`${index}-${reply.question}`}><small>Answered question</small><strong>{reply.question}</strong><span>{reply.answer}</span></div>)}</div> : message.text ? isUser ? <UserMessageText text={message.text} /> : <div class="cli-session-message-text">{renderedText}</div> : null}{questionContent}{message.textAttachments?.length ? <div class="cli-message-text-attachments">{message.textAttachments.map((file, index) => <details key={index}><summary>{file.name}</summary><pre>{file.text}</pre></details>)}</div> : null}{images.length ? <div class="cli-session-images">{images.map((image, index) => <ImagePreview key={`${image.src}-${index}`} image={image} index={index} images={images} />)}</div> : null}{message.text || turnCopyText ? <div class="cli-message-actions" role="group" aria-label="Message actions"><span class="cli-message-action-menu"><TurnCopyButton text={turnCopyText || message.text} label={turnCopyText && turnCopyText !== message.text ? "Copy turn" : "Copy message"} onActionFeedback={onActionFeedback} />{onDraftMessage && message.text ? <><button type="button" aria-label="Quote" title="Quote" onClick={() => onDraftMessage(message.text, true)}><QuoteIcon /></button>{isUser ? <button type="button" aria-label="Edit and resend" title="Edit and resend" onClick={() => onDraftMessage(message.text, false)}><PencilIcon /></button> : turnCopyText && onRetryPrompt ? <button type="button" aria-label="Retry prompt" title="Retry prompt" onClick={onRetryPrompt}><RetryIcon /></button> : null}</> : null}</span></div> : null}</div></article>;
   }
@@ -2440,7 +2470,7 @@ const SessionLinkContext = createContext<{ privateWorkspace?:boolean; connected?
 function uniqueMessageImages(message: DashboardCliSessionMessage): SessionImage[] {
   const seen = new Set<string>();
   const inline = new Set<string>();
-  if ((!message.kind || message.kind === 'message') && message.role !== 'user' && message.text.includes('![')) {
+  if (isPlainSessionMessage(message) && message.role !== 'user' && message.text.includes('![')) {
     const visit = (tokens: ReturnType<typeof markdownRenderer.parse>) => {
       for (const token of tokens) {
         if (token.type === 'image') { const src = token.attrGet('src'); if (typeof src === 'string' && src) inline.add(src); }
@@ -2463,7 +2493,7 @@ export function collectSessionImages(messages: DashboardCliSessionMessage[]): Se
   const add = (image: SessionImage) => { if (image.src && !images.has(image.src)) images.set(image.src, image); };
   for (const message of messages) {
     for (const image of message.images ?? []) add(image);
-    if ((!message.kind || message.kind === 'message') && message.role !== 'user' && message.text.includes('![')) {
+    if (isPlainSessionMessage(message) && message.role !== 'user' && message.text.includes('![')) {
       const visit = (tokens: ReturnType<typeof markdownRenderer.parse>) => {
         for (const token of tokens) {
           if (token.type === 'image') { const src = token.attrGet('src'); if (typeof src === 'string' && src) add({ src, alt: token.content }); }
@@ -3005,8 +3035,8 @@ export function getCompletedTurnCopyText(messages: DashboardCliSessionMessage[],
     lastAssistantMessageId = undefined;
   };
   for (const message of messages) {
-    if (message.role === "user" && (!message.kind || message.kind === "message")) completeTurn();
-    else if (message.role === "assistant" && (!message.kind || message.kind === "message") && message.text.trim()) {
+    if (message.role === "user" && isPlainSessionMessage(message)) completeTurn();
+    else if (message.role === "assistant" && isPlainSessionMessage(message) && message.text.trim()) {
       assistantTexts.push(message.text.trim());
       lastAssistantMessageId = message.id;
     }
@@ -3039,7 +3069,7 @@ export function consolidateSessionMessages(messages: DashboardCliSessionMessage[
     turn = [];
   };
   for (const message of messages) {
-    if ((!message.kind || message.kind === "message") && message.role === "user") {
+    if (isPlainSessionMessage(message) && message.role === "user") {
       flushTurn();
       result.push(message);
     } else turn.push(message);
@@ -3078,7 +3108,7 @@ export function groupCompletedTurns(items: ConsolidatedSessionItem[], running: b
 }
 
 export function summarizeTurnChanges(messages: DashboardCliSessionMessage[], turnId?: string) {
-  const promptOffset = [...messages].reverse().findIndex(message => message.role === "user" && (!message.kind || message.kind === "message"));
+  const promptOffset = [...messages].reverse().findIndex(message => message.role === "user" && isPlainSessionMessage(message));
   const prompt = promptOffset < 0 ? -1 : messages.length - 1 - promptOffset;
   const activeTurnId = turnId ?? messages[prompt]?.turnId;
   const matched = activeTurnId ? messages.findIndex(message => message.turnId === activeTurnId) : -1;
@@ -3129,7 +3159,7 @@ function CompletedTurn({ turn, logoUri, onActionFeedback, onDraftMessage, onRetr
   const start = Date.parse(turn.startedAt ?? messages.find((message) => message.timestamp)?.timestamp ?? "");
   const end = Date.parse(turn.answer.timestamp ?? messages.filter((message) => message.timestamp).at(-1)?.timestamp ?? "");
   const duration = Number.isFinite(start) && Number.isFinite(end) && end >= start ? end - start : undefined;
-  const turnCopy = [...messages, turn.answer].filter((message) => message.role === "assistant" && (!message.kind || message.kind === "message")).map((message) => message.text).join("\n\n");
+  const turnCopy = [...messages, turn.answer].filter((message) => message.role === "assistant" && isPlainSessionMessage(message)).map((message) => message.text).join("\n\n");
   const workItems = turn.items.filter(item => 'messages' in item || !messageSessionPlan(item));
   const work = workItems.map(item => "messages" in item
     ? <ActivityGroup key={item.id} messages={item.messages} onOpenFile={onOpenFile} onOpenReviews={onOpenReviews} />
@@ -3243,7 +3273,6 @@ function WorkspaceContextPanel(props: {
   presentation?:PublicOfficePresentation;
   officeFeatures?: string[];
   onDashboardTarget?: (target: HTMLElement | null) => void;
-  renderAccounts?: () => preact.ComponentChildren;
   onBrowserInstruction: (text: string, image?: string, images?: string[]) => void;
   hideTerminal?: boolean;
   standalone?: boolean;
@@ -3307,6 +3336,8 @@ function WorkspaceContextPanel(props: {
   onCompareBranch: () => void;
   onShowTurnReview: () => void;
   agentSessions: DashboardCliSessionSummary[];
+  activeAgentId?: string;
+  activeAgentNonce?: number;
   agentMessages: Record<string, { messages?: DashboardCliSessionMessage[]; error?: string; loading?: boolean }>;
   onReadAgent?: (agent: DashboardCliSessionSummary) => void;
   filesLoading: boolean;
@@ -3396,7 +3427,7 @@ function WorkspaceContextPanel(props: {
     {!props.collapsed && props.activeTab === 'accounts' ? <section class="workspace-dashboard" aria-label="Dashboard" ref={props.onDashboardTarget} /> : null}
     <div hidden={props.collapsed || activeKind !== 'browser'} style={{ height: '100%' }}>{props.browserSessionActive ? <WorkspaceBrowser privateWorkspace={!!props.officeFeatures} key={props.scopeKey} sessionId={props.session?.id} active={!props.collapsed && activeKind === 'browser'} onInstruction={props.onBrowserInstruction} projectPath={props.projectPath} targetDeviceId={props.targetDeviceId} initialPageId={activeKind === 'browser' ? activePath ?? '' : undefined} closePageId={props.browserClosePageId} initialUrl={props.officeFeatures ? props.browserPreviewPath || props.browserUrl : props.browserUrl} downloadUrl={props.browserDownloadUrl} actionNonce={props.browserActionNonce} onUrlHandled={props.onBrowserUrlHandled} openPageNonce={props.browserOpenNonce} onOpenPageHandled={props.onBrowserOpenHandled} connected={props.connected !== false} onClosePageHandled={() => props.onBrowserCloseHandled()} onPagesChange={props.onBrowserPagesChange} onPageSelected={props.onBrowserPageSelected} onFeedback={props.onFeedback} /> : null}</div>
     {!props.collapsed && props.activeTab === 'env' ? <WorkspaceEnvironmentView presentation={props.presentation} officeFeatures={props.officeFeatures} hideTerminal={props.hideTerminal} standalone={props.standalone} targetDeviceId={props.targetDeviceId} liveState={props.liveState} autoResumeEnabled={props.autoResumeEnabled} systemName={props.systemName} systemInfoEnabled={props.systemInfoEnabled} systemStatus={props.systemStatus} environment={props.environment} session={props.session} projectPath={props.projectPath} connected={props.connected !== false} loading={props.environmentLoading} terminals={props.terminals} agents={props.agentSessions} editedFiles={props.fileChanges.length} dirtyFiles={Object.entries(props.fileDrafts).filter(([path, draft]) => draft.text !== props.filesByPath[path]?.content).length} onRefresh={() => props.onRefreshEnvironment()} onOpen={props.onAdd} /> : !props.collapsed && props.activeTab === 'git' ? <WorkspaceGit onFeedback={props.onFeedback} key={props.scopeKey} draft={props.commitDraft} onDraft={props.onCommitDraft} pending={props.workspaceGitPending} notice={props.workspaceGitNotice} onPending={props.onWorkspaceGitPending} projectPath={props.projectPath} targetDeviceId={props.targetDeviceId} connected={props.connected !== false} onOpenFile={path => props.onAdd('files', path)} renderDiff={diff => <DiffPreview diff={diff} />} /> : null}
-    <div hidden={props.collapsed || activeKind !== 'agents'} class="cli-agent-panel">{props.tabs.some(tab => workspaceTabKind(tab) === 'agents') ? <AgentWorkspace key={props.scopeKey} active={!props.collapsed && activeKind === 'agents'} connected={props.connected} sessions={props.agentSessions} data={props.agentMessages} activeId={activeKind === 'agents' ? activePath : undefined} onRefresh={props.onReadAgent} onFeedback={props.onFeedback} /> : null}</div>
+    <div hidden={props.collapsed || activeKind !== 'agents'} class="cli-agent-panel">{props.tabs.some(tab => workspaceTabKind(tab) === 'agents') ? <AgentWorkspace key={props.scopeKey} active={!props.collapsed && activeKind === 'agents'} connected={props.connected} sessions={props.agentSessions} data={props.agentMessages} activeId={props.activeAgentId} selectionNonce={props.activeAgentNonce} onRefresh={props.onReadAgent} onFeedback={props.onFeedback} /> : null}</div>
     {!props.collapsed && props.tabs.includes(props.activeTab) && props.activeTab === "terminal" ? <WorkspaceTerminal key={props.scopeKey} standalone={props.standalone && !props.targetDeviceId} projectPath={props.projectPath} targetDeviceId={props.targetDeviceId} connected={props.connected !== false} terminals={props.terminals} onList={props.onListTerminals} onFocus={props.onFocusTerminal} /> : !props.collapsed && props.tabs.includes(props.activeTab) && activeKind === "files" ? <WorkspaceFilesView targetDeviceId={props.targetDeviceId} projectPath={props.projectPath} key={props.scopeKey} drafts={props.fileDrafts} notice={props.fileNotice} onDraft={props.onFileDraft} connected={props.connected} files={props.files} filesByPath={props.filesByPath} file={activePath ? Object.values(props.filesByPath).find((candidate) => canonicalWebPath(candidate.path) === canonicalWebPath(activePath)) : undefined} activePath={activePath} readError={props.readError} loading={props.filesLoading} fileLoading={props.fileLoading} saving={props.fileSaving} onRefresh={props.onListFiles} onOpenFile={(filePath) => props.onAdd("files", filePath)} onDeleteFile={props.onDeleteFile} onClearFile={props.onClearFile} onFeedback={props.onFeedback} onSave={props.onSaveFile} /> : !props.collapsed && props.tabs.includes(props.activeTab) && activeKind === "reviews" ? props.branchReview && !activePath ? <BranchComparison environment={props.branchEnvironment} loading={props.comparisonLoading} onRefresh={props.onCompareBranch} onShowTurnReview={props.onShowTurnReview} /> : <WorkspaceReviewsView changes={props.fileChanges} activePath={activePath} onOpenFile={(filePath) => props.onAdd("files", filePath)} onOpenReview={(filePath) => props.onAdd("reviews", filePath)} onFeedback={props.onFeedback} /> : null}
     </div>
   </aside>;
@@ -3407,7 +3438,7 @@ function BranchComparison(props: { environment?: DashboardWorkspaceEnvironment; 
   return <div class="cli-reviews-view cli-branch-comparison"><header><ReviewIcon /><span><strong>Compare branch</strong><small>{props.environment?.branchDiffBase ? `Against ${props.environment.branchDiffBase}` : "Git comparison"}</small></span><IconButton label="Show turn changes" onClick={props.onShowTurnReview}><ReviewIcon /></IconButton></header>{props.loading ? <div class="cli-context-empty" role="status"><span class="cli-live-spinner" />Comparing branch…</div> : diff !== undefined ? <>{props.environment?.branchDiffTruncated ? <p role="status">Preview limited. Open the repository in VS Code for the full diff.</p> : null}{diff.trim() ? <DiffPreview diff={diff} /> : <div class="cli-context-empty" role="status">No tracked differences from {props.environment?.branchDiffBase ?? "the comparison base"}.</div>}</> : <div class="cli-context-empty" role="status">Comparison unavailable. Reopen this view to retry.</div>}</div>;
 }
 
-export function AgentWorkspace(props: { persistenceKey?: string; connected?: boolean; active?: boolean; sessions: DashboardCliSessionSummary[]; data: Record<string, { messages?: DashboardCliSessionMessage[]; error?: string; loading?: boolean }>; activeId?: string; renderConversation?: (session: DashboardCliSessionSummary, messages: DashboardCliSessionMessage[]) => preact.ComponentChildren; onRefresh?: (agent: DashboardCliSessionSummary, automatic?: boolean) => void; onFeedback: (notice: DashboardNotice) => void }) {
+export function AgentWorkspace(props: { persistenceKey?: string; connected?: boolean; active?: boolean; sessions: DashboardCliSessionSummary[]; data: Record<string, { messages?: DashboardCliSessionMessage[]; error?: string; loading?: boolean }>; activeId?: string; selectionNonce?: number; renderConversation?: (session: DashboardCliSessionSummary, messages: DashboardCliSessionMessage[]) => preact.ComponentChildren; onRefresh?: (agent: DashboardCliSessionSummary, automatic?: boolean) => void; onFeedback: (notice: DashboardNotice) => void }) {
   const parentNavigation = useContext(SessionAgentContext);
   const selectionTouched = useRef(false);
   useEffect(() => {
@@ -3433,7 +3464,7 @@ export function AgentWorkspace(props: { persistenceKey?: string; connected?: boo
       if (!saved) props.onFeedback({ level: 'warning', message: 'View kept for this visit. Device storage is unavailable.' });
     });
   };
-  useEffect(() => { if (props.activeId !== undefined) open(props.activeId); }, [props.activeId]);
+  useEffect(() => { if (props.activeId !== undefined) open(props.activeId); }, [props.activeId, props.selectionNonce]);
   const tabs = opened.map(item => props.sessions.find(current => current.id === item.id) ?? { ...item, status: 'unknown' as const });
   const agent = props.sessions.find(item => item.id === activeId) ?? tabs.find(item => item.id === activeId);
   const state = agent ? props.data[cliSessionTargetKey(agent)] : undefined;
@@ -3680,62 +3711,17 @@ function UserWorkspaceFooter(props: { user: import('../../src/domain/dashboard/t
 
 function SessionAccountFooter(props: {
   artifactRequest: ArtifactManagerRequest;
-  onOpenPanel?: () => void;
-  systemInfoEnabled?: boolean;
+  onOpenPanel: () => void;
   hostConnected?: boolean;
   connected?: boolean;
-  onFeedback: (notice: DashboardNotice) => void;
   account?: DashboardAccountViewModel;
   privacyMode: boolean;
   showLogout?: boolean;
-  accounts?: DashboardAccountViewModel[];
-  localAccounts?: DashboardAccountViewModel[];
   peers?: Array<{ id: string; name: string; connected: boolean; local?: boolean; sessionCount?: number; systemStatus?: import("../../src/domain/systemStatus").SystemStatus }>;
-  peerAccounts?: Record<string, DashboardAccountViewModel[]>;
   selectedPeerId?: string;
-  onPeerChange?: (peerId: string) => void;
-  switching: boolean;
-  onSwitchAccount: (targetDeviceId?: string, accountId?: string) => void;
-  renderAccounts?: () => preact.ComponentChildren;
   onDashboard: () => void;
   onSettings: () => void;
-  standalone?: boolean;
-  onClose?: () => void;
 }) {
-  const [mobile, setMobile] = useState(() => window.matchMedia('(max-width: 760px)').matches);
-  useEffect(() => {
-    const query = window.matchMedia('(max-width: 760px)');
-    const changed = () => setMobile(query.matches);
-    query.addEventListener('change', changed);
-    return () => query.removeEventListener('change', changed);
-  }, []);
-  const [size, setSize] = useState(loadAccountCenterSize);
-  const resizing = useRef<{ id: number; x: number; y: number; width: number; height: number; previous?: AccountCenterSize }>();
-  const resized = useRef(size);
-  const [position, setPosition] = useState<{ left: number; top: number }>();
-  const moving = useRef<{ id: number; x: number; y: number; left: number; top: number; previous?: { left: number; top: number } }>();
-  const move = (left: number, top: number) => {
-    const bounds = menuRef.current?.getBoundingClientRect();
-    if (!bounds) return;
-    const zoom = Number(document.body.style.zoom) || 1;
-    const next = { left: Math.max(8, Math.min(innerWidth - bounds.width - 8, left)) / zoom, top: Math.max(8, Math.min(innerHeight - bounds.height - 8, top)) / zoom };
-    setPosition(current => current?.left === next.left && current.top === next.top ? current : next);
-  };
-  const resize = (width: number, height: number) => {
-    const next = { width: Math.round(Math.max(Math.min(280, innerWidth - 24), Math.min(innerWidth - 24, width))), height: Math.round(Math.max(Math.min(240, innerHeight - 24), Math.min(innerHeight - 24, height))) };
-    resized.current = next; setSize(next);
-  };
-  const saveSize = () => {
-    if (!resized.current) return;
-    try { window.localStorage.setItem(ACCOUNT_CENTER_SIZE_KEY, JSON.stringify(resized.current)); }
-    catch { props.onFeedback({ level: 'warning', message: 'Size changed for this tab. Browser storage could not remember it.' }); }
-  };
-  const [open, setOpen] = useState(Boolean(props.standalone));
-  const [systemPickerOpen, setSystemPickerOpen] = useState(false);
-  const systemPickerTrigger = useRef<HTMLButtonElement>(null);
-  const rootRef = useRef<HTMLElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const focusSearchOnOpen = useRef(false);
   const peers = props.peers?.length ? props.peers : [{ id: "local", name: "This PC", connected: true, local: true }];
   const peer = peers.find(item => item.id === props.selectedPeerId) ?? peers.find(item => item.local) ?? peers[0]!;
   const connected = (props.hostConnected ?? props.connected) !== false && peer.connected;
@@ -3746,125 +3732,19 @@ function SessionAccountFooter(props: {
   const footerName = name(props.account, true);
   const footerSystem = getSensitiveDisplayValue(peer.name, props.privacyMode, "name");
   const footerTitle = props.account ? `${footerName} (${footerSystem})` : footerSystem;
-  const closeMenu = (restoreFocus = false): void => {
-    moving.current = undefined;
-    setSystemPickerOpen(false);
-    setOpen(false);
-    props.onClose?.();
-    if (restoreFocus) rootRef.current?.querySelector<HTMLButtonElement>('.workspace-tool-menu > button')?.focus();
-  };
-  const previousAccount = useRef({ peerId: peer.id, accountId: props.account?.id });
-  useEffect(() => {
-    const previous = previousAccount.current;
-    previousAccount.current = { peerId: peer.id, accountId: props.account?.id };
-    if (props.standalone && open && previous.peerId === peer.id && previous.accountId && props.account?.id && previous.accountId !== props.account.id) closeMenu(true);
-  }, [open, peer.id, props.account?.id]);
-  const openMenu = (focusSearch: boolean): void => {
-    setPosition(undefined);
-    focusSearchOnOpen.current = focusSearch;
-    const saved = loadAccountCenterSize(); setSize(saved); resized.current = saved;
-    setOpen(true);
-  };
-  const modal = props.standalone || mobile;
-  const accessibility = useModalAccessibility(open && modal, () => closeMenu(true));
-  useAnchoredPopover(open && !modal && !position, rootRef, menuRef, 'start');
-  useLayoutEffect(() => {
-    if (!open || mobile || !position) return;
-    const keepVisible = () => {
-      const bounds = menuRef.current?.getBoundingClientRect();
-      if (bounds) move(bounds.left, bounds.top);
-    };
-    const observer = new ResizeObserver(keepVisible);
-    if (menuRef.current) observer.observe(menuRef.current);
-    window.addEventListener('resize', keepVisible);
-    return () => { observer.disconnect(); window.removeEventListener('resize', keepVisible); };
-  }, [open, mobile, Boolean(position)]);
-  useLayoutEffect(() => {
-    if (!open) return;
-    const outside = (event: Event): void => {
-      if (!props.standalone) return;
-      const target = event.target as Node;
-      if (target instanceof Element && target.closest('.overlay.open, .saved-overflow-menu-portal, .claim-popover-portal, .batch-menu-popover')) return;
-      if (!rootRef.current?.contains(target) && !menuRef.current?.contains(target)) closeMenu();
-    };
-    const keydown = (event: KeyboardEvent): void => {
-      if (isWorkspaceTerminalKeyboardEvent(event)) return;
-      if (event.key === "Escape" && document.querySelector(".system-picker-dropdown:popover-open")) return;
-      if (event.key === "Escape" && !document.querySelector('.overlay.open, .saved-overflow-menu-portal, .claim-popover-portal, .batch-menu-popover, .workspace-menu-popover:popover-open')) { event.preventDefault(); event.stopImmediatePropagation(); closeMenu(true); }
-    };
-    const frame = window.requestAnimationFrame(() => { if (focusSearchOnOpen.current) menuRef.current?.querySelector<HTMLInputElement>('[name="account-search"]')?.focus({ preventScroll: true }); });
-    window.addEventListener("pointerdown", outside);
-    window.addEventListener("focusin", outside);
-    window.addEventListener("keydown", keydown, true);
-    return () => {
-      window.cancelAnimationFrame(frame);
-      window.removeEventListener("pointerdown", outside);
-      window.removeEventListener("focusin", outside);
-      window.removeEventListener("keydown", keydown, true);
-    };
-  }, [open]);
-  return <footer class={`cli-account-footer ${props.standalone ? 'is-standalone' : ''}`} ref={rootRef}>
-    {props.standalone ? null : <WorkspaceMenu panelClass="cli-account-actions" label="Account menu" icon={<>
+  return <footer class="cli-account-footer">
+    <WorkspaceMenu panelClass="cli-account-actions" label="Account menu" icon={<>
       <span class="cli-account-footer-copy"><span class="cli-account-footer-account"><strong title={footerTitle}>{footerName}</strong>{props.account?.planTypeLabel ? <em>{props.account.planTypeLabel}</em> : null}</span><span class="cli-account-footer-quota"><AccountQuota account={props.account} saved={!connected} /></span></span>
       <ChevronIcon />
     </>}>
       <div role="group" aria-label="Workspace navigation">
       <button type="button" role="menuitem" onClick={props.onDashboard}><DashboardIcon /><span>Dashboard</span></button>
-      <button type="button" role="menuitem" aria-label="Open account center" onClick={() => props.onOpenPanel ? props.onOpenPanel() : openMenu(true)}><Icon><circle cx="12" cy="8" r="4" stroke="currentColor" stroke-width="1.7" /><path d="M4 21v-2a8 8 0 0 1 16 0v2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></Icon>Account center</button>
+      <button type="button" role="menuitem" aria-label="Open account center" onClick={props.onOpenPanel}><Icon><circle cx="12" cy="8" r="4" stroke="currentColor" stroke-width="1.7" /><path d="M4 21v-2a8 8 0 0 1 16 0v2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></Icon>Account center</button>
       <button type="button" role="menuitem" onClick={props.onSettings}><Icon><path d="m9 3-.5 2-1.7 1L5 5.5 3 9l1.5 1.5v2L3 14l2 3.5 1.8-.5 1.7 1L9 20h4l.5-2 1.7-1 1.8.5 2-3.5-1.5-1.5v-2L19 9l-2-3.5-1.8.5-1.7-1L13 3Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /><circle cx="11" cy="11.5" r="3" stroke="currentColor" stroke-width="1.6" /></Icon>Settings</button>
       <QueueToolsMenuItem artifactRequest={props.artifactRequest} icon={<Icon><path d="M14.5 6.5 18 10l3-3a6 6 0 0 1-7.5 7.5l-6.8 6.8a2.1 2.1 0 0 1-3-3l6.8-6.8A6 6 0 0 1 18 4Z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></Icon>} />
       </div>
       {props.showLogout ? <form method="post" action="/logout" class="cli-account-actions-signout"><button type="submit" role="menuitem"><SignOutIcon />Sign out</button></form> : null}
-    </WorkspaceMenu>}
-    {open ? createPortal(<div ref={node => { menuRef.current = node; accessibility.modalRef.current = node; }} onKeyDown={modal ? accessibility.onKeyDown : undefined} tabIndex={-1} aria-modal={modal || undefined} style={{ ...(size ? { '--account-center-width': `${size.width}px`, height: `min(${size.height}px, calc(100dvh - 24px))` } : {}), ...(position && !mobile ? { '--account-center-left': `${position.left}px`, '--account-center-top': `${position.top}px` } : {}) }} class={`cli-account-menu cli-account-center ${props.standalone ? "is-standalone" : ""} ${position && !mobile ? 'is-moved' : ''}`} role="dialog" aria-label="Account center" >
-      <header class="cli-account-center-header" onPointerDown={event => {
-        if (mobile || event.button !== 0 || (event.target as Element).closest('button')) return;
-        event.preventDefault(); event.stopPropagation();
-        const bounds = menuRef.current!.getBoundingClientRect();
-        moving.current = { id: event.pointerId, x: event.clientX, y: event.clientY, left: bounds.left, top: bounds.top, previous: position };
-        event.currentTarget.setPointerCapture(event.pointerId);
-      }} onPointerMove={event => {
-        const start = moving.current;
-        if (start?.id === event.pointerId) move(start.left + event.clientX - start.x, start.top + event.clientY - start.y);
-      }} onPointerUp={event => {
-        if (moving.current?.id !== event.pointerId) return;
-        moving.current = undefined;
-        if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-      }} onPointerCancel={() => { if (moving.current) setPosition(moving.current.previous); moving.current = undefined; }} onLostPointerCapture={() => { moving.current = undefined; }}>
-        <span role={mobile ? undefined : 'button'} tabIndex={mobile ? undefined : 0} aria-label={mobile ? undefined : 'Move account center'} title={mobile ? undefined : 'Drag to move, or use arrow keys'} onKeyDown={event => {
-          if (mobile || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
-          event.preventDefault(); event.stopPropagation();
-          const bounds = menuRef.current!.getBoundingClientRect(), step = event.shiftKey ? 100 : 20;
-          move(bounds.left + (event.key === 'ArrowRight' ? step : event.key === 'ArrowLeft' ? -step : 0), bounds.top + (event.key === 'ArrowDown' ? step : event.key === 'ArrowUp' ? -step : 0));
-        }}>Account center</span><button type="button" class="cli-icon-button" aria-label="Close account menu" onClick={event => { event.stopPropagation(); closeMenu(true); }}><CloseIcon /></button>
-      </header>
-      <div class="cli-account-system"><label for="account-center-system">System</label><button ref={systemPickerTrigger} id="account-center-system" type="button" aria-label="Account system" aria-haspopup="listbox" aria-expanded={systemPickerOpen} onClick={() => setSystemPickerOpen(value => !value)}><span>{getSensitiveDisplayValue(peer.name, props.privacyMode, "name")}</span><ChevronIcon /></button><span class={connected ? "is-online" : "is-offline"}>{connected ? "Online" : "Offline"}</span></div>
-      {props.systemInfoEnabled !== false ? <SystemStatusRows peer={peer} connected={connected} /> : null}
-      {systemPickerOpen ? <SystemPicker anchor={systemPickerTrigger} systemInfoEnabled={props.systemInfoEnabled !== false} peers={peers} selectedId={peer.id} connected={(props.hostConnected ?? props.connected) !== false} privacyMode={props.privacyMode} accountCount={item => item.local ? props.localAccounts?.length : props.peerAccounts?.[item.id]?.length} onSelect={id => props.onPeerChange?.(id)} onClose={() => setSystemPickerOpen(false)} /> : null}
-      {!connected ? <p class="cli-account-status" role="status">Saved accounts. Reconnect this system to switch.</p> : null}
-      <div class="cli-account-grid">{props.renderAccounts?.()}</div>
-      <nav class="cli-account-navigation" aria-label="Account shortcuts"><QueueToolsMenuItem artifactRequest={props.artifactRequest} /><button type="button" onClick={() => { closeMenu(); props.onDashboard(); }}><DashboardIcon />Dashboard</button><button type="button" onClick={() => { props.onSettings(); }}><Icon><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0-5v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></Icon>Settings</button>{props.showLogout ? <form method="post" action="/logout" class="cli-account-logout-form"><button type="submit" class="cli-account-logout"><SignOutIcon />Sign out</button></form> : null}</nav>
-      <div class="cli-account-resize-footer"><div class="cli-account-resizer" role="separator" aria-label="Resize account center" aria-valuetext={size ? `${size.width} by ${size.height}` : 'Compact default'} tabIndex={0} onPointerDown={event => {
-        if (event.button !== 0) return;
-        event.preventDefault(); event.stopPropagation();
-        const bounds = menuRef.current!.getBoundingClientRect();
-        resizing.current = { id: event.pointerId, x: event.clientX, y: event.clientY, width: bounds.width, height: bounds.height, previous: size };
-        event.currentTarget.setPointerCapture(event.pointerId);
-      }} onPointerMove={event => {
-        const start = resizing.current;
-        if (!start || start.id !== event.pointerId) return;
-        resize(start.width + (event.clientX - start.x) * (props.standalone ? 2 : 1), start.height + (event.clientY - start.y) * (props.standalone ? 2 : -1));
-      }} onPointerUp={event => {
-        if (resizing.current?.id !== event.pointerId) return;
-        resizing.current = undefined; saveSize();
-        if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-      }} onPointerCancel={() => { const start = resizing.current; if (start) { setSize(start.previous); resized.current = start.previous; resizing.current = undefined; } }} onLostPointerCapture={() => { resizing.current = undefined; }} onKeyDown={event => {
-        if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
-        event.preventDefault(); event.stopPropagation();
-        const bounds = menuRef.current!.getBoundingClientRect(), step = event.shiftKey ? 100 : 20;
-        resize(bounds.width + (event.key === 'ArrowRight' ? step : event.key === 'ArrowLeft' ? -step : 0), bounds.height + (event.key === 'ArrowDown' ? step : event.key === 'ArrowUp' ? -step : 0)); saveSize();
-      }}><Icon><path d="m8 20 12-12m-6 12 6-6" fill="none" stroke="currentColor" stroke-width="1.7" /></Icon></div></div>
-    </div>, document.body) : null}
+    </WorkspaceMenu>
   </footer>;
 }
 

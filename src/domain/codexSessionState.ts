@@ -81,7 +81,7 @@ export function canResumeCodexSession(session: DashboardCliSessionSummary | unde
 }
 
 export function canConfigureCodexSessionAutoResume(session: Pick<DashboardCliSessionSummary, "provider" | "archived" | "subAgent" | "parentSessionId">): boolean {
-  return session.provider !== 'claude' && !session.archived && !session.subAgent && !session.parentSessionId;
+  return session.provider !== 'claude' && session.provider !== 'antigravity' && !session.archived && !session.subAgent && !session.parentSessionId;
 }
 
 export function showsCodexSessionAutoResume(session: Pick<DashboardCliSessionSummary, "provider" | "status" | "archived" | "interrupted" | "queueEnabled" | "queueError" | "goal" | "subAgent" | "parentSessionId">): boolean {

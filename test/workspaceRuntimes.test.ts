@@ -3,6 +3,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const fixture = vi.hoisted(() => ({ resolveCodex: vi.fn(), resolveClaude: vi.fn(), installCodex: vi.fn(), installClaude: vi.fn(), exec: vi.fn(), values: new Map<string, unknown>(), intents: new Map<string, unknown>(), update: vi.fn() }));
 vi.mock('../src/services/codexSessionResume', () => ({ resolveCodexCliExecutable: fixture.resolveCodex }));
 vi.mock('../src/services/claudeCliRuntime', () => ({ resolveClaudeCliExecutable: fixture.resolveClaude }));
+const antigravity = vi.hoisted(() => ({ resolve: vi.fn(), install: vi.fn(), release: vi.fn(), update: vi.fn() }));
+vi.mock('../src/services/antigravityCliRuntime', () => ({
+  resolveAntigravityCli: antigravity.resolve, installManagedAntigravityCli: antigravity.install,
+  readAntigravityRelease: antigravity.release, updateAntigravityCli: antigravity.update
+}));
 vi.mock('../src/services/codexCliRuntime', () => ({ installManagedCodexCli: fixture.installCodex, installManagedClaudeCli: fixture.installClaude, resolveCodexNpmBinary: async (file: string) => file }));
 vi.mock('node:child_process', () => ({ execFile: fixture.exec }));
 vi.mock('../src/storage/sqliteState', () => ({ getSqliteStateStore: () => ({ get: (_namespace: string, key: string) => fixture.intents.get(key) }) }));
@@ -19,6 +24,25 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, text: async () => JSON.stringify({ latest: '2.1.331' }) })));
 });
 afterEach(() => vi.unstubAllGlobals());
+
+it('installs and verifies Antigravity only when explicitly enabled', async () => {
+  antigravity.resolve.mockResolvedValue(undefined);
+  antigravity.install.mockResolvedValue('/managed/agy.exe');
+  expect(await manageWorkspaceRuntime('antigravity', 'check')).toMatchObject({ available: false });
+  expect(antigravity.install).not.toHaveBeenCalled();
+  expect(await manageWorkspaceRuntime('antigravity', 'enable')).toMatchObject({ available: true, enabled: true, executable: '/managed/agy.exe' });
+  expect(antigravity.install).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal));
+  expect(fixture.exec).toHaveBeenCalledWith('/managed/agy.exe', ['--version'], expect.any(Object), expect.any(Function));
+});
+
+it('checks the vendor Antigravity release and preserves an up-to-date CLI', async () => {
+  antigravity.resolve.mockResolvedValue('/installed/agy.exe');
+  antigravity.release.mockResolvedValue({ version: '1.6.3' });
+  fixture.exec.mockImplementation((_command, _args, _options, callback) => queueMicrotask(() => callback(null, '1.6.3')));
+  expect(await manageWorkspaceRuntime('antigravity', 'checkUpdate')).toMatchObject({ latestVersion: '1.6.3', updateAvailable: false });
+  expect(await manageWorkspaceRuntime('antigravity', 'update')).toMatchObject({ version: '1.6.3', updateAvailable: false });
+  expect(antigravity.update).not.toHaveBeenCalled();
+});
 
 it.each(['codex', 'claude'] as const)('verifies and reuses installed %s without downloading or querying a model', async provider => {
   const result = await manageWorkspaceRuntime(provider, 'enable');

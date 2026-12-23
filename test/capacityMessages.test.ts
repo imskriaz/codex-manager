@@ -154,17 +154,6 @@ it('keeps Queue text-only and preserves its action', () => {
   action.props.onClick(); expect(queueForLater).toHaveBeenCalledExactlyOnceWith('queue');
 });
 
-it('lets the resized Account Center use columns without reserving a blank footer strip', () => {
-  const css = readFileSync('media/webview/quotaSummary.css', 'utf8');
-  expect(css).toContain('.cli-account-center .cli-account-dashboard .accounts-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));');
-  expect(css).toContain('max-height: calc(var(--dashboard-viewport-height, 100dvh) - 40px);');
-  expect(css).toContain('@container account-card (max-width: 320px)');
-  expect(css).toContain('.cli-account-center .cli-account-dashboard .dashboard-account-toolbar { display: flex; flex-wrap: nowrap;');
-  expect(css).toContain('.cli-account-center .cli-account-navigation { flex-wrap: nowrap;');
-  expect(css).toContain('.cli-account-resize-footer { position: absolute;');
-  expect(css).toContain('.cli-account-resize-footer small { display: none; }');
-});
-
 it('keeps warning and error toasts visible on mobile while info stays silent', () => {
   const css = readFileSync('media/webview/quotaSummary.css', 'utf8');
   expect(css).not.toContain('.dashboard-notice-stack { display: none !important; }');

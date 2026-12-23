@@ -3,16 +3,19 @@ import * as vscode from 'vscode';
 import { resolveClaudeCliExecutable } from './claudeCliRuntime';
 import { installManagedClaudeCli, installManagedCodexCli, resolveCodexNpmBinary } from './codexCliRuntime';
 import { resolveCodexCliExecutable } from './codexSessionResume';
+import { installManagedAntigravityCli, readAntigravityRelease, resolveAntigravityCli, updateAntigravityCli } from './antigravityCliRuntime';
 import type { WorkspaceRuntime } from '../domain/dashboard/types';
+import type { WorkspaceSessionProvider } from '../domain/dashboard/types';
+import { workspaceSessionProviderLabels } from '../domain/dashboard/workspaceSessionProviders';
 import { waitWithin } from '../utils/concurrency';
 import { getCodexManagerConfiguration } from '../infrastructure/config/extensionSettings';
 import { runCrossWindowExclusive } from '../utils/crossWindowOperations';
 import { updateConfigurationBatch } from '../storage/sqliteContext';
 import { getSqliteStateStore } from '../storage/sqliteState';
 
-type Provider = 'codex' | 'claude';
+type Provider = WorkspaceSessionProvider;
 const pending = new Map<Provider, { operation: 'enable' | 'update'; task: Promise<WorkspaceRuntime> }>();
-const label = (provider: Provider) => provider === 'codex' ? 'Codex' : 'Claude Code';
+const label = (provider: Provider) => workspaceSessionProviderLabels[provider];
 const quote = (value: string) => process.platform === 'win32' ? "'" + value.replace(/'/g, "''") + "'" : "'" + value.replace(/'/g, "'\\''") + "'";
 
 /** Preserve previously working providers without installing anything at startup. */
@@ -32,6 +35,14 @@ export async function manageWorkspaceRuntime(provider: Provider, operation: 'che
   if (operation === 'check') return inspectRuntime(provider);
   if (operation === 'checkUpdate') {
     const runtime = await inspectRuntime(provider);
+    if (provider === 'antigravity') {
+      if (!runtime.available) return runtime;
+      const { version: latestVersion } = await readAntigravityRelease();
+      const current = runtime.version?.match(/\b\d+\.\d+\.\d+\b/)?.[0];
+      const updateAvailable = current !== undefined && latestVersion.localeCompare(current, 'en', { numeric: true }) > 0;
+      return { ...runtime, latestVersion, updateAvailable, message: updateAvailable ?
+        `Antigravity ${latestVersion} is available.` : `Antigravity is up to date (${runtime.version}).` };
+    }
     const packageName = provider === 'codex' ? '@openai/codex' : '@anthropic-ai/claude-code';
     const response = await fetch(`https://registry.npmjs.org/${encodeURIComponent(packageName)}/dist-tags`, { signal: AbortSignal.timeout(5_000), redirect: 'error' });
     if (!response.ok) throw new Error(`Update check failed (${response.status}). Check your connection and retry.`);
@@ -68,6 +79,19 @@ export async function manageWorkspaceRuntime(provider: Provider, operation: 'che
         if (revision !== store?.get('runtime', `${provider}-module-intent`)) throw new Error('Module settings changed during the update. The module was not enabled; check the selected runtime in Settings before retrying.');
         if ((provider === 'codex' && config.get<string>('codexCliPath', '') !== previousPath) || (provider === 'claude' && process.env['CLAUDE_CLI_PATH'] !== previousClaudeOverride)) throw new Error('The CLI path changed during the update. Your selection was kept; check the runtime before retrying.');
       };
+      if (provider === 'antigravity') {
+        const before = await inspectRuntime(provider);
+        if (!before.executable) throw new Error('Enable the Antigravity module to install its CLI first.');
+        const { version: latestVersion } = await readAntigravityRelease(signal);
+        if (before.version?.match(/\b\d+\.\d+\.\d+\b/)?.[0] === latestVersion)
+          return { ...before, latestVersion, updateAvailable: false, message: `Antigravity is up to date (${before.version}).` };
+        await updateAntigravityCli(before.executable, signal);
+        checkSelection();
+        const runtime = await inspectRuntime(provider);
+        if (runtime.version?.match(/\b\d+\.\d+\.\d+\b/)?.[0] !== latestVersion)
+          throw new Error('The new Antigravity version was not confirmed. Check the runtime before retrying.');
+        return { ...runtime, latestVersion, updateAvailable: false, message: `Antigravity updated to ${runtime.version}.` };
+      }
       const installed = await (provider === 'codex' ? installManagedCodexCli(true, checkSelection) : installManagedClaudeCli(true, checkSelection));
       const runtime = await verifyRuntime(provider, installed);
       checkSelection();
@@ -80,7 +104,8 @@ export async function manageWorkspaceRuntime(provider: Provider, operation: 'che
     let runtime = await inspectRuntime(provider);
     const reused = runtime.available;
     if (!runtime.available) {
-      const installed = await (provider === 'claude' ? installManagedClaudeCli() : installManagedCodexCli());
+      const installed = await (provider === 'antigravity' ? installManagedAntigravityCli(signal) :
+        provider === 'claude' ? installManagedClaudeCli() : installManagedCodexCli());
       runtime = await verifyRuntime(provider, installed);
     }
     signal.throwIfAborted();
@@ -97,6 +122,7 @@ export async function manageWorkspaceRuntime(provider: Provider, operation: 'che
 async function inspectRuntime(provider: Provider): Promise<WorkspaceRuntime> {
   let executable: string | undefined;
   if (provider === 'claude') executable = await waitWithin(resolveClaudeCliExecutable(), 2_000, 'Claude detection timed out. Retry before downloading.');
+  else if (provider === 'antigravity') executable = await waitWithin(resolveAntigravityCli(), 2_000, 'Antigravity detection timed out. Retry before installing.');
   else {
     try {
       const cli = await waitWithin(resolveCodexCliExecutable(), 5_000, 'Codex detection timed out. Retry before downloading.');

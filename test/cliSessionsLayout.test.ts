@@ -54,6 +54,8 @@ describe("sessions sidebar layout", () => {
     expect(source).toContain('label="Browser menu"');
     expect(source).toContain('class="workspace-browser-icon-button"');
     expect(source).toContain('Control page / select element');
+    expect(source).toContain('role="menuitemradio"');
+    expect(source).not.toContain('workspace-browser-inspector-tools');
   });
   it("normalizes browser addresses before native navigation", () => {
     const source = readFileSync("webview-src/dashboard/workspaceBrowser.tsx", "utf8");
@@ -380,11 +382,11 @@ describe("sessions sidebar layout", () => {
     expect(filters).toBeGreaterThan(-1);
     expect(projects).toBeGreaterThan(filters);
     expect(source).not.toContain("<AccountDock");
-    expect(source).toContain('class={`cli-account-footer');
+    expect(source).toContain('class="cli-account-footer"');
     expect(source).toContain('class="cli-account-footer-quota"');
     expect(source).toContain('aria-label="Open account center"');
     const dashboard = readFileSync("webview-src/dashboard/main.tsx", "utf8");
-    expect(dashboard).toContain('const view = compact ? accountCenterView : uiPreferences.view;');
+    expect(dashboard).toContain('const view = uiPreferences.view;');
     expect(dashboard).toContain('renderSavedAccount(account, view === "list")');
     expect(source).toContain('name="project-path"');
     expect(source).toContain('class="cli-composer-location is-top"');
@@ -535,9 +537,9 @@ describe("sessions sidebar layout", () => {
     const main = readFileSync("webview-src/dashboard/main.tsx", "utf8");
     const css = readFileSync("media/webview/quotaSummary.css", "utf8");
 
-    expect(source).toContain('props.onSwitchAccount(peerId, accountId)');
+    expect(source).toContain('onOpenPanel={() => openContextTab("accounts")}');
     expect(source).not.toContain('class="cli-pc-group-heading"');
-    expect(source).toContain("onOpenInCodex={props.nativeWorkspace || props.standalone || props.selectedSession?.provider === 'claude' ? undefined : () => props.onOpenInCodex(props.selectedSession!)}");
+    expect(source).toContain("onOpenInCodex={props.nativeWorkspace || props.standalone || props.selectedSession?.provider === 'claude' || props.selectedSession?.provider === 'antigravity' ? undefined : () => props.onOpenInCodex(props.selectedSession!)}");
     expect(source).toContain("Open in Codex</button>");
     const sessionRowStart = source.indexOf("const renderSession =");
     const sessionRowEnd = source.indexOf("const returnToSessionList", sessionRowStart);
@@ -610,18 +612,6 @@ describe("sessions sidebar layout", () => {
     expect(css).toContain('.cli-workspace .cli-project-sessions .cli-session-row { min-height: 24px;');
     expect(css).toContain('.cli-workspace .cli-project-group .cli-project-row { min-height: 21px; }');
     expect(css).toContain('.cli-workspace .cli-pc-group-toggle { min-height: 24px;');
-    expect(source).toContain('aria-label="Account center"');
-    expect(source).toContain('aria-label="Account system"');
-    expect(source).toContain('class="cli-account-grid"');
-    expect(source).toContain("props.renderAccounts?.()");
-    expect(source).not.toContain('class="cli-account-submenu"');
-    expect(css).toContain('.cli-account-center-header');
-    expect(css).toContain('.cli-account-center .cli-account-dashboard .saved-card-front');
-    expect(source).toContain('const modal = props.standalone || mobile;');
-    expect(css).toContain('width: min(360px, calc(var(--dashboard-viewport-width, 100vw) - 16px));');
-    expect(css).toContain('.cli-account-choice');
-    expect(css).toContain('.cli-account-quota-track');
-    expect(css).toContain('.cli-account-navigation');
     expect(source).toContain('class="cli-session-search-line"');
     expect(source).toContain('class="cli-session-search-wrap"><SearchIcon />');
     expect(source).not.toContain('aria-label="Session state"');
@@ -637,7 +627,6 @@ describe("sessions sidebar layout", () => {
     expect(css).not.toContain(".cli-environment-popover");
     expect(css).toMatch(/\.cli-workspace \.cli-context-add-menu\s*\{[\s\S]*?right:\s*0;[\s\S]*?left:\s*auto;/);
     expect(css).toContain("width: min(124px, calc(var(--dashboard-viewport-width, 100vw) - 16px));");
-    expect(css).toContain('.cli-account-popover-wide');
   });
 
   it("moves Files, Terminal, and Reviews into the tabbed right workbench", () => {
@@ -765,9 +754,9 @@ describe("sessions sidebar layout", () => {
     expect(server).not.toContain("position:fixed;right:12px;bottom:12px");
     expect(server).toContain('data-dashboard-remote="${showLogout ? "true" : "false"}"');
     expect(main).toContain('showLogout={isBrowserDashboard}');
-    expect(source).toContain('class="cli-account-logout-form"');
+    expect(source).toContain('class="cli-account-actions-signout"');
     expect(source).toContain('action="/logout"');
-    expect(source).toContain('type="submit" class="cli-account-logout"');
+    expect(source).toContain('type="submit" role="menuitem">');
   });
 
   it("guards the workspace against narrow viewport overflow", () => {
@@ -775,9 +764,6 @@ describe("sessions sidebar layout", () => {
     expect(css).toMatch(/@media \(max-width: 760px\) \{[\s\S]*?\.cli-workspace \.cli-workspace-grid,[\s\S]*?max-width: var\(--dashboard-viewport-width, 100vw\);/);
     expect(css).toContain(".cli-workspace .cli-composer-controls {");
     expect(css).toContain("flex-wrap: wrap;");
-    expect(css).toContain(".cli-account-logout-form {");
-    expect(css).toContain(".cli-account-menu {");
-    expect(css).not.toContain(".cli-account-menu .cli-account-submenu {");
   });
 
   it("keeps transport selection authoritative and uses supported app-server methods", () => {
@@ -1149,7 +1135,7 @@ describe("sessions sidebar layout", () => {
   });
   it("keeps project navigation compact, populated, and collapsed with running counts", () => {
     const source = readFileSync("webview-src/dashboard/cliSessionsModal.tsx", "utf8");
-    expect(source).toContain("}).filter(({ sessions }) => sessions.length > 0);");
+    expect(source).not.toContain("}).filter(({ sessions }) => sessions.length > 0);");
     expect(source).toContain("const projectCollapsed = collapsedGroups[groupId] ?? true;");
     expect(source).toContain('runningSessions ? "cli-project-running"');
     expect(source).toContain('class="cli-compact-session-list"');
@@ -1207,9 +1193,9 @@ describe('session image gallery', () => {
   });
 });
 
-it('hides empty projects and keeps creation in the existing project picker', () => {
+it('shows empty projects and keeps creation in the existing project picker', () => {
   const source = readFileSync('webview-src/dashboard/cliSessionsModal.tsx', 'utf8');
-  expect(source).toContain("}).filter(({ sessions }) => sessions.length > 0);");
+  expect(source).toContain("const projectGroups = pcProjects.map((project) => {");
   expect(source).not.toContain('class="cli-create-project"');
   expect(source).toContain('onAdd={() => setCreateProject(true)}');
   expect(source).not.toContain('New chat in ${project.label}');

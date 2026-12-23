@@ -51,8 +51,24 @@ export function connectionCopy(stage: ConnectionStage, system = 'Selected system
   }
 }
 
+function connectionReason(stage: ConnectionStage): string {
+  switch (stage) {
+    case 'offline':
+    case 'system-offline': return 'Offline';
+    case 'unreachable': return 'Unreachable';
+    case 'reloading': return 'Reloading';
+    case 'reload-slow': return 'Delayed';
+    case 'reload-failed': return 'Failed';
+    case 'reload-cancelled': return 'Cancelled';
+    case 'degraded': return 'Degraded';
+    case 'connecting': return 'Connecting';
+    case 'reconnecting': return 'Reconnecting';
+    default: return 'Unavailable';
+  }
+}
+
 export function ConnectionRecovery(props: {
-  stage: ConnectionStage; compact?: boolean; system?: string; transition?: string; lastSyncAt?: number;
+  stage: ConnectionStage; compact?: boolean; floating?: boolean; system?: string; transition?: string; lastSyncAt?: number;
   status?: HostStatus; onRetry: () => void; onDismiss?: () => void;
 }) {
   const copy = props.stage === 'degraded' && props.status?.stage === 'live'
@@ -60,18 +76,20 @@ export function ConnectionRecovery(props: {
     : connectionCopy(props.stage, props.system, props.transition);
   const pending = props.status?.retrying === true;
   const progress = props.stage === 'reloading' || pending;
-  return <section class={`dashboard-connection-recovery ${props.compact ? 'is-inline' : ''} is-${props.stage}`} aria-label="Connection status">
+  const statusLabel = connectionReason(props.stage);
+  const detail = props.status?.detail || copy.detail;
+  return <section class={`dashboard-connection-recovery ${props.compact ? 'is-inline' : ''} ${props.floating ? 'is-floating' : ''} is-${props.stage}`} aria-label="Connection status" role={props.floating ? 'region' : undefined}>
     <div class="connection-heading" role="status" aria-live="polite" aria-atomic="true">
       <span class={progress ? 'dashboard-connection-progress' : 'connection-state-mark'} aria-hidden="true" />
-      <h1>{copy.title}</h1>
+      <h1>{copy.title}</h1><span class="connection-status-label">{statusLabel}</span>
+      <button type="button" class="connection-reload" disabled={pending} aria-busy={pending} aria-label="Reload dashboard" title="Reload dashboard" onClick={props.onRetry}>
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 11a8 8 0 1 0 1 4" /><path d="M20 5v6h-6" /></svg>
+      </button>
     </div>
-    <p>{copy.detail}</p>
-    {props.stage !== 'offline' && props.status?.stage === 'offline' ? <p class="connection-detail">Your browser also reports no network connection.</p> : null}
-    {props.status?.detail ? <p class="connection-detail" role="status">{props.status.detail}</p> : null}
-    <div class="connection-meta"><span>{props.lastSyncAt ? `Saved view · last update ${new Date(props.lastSyncAt).toLocaleTimeString()}` : 'Waiting for verified data'}</span></div>
-    <div class="connection-actions">
-      <button type="button" disabled={pending} aria-busy={pending} onClick={props.onRetry}>{pending ? 'Checking…' : 'Check connection'}</button>
+    <div class="connection-subline" title={detail}>{detail}</div>
+    {(props.system || props.onDismiss) ? <div class="connection-footer">
       {props.onDismiss ? <button type="button" class="connection-dismiss" onClick={props.onDismiss}>Continue</button> : null}
-    </div>
+      {props.system ? <span class="connection-device" title={props.system}>{props.system}</span> : null}
+    </div> : null}
   </section>;
 }

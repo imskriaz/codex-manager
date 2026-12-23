@@ -438,12 +438,6 @@ export default function WorkspaceBrowser(props: {
       </g>
     );
   };
-  const browserControls = <div class="workspace-browser-inspector-tools" role="toolbar" aria-label="Feedback tools">
-    {(['interact', 'pointer', 'area', 'draw'] as const).map(tool => <button type="button" class="workspace-browser-icon-button" aria-label={tool === 'interact' ? props.simple ? 'Control page' : 'Control page / select element' : tool} title={tool === 'interact' ? (props.simple ? 'Control page' : inspect ? 'Return to page control' : 'Select an element; click again for page control') : tool === 'draw' ? 'Freehand pen' : tool === 'area' ? 'Rectangle' : 'Pointer'} aria-pressed={tool === 'interact' ? inspect : mode === tool} disabled={busy || !props.connected || !revision} onClick={() => {
-      chooseTool(tool);
-      if (tool === 'interact' && !props.simple) { setInspect(!inspect); if (!inspect) { setInspectorOpen(true); setInspectorTab('elements'); } }
-    }}><BrowserMarkIcon tool={tool} /></button>)}
-  </div>;
   return (
     <section class="workspace-browser" aria-label={props.simple || props.privateWorkspace ? "Browser" : "Development browser"} aria-busy={busy} onKeyDownCapture={event => {
       if ((event.ctrlKey || event.metaKey) && ['+', '=', '-', '0'].includes(event.key)) { event.preventDefault(); event.stopPropagation(); if (event.key === '0') setZoom(100); else zoomBy(event.key === '-' ? -25 : 25); return; }
@@ -457,8 +451,13 @@ export default function WorkspaceBrowser(props: {
         <button class="workspace-browser-icon-button workspace-browser-go" type="submit" aria-label="Go to URL" title="Go to URL" disabled={busy || !props.connected || !url.trim()}><ToolIcon kind="right" /></button>
       <div class="workspace-browser-actions">
         {notice && !points.length ? <span class={`workspace-browser-action-status ${failed ? 'is-error' : ''}`} role={failed ? 'alert' : 'status'} title={notice} tabIndex={0}><span aria-hidden="true">{failed ? '⚠' : 'ⓘ'}</span><span class="workspace-browser-status-detail">{notice}</span></span> : null}
-        {browserControls}
         <WorkspaceMenu label="Browser menu" icon={<span aria-hidden="true">⋮</span>}>
+          <strong role="presentation">Feedback tools</strong>
+          {(['interact', 'pointer', 'area', 'draw'] as const).map(tool => <button type="button" role="menuitemradio" aria-checked={tool === 'interact' ? inspect : mode === tool} aria-label={tool === 'interact' ? props.simple ? 'Control page' : 'Control page / select element' : tool} onClick={() => {
+            chooseTool(tool);
+            if (tool === 'interact' && !props.simple) { setInspect(!inspect); if (!inspect) { setInspectorOpen(true); setInspectorTab('elements'); } }
+          }}><BrowserMarkIcon tool={tool} /><span>{tool === 'interact' ? props.simple ? 'Control page' : 'Control page / select element' : tool === 'draw' ? 'Freehand pen' : tool === 'area' ? 'Rectangle' : 'Pointer'}</span></button>)}
+          <strong role="presentation">Browser</strong>
           <button type="button" role="menuitem" onClick={() => setCommentsOpen(true)}>Comments</button>
           <button type="button" role="menuitem" onClick={() => setCredentialsOpen(value => !value)}>Credentials</button>
           <button type="button" role="menuitemcheckbox" aria-checked={responsive} onClick={() => { const next = !responsive; setResponsive(next); if (current) command({ operation: 'resize', ...(next ? viewport : { width: 1280, height: 800 }) }); }}>Responsive viewport</button>

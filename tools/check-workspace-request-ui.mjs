@@ -3,7 +3,6 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { useWorkspaceDashboardAssets } from './workspace-dashboard-assets.mjs';
-import { checkAccountCenterUi } from './check-account-center-ui.mjs';
 
 const origin = 'http://127.0.0.1:39875', output = path.resolve('output/workspace-request-ui');
 await mkdir(output, { recursive: true });
@@ -89,14 +88,6 @@ try {
     results.push({ width, workflowMs: Date.now() - started, errors });
     await context.close();
   }
-  const accountContext = await browser.newContext({ viewport: { width: 390, height: 850 }, serviceWorkers: 'block', hasTouch: true });
-  const accountPage = await accountContext.newPage(), accountErrors = [];
-  accountPage.on('pageerror', error => accountErrors.push(error.message));
-  if (!process.argv.includes('--installed')) await useWorkspaceDashboardAssets(accountPage, origin);
-  await checkAccountCenterUi(accountPage, { origin, output });
-  assert.deepEqual(accountErrors, []);
-  await accountContext.close();
-  results.push({ accountCenter: 'Six viewport/container widths passed', errors: accountErrors });
   await writeFile(path.join(output, 'results.json'), JSON.stringify(results, null, 2));
   console.log(JSON.stringify(results));
 } finally { await browser.close(); }

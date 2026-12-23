@@ -5,6 +5,7 @@ import { saveCodexFallbackCatalog } from '../../services/codexFallbackCatalog';
 import { loadCodexModels, testCodexModel } from '../../services/codexSessionResume';
 import { apiAccountValidation, clearApiAccountSelection, importCurrentApiAccounts, isApiAccountId, listApiAccounts, removeApiAccount, selectApiAccount, setApiAccountEnabled, setApiAccountQueuePriority, refreshApiAccounts, saveValidatedApiAccount } from '../../services/apiAccounts';
 import { isClaudeAccount, refreshClaudeDashboardAccount } from '../../application/dashboard/claudeAccount';
+import { isAntigravityAccount, refreshAntigravityDashboardAccount } from '../../application/dashboard/antigravityAccount';
 import { readClaudeAdaptiveEffort, readClaudeProxyContextWindows, readClaudeProxyMapping, saveClaudeProxyMapping } from '../../services/aiProxyModelMapping';
 import { requestLocalTeamSettings } from '../../services/teamSettingsRequest';
 import { AlwaysOnlineServer } from '../../services/alwaysOnlineServer';
@@ -353,7 +354,7 @@ async function executeDashboardActionMessageCore(
     if (ACCOUNT_REQUIRED_ACTIONS.has(message.action) && !message.accountId) {
       throw new Error("This action requires an account. Refresh the dashboard and try again.");
     }
-    const selectionGeneration = message.action === 'switch' && message.accountId && ctx.hostKind === 'browser' && !isClaudeAccount(message.accountId)
+    const selectionGeneration = message.action === 'switch' && message.accountId && ctx.hostKind === 'browser' && !isClaudeAccount(message.accountId) && !isAntigravityAccount(message.accountId)
       ? await ctx.repo.beginManualAccountSelection?.() : undefined;
     if (message.accountId && isApiAccountId(message.accountId)) {
       const account = listApiAccounts().find(item => item.id === message.accountId);
@@ -393,6 +394,16 @@ async function executeDashboardActionMessageCore(
       }
       if (message.action !== 'refresh') throw new Error('This login is managed by Claude Code. Choose a Claude model to use it.');
       const notice = await refreshClaudeDashboardAccount();
+      ctx.schedulePublishState();
+      return { status: 'completed', payload: { notice } };
+    }
+    if (message.accountId && isAntigravityAccount(message.accountId)) {
+      if (message.action === 'switch') {
+        ctx.schedulePublishState();
+        return { status: 'completed', payload: { selectedAccountId: message.accountId, notice: { level: 'info', message: 'Antigravity native credentials selected for new turns.' } } };
+      }
+      if (message.action !== 'refresh') throw new Error('This login is managed by Antigravity CLI. Run `agy login` on the host to change it.');
+      const notice = await refreshAntigravityDashboardAccount();
       ctx.schedulePublishState();
       return { status: 'completed', payload: { notice } };
     }
@@ -1271,7 +1282,7 @@ async function runDashboardAction(
     case 'manageWorkspaceRuntime': {
       if (ctx.hostKind === 'browser' && ctx.localMasterAccess !== true && ctx.authenticatedMasterAccess !== true) throw new Error('Runtime setup requires the local dashboard or a signed-in master account.');
       const request = payload?.runtimeRequest;
-      if (!request || !['codex', 'claude'].includes(request.provider) || !['check', 'checkUpdate', 'enable', 'update'].includes(request.operation)) throw new Error('Choose Codex or Claude and check, enable, or update its runtime.');
+      if (!request || !['codex', 'claude', 'antigravity'].includes(request.provider) || !['check', 'checkUpdate', 'enable', 'update'].includes(request.operation)) throw new Error('Choose Codex, Claude, or Antigravity and check, enable, or update its runtime.');
       const workspaceRuntime = await manageWorkspaceRuntime(request.provider, request.operation);
       ctx.schedulePublishState();
       return { workspaceRuntime };

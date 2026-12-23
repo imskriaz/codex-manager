@@ -60,6 +60,9 @@ import { bundledCodexCli, discoverBundledCodexCli, managedCodexCli, resolveCodex
 import { discoverClaudeModels } from './claudeCliRuntime';
 import { isRuntimeModuleEnabled, assertRuntimeModuleEnabled } from '../infrastructure/config/extensionSettings';
 import { isClaudeModel } from '../domain/dashboard/claudeModels';
+import { discoverAntigravityModels } from './antigravityCliRuntime';
+import * as antigravity from './antigravitySessions';
+import { providerForWorkspaceModel } from '../domain/dashboard/workspaceSessionProviders';
 import * as claude from './claudeSessions';
 
 const CODEX_EXTENSION_ID = "openai.chatgpt";
@@ -312,7 +315,7 @@ type CliSessionIndexEntry = { id: string; thread_name?: string; updated_at?: str
 
 /** Read local Codex session metadata without resuming or subscribing to a thread. */
 export async function readCodexCliSessions(codexHome = resolveCodexHome(), limit = MAX_VISIBLE_CLI_SESSIONS, force = false): Promise<DashboardCliSessionSummary[]> {
-  const native = path.resolve(codexHome) === path.resolve(resolveCodexHome()) ? claude.listClaudeSessions() : [];
+  const native = path.resolve(codexHome) === path.resolve(resolveCodexHome()) ? [...claude.listClaudeSessions(), ...antigravity.listAntigravitySessions()] : [];
   const sessions = [...await readCodexOnlySessions(codexHome, limit, force), ...native];
   return providerRoutingSuppressed() ? sessions : presentProviderSessions(sessions);
 }
@@ -658,6 +661,7 @@ async function readCodexCliSessionSummaryNative(
 ): Promise<DashboardCliSessionSummary | undefined> {
   validateSessionId(sessionId);
   if (claude.isClaudeSession(sessionId)) return claude.readClaudeSession(sessionId);
+  if (antigravity.isAntigravitySession(sessionId)) return antigravity.readAntigravitySession(sessionId);
   if (requireNativeRuntime === false && isAppServerTurnSettling(codexHome, sessionId)) {
     await waitForCancelledTurnRelease(codexHome, sessionId);
     if (isAppServerTurnSettling(codexHome, sessionId))
@@ -1086,8 +1090,13 @@ export function readCodexCliComposerConfig(codexHome = resolveCodexHome(), inclu
   const codexEnabled = !includeClaude || isRuntimeModuleEnabled('codex');
   return createSharedInspection(`composer-config:${JSON.stringify([path.resolve(codexHome), workspaces, codexEnabled, refreshModels])}`, () => readCliComposerConfig(codexHome, codexEnabled, refreshModels))
     .then(async config => {
-      const native = includeClaude && path.resolve(codexHome) === path.resolve(resolveCodexHome()) ? await discoverClaudeModels() : { models: [] };
-      return { ...config, models: [...config.models, ...native.models], ...((config.modelDiscoveryWarning || native.warning) ? { modelDiscoveryWarning: [config.modelDiscoveryWarning, native.warning].filter(Boolean).join(' ') } : {}), projects: workspaceProjectLabels(config.projects ?? []), hiddenProjectPaths: hiddenWorkspaceProjectPaths(), terminalSupported: true, standalone: vscode.env.appHost === 'node' }; });
+      const useLocalProviders = includeClaude && path.resolve(codexHome) === path.resolve(resolveCodexHome());
+      const empty = { models: [], warning: undefined };
+      const [native, gravity] = await Promise.all([
+        useLocalProviders ? discoverClaudeModels(refreshModels) : empty,
+        useLocalProviders ? discoverAntigravityModels(refreshModels) : empty
+      ]);
+      return { ...config, models: [...config.models, ...native.models, ...gravity.models], ...((config.modelDiscoveryWarning || native.warning || gravity.warning) ? { modelDiscoveryWarning: [config.modelDiscoveryWarning, native.warning, gravity.warning].filter(Boolean).join(' ') } : {}), projects: workspaceProjectLabels(config.projects ?? []), hiddenProjectPaths: hiddenWorkspaceProjectPaths(), terminalSupported: true, standalone: vscode.env.appHost === 'node' }; });
 }
 
 async function readCliComposerConfig(codexHome: string, codexEnabled: boolean, refreshModels = false): Promise<DashboardCliComposerConfig> {
@@ -1254,10 +1263,16 @@ export async function sendCodexCliSessionMessage(options: {
   if (!providerRoutingSuppressed()) {
     if (providerConversation(options.sessionId)?.starting) throw new Error('The provider switch is still awaiting confirmation. Refresh before sending another message.');
     const nativeId = nativeSessionId(options.sessionId);
-    if (options.model && isClaudeModel(options.model) !== claude.isClaudeSession(nativeId)) return switchSessionProvider(options);
+    const currentProvider = antigravity.isAntigravitySession(nativeId) ? 'antigravity' : claude.isClaudeSession(nativeId) ? 'claude' : 'codex';
+    if (options.model && providerForWorkspaceModel(options.model) !== currentProvider) return switchSessionProvider(options);
+    if (antigravity.isAntigravitySession(nativeId)) return antigravity.sendAntigravityMessage(nativeId, options);
     return withNativeSession(() => sendCodexCliSessionMessage({ ...options, sessionId: nativeId }));
   }
   if (claude.isClaudeSession(options.sessionId)) return claude.sendClaudeMessage(options.sessionId, options);
+  if (antigravity.isAntigravitySession(options.sessionId)) {
+    if (options.model && providerForWorkspaceModel(options.model) !== 'antigravity') return switchSessionProvider(options);
+    return antigravity.sendAntigravityMessage(options.sessionId, options);
+  }
   assertRuntimeModuleEnabled('codex');
   newSessionFailures.delete(options.sessionId);
   const prepared = prepareChatInput(options.text, options.attachments);
@@ -1282,6 +1297,35 @@ export async function sendCodexCliSessionMessage(options: {
   options.signal?.throwIfAborted();
   if (options.clearManualStop) clearCodexSessionManualStop(resolveCodexHome(), options.sessionId);
   return sendCodexQuestionReply(attachmentHome, options.sessionId, options.text, () => readCodexCliSessionMessages(options.sessionId, attachmentHome), onAttempt => sendAppServerSessionMessage(options, cwd, onAttempt, attachmentHome));
+}
+
+/** Continue a quota-rejected conversation through the next enabled harness. */
+export async function autoSwitchSessionProviderForQuota(sessionId: string): Promise<boolean> {
+  const session = await readCodexCliSessionSummary(sessionId, undefined, false);
+  if (!session || session.status !== 'idle' || session.archived || session.locked || session.subAgent || session.parentSessionId) return false;
+  const catalogue = await readCodexCliComposerConfig(resolveCodexHome(), true, false);
+  const current = session.provider ?? 'codex';
+  const order = ['codex', 'claude', 'antigravity'] as const;
+  const start = order.indexOf(current);
+  const candidates = [...order.slice(start + 1), ...order.slice(0, Math.max(0, start + 1))];
+  const fallback = candidates.flatMap(provider => catalogue.models.filter(model => model.provider === provider))[0];
+  if (!fallback) return false;
+  await sendCodexCliSessionMessage({ sessionId, text: 'Continue the interrupted request through this provider. Preserve completed work and avoid repeating actions already confirmed.', model: fallback.id });
+  return true;
+}
+
+export async function resumeNativeProviderSessions(signal?: AbortSignal): Promise<number> {
+  const sessions = [...claude.listClaudeSessions(), ...antigravity.listAntigravitySessions()]
+    .filter(session => session.status === 'idle' && session.interrupted === true && session.autoResumeEnabled !== false && !session.archived && !session.locked);
+  let resumed = 0;
+  for (const session of sessions) {
+    signal?.throwIfAborted();
+    try {
+      await sendCodexCliSessionMessage({ sessionId: session.id, text: 'Continue the interrupted request. Preserve completed work and avoid repeating actions already confirmed.' });
+      resumed++;
+    } catch (error) { recordPersistentEvent('warning', 'auto-resume', 'Native provider session could not resume', { sessionRef: toLogRef(session.id), provider: session.provider }, error); }
+  }
+  return resumed;
 }
 
 async function readLiveCliModels(codexHome: string, identity: string, force = false): Promise<DashboardCliComposerConfig["models"]> {
@@ -1336,7 +1380,7 @@ async function readLiveCliModels(codexHome: string, identity: string, force = fa
 
 export function startCodexCliSession(options: Parameters<typeof runNewCodexCliSession>[0]): Promise<string> {
   if (!hasApiAccountRuntime()) return withApiAccountRuntime(() => startCodexCliSession(options));
-  const provider = isClaudeModel(options.model) ? "claude" : "codex";
+  const provider = providerForWorkspaceModel(options.model);
   return runWithDebugOperation("session-start", "Start conversation", () => startCodexCliSessionInternal(options), {
     provider, runtime: provider === "claude" ? "claude-cli" : "codex-app-server", source: "new-conversation"
   }, id => ({ outcome: "started", sessionRef: toSessionLogRef(id) }));
@@ -1344,6 +1388,7 @@ export function startCodexCliSession(options: Parameters<typeof runNewCodexCliSe
 
 function startCodexCliSessionInternal(options: Parameters<typeof runNewCodexCliSession>[0]): Promise<string> {
   const home = path.resolve(resolveCodexHome());
+  if (providerForWorkspaceModel(options.model) === 'antigravity') return antigravity.startAntigravitySession({ ...options, projectPath: resolveCliProjectPath(options.projectPath) });
   if (isClaudeModel(options.model)) return claude.startClaudeSession({ ...options, projectPath: resolveCliProjectPath(options.projectPath) });
   try { assertRuntimeModuleEnabled('codex'); } catch (error) { return Promise.reject(error instanceof Error ? error : new Error(String(error))); }
   return new Promise((resolve, reject) => {
@@ -1368,6 +1413,7 @@ function startCodexCliSessionInternal(options: Parameters<typeof runNewCodexCliS
 function readNewCodexCliSessionSummaryNative(sessionId: string): DashboardCliSessionSummary | undefined {
 
   if (claude.isClaudeSession(sessionId)) return claude.readClaudeSession(sessionId);
+  if (antigravity.isAntigravitySession(sessionId)) return antigravity.readAntigravitySession(sessionId);
   const summary = getRecentNewSession(sessionId)?.summary;
   if (!summary) return undefined;
   const home = resolveCodexHome();
@@ -1900,7 +1946,7 @@ export const GOAL_CONTINUATION_TURN_NAMESPACE = "goal-continuation-turn";
 const goalResumeKey = (home: string, sessionId: string) => `${getCodexHomeStateKey(home)}:${sessionId.toLowerCase()}`;
 
 /** Resume the existing goal in its saved conversation. */
-export async function resumeCodexSessionGoal(session: DashboardCliSessionSummary, signal?: AbortSignal, origin: "user" | "automatic" = "automatic", preferPrivate = false, claimContinuation?: (turnId: string) => boolean): Promise<CodexGoalResumeOutcome> {
+export async function resumeCodexSessionGoal(session: DashboardCliSessionSummary, signal?: AbortSignal, origin: "user" | "automatic" = "automatic", preferPrivate = false, claimContinuation?: (turnId: string) => boolean, verifyRecoveredQuota?: () => Promise<boolean>): Promise<CodexGoalResumeOutcome> {
   assertRuntimeModuleEnabled('codex');
   validateSessionId(session.id);
   signal?.throwIfAborted();
@@ -1910,8 +1956,10 @@ export async function resumeCodexSessionGoal(session: DashboardCliSessionSummary
   if (origin !== 'user' && hasPendingStandaloneQuotaRecovery(home, session.id))
     throw new Error('Standalone quota recovery is still pending for this conversation.');
   if (origin !== 'user' && vscode.env.appHost === 'node' &&
-      (await readQuotaInterruptedCodexSessionIds(home, [session.id], signal)).includes(session.id))
-    throw new Error('Quota interruption must be handled by the conversation’s original runtime. Saved work was retained.');
+      (await readQuotaInterruptedCodexSessionIds(home, [session.id], signal)).includes(session.id) &&
+      !await verifyRecoveredQuota?.())
+    throw new Error('Quota interruption must be handled by the conversation’s original runtime or with verified quota. Saved work was retained.');
+  signal.throwIfAborted();
   const store = getSqliteStateStore();
   const key = goalResumeKey(home, session.id);
   const verifyAttempt = async () => {
@@ -2281,6 +2329,7 @@ export async function setCodexSessionAccess(id: string, mode?: DashboardCliSandb
   id = routedSessionId(id);
   validateSessionId(id);
   if (claude.isClaudeSession(id)) return claude.setClaudeAccess(id, mode, autoApprove);
+  if (antigravity.isAntigravitySession(id)) return (await antigravity.setAntigravityAccess(id, mode, autoApprove))!;
   id = id.toLowerCase();
   if (mode !== undefined && !isCliSandboxMode(mode)) throw new Error('Choose Read only, Workspace write, or Full access.');
   if (autoApprove !== undefined && typeof autoApprove !== 'boolean' || mode === undefined && autoApprove === undefined) throw new Error('Choose permissions or an approval policy.');
@@ -2337,6 +2386,7 @@ async function cancelCodexCliSessionTurnInternal(sessionId: string, expectedTurn
     recordPersistentEvent("debug", "session-stop", "Stopping Claude turn", { sessionRef: toSessionLogRef(sessionId), transport: "claude-cli" });
     return claude.stopClaudeSession(sessionId, expectedTurnId);
   }
+  if (antigravity.isAntigravitySession(sessionId)) return antigravity.stopAntigravitySession(sessionId, expectedTurnId).then(() => true);
   sessionId = sessionId.toLowerCase();
   const home = resolveCodexHome();
   const stopped = (turnId: string) => {
@@ -2746,6 +2796,7 @@ async function deleteCodexCliSessionNative(sessionId: string, options: { archive
 async function readCodexCliSessionInitialPromptNative(sessionId: string, home = resolveCodexHome()): Promise<string | undefined> {
   validateSessionId(sessionId);
   if (claude.isClaudeSession(sessionId)) return claude.claudeInitialPrompt(sessionId);
+  if (antigravity.isAntigravitySession(sessionId)) return antigravity.antigravityInitialPrompt(sessionId);
   const value = await runCrossWindowSharedRead(sharedResourceKey('session-initial-prompt', [getCodexHomeStateKey(home), sessionId.toLowerCase()]), 'Initial session prompt', async signal => {
     const recent = home === resolveCodexHome() ? getRecentNewSession(sessionId)?.text : undefined;
     if (recent) return withoutChatTextAttachments(recent).slice(0,32000);
@@ -2774,6 +2825,7 @@ type CliSessionHistoryOptions = { imageReferences?: boolean; stableCursor?: bool
 
 async function readCodexCliSessionMessagePageNative(sessionId: string, before?: string, home = resolveCodexHome(), options: CliSessionHistoryOptions = {}): Promise<CliSessionHistoryPage> {
   if (claude.isClaudeSession(sessionId)) return claude.readClaudeHistory(sessionId, before);
+  if (antigravity.isAntigravitySession(sessionId)) return antigravity.readAntigravityHistory(sessionId, before);
   const stable = before !== undefined && options.stableCursor ? /^(\d{1,16}):(\d{1,16}):(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(before) : undefined;
   if (!SESSION_ID_PATTERN.test(sessionId) || (before !== undefined && (options.stableCursor ? !stable : !/^\d{1,16}$/.test(before)))) throw new Error('The session history cursor is invalid.');
   const transcript = await findCliSessionTranscript(home, sessionId);
@@ -2842,6 +2894,7 @@ async function readCodexCliSessionMessagesNative(
     { id: `initial-${sessionId}`, kind: "message", role: "user", text: getRecentNewSession(sessionId)?.text ?? "" },
     { id: `initial-error-${sessionId}`, kind: "error", status: "failed", text: `The first response failed: ${firstTurnFailure.message}. Retry your message.` }
   ];
+  if (antigravity.isAntigravitySession(sessionId)) return antigravity.readAntigravityHistory(sessionId).messages;
   let transcriptPath = await findCliSessionTranscript(codexHome, sessionId);
   if (Boolean(getRecentNewSession(sessionId)) && !transcriptPath) {
     return [{ id: `initial-${sessionId}`, kind: "message", role: "user", text: getRecentNewSession(sessionId)!.text }];
@@ -3546,6 +3599,13 @@ export async function resolveRecordedSessionProject(sessionId: string, requested
   if (claude.isClaudeSession(sessionId)) {
     const cwd = claude.readClaudeSession(sessionId)!.projectPath!;
     if (requestedProject && await fs.realpath(cwd) !== await fs.realpath(requestedProject)) throw new Error('This Claude session belongs to another project.');
+    if (requireAvailable) await assertUsableCliProjectPath(cwd);
+    return cwd;
+  }
+  if (antigravity.isAntigravitySession(sessionId)) {
+    const cwd = antigravity.readAntigravitySession(sessionId)?.projectPath;
+    if (!cwd) throw new Error('The Antigravity session has no recorded project folder.');
+    if (requestedProject && await fs.realpath(cwd) !== await fs.realpath(requestedProject)) throw new Error('This Antigravity session belongs to another project.');
     if (requireAvailable) await assertUsableCliProjectPath(cwd);
     return cwd;
   }
@@ -5413,6 +5473,7 @@ async function switchSessionProvider(options: Parameters<typeof sendCodexCliSess
     const bootstrap = `[Manager conversation handoff ${randomUUID()}]`;
     let nativeMessages: unknown[];
     if (claude.isClaudeSession(sourceId)) nativeMessages = await claude.readClaudeNativeContext(sourceId);
+    else if (antigravity.isAntigravitySession(sourceId)) nativeMessages = antigravity.readAntigravityHistory(sourceId).messages;
     else {
       const transcript = await findCliSessionTranscript(resolveCodexHome(), sourceId);
       if (!transcript) throw new Error('The complete native history is unavailable. The provider was kept.');
@@ -5444,17 +5505,20 @@ async function switchSessionProvider(options: Parameters<typeof sendCodexCliSess
     if (state) publishDashboardRealtime({ type: 'dashboard:codex-session-live', state });
   };
   if (claude.isClaudeSession(sourceId)) await claude.withIdleClaudeSession(sourceId, switchProvider);
+  else if (antigravity.isAntigravitySession(sourceId)) await antigravity.withIdleAntigravitySession(sourceId, switchProvider);
   else await runCliSessionMutation(sourceId, 'Switch conversation provider', switchProvider);
 }
 
 
 export async function renameCodexCliSession(id: string, name: string): Promise<void> {
+  if (antigravity.isAntigravitySession(id)) { await antigravity.mutateAntigravitySession(id, 'rename', name); return; }
   const conversation = !providerRoutingSuppressed() && providerConversation(id);
   const nativeId = routedSessionId(id);
   await withNativeSession(() => renameCodexCliSessionNative(nativeId, name));
   if (conversation) saveProviderConversation({ ...conversation, title: name.trim().replace(/\s+/g, ' ') });
 }
 export async function forkCodexCliSession(id: string): Promise<string> {
+  if (antigravity.isAntigravitySession(id)) throw new Error('Forking Antigravity sessions is not supported by the CLI. Start a new chat instead.');
   const conversation = !providerRoutingSuppressed() && providerConversation(id);
   const nativeId = routedSessionId(id);
   const fork = await withNativeSession(() => forkCodexCliSessionNative(nativeId));
@@ -5462,14 +5526,17 @@ export async function forkCodexCliSession(id: string): Promise<string> {
   return fork;
 }
 export function archiveCodexCliSession(id: string): Promise<void> {
+  if (antigravity.isAntigravitySession(id)) return antigravity.mutateAntigravitySession(id, 'archive');
   const nativeId = routedSessionId(id);
   return withNativeSession(() => archiveCodexCliSessionNative(nativeId));
 }
 export function unarchiveCodexCliSession(id: string): Promise<void> {
+  if (antigravity.isAntigravitySession(id)) return antigravity.mutateAntigravitySession(id, 'restore');
   const nativeId = routedSessionId(id);
   return withNativeSession(() => unarchiveCodexCliSessionNative(nativeId));
 }
 export async function deleteCodexCliSession(id: string, options: { archivedOnly?: boolean; directStorage?: boolean } = {}): Promise<void> {
+  if (antigravity.isAntigravitySession(id)) { await antigravity.mutateAntigravitySession(id, 'delete'); return; }
   const conversation = !providerRoutingSuppressed() && providerConversation(id);
   if (!conversation) return deleteCodexCliSessionNative(id, options);
   const summary = await readCodexCliSessionSummary(id, undefined, true);

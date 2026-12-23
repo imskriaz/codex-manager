@@ -14,6 +14,6 @@ describe("voice dictation text handling", () => {
   it("turns browser microphone failures into actionable notices", () => {
     expect(dictationErrorMessage("not-allowed")).toContain("Microphone access was denied");
     expect(dictationErrorMessage("audio-capture")).toContain("No microphone is available");
-    expect(dictationErrorMessage("unknown")).toContain("Captured text is kept");
+    expect(dictationErrorMessage("unknown")).toBe("Dictation stopped unexpectedly.");
   });
 });

@@ -36,7 +36,7 @@ vi.mock("../src/services/codexSessionAutoResume", () => ({
 }));
 vi.mock("../src/services/dashboardRealtime", () => ({ publishDashboardRealtime: fixture.publish }));
 vi.mock("../src/application/accounts/commandService", () => ({ AccountsCommandService: class { refreshQuota = fixture.refreshQuota; refreshAllQuotas = fixture.refreshAll; } }));
-vi.mock("../src/services/codexSessionResume", () => ({ resolveCodexHome: () => "/node-home" }));
+vi.mock("../src/services/codexSessionResume", () => ({ resolveCodexHome: () => "/node-home", resumeNativeProviderSessions: vi.fn().mockResolvedValue(0) }));
 import { registerNodeBackgroundServices } from "../src/services/nodeBackgroundServices";
 afterEach(() => { fixture.registrations = []; fixture.encrypted = false; fixture.handlers.clear(); vi.clearAllMocks(); });
 it("registers the existing queue, recording, recovery, quota and token services", async () => {

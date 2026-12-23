@@ -52,9 +52,10 @@ export async function handleDashboardSettingUpdate(
       return true;
     case 'codexModuleEnabled':
     case 'claudeModuleEnabled':
+    case 'antigravityModuleEnabled':
       if (value === true) throw new Error('Open the module setup modal to verify or install the runtime before enabling it.');
       if (value !== false) return false;
-      getSqliteStateStore()?.set('runtime', `${key.startsWith('codex') ? 'codex' : 'claude'}-module-intent`, randomUUID());
+      getSqliteStateStore()?.set('runtime', `${key.replace('ModuleEnabled', '')}-module-intent`, randomUUID());
       await updateDashboardConfiguration(config, key, false, vscode.ConfigurationTarget.Global);
       return config.get<boolean>(key, true) === false;
     case "alwaysActive":
@@ -356,6 +357,7 @@ function resolveConfigurationTarget(
     key === "cliIntegrationEnabled" ||
     key === "codexModuleEnabled" ||
     key === "claudeModuleEnabled" ||
+    key === "antigravityModuleEnabled" ||
     key === "modelCapacityAutoSwitchEnabled" ||
     key === "modelCapacityTagsEnabled" ||
     key === "modelCapacityFailureCount" ||

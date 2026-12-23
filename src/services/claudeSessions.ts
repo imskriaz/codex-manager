@@ -18,6 +18,7 @@ import { publishDashboardRealtime } from './dashboardRealtime';
 import { materializeChatAttachments } from './codexChatAttachments';
 import { prepareChatInput } from '../domain/chatAttachments';
 import { assertRuntimeModuleEnabled } from '../infrastructure/config/extensionSettings';
+import { getCodexManagerStorageRoot } from '../utils/storageRoot';
 
 type SavedClaudeSession = { summary: DashboardCliSessionSummary; firstPrompt: string; ownerPid?: number; failure?: string; recentMessages?: DashboardCliSessionMessage[] };
 export class ClaudeTurnCancelledError extends Error { constructor() { super('Claude turn was cancelled.'); } }
@@ -43,7 +44,7 @@ export function readClaudeSession(id: string): DashboardCliSessionSummary | unde
   return { ...entry.summary, provider: 'claude', status: running || otherOwner ? 'running' : 'idle', locked: !!otherOwner,
     canStop: !!running, runningBy: running ? 'Codex Manager' : otherOwner ? 'another Claude Manager process' : undefined,
     steerTurnId: running && !running.stopped ? running.turnId : undefined, interrupted: interrupted || entry.summary.interrupted,
-    autoResumeEnabled: false, queueEnabled: false };
+    autoResumeEnabled: entry.summary.autoResumeEnabled !== false, queueEnabled: false };
 }
 
 export function listClaudeSessions(): DashboardCliSessionSummary[] {
@@ -129,9 +130,14 @@ async function runTurn(id: string, options: ClaudeTurnOptions, resume: boolean, 
     const turnId = randomUUID(), listeners = new Set<(method: string, params: unknown) => void>();
     const emit = (method: string, params: unknown) => { for (const listener of listeners) listener(method, { ...object(params), threadId: id, turnId }); };
     const live = reserveCodexSessionLive('claude');
+    const managerMcpPath = path.resolve(__dirname, '../../tools/codex-manager-mcp.mjs');
+    const managerMcp = await fs.stat(managerMcpPath).then(() => ({
+      'codex-manager': { command: process.execPath, args: [managerMcpPath], env: { CODEX_MANAGER_TRANSPORT: 'local', CODEX_MANAGER_STORAGE_ROOT: getCodexManagerStorageRoot() } }
+    }), () => undefined);
     const queryOptions: Options = { pathToClaudeCodeExecutable: executable, cwd, model: nativeClaudeModel(model),
       ...(resume ? { resume: id } : { sessionId: id }), env: claudeEnvironment(),
       settingSources: ['user','project','local'], systemPrompt: { type: 'preset', preset: 'claude_code' },
+      ...(managerMcp ? { mcpServers: managerMcp, mcpServersDelivery: 'initialize' as const } : {}),
       includePartialMessages: true, permissionMode: nativeMode, allowDangerouslySkipPermissions: nativeMode === 'bypassPermissions',
       ...(effort ? { effort: effort as Options['effort'] } : {}),
       canUseTool: claudeToolApproval(id, cwd, () => access.mode === 'read-only'),

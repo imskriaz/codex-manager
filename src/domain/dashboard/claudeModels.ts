@@ -14,7 +14,9 @@ export function createClaudeModelOptions(models: Array<{ value: string; displayN
     if (!/^[a-z0-9][a-z0-9._:/-]{0,127}$/i.test(model.value) || seen.has(model.value)) return [];
     seen.add(model.value);
     const reasoningEfforts = model.supportsEffort === false ? [] : [...new Set(model.supportedEffortLevels ?? [])].filter(level => ['low','medium','high','xhigh','max'].includes(level));
-    return [{ id: CLAUDE_MODEL_PREFIX + model.value, label: model.displayName, description: model.description, provider: 'claude' as const,
+    const displayName = typeof model.displayName === 'string' ? model.displayName.trim() : '';
+    const label = displayName && displayName !== 'Default (recommended)' ? displayName : model.value;
+    return [{ id: CLAUDE_MODEL_PREFIX + model.value, label, description: model.description, provider: 'claude' as const,
       reasoningEfforts, defaultReasoningEffort: reasoningEfforts.includes('high') ? 'high' : reasoningEfforts[0] }];
   });
 }

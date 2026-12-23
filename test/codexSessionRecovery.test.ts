@@ -47,6 +47,26 @@ describe("post-load session recovery", () => {
       else Reflect.deleteProperty(vscode.env, "appHost");
     }
   });
+  it.each([false, true])("rechecks recovered quota before continuing a standalone conversation (%s)", async available => {
+    const original = Object.getOwnPropertyDescriptor(vscode.env, "appHost");
+    Object.defineProperty(vscode.env, "appHost", { configurable: true, value: "node" });
+    mocks.quotaInterrupted.mockResolvedValue(["session"]);
+    const verify = vi.fn(async () => available);
+    try {
+      const work = resumeCodexSessionWork("session", undefined, "automatic", "private", undefined, verify);
+      if (available) {
+        await expect(work).resolves.toBe("continued");
+        expect(mocks.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ interruptedOnly: true, preferPrivate: true }));
+      } else {
+        await expect(work).rejects.toThrow("Quota is no longer verified");
+        expect(mocks.send).not.toHaveBeenCalled();
+      }
+      expect(verify).toHaveBeenCalledOnce();
+    } finally {
+      if (original) Object.defineProperty(vscode.env, "appHost", original);
+      else Reflect.deleteProperty(vscode.env, "appHost");
+    }
+  });
   it.each(['desktop', 'vscode'] as const)('waits five seconds before standalone fallback for missing %s runtime', async surface => {
     vi.useFakeTimers(); vi.mocked(readNativeCodexSessionRunning).mockResolvedValue(undefined);
     const work = resumeCodexSessionWork('session', undefined, 'automatic', 'native', surface);
@@ -169,7 +189,7 @@ describe("post-load session recovery", () => {
       expect(mocks.send).not.toHaveBeenCalled(); expect(mocks.goal).not.toHaveBeenCalled();
       mocks.summary.mockResolvedValueOnce({ id: 'session', status: 'idle', goal: { status: 'active' } });
       expect(await resumeCodexSessionWork('session', undefined, origin)).toBe('goal');
-      expect(mocks.goal).toHaveBeenCalledWith(expect.objectContaining({ id: 'session' }), expect.any(AbortSignal), origin, true);
+      expect(mocks.goal).toHaveBeenCalledWith(expect.objectContaining({ id: 'session' }), expect.any(AbortSignal), origin, true, undefined, undefined);
       expect(mocks.send).not.toHaveBeenCalled();
       expect(await resumeCodexSessionWork('session', undefined, origin)).toBe('continued');
       expect(mocks.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: 'Continue if not completed', interruptedOnly: true, preferPrivate: true, clearManualStop: origin === 'user' }));
@@ -331,7 +351,7 @@ describe("post-load session recovery", () => {
   });
   it('resumes an eligible goal through the private connection through goal recovery', async () => {
     mocks.summary.mockResolvedValue({ id: 'session', status: 'idle', goal: { status: 'active' } });
-    expect(await resumeCodexSessionWork('session', undefined, 'automatic', 'private')).toBe('goal'); expect(mocks.goal).toHaveBeenCalledWith(expect.objectContaining({ id: 'session' }), expect.any(AbortSignal), 'automatic', true); expect(mocks.send).not.toHaveBeenCalled();
+    expect(await resumeCodexSessionWork('session', undefined, 'automatic', 'private')).toBe('goal'); expect(mocks.goal).toHaveBeenCalledWith(expect.objectContaining({ id: 'session' }), expect.any(AbortSignal), 'automatic', true, undefined, undefined); expect(mocks.send).not.toHaveBeenCalled();
   });
 
   it('uses a private goal fallback after a confirmed unavailable owner without replaying an uncertain start', async () => {

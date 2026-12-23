@@ -35,10 +35,10 @@ describe("dashboard attention state", () => {
     ).toEqual({ enabled: 2, disabled: 1 });
 
     const source = readFileSync("webview-src/dashboard/main.tsx", "utf8");
-    expect(source).toContain('filter: "enabled"');
-    expect(source).toContain('filter: "disabled"');
-    expect(source).toContain('resolveUiText("enabled", snapshot.lang)');
-    expect(source).toContain('resolveUiText("disabled", snapshot.lang)');
+    expect(source).toContain("value: 'enabled'");
+    expect(source).toContain("value: 'disabled'");
+    expect(source).toContain("resolveUiText('enabled', snapshot.lang)");
+    expect(source).toContain("resolveUiText('disabled', snapshot.lang)");
     expect(source).toContain('capable: zh ? "配额内" : hant ? "配額內" : "Within quota"');
     expect(source).toContain('incapable: zh ? "超出配额" : hant ? "超出配額" : "Over quota"');
   });
@@ -55,13 +55,9 @@ describe("dashboard attention state", () => {
     expect(isAccountClaimedByAnotherDevice(accountClaim("Office PC", false, false))).toBe(false);
 
     const source = readFileSync("webview-src/dashboard/main.tsx", "utf8");
-    expect(source).toContain('filter: "claimed"');
-    expect(source).toContain("shouldShowAccountCountFilter(claimedAccountCount, searchedAccounts.length)");
-    expect(source).toContain("shouldShowAccountCountFilter(accountEnablement.enabled, searchedAccounts.length)");
-    expect(source).toContain("shouldShowAccountCountFilter(accountEnablement.disabled, searchedAccounts.length)");
-    expect(source).toContain("shouldShowAccountCountFilter(validAccountCount, searchedAccounts.length)");
-    expect(source).toContain("shouldShowAccountCountFilter(invalidAccountCount, searchedAccounts.length)");
-    expect(source.indexOf('filter: "claimed"')).toBeGreaterThan(source.indexOf('filter: "disabled"'));
+    expect(source).toContain("count: claimedAccountCount");
+    expect(source).toContain("shouldShowAccountCountFilter(option.count, searchedAccounts.length)");
+    expect(source.indexOf("value: 'claimed'")).toBeGreaterThan(source.indexOf("value: 'disabled'"));
   });
 });
 

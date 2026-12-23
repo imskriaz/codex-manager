@@ -1,12 +1,18 @@
 # Changelog
+## 4.0.0
+- Move browser feedback tools, comments, viewport controls, and zoom into one Browser menu.
+- Split dashboard JavaScript into smaller chunks and warn when browser storage cannot save a draft.
+- Resume quota-interrupted Codex conversations after quota verification. Show a dotted waveform that responds to microphone levels during dictation.
+- Add Claude and Antigravity account cards, native quota tracking, provider recovery, compact floating connection status, direct voice-to-composer dictation, and Hydrogen/Helium delegation through Manager MCP.
+## 3.2.4
+- Show browser connection recovery in the bottom-right notification slot. Add a Check boot setup button and Windows Administrator instructions for pre-login startup.
+- Keep agents under a single Agents right-panel tab and open each clicked agent as a sub-tab inside it.
 ## 3.2.3
-- Retry fresh Windows writer inspections after a failure, verify question notification retries, and retain account-claim warnings when System Log is disabled.
-
+- Retry Windows writer inspections, verify question notification retries, and retain account-claim warnings when System Log is disabled. Deduplicate messages, serialize browser cache writes, and shorten recovery notices.
+- Extend runtime setup and update deadlines, retry slow npm downloads, and fall back to npm metadata when a scoped registry lookup returns 404.
 ## 3.2.2
-- Record why Auto Resume waits, cancels a retry, or rechecks a held session. Keep quota-interrupted work with its verified owner and give native turns time to record completion.
-- Share concurrent Windows writer checks, reduce repeated history and maintenance warnings, and use session references in recovery logs.
+- Log Auto Resume decisions by session reference, preserve verified owners, and give native turns time to record completion. Share concurrent Windows writer checks and reduce repeated warnings.
 - Keep verified Daily Usage and attachment data during unavailable reads. Report HTTP status and last verified state for peer and account claim failures.
-
 ## 3.2.1
 - Record Auto Switch and Auto Resume triggers, runtime choices, delay decisions, and session start and stop outcomes at Debug level.
 - Keep standalone quota recovery waiting through a configured switch delay without using up its recovery attempts. Let a restart wait out connection resets while the previous host releases its port.
@@ -16,11 +22,9 @@
 - Add first-run feature guidance and a local setup modal for a custom dashboard username and password.
 - Give hook discovery more time at startup, recheck quiet turns and Windows writer locks, and keep quota recovery with the original runtime.
 ## 3.1.2
-Released December 14, 2026.
 - Show retry attempts, capacity countdowns, and last activity. Refresh active conversations every three seconds and clear stale running indicators.
 - Improve older-message loading on mobile and cache loaded pages across refreshes. Load viewed images on demand without a preview size cap.
 ## 3.1.1
-Released December 14, 2026.
 - Enable the local web dashboard automatically on direct standalone launches when no VS Code handoff disabled it.
 - Add a 0 to 60 minute delay before an automatic account switch.
 - Add Last used account sorting and show the recorded usage date in cards and list rows when selected.
@@ -28,7 +32,6 @@ Released December 14, 2026.
 - Steer queued messages across local Manager windows and find active conversations on later pages in connected desktop and VS Code sessions.
 - Retry unsent guidance when the owner reconnects and hold unconfirmed deliveries for review.
 ## 3.1.0
-Released December 13, 2026.
 - Use a consistent compatibility client identity in Codex App Server and direct OpenAI-facing requests.
 - Prefer verified standalone recovery accounts, keep live reconnects separate from terminal switch counts, and respect the running-session switch guard.
 - Save account and quota changes before optional profile lookups, and keep a running standalone host in place when its rollback build cannot be verified.
@@ -81,7 +84,6 @@ Released December 13, 2026.
 - Introduce the unified browser workspace, live Codex sessions, project boards, files, terminals, Git tools, account management, quota controls, encrypted sync, API access, MCP tools, and standalone hosting.
 ## 2.0.7-2.0.0
 - Expand workspace collaboration, session controls, account ownership, recovery, synchronization, browser automation, API proxy features, and settings administration.
-- Improve security boundaries, storage migrations, notifications, and responsive dashboard behavior.
 ## 1.7.9-1.7.0
 - Add richer session history, task and project workflows, account filters, quota automation, peer coordination, browser tools, and recovery safeguards.
 ## 1.6.10-1.6.0

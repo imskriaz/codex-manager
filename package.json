@@ -1,8 +1,8 @@
 {
   "name": "codex-manager",
   "displayName": "Codex Manager",
-  "description": "Run standalone or in VS Code. Manage Codex and Claude sessions, accounts, quota, Auto Resume, tasks, files, Git, terminals, browser tools, and connected PCs.",
-  "version": "3.2.3",
+  "description": "Run standalone or in VS Code. Manage Codex, Claude, and Antigravity sessions, accounts, quota, Auto Resume, tasks, files, Git, terminals, browser tools, and connected PCs.",
+  "version": "4.0.0",
   "publisher": "imskriaz",
   "preview": false,
   "icon": "media/product-icons/codex-openai.png",
@@ -129,6 +129,12 @@
           "scope": "machine",
           "markdownDescription": "Enable the optional Claude session module. Use Settings > Workspace > Session modules > Claude to verify an existing runtime or download it separately before enabling."
         },
+        "codexManager.antigravityModuleEnabled": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "markdownDescription": "Enable the optional Google Antigravity session module. Use Settings > Workspace > Session modules > Antigravity to verify an installed `agy` CLI before enabling."
+        },
         "codexManager.cliIntegrationEnabled": {
           "type": "boolean",
           "default": false,
@@ -222,7 +228,10 @@
         },
         "codexManager.autoResumeRuntime": {
           "type": "string",
-          "enum": ["original-first", "standalone"],
+          "enum": [
+            "original-first",
+            "standalone"
+          ],
           "default": "original-first",
           "markdownDescription": "Resume in the original runtime first. Use standalone after 5 seconds when the session is confirmed idle and unlocked, or choose standalone directly."
         },
@@ -701,7 +710,6 @@
     "@codemirror/lang-sql": "^6.10.0",
     "@codemirror/lang-xml": "^6.1.0",
     "@codemirror/lang-yaml": "^6.1.3",
-    "@types/markdown-it": "^14.2.0",
     "@types/node": "^20.16.11",
     "@types/nodemailer": "8.0.2",
     "@types/pg": "8.11.10",

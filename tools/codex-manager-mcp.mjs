@@ -260,6 +260,38 @@ const tools = [
     }
   },
   {
+    name: "delegate_to_codex",
+    description: "Start a Codex child session for a focused subtask and return its session identity. Use manager_action with getCodexCliSessionMessages to read the result. This is a Manager-owned child session, so it follows the selected Codex account and normal permissions.",
+    inputSchema: {
+      type: "object",
+      required: ["projectPath", "prompt"],
+      properties: {
+        projectPath: { type: "string" },
+        prompt: { type: "string", minLength: 1, maxLength: 64000 },
+        model: { type: "string" },
+        reasoningEffort: { type: "string" },
+        parentSessionId: { type: "string", description: "Optional parent session identity for display and coordination." }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: "delegate_to_antigravity",
+    description: "Start an Antigravity child session for a focused subtask and return its session identity. The model may be Gemini Hydrogen or Gemini Helium, for example antigravity/gemini-4-hydrogen-medium or antigravity/gemini-helium-medium.",
+    inputSchema: {
+      type: "object",
+      required: ["projectPath", "prompt"],
+      properties: {
+        projectPath: { type: "string" },
+        prompt: { type: "string", minLength: 1, maxLength: 64000 },
+        model: { type: "string" },
+        reasoningEffort: { type: "string" },
+        parentSessionId: { type: "string" }
+      },
+      additionalProperties: false
+    }
+  },
+  {
     name: "manager_session_artifact",
     description: "Manage unique, revocable share URLs in a local Codex Manager session. Only create a public share when the user asks to share the deliverable. Choose file for a project file or self-contained HTML, link for an existing HTTP(S) URL, and app only when the deliverable needs a running local HTTP server. Use the exact current session ID. For local-only viewing use manager_browser. Report any reachability warning from the result.",
     inputSchema: {
@@ -302,6 +334,26 @@ async function tool(name, args, signal) {
       await api("/api/state" + (args.projectPath ? "?projectPath=" + encodeURIComponent(args.projectPath) : ""), signal)
     );
   if (name === "manager_action") return action(args, signal);
+  if (name === "delegate_to_codex") {
+    if (typeof args.projectPath !== 'string' || typeof args.prompt !== 'string' || !args.prompt.trim()) throw new Error('Provide projectPath and a non-empty prompt.');
+    return action({ action: 'startCodexCliSession', payload: {
+      text: args.prompt,
+      projectPath: args.projectPath,
+      ...(typeof args.model === 'string' && args.model.trim() ? { model: args.model.trim() } : {}),
+      ...(typeof args.reasoningEffort === 'string' && args.reasoningEffort.trim() ? { reasoningEffort: args.reasoningEffort.trim() } : {}),
+      ...(typeof args.parentSessionId === 'string' && args.parentSessionId.trim() ? { parentSessionId: args.parentSessionId.trim() } : {})
+    } }, signal);
+  }
+  if (name === "delegate_to_antigravity") {
+    if (typeof args.projectPath !== 'string' || typeof args.prompt !== 'string' || !args.prompt.trim()) throw new Error('Provide projectPath and a non-empty prompt.');
+    return action({ action: 'startCodexCliSession', payload: {
+      text: args.prompt,
+      projectPath: args.projectPath,
+      model: typeof args.model === 'string' && args.model.trim() ? args.model.trim() : 'antigravity/gemini-4-hydrogen-medium',
+      ...(typeof args.reasoningEffort === 'string' && args.reasoningEffort.trim() ? { reasoningEffort: args.reasoningEffort.trim() } : {}),
+      ...(typeof args.parentSessionId === 'string' && args.parentSessionId.trim() ? { parentSessionId: args.parentSessionId.trim() } : {})
+    } }, signal);
+  }
   if (name === "manager_session_artifact") {
     if (!localTransport) throw new Error("Session artifacts require local Codex Manager MCP.");
     const { sessionId, confirmed, ...artifactRequest } = args;

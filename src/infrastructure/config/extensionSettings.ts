@@ -1,10 +1,12 @@
 import { onDidChangeConfiguration } from "../../storage/configurationEvents";
 import { DEFAULT_CODEX_FALLBACK_MODEL_IDS } from '../../domain/codexModelFallback';
 import * as vscode from "vscode";
+import { workspaceSessionProviderLabels } from '../../domain/dashboard/workspaceSessionProviders';
 import type {
   DashboardCodexSessionTransport,
   DashboardSettings,
-  DashboardThemeOption
+  DashboardThemeOption,
+  WorkspaceSessionProvider
 } from "../../domain/dashboard/types";
 import { DashboardLanguage, DashboardLanguageOption, resolveDashboardLanguage } from "../../localization/languages";
 import { normalizeQuotaColorThresholds } from "../../utils";
@@ -50,6 +52,7 @@ export class ExtensionSettingsStore {
       cliIntegrationEnabled: config.get<boolean>("cliIntegrationEnabled", false),
       codexModuleEnabled: isRuntimeModuleEnabled('codex'),
       claudeModuleEnabled: isRuntimeModuleEnabled('claude'),
+      antigravityModuleEnabled: isRuntimeModuleEnabled('antigravity'),
       codexFallbackModelIds: config.get<string>('codexFallbackModelIds', DEFAULT_CODEX_FALLBACK_MODEL_IDS),
       apiAccessEnabled: config.get<boolean>("apiAccessEnabled", false),
       workspaceFileLimitMb: normalizeWorkspaceFileLimitMb(config.get<number>('workspaceFileLimitMb', 100)),
@@ -290,10 +293,10 @@ export function normalizeModelCapacityCooldownMinutes(value: number): number {
   return Number.isFinite(value) ? Math.max(5, Math.min(240, Math.round(value / 5) * 5)) : 60;
 }
 
-export function isRuntimeModuleEnabled(provider: 'codex' | 'claude'): boolean {
+export function isRuntimeModuleEnabled(provider: WorkspaceSessionProvider): boolean {
   return getCodexManagerConfiguration().get<boolean>(`${provider}ModuleEnabled`, false) === true;
 }
 
-export function assertRuntimeModuleEnabled(provider: 'codex' | 'claude'): void {
-  if (!isRuntimeModuleEnabled(provider)) throw new Error(`Enable the ${provider === 'codex' ? 'Codex' : 'Claude'} module in Settings > Workspace > Session modules before starting or continuing a session.`);
+export function assertRuntimeModuleEnabled(provider: WorkspaceSessionProvider): void {
+  if (!isRuntimeModuleEnabled(provider)) throw new Error(`Enable the ${workspaceSessionProviderLabels[provider]} module in Settings > Workspace > Session modules before starting or continuing a session.`);
 }

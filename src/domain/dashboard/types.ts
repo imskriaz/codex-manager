@@ -16,6 +16,7 @@ export type DashboardSettingKey =
   | "cliIntegrationEnabled"
   | "codexModuleEnabled"
   | "claudeModuleEnabled"
+  | "antigravityModuleEnabled"
   | "apiAccessEnabled"
   | "workspaceFileLimitMb"
   | "workspaceTextFileLimitMb"
@@ -78,6 +79,7 @@ export interface DashboardSettings {
   cliIntegrationEnabled?: boolean;
   codexModuleEnabled?: boolean;
   claudeModuleEnabled?: boolean;
+  antigravityModuleEnabled?: boolean;
   apiAccessEnabled?: boolean;
   workspaceFileLimitMb?: number;
   workspaceTextFileLimitMb?: number;
@@ -457,7 +459,7 @@ export interface DashboardCapacityAccountHistory {
 }
 
 export interface DashboardAccountViewModel {
-  provider?: 'codex' | 'claude';
+  provider?: 'codex' | 'claude' | 'antigravity';
   tags?: string[];
   id: string;
   /** Last durable account-record change, used to order authenticated peer events. */
@@ -746,7 +748,7 @@ export interface DashboardOAuthSessionDescriptor {
 }
 
 export interface DashboardActionPayload {
-  runtimeRequest?: { provider: 'codex' | 'claude'; operation: 'check' | 'checkUpdate' | 'enable' | 'update' };
+  runtimeRequest?: { provider: WorkspaceSessionProvider; operation: 'check' | 'checkUpdate' | 'enable' | 'update' };
   codexModelRequest?: { operation: 'save' | 'load' | 'test'; ids?: string; expected?: string; model?: string };
   apiAccount?: import('../apiAccounts').ApiAccountInput;
   apiAccountId?: string;
@@ -881,7 +883,7 @@ export interface DashboardCodexSessionGoal {
 
 export interface DashboardCliSessionSummary {
   recommendedSkills?:string[];
-  provider?: 'codex' | 'claude';
+  provider?: WorkspaceSessionProvider;
   nativeQuota?: { checkedAt: number; accountKey?: string; limits: Array<{ kind: string; status: string; usedPercent?: number; resetsAt?: number }> };
   modelProfile?: import('../officeModels').OfficeProfile;
   modelSelection?: 'auto' | import('../officeModels').OfficeProfile;
@@ -995,7 +997,7 @@ export type DashboardCliSandboxMode = "read-only" | "workspace-write" | "danger-
 
 /** Bounded current-turn snapshot shared by both dashboard hosts. */
 export interface DashboardCodexSessionLiveState {
-  provider?: 'codex' | 'claude';
+  provider?: WorkspaceSessionProvider;
   sessionId: string;
   deviceId?: string;
   streamId: string;
@@ -1018,7 +1020,7 @@ export interface DashboardCodexSessionLiveState {
 export interface DashboardCliModelOption {
   id: string;
   label: string;
-  provider?: "codex" | "claude";
+  provider?: WorkspaceSessionProvider;
   description?: string;
   defaultReasoningEffort?: string;
   reasoningEfforts: string[];
@@ -1283,7 +1285,8 @@ export interface DashboardWorkspaceTerminalInfo {
   isActive?: boolean;
 }
 
-export type WorkspaceRuntime = { provider: 'codex' | 'claude'; available: boolean; enabled?: boolean; executable?: string; version?: string; latestVersion?: string; updateAvailable?: boolean; loginCommand?: string; message: string };
+export type WorkspaceSessionProvider = 'codex' | 'claude' | 'antigravity';
+export type WorkspaceRuntime = { provider: WorkspaceSessionProvider; available: boolean; enabled?: boolean; executable?: string; version?: string; latestVersion?: string; updateAvailable?: boolean; loginCommand?: string; message: string };
 
 export interface DashboardActionResultPayload {
   /** Account whose new-turn selection was committed by this switch. */

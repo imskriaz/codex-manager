@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   subscribe: vi.fn(),
   stopStorage: vi.fn(), liveListener: undefined as undefined | ((message: any) => void)
 }));
-vi.mock('../src/storage/sqliteState', () => ({ getSqliteStateStore: () => ({ subscribe: mocks.subscribe }) }));
+vi.mock('../src/storage/sqliteState', () => ({ getSqliteStateStore: () => ({ subscribe: mocks.subscribe, get: () => undefined }) }));
 vi.mock('../src/services/sessionRecording', () => ({ readRecordedSessionAccount: vi.fn() }));
 vi.mock("../src/infrastructure/config/extensionSettings", () => ({ isRuntimeModuleEnabled: () => true, assertRuntimeModuleEnabled: () => undefined, isAutoResumeEnabled: mocks.enabled, getCodexManagerConfiguration: () => ({ get: mocks.switchEnabled }) }));
 vi.mock("../src/services/codexSessionResume", () => ({ resolveCodexHome: mocks.home }));
@@ -303,6 +303,28 @@ it('captures a quota-failed private turn once and refreshes quota without waitin
   expect(await capture()).toEqual(['failed-session']);
   expect(vscode.commands.executeCommand).toHaveBeenCalledWith('codexManager.refreshQuota', account);
   expect(mocks.resume).toHaveBeenCalledOnce();
+});
+
+it('keeps a standalone quota rejection saved until the same account has a fresh usable quota check', async () => {
+  Object.defineProperty(vscode.env, 'appHost', { configurable: true, value: 'node' });
+  services.push(registerQuotaRecoveryAutoResume(context, { listAccounts: read } as never, allowed, undefined,
+    { observeRejectedTurns: false }));
+  await flush();
+  mocks.liveListener!({ type: 'dashboard:codex-session-live', state: {
+    sessionId: 'quota-paused-session', streamId: 'rejected-turn', status: 'failed', error: 'usage limit reached'
+  } });
+  await tick();
+  expect(await mocks.capture.mock.calls.find(call => call[1])?.[1]()).toEqual(['quota-paused-session']);
+  expect(mocks.resume).not.toHaveBeenCalled();
+  expect(saved.get('codexManager.quotaRecovery:test-home')).toBe(true);
+  mocks.resume.mockImplementationOnce(async (_context, _open, _close, canResume: () => Promise<boolean>) => {
+    expect(await canResume()).toBe(true);
+    return { attempted: 1, opened: 1, failed: [] };
+  });
+  recover();
+  await tick();
+  expect(mocks.resume).toHaveBeenCalledOnce();
+  expect(saved.get('codexManager.quotaRecovery:test-home')).toBeUndefined();
 });
 
 it("recovers the current account after exhaustion, retains the marker across reboot and does not repeat success", async () => {

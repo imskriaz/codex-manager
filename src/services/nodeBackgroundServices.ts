@@ -15,6 +15,7 @@ import { registerModelCapacitySwitch } from "./modelCapacitySwitch";
 import { registerStandaloneQuotaRecovery } from "./standaloneQuotaRecovery";
 import { registerQuotaRecoveryAutoResume } from "./quotaRecoveryAutoResume";
 import { registerCodexSessionAutoResumeTracking, resumePersistedCodexSessions, scheduleCodexSessionAutoResume } from "./codexSessionAutoResume";
+import { resumeNativeProviderSessions } from './codexSessionResume';
 import { AccountsCommandService } from "../application/accounts/commandService";
 import { waitWithin } from '../utils/concurrency';
 import { resolveCodexHome } from './codexSessionResume';
@@ -57,6 +58,7 @@ export function registerNodeBackgroundServices(context: vscode.ExtensionContext,
     scheduleCodexSessionAutoResume(async signal => {
       if (!(await canResume())) return "account-not-ready";
       if (signal.aborted) return;
+      await resumeNativeProviderSessions(signal);
       const result = await resumePersistedCodexSessions(context, undefined, undefined, canResume);
       // Automatic standalone recovery is reflected by live session/account state; it must not block the UI with a toast.
       return result.failed.some(failure => !failure.held) ? "saved-session-recovery-incomplete" : false;

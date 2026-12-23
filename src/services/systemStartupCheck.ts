@@ -33,7 +33,7 @@ export async function checkSystemStartup(): Promise<SystemStartupCheck> {
           resolve(value === 'true');
         }));
       checks.push({ label: 'Windows account', status: elevated ? 'passed' : 'warning', detail: elevated ? 'Administrator: startup before sign-in is available.' : 'Not elevated: startup may be limited to sign-in.',
-        ...(!elevated ? { instruction: host === 'vscode' ? 'For startup before sign-in, close VS Code on this system and reopen it using Run as administrator. Return here and check again.' : 'For startup before sign-in, restart the standalone Manager host from an administrator PowerShell terminal. Return here and check again.' } : {}) });
+        ...(!elevated ? { instruction: host === 'vscode' ? 'For startup before sign-in (boot), close VS Code on this system, reopen VS Code using Run as administrator, return to Settings → Connections → Start with system, then click Check again and Verify and enable.' : 'For startup before sign-in (boot), open PowerShell as Administrator, run "codex-manager --restart", return to Settings → Connections → Start with system, then click Check again and Verify and enable.' } : {}) });
     } catch (error) {
       checks.push({ label: 'Windows account', status: 'warning', detail: `Could not check administrator access: ${error instanceof Error ? error.message : String(error)}`,
         instruction: 'Retry the check, or continue with verification. Windows will determine whether boot or sign-in startup is permitted.' });

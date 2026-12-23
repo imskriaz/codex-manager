@@ -78,7 +78,7 @@ export function canShowTeamSettings(settings: DashboardSettings, office?: Dashbo
 
 export function shouldPatchDashboardSettingOptimistically(key: DashboardSettingKey): boolean {
   // CLI discovery starts after the host commits the setting.
-  return key !== "cliIntegrationEnabled" && key !== "codexModuleEnabled" && key !== "claudeModuleEnabled" && key !== "persistentLoggingEnabled" && key !== "persistentLogRetentionDays" && key !== "persistentLogLevel";
+  return key !== "cliIntegrationEnabled" && key !== "codexModuleEnabled" && key !== "claudeModuleEnabled" && key !== "antigravityModuleEnabled" && key !== "persistentLoggingEnabled" && key !== "persistentLogRetentionDays" && key !== "persistentLogLevel";
 }
 
 export function SettingsOverlay(props: {

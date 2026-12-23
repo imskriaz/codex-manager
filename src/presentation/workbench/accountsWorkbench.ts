@@ -15,6 +15,7 @@ import { AlwaysOnlineServer } from "../../services/alwaysOnlineServer";
 import { startHostLifecycle, recordHostLifecycle } from '../../services/hostLifecycle';
 import { waitWithin } from "../../utils/concurrency";
 import { registerQuotaRecoveryAutoResume } from "../../services/quotaRecoveryAutoResume";
+import { resumeNativeProviderSessions } from '../../services/codexSessionResume';
 import { registerStandaloneCapacityRetry } from '../../services/standaloneCapacityRetry';
 import { registerCodexGoalContinuation } from "../../services/codexGoalContinuation";
 import { getCodexManagerConfiguration, isAutoResumeEnabled } from "../../infrastructure/config/extensionSettings";
@@ -297,6 +298,7 @@ export class AccountsWorkbench {
             return "account-not-ready" as const;
           }
           if (signal.aborted) return;
+          await resumeNativeProviderSessions(signal);
           const result = await resumePersistedCodexSessions(this.context);
           if (signal.aborted) return;
           const message = formatAutoResumeResult(result);
