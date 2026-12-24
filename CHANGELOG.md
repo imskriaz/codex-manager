@@ -2,6 +2,7 @@
 ## 4.0.1
 - Add speech to the composer as you dictate and keep the session active through pauses until Stop is pressed. Use Android's built-in microphone capture and show a waveform that responds to speech where live mic levels are unavailable.
 - Keep account menu actions beside the filters, simplify mobile toolbar controls, and align Claude and Antigravity account cards with saved Codex cards.
+- Refresh account quotas automatically when a cached quota reset timestamp expires so newly available weekly capacity appears on account cards.
 ## 4.0.0
 - Move browser feedback tools, comments, viewport controls, and zoom into one Browser menu.
 - Split dashboard JavaScript into smaller chunks and warn when browser storage cannot save a draft.

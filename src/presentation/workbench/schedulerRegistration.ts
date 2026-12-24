@@ -115,7 +115,11 @@ export function registerAutoRefreshScheduler(params: {
       const nextAttempts = accounts.filter(canScheduleQuotaReset).flatMap((account) =>
         quotaResetTimes(account).flatMap((resetAt) => {
           const key = `${account.id}:${resetAt}`;
-          if (handledQuotaResets.has(key) || (!account.quotaError && (account.lastQuotaAt ?? 0) >= resetAt && !resetStillExhausted(account, resetAt))) return [];
+          // A reset timestamp is a provider boundary. Refresh it once even
+          // when an earlier periodic check recorded a newer cached timestamp,
+          // because that check may have happened before the provider applied
+          // the newly available quota.
+          if (handledQuotaResets.has(key)) return [];
           const retry = quotaResetRetries.get(key);
           // Leave repeated failures to periodic polling only when it covers this account.
           if (retry && retry.attempts >= 6 && !retry.unconfirmed && hasPeriodicQuotaFallback(account)) return [];
@@ -161,7 +165,6 @@ export function registerAutoRefreshScheduler(params: {
           const key = `${account.id}:${at}`;
           const retry = quotaResetRetries.get(key);
           return at <= now && !handledQuotaResets.has(key) &&
-            (account.quotaError || (account.lastQuotaAt ?? 0) < at || resetStillExhausted(account, at)) &&
             (!retry || ((retry.attempts < 6 || retry.unconfirmed || !hasPeriodicQuotaFallback(account)) && retry.retryAt <= now));
         });
         if (!due.length) continue;
@@ -182,10 +185,6 @@ export function registerAutoRefreshScheduler(params: {
                   !(params.canRefreshAccount?.(account.id) ?? true)
                 )
                   return;
-                if (!latest.quotaError && due.every(at => (latest.lastQuotaAt ?? 0) >= at && !resetStillExhausted(latest, at))) {
-                  refreshed = true;
-                  return;
-                }
                 attempted = true;
                 refreshed = await refreshSingleQuotaSafely(params.repo, { refresh: params.onRefresh }, account.id, {
                   forceRefresh: true,

@@ -590,13 +590,18 @@ describe("auto refresh scheduler", () => {
     scheduler.dispose();
   });
 
-  it("reuses a successful post-reset refresh without another request after startup", async () => {
+  it("refreshes an expired window even when the cached check is newer than the reset", async () => {
     const account = { id: "already-refreshed", enabled: true, lastQuotaAt: Date.now(),
       quotaSummary: { weeklyPercentage: 100, weeklyResetTime: Date.now() / 1000 - 2 } };
     const scheduler = registerAutoRefreshScheduler({ context: { subscriptions: [] } as never,
       repo: { listAccounts: async () => [account] } as never, onRefresh: vi.fn() });
     await vi.advanceTimersByTimeAsync(30_000);
-    expect(refreshSingleQuotaSafelyMock).not.toHaveBeenCalled();
+    expect(refreshSingleQuotaSafelyMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      account.id,
+      expect.objectContaining({ forceRefresh: true, announceFailure: false })
+    );
     scheduler.dispose();
   });
 
