@@ -455,6 +455,25 @@ describe("auto refresh scheduler", () => {
     scheduler.dispose();
   });
 
+  it("does not schedule the 5-hour reset when the main weekly window is absent", async () => {
+    const resetAt = Date.now() / 1_000 - 2;
+    const account = {
+      id: "hourly-only",
+      enabled: true,
+      quotaSummary: {
+        hourlyWindowPresent: true,
+        hourlyPercentage: 0,
+        hourlyResetTime: resetAt,
+        weeklyWindowPresent: false
+      }
+    };
+    const repo = { listAccounts: vi.fn(async () => [account]) } as unknown as AccountsRepository;
+    const scheduler = registerAutoRefreshScheduler({ context: { subscriptions: [] } as never, repo, onRefresh: vi.fn() });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(refreshSingleQuotaSafelyMock).not.toHaveBeenCalled();
+    scheduler.dispose();
+  });
+
   it("ignores missing, invalid, hidden and disabled reset windows", async () => {
     const due = Date.now() / 1_000 - 2;
     const accounts = [

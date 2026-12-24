@@ -60,7 +60,12 @@ export function registerAutoRefreshScheduler(params: {
 
   const quotaResetTimes = (account: Awaited<ReturnType<AccountsRepository["listAccounts"]>>[number]): number[] =>
     [
-      account.quotaSummary?.hourlyWindowPresent === false ? undefined : account.quotaSummary?.hourlyResetTime,
+      // The 5-hour window is only useful when the account also exposes its
+      // main weekly or monthly window. Explicitly absent weekly windows do
+      // not need a separate 5-hour reset request.
+      account.quotaSummary?.weeklyWindowPresent === false || account.quotaSummary?.hourlyWindowPresent === false
+        ? undefined
+        : account.quotaSummary?.hourlyResetTime,
       account.quotaSummary?.weeklyWindowPresent === false ? undefined : account.quotaSummary?.weeklyResetTime,
       account.quotaSummary?.codeReviewWindowPresent ? account.quotaSummary.codeReviewResetTime : undefined,
       ...(account.quotaSummary?.additionalRateLimits ?? []).filter(isUserFacingAdditionalQuotaLimit).flatMap((limit) => [
@@ -80,7 +85,7 @@ export function registerAutoRefreshScheduler(params: {
   const resetStillExhausted = (account: Awaited<ReturnType<AccountsRepository["listAccounts"]>>[number], at: number): boolean => {
     const quota = account.quotaSummary;
     return [
-      [quota?.hourlyResetTime, quota?.weeklyWindowPresent && quota.weeklyPercentage === 0 && (quota.weeklyResetTime ?? 0) * 1000 > at ? undefined : quota?.hourlyPercentage],
+      [quota?.weeklyWindowPresent === false ? undefined : quota?.hourlyResetTime, quota?.weeklyWindowPresent && quota.weeklyPercentage === 0 && (quota.weeklyResetTime ?? 0) * 1000 > at ? undefined : quota?.hourlyPercentage],
       [quota?.weeklyResetTime, quota?.weeklyPercentage],
       [quota?.codeReviewWindowPresent ? quota.codeReviewResetTime : undefined, quota?.codeReviewPercentage],
       ...(quota?.additionalRateLimits ?? []).filter(isUserFacingAdditionalQuotaLimit).flatMap(limit => [
