@@ -20226,10 +20226,10 @@ html[data-theme] body .dashboard-content .saved-card.active:not(.quota-exhausted
   .dashboard-content .dashboard-account-toolbar .dashboard-view-toggle { padding: 2px 4px; border-radius: 4px; }
   .dashboard-content .dashboard-account-toolbar .account-filter-icon > svg,
   .dashboard-content .dashboard-account-toolbar .dashboard-view-toggle > svg { width: 14px; height: 14px; }
-  .dashboard-content .dashboard-account-toolbar { grid-template-columns: minmax(0, 1fr) repeat(3, var(--account-control-size)); }
+  .dashboard-content .dashboard-account-toolbar { grid-template-columns: minmax(0, 1fr) repeat(2, var(--account-control-size)) auto; }
   .dashboard-content .dashboard-account-toolbar:has(.account-tag-filter),
-  .dashboard-content .dashboard-account-toolbar:has(.account-status-filter) { grid-template-columns: minmax(0, 1fr) repeat(4, var(--account-control-size)); }
-  .dashboard-content .dashboard-account-toolbar:has(.account-status-filter):has(.account-tag-filter) { grid-template-columns: minmax(0, 1fr) repeat(5, var(--account-control-size)); }
+  .dashboard-content .dashboard-account-toolbar:has(.account-status-filter) { grid-template-columns: minmax(0, 1fr) repeat(3, var(--account-control-size)) auto; }
+  .dashboard-content .dashboard-account-toolbar:has(.account-status-filter):has(.account-tag-filter) { grid-template-columns: minmax(0, 1fr) repeat(4, var(--account-control-size)) auto; }
   .dashboard-content .dashboard-account-toolbar .account-search-control { grid-column: auto; }
   .dashboard-content .dashboard-account-toolbar .dashboard-view-controls,
   .dashboard-content .dashboard-account-toolbar .dashboard-view-toggle { width: 100%; max-width: none; justify-self: stretch; grid-template-columns: minmax(0, 1fr); }
@@ -20725,6 +20725,33 @@ html[data-theme] body .dashboard-content .saved-card.active:not(.quota-exhausted
   color: var(--accent-blue);
   background: radial-gradient(circle, var(--text-muted) 0.75px, transparent 1px) right bottom 1px / 6px 2px repeat-x;
 }
+.voice-dictation-activity {
+  position: relative;
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: flex-end;
+  gap: 4px;
+  padding: 0 2px 1px 0;
+  overflow: hidden;
+}
+.voice-dictation-activity i {
+  flex: 0 0 2px;
+  border-radius: 1px;
+  background: currentColor;
+  opacity: 0;
+  transform-origin: bottom;
+}
+.voice-dictation-activity[data-speaking="true"] i {
+  opacity: 1;
+  animation: voice-dictation-speech 650ms ease-in-out infinite alternate;
+}
+@keyframes voice-dictation-speech {
+  from { transform: scaleY(.35); }
+  to { transform: scaleY(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-dictation-activity[data-speaking="true"] i { animation: none; }
+}
 @media (prefers-reduced-motion: reduce) { .cli-workspace .cli-composer { transition: none; } }
 
 /* Keep the composer controls easy to hit while giving the attachment and mic icons clearer weight. */
@@ -20742,4 +20769,65 @@ html[data-theme] body .dashboard-content .saved-card.active:not(.quota-exhausted
   .voice-dictation-live-panel { grid-template-columns: minmax(48px, 1fr) auto auto; gap: 4px; }
   .voice-dictation-transcript { max-width: 86px; font-size: calc(9px * var(--dashboard-text-scale, 1)); }
   .voice-dictation-panel-stop { width: 22px; min-width: 22px; height: 22px; min-height: 22px; }
+}
+
+/* Keep workspace menu icons compact and account toolbar actions aligned after filters on one row. */
+.workspace-tool-menu > button { display: inline-flex; align-items: center; justify-content: center; padding: 0; width: 26px; min-width: 26px; height: 26px; min-height: 26px; border-color: transparent; background: transparent; }
+.workspace-tool-menu > button > svg { width: 16px; height: 16px; flex: 0 0 16px; }
+.workspace-menu-popover button { display: inline-flex; align-items: center; justify-content: flex-start; gap: 7px; width: 100%; text-align: left; border-color: transparent; }
+.workspace-menu-popover button > svg { width: 14px; height: 14px; flex: 0 0 14px; }
+.dashboard-content .dashboard-account-toolbar .dashboard-view-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: auto;
+  min-width: 0;
+  height: var(--account-control-size);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.dashboard-content .dashboard-account-toolbar .dashboard-view-controls .workspace-tool-menu { display: inline-flex; align-items: center; flex: none; }
+.dashboard-content .dashboard-account-toolbar .dashboard-view-controls .workspace-tool-menu > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--account-control-size);
+  min-width: var(--account-control-size);
+  height: var(--account-control-size);
+  min-height: var(--account-control-size);
+  padding: 0;
+  border: 1px solid var(--border-default);
+  border-radius: var(--dashboard-radius-control, 7px);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.dashboard-content .dashboard-account-toolbar .dashboard-view-controls .workspace-tool-menu > button:hover {
+  border-color: var(--accent-blue);
+  color: var(--text);
+}
+@container dashboard-surface (max-width: 600px) {
+  .dashboard-content .dashboard-account-toolbar {
+    grid-template-columns: minmax(0, 1fr) repeat(2, var(--account-control-size)) auto;
+  }
+  .dashboard-content .dashboard-account-toolbar:has(.account-tag-filter),
+  .dashboard-content .dashboard-account-toolbar:has(.account-status-filter) {
+    grid-template-columns: minmax(0, 1fr) repeat(3, var(--account-control-size)) auto;
+  }
+  .dashboard-content .dashboard-account-toolbar:has(.account-status-filter):has(.account-tag-filter) {
+    grid-template-columns: minmax(0, 1fr) repeat(4, var(--account-control-size)) auto;
+  }
+  .dashboard-content .dashboard-account-toolbar .dashboard-view-controls {
+    width: auto;
+    max-width: none;
+    justify-self: end;
+    gap: 3px;
+  }
+  .dashboard-content .dashboard-account-toolbar .dashboard-view-controls .dashboard-view-toggle {
+    width: var(--account-control-size);
+    min-width: var(--account-control-size);
+    height: var(--account-control-size);
+    min-height: var(--account-control-size);
+  }
 }

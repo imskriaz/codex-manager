@@ -1,4 +1,7 @@
 # Changelog
+## 4.0.1
+- Add speech to the composer as you dictate and keep the session active through pauses until Stop is pressed. Use Android's built-in microphone capture and show a waveform that responds to speech where live mic levels are unavailable.
+- Keep account menu actions beside the filters, simplify mobile toolbar controls, and align Claude and Antigravity account cards with saved Codex cards.
 ## 4.0.0
 - Move browser feedback tools, comments, viewport controls, and zoom into one Browser menu.
 - Split dashboard JavaScript into smaller chunks and warn when browser storage cannot save a draft.
@@ -19,15 +22,11 @@
 - Make the desktop Accounts dashboard more compact and keep the header status badge inside the viewport.
 - Canonicalize workspace and session paths on Windows short names and macOS symlinks, and stabilize cross-platform CI tests.
 ## 3.2.0
-- Add first-run feature guidance and a local setup modal for a custom dashboard username and password.
-- Give hook discovery more time at startup, recheck quiet turns and Windows writer locks, and keep quota recovery with the original runtime.
+- Add first-run feature guidance and local username and password setup. Give hook discovery more time at startup, recheck quiet turns and Windows writer locks, and keep quota recovery with the original runtime.
 ## 3.1.2
-- Show retry attempts, capacity countdowns, and last activity. Refresh active conversations every three seconds and clear stale running indicators.
-- Improve older-message loading on mobile and cache loaded pages across refreshes. Load viewed images on demand without a preview size cap.
+- Show retry attempts, capacity countdowns, and last activity. Refresh active conversations every three seconds, clear stale running indicators, and improve older-message loading on mobile. Keep loaded pages across refreshes and load viewed images on demand without a preview size cap.
 ## 3.1.1
-- Enable the local web dashboard automatically on direct standalone launches when no VS Code handoff disabled it.
-- Add a 0 to 60 minute delay before an automatic account switch.
-- Add Last used account sorting and show the recorded usage date in cards and list rows when selected.
+- Enable the local web dashboard automatically on direct standalone launches when no VS Code handoff disabled it. Add a 0 to 60 minute delay before an automatic account switch, plus account sorting and dates based on last use.
 - Check only the selected Windows conversation during manual sends and avoid duplicate background account renewals during outages.
 - Steer queued messages across local Manager windows and find active conversations on later pages in connected desktop and VS Code sessions.
 - Retry unsent guidance when the owner reconnects and hold unconfirmed deliveries for review.
@@ -63,15 +62,11 @@
 - Wait for delayed VS Code Workspace sidebar initialization and allow retrying without a window reload.
 ## 3.0.6
 - Add a Codex-free Workspace sidebar, independently update and verify Codex and Claude runtimes, merge system and session details into Information, and prefer live model catalogs over unverified fallbacks.
-- Preserve runtime selections changed during updates, verify versions before saving readiness atomically, and refresh status after disconnects or uncertain updates. Keep Queue text-only.
-- Present Information as compact icon rows in responsive columns, with System, Session, and Repository groups expanded by default. Browser storage remembers each group's open or closed state, and icons retain accessible field names.
+- Preserve runtime selections changed during updates, verify versions before saving readiness atomically, and refresh status after disconnects or uncertain updates. Keep Queue text-only. Present Information as compact icon rows in responsive columns, with System, Session, and Repository groups expanded by default. Browser storage remembers each group's open or closed state, and icons retain accessible field names.
 ## 3.0.5
-- Remember Env section expansion across projects, sessions, and reloads, and simplify the Queue button.
-- Support the Windows ChatGPT desktop app and prefer verified native session owners, with app-server and CLI fallbacks.
-- Align capacity retries with settings, protect manual tags, clear automatic tags on recovery or expiry, and skip capacity-tagged replacement accounts.
-- Restore mobile pull-to-refresh and add immediate download feedback, clickable file links, and clear remote-host errors.
-- Keep agent activity visible, retain Stop, and move conversation reload into the session menu.
-- Improve Windows startup, standalone switching, queue feedback, and background notification recovery.
+- Remember Env section expansion across projects, sessions, and reloads. Simplify Queue, keep agent activity visible, retain Stop, and move conversation reload into the session menu.
+- Support the Windows ChatGPT desktop app and prefer verified native session owners, with app-server and CLI fallbacks. Improve Windows startup, standalone switching, queue feedback, and background notification recovery.
+- Align capacity retries with settings, protect manual tags, clear automatic tags on recovery or expiry, and skip capacity-tagged replacement accounts. Restore mobile pull-to-refresh and add immediate download feedback, clickable file links, and clear remote-host errors.
 ## 3.0.4
 - Add native model-capacity recovery, usage-credit reset feedback, and confirmed session-file downloads.
 ## 3.0.3

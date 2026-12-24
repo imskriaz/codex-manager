@@ -2775,14 +2775,6 @@ function App() {
                   {statusOptions.filter(option => option.value === 'all' || shouldShowAccountCountFilter(option.count, searchedAccounts.length)).map(option => <button key={option.value} type="button" class={`header-count-badge header-count-link ${uiPreferences.filter === option.value ? 'is-selected' : ''}`} aria-pressed={uiPreferences.filter === option.value} onClick={() => setUiPreferences(current => ({ ...current, filter: option.value }))}>{option.label} {option.count}</button>)}
                 </span>
               </div>
-              <div class="account-center-actions" role="group" aria-label="Account actions">
-                <WorkspaceMenu label="More account actions" icon={<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8" fill="currentColor" /><circle cx="12" cy="12" r="1.8" fill="currentColor" /><circle cx="19" cy="12" r="1.8" fill="currentColor" /></svg>}>
-                  <button type="button" role="menuitem" disabled={isActionPending('refreshAll')} onClick={() => sendAction('refreshAll')}>{renderRefreshIcon()} Refresh all quotas</button>
-                  <button type="button" role="menuitem" disabled={syncPending} onClick={handleSyncNow}>Sync now</button>
-                  <button type="button" role="menuitem" onClick={() => setTagManager({ deviceId: selectedPeer?.local ? undefined : selectedPeer?.id })}>Manage tags</button>
-                  <button type="button" role="menuitem" onClick={modals.openImportModal}>Import accounts</button>
-                </WorkspaceMenu>
-              </div>
             </div>
             <div class="dashboard-account-toolbar">
               <label class="account-search-control">
@@ -2842,6 +2834,12 @@ function App() {
                 {displayFilters}
                 <div class="dashboard-view-controls">
                   {viewToggle}
+                  <WorkspaceMenu label="More account actions" icon={<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8" fill="currentColor" /><circle cx="12" cy="12" r="1.8" fill="currentColor" /><circle cx="19" cy="12" r="1.8" fill="currentColor" /></svg>}>
+                    <button type="button" role="menuitem" disabled={isActionPending('refreshAll')} onClick={() => sendAction('refreshAll')}>{renderRefreshIcon()}<span>Refresh all quotas</span></button>
+                    <button type="button" role="menuitem" disabled={syncPending} onClick={handleSyncNow}>Sync now</button>
+                    <button type="button" role="menuitem" onClick={() => setTagManager({ deviceId: selectedPeer?.local ? undefined : selectedPeer?.id })}>Manage tags</button>
+                    <button type="button" role="menuitem" onClick={modals.openImportModal}>Import accounts</button>
+                  </WorkspaceMenu>
                 </div>
               </>}
             </div>

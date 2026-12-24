@@ -315,14 +315,18 @@ export function SavedAccountCard(props: {
     .filter(Boolean)
     .join(" ");
   const visibleMetrics = [...account.metrics.filter((metric) => metric.visible)].sort((left, right) => {
-    const priority = (metricKey: string): number =>
-      metricKey.includes(props.metricPriority)
+    const normalize = (metricKey: string): string =>
+      metricKey === "five_hour" ? "hourly" : metricKey === "seven_day" ? "weekly" : metricKey;
+    const priority = (metricKey: string): number => {
+      const normalized = normalize(metricKey);
+      return normalized.includes(props.metricPriority)
         ? 0
-        : metricKey.includes("weekly")
+        : normalized.includes("weekly")
           ? 1
-          : metricKey.includes("hourly")
+          : normalized.includes("hourly")
             ? 2
             : 3;
+    };
     return priority(left.key) - priority(right.key);
   });
   const cardMetrics = visibleMetrics.filter((metric) => metric.key === "hourly" || metric.key === "weekly");
@@ -453,13 +457,175 @@ export function SavedAccountCard(props: {
 
   if (account.provider === 'claude' || account.provider === 'antigravity') {
     const providerLabel = account.provider === 'claude' ? 'Claude' : 'Antigravity';
-    const identity = <div class="saved-table-name-block"><div class="saved-table-name-line"><strong title={emailDisplay}>{emailDisplay}</strong></div><div class="saved-table-meta"><span class="pill">{providerLabel}</span><span title={account.subscriptionTitle}>{account.subscriptionText}</span></div></div>;
-    const cardIdentity = <div class="saved-title"><div class="saved-identity-line"><h3><button class={`saved-select-toggle ${props.selected ? "selected" : ""}`} type="button" aria-pressed={props.selected} aria-label={selectionLabel} title={selectionLabel} onClick={event => { stopFlip(event); props.onToggleSelected(); }}><span class="saved-select-toggle-mark" aria-hidden="true"></span></button><span class="saved-title-text" title={emailDisplay}>{emailDisplay}</span></h3></div><div class="saved-table-meta"><span class="pill">{providerLabel}</span><span title={account.subscriptionTitle}>{account.subscriptionText}</span></div></div>;
-    const metrics = account.metrics.length ? account.metrics.map(metric => <MetricRow key={metric.key} metric={metric} lang={props.lang} settings={settings} copy={copy} now={now} />) : <span role="status">Quota not reported by {providerLabel}</span>;
-    const refresh = <><ActionButton label={`Use ${providerLabel} login`} pending={props.switchPending} disabled={props.connected === false} onClick={() => onAction('switch', account.id)} /><ActionButton icon={renderRefreshIcon()} iconOnly label={`Refresh ${providerLabel} connection`} pending={props.refreshPending} disabled={props.connected === false} onClick={() => onAction('refresh', account.id)} /></>;
+    const managedBy = account.provider === 'claude' ? 'Claude Code' : 'Antigravity CLI';
+    const subscriptionDetail =
+      account.subscriptionText && account.subscriptionText.trim().toLowerCase() !== providerLabel.toLowerCase()
+        ? account.subscriptionText
+        : undefined;
+    const selectionToggle = (
+      <button
+        class={`saved-select-toggle ${props.selected ? "selected" : ""}`}
+        type="button"
+        aria-pressed={props.selected}
+        aria-label={selectionLabel}
+        title={selectionLabel}
+        onClick={(event) => {
+          stopFlip(event);
+          props.onToggleSelected();
+        }}
+      >
+        <span class="saved-select-toggle-mark" aria-hidden="true"></span>
+      </button>
+    );
+    const providerMeta = (
+      <>
+        <span class="pill plan saved-plan-badge" title={providerLabel}>{providerLabel}</span>
+        {subscriptionDetail ? <span class="saved-credits-line" title={account.subscriptionTitle}>{subscriptionDetail}</span> : null}
+      </>
+    );
+    const sortedMetrics = visibleMetrics.slice(0, 2);
+    const metrics = sortedMetrics.length
+      ? sortedMetrics.map((metric) => <MetricRow key={metric.key} metric={metric} lang={props.lang} settings={settings} copy={copy} now={now} />)
+      : props.compactRow
+        ? <span role="status">Quota not reported by {providerLabel}</span>
+        : <div class="quota-empty-placeholder">Quota not reported by {providerLabel}</div>;
+    const nativePrimaryControls = (
+      <>
+        <button
+          class="saved-control saved-queue-priority-toggle"
+          type="button"
+          title={`${providerLabel} native login is not part of the Codex auto queue`}
+          aria-label={`Queue priority unavailable for ${providerLabel} native login`}
+          aria-pressed={false}
+          disabled
+        >
+          <span aria-hidden="true">☆</span>
+        </button>
+        <div class="saved-enabled-control-wrap">
+          <button
+            class={`saved-control saved-enabled-toggle ${account.enabled ? "is-checked" : ""}`}
+            type="button"
+            title={`Managed by ${managedBy}`}
+            aria-label={`${providerLabel} native login is managed by ${managedBy}`}
+            aria-pressed={account.enabled}
+            disabled
+          >
+            <span class="saved-enabled-toggle-indicator" aria-hidden="true"><span></span></span>
+          </button>
+        </div>
+      </>
+    );
+    const nativeSecondaryControls = (
+      <>
+        <ActionButton
+          icon={renderSwitchIcon()}
+          iconOnly
+          label={`Use ${providerLabel} login`}
+          pending={props.switchPending}
+          disabled={props.connected === false || props.switchPending}
+          onClick={() => onAction('switch', account.id)}
+        />
+        <ActionButton
+          icon={renderRefreshIcon()}
+          iconOnly
+          label={`Refresh ${providerLabel} connection`}
+          pending={props.refreshPending}
+          disabled={props.connected === false || props.refreshPending}
+          onClick={() => onAction('refresh', account.id)}
+        />
+        <div class="saved-overflow-wrap" ref={actionsMenuRef}>
+          <button
+            class={`saved-overflow-trigger ${actionsOpen ? "active" : ""}`}
+            type="button"
+            aria-label={moreLabel}
+            aria-haspopup="menu"
+            aria-expanded={actionsOpen}
+            onClick={(event) => {
+              actionsAnchor.current = event.currentTarget;
+              setActionsOpen((open) => !open);
+            }}
+          >
+            •••
+          </button>
+          {actionsOpen
+            ? createPortal(
+                <div
+                  ref={actionsMenuContentRef}
+                  class={`saved-overflow-menu ${props.compactRow ? "saved-table-overflow-menu" : ""} saved-overflow-menu-portal`}
+                  role="menu"
+                  onClick={stopFlip}
+                >
+                  <div class="saved-api-details">
+                    {providerLabel} · Native CLI login<br />
+                    {emailDisplay}<br />
+                    Managed by {managedBy}
+                  </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={props.connected === false || props.switchPending}
+                    onClick={() => {
+                      setActionsOpen(false);
+                      onAction('switch', account.id);
+                    }}
+                  >
+                    {renderSwitchIcon()} <span>Use {providerLabel} login</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={props.connected === false || props.refreshPending}
+                    onClick={() => {
+                      setActionsOpen(false);
+                      onAction('refresh', account.id);
+                    }}
+                  >
+                    {renderRefreshIcon()} <span>Refresh {providerLabel} connection</span>
+                  </button>
+                </div>,
+                document.body
+              )
+            : null}
+        </div>
+      </>
+    );
     const cardClass = `saved-card-provider-${account.provider}`;
-    return props.compactRow ? <article class={`saved-table-row ${cardClass}`} aria-label={emailDisplay}><div class="saved-table-identity">{identity}</div><div class="saved-table-metrics">{metrics}</div><div class="saved-table-actions">{refresh}</div></article>
-      : <article class={`saved-card-container ${cardStateClass} ${cardClass}`} aria-label={emailDisplay}><section class={`saved-card saved-card-front ${cardClass}`} aria-label={emailDisplay}><div class="saved-head">{cardIdentity}<div class="saved-top-actions">{refresh}</div></div><div class="saved-progress">{metrics}</div></section></article>;
+    return props.compactRow ? (
+      <article class={`saved-table-row ${cardStateClass} ${cardClass} ${actionsOpen ? "has-open-menu" : ""}`} aria-label={emailDisplay}>
+        <div class="saved-table-identity">
+          {selectionToggle}
+          <div class="saved-table-name-block">
+            <div class="saved-table-name-line">
+              <strong title={emailDisplay}>{emailDisplay}</strong>
+            </div>
+            <div class="saved-table-meta">{providerMeta}</div>
+          </div>
+        </div>
+        <div class="saved-table-metrics">{metrics}</div>
+        <div class="saved-table-actions" onClick={stopFlip}>{nativePrimaryControls}{nativeSecondaryControls}</div>
+      </article>
+    ) : (
+      <article class={`saved-card-container ${cardStateClass} ${cardClass} ${actionsOpen ? "has-open-menu" : ""}`} aria-label={emailDisplay}>
+        <section class={`saved-card saved-card-front ${cardStateClass}`} aria-label={emailDisplay}>
+          <div class="saved-head">
+            <div class="saved-title">
+              <div class="saved-identity-line">
+                <h3>
+                  {selectionToggle}
+                  <span class="saved-title-text" title={emailDisplay}>{emailDisplay}</span>
+                </h3>
+              </div>
+            </div>
+            <div class="saved-top-actions" onClick={stopFlip}>{nativePrimaryControls}</div>
+          </div>
+          <div class="saved-progress">{metrics}</div>
+          <div class="saved-card-footer">
+            <div class="saved-credit-summary">{providerMeta}</div>
+            <div class="saved-actions" onClick={stopFlip}>{nativeSecondaryControls}</div>
+          </div>
+        </section>
+      </article>
+    );
   }
   if (props.compactRow) {
     return (

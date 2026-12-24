@@ -70,6 +70,16 @@ dispatch({type:'dashboard:action-result',requestId:message.requestId,action:mess
 },10);},getState(){return{};},setState(){}});
 })();`;
 const output=path.join(os.tmpdir(),'codex-manager-private-workspace-ui');await mkdir(output,{recursive:true});
+async function checkWorkspaceDictation(page) {
+ const draft=page.getByRole('textbox',{name:'Message',exact:true});
+ const original=await draft.inputValue();
+ await page.getByRole('button',{name:'Start dictation',exact:true}).click();
+ await page.waitForFunction(()=>window.__dictation);
+ await page.evaluate(()=>window.__dictation.onresult({resultIndex:0,results:[{isFinal:false,0:{transcript:'Prepare the buyer report'}}]}));
+ await page.getByRole('button',{name:'Stop dictation',exact:true}).click();
+ assert.match(await draft.inputValue(),/Prepare the buyer report/);
+ await draft.fill(original);
+}
 async function assertPlainUserInterface(page){
  const presentation=await page.evaluate(()=>[document.body.innerText,...[...document.querySelectorAll('[title],[aria-label]')].filter(node=>node.getClientRects().length).flatMap(node=>[node.getAttribute('title')||'',node.getAttribute('aria-label')||''])].join('\n'));
  assert.doesNotMatch(presentation,/C:[\\/]|Windows[\\/](?:System32|Temp)|Codex|quota|sandbox|API|model provider|native thread/i);
@@ -83,10 +93,19 @@ try{for(const width of [1440,390,360,320].filter(value=>!process.argv.includes('
  await useWorkspaceDashboardAssets(page,origin,context);await context.route('**/assets/browserHost.js*',route=>route.fulfill({contentType:'text/javascript',body:mockHost}));
  const emailFixture=await emailUiFixture(context,office.username);
  await context.route('**/assets/codex.svg',route=>route.fulfill({contentType:'image/svg+xml',path:path.resolve('media/product-icons/codex-openai.svg')}));
- await page.addInitScript(()=>{window.SpeechRecognition=class{start(){window.__dictation=this;}stop(){this.onend?.();}abort(){}};});
+ await page.addInitScript(()=>{
+  navigator.mediaDevices.getUserMedia=async()=>({getAudioTracks:()=>[{readyState:'live'}],getTracks:()=>[]});
+  window.SpeechRecognition=class{start(){window.__dictation=this;this.onstart?.();}stop(){this.onend?.();}abort(){}};
+ });
  await context.route('**/api/workspace/image?*',route=>route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j5WQAAAAASUVORK5CYII=','base64')}));
  const start=Date.now();await page.goto(origin+'/workspace');
  await page.locator('.cli-workspace').waitFor();
+ if(process.argv.includes('--dictation')){
+  await checkWorkspaceDictation(page);
+  assert.deepEqual(errors,[]);
+  console.log(JSON.stringify({width,dictation:true}));
+  await context.close();continue;
+ }
  if(process.argv.includes('--tool-failure')){
   await checkToolFailureUi(page,{width,output});assert.deepEqual(errors,[]);await context.close();continue;
  }
@@ -420,9 +439,7 @@ try{for(const width of [1440,390,360,320].filter(value=>!process.argv.includes('
  await page.evaluate(()=>window.__setModelMode('auto',false));await page.getByRole('status',{name:'Automatic assistant',exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Message settings',exact:true}).count(),0);
  await page.evaluate(()=>window.__setModelMode('manual'));await page.getByRole('button',{name:'Message settings',exact:true}).waitFor();
  if(await page.getByRole('button',{name:'Hide workspace tools',exact:true}).isVisible())await page.getByRole('button',{name:'Hide workspace tools',exact:true}).click();
- await page.getByRole('button',{name:'Dictate message',exact:true}).click();const voice=page.getByRole('dialog',{name:'Voice dictation',exact:true});await voice.getByRole('button',{name:'Start dictation',exact:true}).click();
- await page.evaluate(()=>{window.__dictation.onstart?.();window.__dictation.onresult({resultIndex:0,results:[{isFinal:true,0:{transcript:'Prepare the buyer report'}}]});});await page.waitForTimeout(50);
- await voice.getByRole('button',{name:'Stop',exact:true}).click();assert.equal(await voice.getByRole('textbox',{name:'Captured text',exact:true}).inputValue(),'Prepare the buyer report');await voice.getByRole('button',{name:'Use text',exact:true}).click();assert.match(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),/Prepare the buyer report/);await page.getByRole('textbox',{name:'Message',exact:true}).fill('');
+ await checkWorkspaceDictation(page);
  await page.evaluate(()=>window.__setQuestion('visual'));const visual=page.getByRole('dialog',{name:/has a question/});assert.equal(await visual.locator('.cli-visual-options').count(),1);await visual.getByRole('button',{name:'Enlarge Minimal',exact:true}).click();const enlarged=page.getByRole('dialog',{name:'Minimal',exact:true});await enlarged.waitFor();await enlarged.getByRole('button',{name:'Close visual preview',exact:true}).click();await visual.getByRole('radio',{name:'Editorial',exact:true}).check();const visualSend=await visual.getByRole('button',{name:'Send answer',exact:true}).boundingBox();assert.ok(visualSend&&visualSend.y>=0&&visualSend.y+visualSend.height<=await page.evaluate(()=>innerHeight)+1);await page.screenshot({path:path.join(output,`visual-options-${width}.png`),fullPage:true,animations:'disabled'});await visual.getByRole('button',{name:'Send answer',exact:true}).click();await page.evaluate(()=>window.__setQuestion(false));await page.waitForTimeout(100);
  await page.evaluate(()=>window.__setQuestion('visual'));await visual.waitFor();await visual.locator('.cli-visual-options img').first().evaluate(image=>image.dispatchEvent(new Event('error')));await visual.locator('.cli-visual-options').waitFor({state:'detached'});assert.equal(await visual.getByRole('radio').count(),2,'Failed thumbnails fall back to readable choices');await visual.getByRole('button',{name:'Close question',exact:true}).click();await page.evaluate(()=>window.__setQuestion(false));
  await page.evaluate(()=>window.__setQuestion(true));const question=page.getByRole('dialog',{name:/has a question/});await question.waitFor();assert.equal(await page.locator('.session-question-modal').count(),1);

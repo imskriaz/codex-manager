@@ -59,14 +59,25 @@ describe("mobile dashboard header", () => {
   });
 });
 
-it('keeps Account Center selectors beside search and More beside the account counts', () => {
+it('keeps Account Center selectors beside search and More after the filters', () => {
   const source = readFileSync('webview-src/dashboard/main.tsx', 'utf8');
   expect(source).not.toContain('class="account-center-add"');
   const header = source.slice(source.indexOf('<div class="header accounts-section-header">'), source.indexOf('<div class="dashboard-account-toolbar">'));
-  expect(header.includes('<WorkspaceMenu label="More account actions"')).toBe(true);
+  expect(header.includes('<WorkspaceMenu label="More account actions"')).toBe(false);
   const toolbar = source.slice(source.indexOf('<div class="dashboard-account-toolbar">'), source.indexOf('<div class="accounts-grid">', source.indexOf('<div class="dashboard-account-toolbar">')));
   expect(toolbar.includes('{displayFilters}')).toBe(true);
   expect(toolbar.includes('{viewToggle}')).toBe(true);
+  expect(toolbar.includes('<WorkspaceMenu label="More account actions"')).toBe(true);
+  expect(toolbar.indexOf('<WorkspaceMenu label="More account actions"')).toBeGreaterThan(toolbar.indexOf('{viewToggle}'));
+});
+
+it('sizes menu popover icons and matches native provider cards to the saved card controls', () => {
+  const css = readFileSync('media/webview/quotaSummary.css', 'utf8');
+  expect(css).toContain('.workspace-menu-popover button > svg { width: 14px; height: 14px; flex: 0 0 14px; }');
+  const card = readFileSync('webview-src/dashboard/savedAccountCard.tsx', 'utf8');
+  expect(card).toContain('icon={renderSwitchIcon()}');
+  expect(card).toContain('const managedBy = account.provider === \'claude\' ? \'Claude Code\' : \'Antigravity CLI\';');
+  expect(card).toContain('metricKey === "five_hour" ? "hourly" : metricKey === "seven_day" ? "weekly" : metricKey');
 });
 
 
