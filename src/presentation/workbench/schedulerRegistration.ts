@@ -58,14 +58,24 @@ export function registerAutoRefreshScheduler(params: {
   let quotaResetReadRetryAt = 0;
   const quotaResetRetries = new Map<string, { attempts: number; retryAt: number; unconfirmed?: boolean }>();
 
+  const hasMainLongQuotaWindow = (account: Awaited<ReturnType<AccountsRepository["listAccounts"]>>[number]): boolean => {
+    const quota = account.quotaSummary;
+    if (quota?.weeklyWindowPresent === false) return false;
+    return quota?.weeklyWindowPresent === true ||
+      (typeof quota?.weeklyResetTime === "number" && Number.isFinite(quota.weeklyResetTime) && quota.weeklyResetTime > 0);
+  };
+
+  const mainHourlyResetTime = (account: Awaited<ReturnType<AccountsRepository["listAccounts"]>>[number]): number | undefined => {
+    const quota = account.quotaSummary;
+    if (!quota || quota.hourlyWindowPresent === false || !hasMainLongQuotaWindow(account)) return undefined;
+    // A later exhausted long window still blocks use when the 5-hour window resets.
+    if (quota.weeklyPercentage === 0 && (quota.weeklyResetTime ?? 0) > (quota.hourlyResetTime ?? 0)) return undefined;
+    return quota.hourlyResetTime;
+  };
+
   const quotaResetTimes = (account: Awaited<ReturnType<AccountsRepository["listAccounts"]>>[number]): number[] =>
     [
-      // The 5-hour window is only useful when the account also exposes its
-      // main weekly or monthly window. Explicitly absent weekly windows do
-      // not need a separate 5-hour reset request.
-      account.quotaSummary?.weeklyWindowPresent === false || account.quotaSummary?.hourlyWindowPresent === false
-        ? undefined
-        : account.quotaSummary?.hourlyResetTime,
+      mainHourlyResetTime(account),
       account.quotaSummary?.weeklyWindowPresent === false ? undefined : account.quotaSummary?.weeklyResetTime,
       account.quotaSummary?.codeReviewWindowPresent ? account.quotaSummary.codeReviewResetTime : undefined,
       ...(account.quotaSummary?.additionalRateLimits ?? []).filter(isUserFacingAdditionalQuotaLimit).flatMap((limit) => [
@@ -85,8 +95,8 @@ export function registerAutoRefreshScheduler(params: {
   const resetStillExhausted = (account: Awaited<ReturnType<AccountsRepository["listAccounts"]>>[number], at: number): boolean => {
     const quota = account.quotaSummary;
     return [
-      [quota?.weeklyWindowPresent === false ? undefined : quota?.hourlyResetTime, quota?.weeklyWindowPresent && quota.weeklyPercentage === 0 && (quota.weeklyResetTime ?? 0) * 1000 > at ? undefined : quota?.hourlyPercentage],
-      [quota?.weeklyResetTime, quota?.weeklyPercentage],
+      [mainHourlyResetTime(account), quota?.hourlyPercentage],
+      [quota?.weeklyWindowPresent === false ? undefined : quota?.weeklyResetTime, quota?.weeklyPercentage],
       [quota?.codeReviewWindowPresent ? quota.codeReviewResetTime : undefined, quota?.codeReviewPercentage],
       ...(quota?.additionalRateLimits ?? []).filter(isUserFacingAdditionalQuotaLimit).flatMap(limit => [
         [limit.hourlyWindowPresent ? limit.hourlyResetTime : undefined, limit.hourlyPercentage],
@@ -190,9 +200,12 @@ export function registerAutoRefreshScheduler(params: {
                   !(params.canRefreshAccount?.(account.id) ?? true)
                 )
                   return;
+                const currentDue = quotaResetTimes(latest).filter(at => due.includes(at));
+                if (!currentDue.length) return;
                 attempted = true;
                 refreshed = await refreshSingleQuotaSafely(params.repo, { refresh: params.onRefresh }, account.id, {
                   forceRefresh: true,
+                  quotaResetAt: Math.max(...currentDue),
                   allowTokenRefresh: true,
                   skipDisabled: !latest.isActive,
                   announceFailure: false,
@@ -208,9 +221,12 @@ export function registerAutoRefreshScheduler(params: {
         }
         refreshedAny ||= refreshed;
         const latest = refreshed ? (await params.repo.listAccounts()).find(candidate => candidate.id === account.id) : undefined;
+        // Publish each completed check even if other accounts are slow or
+        // the automatic switch evaluation later fails.
+        if (refreshed && latest && !disposed) params.onRefresh();
         for (const at of due) {
           const key = `${account.id}:${at}`;
-          const unconfirmed = refreshed && latest !== undefined && quotaResetTimes(latest).includes(at) && resetStillExhausted(latest, at);
+          const unconfirmed = refreshed && (!latest || !!latest.quotaError || resetStillExhausted(latest, at));
           if (refreshed && !unconfirmed) {
             handledQuotaResets.add(key);
             quotaResetRetries.delete(key);
@@ -234,7 +250,6 @@ export function registerAutoRefreshScheduler(params: {
           }
         );
         if (!switched) await maybeWarnForActiveQuota(params.repo);
-        params.onRefresh();
       }
     })()
       .catch((error) => {

@@ -8,6 +8,11 @@ import { configureCrossWindowOperationCoordinator } from "../src/utils/crossWind
 import { removeTestDirectory } from "./testFilesystem";
 import * as usageStorage from "../src/storage/sqliteUsage";
 import { applyRemoteProfileToAccount } from "../src/storage/accountMetadata";
+import * as vscode from "vscode";
+import { registerAutoRefreshScheduler } from "../src/presentation/workbench/schedulerRegistration";
+import { buildMetrics } from "../src/application/dashboard/buildDashboardState";
+import { dashboardCopyResources } from "../src/localization/resources/dashboard";
+import { QUOTA_USAGE_URL } from "../src/infrastructure/config/apiEndpoints";
 
 const mocks = vi.hoisted(() => ({ refresh: vi.fn(), writeAuth: vi.fn(), profile: vi.fn() }));
 vi.mock("../src/auth/oauth", async (original) => ({
@@ -91,6 +96,42 @@ it("joins renewal across repository instances without holding a switch write loc
   await expect(switched).resolves.toMatchObject({ isActive: true });
   expect(mocks.refresh).toHaveBeenCalledOnce();
   expect(mocks.writeAuth).toHaveBeenLastCalledWith(fresh);
+});
+
+it("updates the saved account card after its 5-hour reset without periodic polling", async () => {
+  vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
+    get: (key: string, fallback: unknown) => key.startsWith("autoRefresh") ? 0 : fallback
+  } as never);
+  const saved = await repo.upsertFromTokens(tokens("scheduled-reset"));
+  const resetAt = Math.floor(Date.now() / 1000) - 10;
+  const weeklyResetTime = resetAt + 7 * 24 * 3600;
+  await repo.updateQuota(saved.id, { hourlyWindowPresent: true, hourlyPercentage: 0,
+    hourlyWindowMinutes: 300, hourlyResetTime: resetAt, weeklyWindowPresent: true,
+    weeklyPercentage: 84, weeklyWindowMinutes: 10_080, weeklyResetTime, codeReviewPercentage: 0 });
+  await repo.flush();
+  const metric = async () => {
+    other.invalidateCachedIndex();
+    const account = (await other.getAccount(saved.id))!;
+    return buildMetrics(account, dashboardCopyResources.en, "en").find(item => item.key === "hourly");
+  };
+  expect(await metric()).toMatchObject({ percentage: 0, resetAt });
+  const fetchQuota = vi.spyOn(globalThis, "fetch").mockImplementation(async input => {
+    if (String(input) !== QUOTA_USAGE_URL) return new Response(undefined, { status: 404 });
+    return Response.json({ rate_limit: {
+      primary_window: { used_percent: 0, limit_window_seconds: 18_000, reset_at: resetAt + 18_000 },
+      secondary_window: { used_percent: 16, limit_window_seconds: 604_800, reset_at: weeklyResetTime }
+    } });
+  });
+  vi.spyOn(repo, "refreshSubscriptionState").mockResolvedValue(undefined);
+  const published = deferred<void>();
+  const scheduler = registerAutoRefreshScheduler({ context: { subscriptions: [] } as never, repo, onRefresh: () => published.resolve() });
+  try {
+    await vi.waitFor(() => expect(fetchQuota).toHaveBeenCalledWith(QUOTA_USAGE_URL, expect.anything()));
+    await published.promise;
+    expect(await metric()).toMatchObject({ percentage: 100, resetAt: resetAt + 18_000 });
+  } finally {
+    scheduler.dispose();
+  }
 });
 
 it("does not let a late renewal replace reauthorized credentials", async () => {

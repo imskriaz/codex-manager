@@ -247,6 +247,8 @@ describe("auto refresh scheduler", () => {
         hourlyPercentage: 0,
         hourlyResetTime: resetAt,
         hourlyWindowPresent: true,
+        weeklyWindowPresent: true,
+        weeklyResetTime: resetAt + 3_600,
         hourlyWindowMinutes: 300
       }
     };
@@ -271,6 +273,7 @@ describe("auto refresh scheduler", () => {
       expect(refreshSingleQuotaSafelyMock).toHaveBeenCalledWith(repo, expect.anything(), account.id, {
         allowTokenRefresh: true,
         forceRefresh: true,
+        quotaResetAt: resetAt * 1_000,
         announceFailure: false,
         skipDisabled: true,
         canUseAccount: expect.any(Function)
@@ -292,14 +295,18 @@ describe("auto refresh scheduler", () => {
       email: "due-at-start@example.com",
       isActive: false,
       enabled: true,
-      quotaSummary: { hourlyResetTime: Date.now() / 1_000 - 1 }
+      quotaSummary: {
+        hourlyResetTime: Date.now() / 1_000 - 1,
+        weeklyWindowPresent: true,
+        weeklyResetTime: Date.now() / 1_000 + 7_200
+      }
     };
     const fresh = {
       id: "still-fresh",
       email: "still-fresh@example.com",
       isActive: false,
       enabled: true,
-      quotaSummary: { hourlyResetTime: Date.now() / 1_000 + 3_600 }
+      quotaSummary: { hourlyResetTime: Date.now() / 1_000 + 3_600, weeklyResetTime: Date.now() / 1_000 + 7_200 }
     };
     const repo = { listAccounts: vi.fn(async () => [due, fresh]) } as unknown as AccountsRepository;
     const disposable = registerAutoRefreshScheduler({
@@ -455,7 +462,7 @@ describe("auto refresh scheduler", () => {
     scheduler.dispose();
   });
 
-  it("does not schedule the 5-hour reset when the main weekly window is absent", async () => {
+  it.each([false, undefined])("skips the 5-hour reset without a main long window (flag %s)", async weeklyWindowPresent => {
     const resetAt = Date.now() / 1_000 - 2;
     const account = {
       id: "hourly-only",
@@ -464,13 +471,50 @@ describe("auto refresh scheduler", () => {
         hourlyWindowPresent: true,
         hourlyPercentage: 0,
         hourlyResetTime: resetAt,
-        weeklyWindowPresent: false
+        weeklyWindowPresent
       }
     };
     const repo = { listAccounts: vi.fn(async () => [account]) } as unknown as AccountsRepository;
     const scheduler = registerAutoRefreshScheduler({ context: { subscriptions: [] } as never, repo, onRefresh: vi.fn() });
     await vi.advanceTimersByTimeAsync(10_000);
     expect(refreshSingleQuotaSafelyMock).not.toHaveBeenCalled();
+    scheduler.dispose();
+  });
+
+  it("publishes a recovered monthly quota while another due account is still checking", async () => {
+    const due = Date.now() / 1000 - 2;
+    const monthly = { id: "monthly", enabled: true, quotaSummary: { weeklyWindowPresent: true,
+      weeklyWindowMinutes: 43_200, weeklyPercentage: 0, weeklyResetTime: due } };
+    const pending = { ...monthly, id: "slow", quotaSummary: { ...monthly.quotaSummary } };
+    const onRefresh = vi.fn();
+    let finish!: (value: boolean) => void;
+    refreshSingleQuotaSafelyMock.mockImplementationOnce(async () => {
+      monthly.quotaSummary.weeklyPercentage = 100;
+      monthly.quotaSummary.weeklyResetTime += 30 * 24 * 3600;
+      return true;
+    }).mockImplementationOnce(() => new Promise<boolean>(resolve => { finish = resolve; }));
+    const scheduler = registerAutoRefreshScheduler({ context: { subscriptions: [] } as never,
+      repo: { listAccounts: async () => [monthly, pending] } as never, onRefresh });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(refreshSingleQuotaSafelyMock).toHaveBeenCalledTimes(2);
+    expect(onRefresh).toHaveBeenCalledOnce();
+    finish(false);
+    await vi.advanceTimersByTimeAsync(0);
+    scheduler.dispose();
+  });
+
+  it("waits for the weekly reset when an earlier 5-hour reset cannot restore access", async () => {
+    const weeklyResetTime = Date.now() / 1000 + 5;
+    const account = { id: "weekly-blocked", enabled: true, quotaSummary: {
+      hourlyWindowPresent: true, hourlyPercentage: 0, hourlyResetTime: weeklyResetTime - 10,
+      weeklyWindowPresent: true, weeklyPercentage: 0, weeklyResetTime
+    } };
+    const scheduler = registerAutoRefreshScheduler({ context: { subscriptions: [] } as never,
+      repo: { listAccounts: async () => [account] } as never, onRefresh: vi.fn() });
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(refreshSingleQuotaSafelyMock).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(refreshSingleQuotaSafelyMock).toHaveBeenCalledOnce();
     scheduler.dispose();
   });
 

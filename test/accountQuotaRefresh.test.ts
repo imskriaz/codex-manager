@@ -2754,6 +2754,22 @@ describe("shared queue policy revalidation and reset dependencies", () => {
     expect(target.lastQuotaAt).toBeLessThan(Date.now() - 60 * 60_000);
   });
 
+  it("keeps an in-flight pre-reset response from overwriting account quota", async () => {
+    const account = createAccount("scheduled-reset", false, 0, 85);
+    const repo = createResetRepository([account], tokens);
+    const quotaResetAt = Date.now() - 1_000;
+    const quota = createQuotaSummary({ hourly: 100, weekly: 85 });
+    refreshQuotaMock.mockResolvedValueOnce({ quota, requestStartedAt: quotaResetAt - 1 });
+    await expect(refreshSingleQuota(repo as unknown as AccountsRepository, { refresh: vi.fn() }, account.id,
+      { announce: false, forceRefresh: true, warnQuota: false, quotaResetAt })).rejects.toThrow("before the scheduled reset");
+    expect(repo.updateQuota).not.toHaveBeenCalled();
+    refreshQuotaMock.mockResolvedValueOnce({ quota, requestStartedAt: quotaResetAt });
+    fetchResetCreditsMock.mockResolvedValueOnce({ availableCount: 0, credits: [] });
+    await refreshSingleQuota(repo as unknown as AccountsRepository, { refresh: vi.fn() }, account.id,
+      { announce: false, forceRefresh: true, warnQuota: false, quotaResetAt });
+    expect(account.quotaSummary?.hourlyPercentage).toBe(100);
+  });
+
   it("invalidates reset reserves and preserves an uncertain attempt when reserve GET fails after fresh quota", async () => {
     const active = createAccount("pending-reserve-get-failed", true, 0, 0);
     active.resetCreditAttempt = { requestId: "cr-reserve-uncertain", attemptedAt: Date.now() - 1000, availableBefore: 1 };

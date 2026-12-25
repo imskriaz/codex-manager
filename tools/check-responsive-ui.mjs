@@ -2645,7 +2645,7 @@ try {
     await page.evaluate(() => window.dispatchEvent(new MessageEvent("message", { data: { type: "dashboard:host-status", stage: "unreachable" } })));
     const connectionRecovery = page.locator('.dashboard-connection-recovery');
     await connectionRecovery.waitFor();
-    await connectionRecovery.getByText('Dashboard connection unavailable', { exact: true }).waitFor();
+    await connectionRecovery.getByText('Host unreachable', { exact: true }).waitFor();
     assert.equal(await connectionRecovery.getByRole('button', { name: 'Reload dashboard', exact: true }).isEnabled(), true, 'Workspace names its interrupted connection and provides a reload');
     await page.evaluate(() => window.dispatchEvent(new MessageEvent("message", { data: { type: "dashboard:host-status", stage: "live" } })));
     console.log(`Checking ${width}x${height}: dashboard and settings`);

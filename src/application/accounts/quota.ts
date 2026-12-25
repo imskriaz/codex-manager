@@ -123,6 +123,7 @@ type RefreshSingleQuotaOptions = {
   skipDisabled?: boolean;
   awaitSubscriptionRefresh?: boolean;
   forceRefresh?: boolean;
+  quotaResetAt?: number;
   refreshView?: boolean;
   warnQuota?: boolean;
   reconcileResetAttempt?: boolean;
@@ -224,6 +225,9 @@ async function refreshSingleQuotaInternal(
     const retry = await retryQuotaFromTrackedAuthFile(repo, accountId, account, tokens, result);
     result = retry.result;
     effectiveTokens = retry.tokens;
+  }
+  if (options.quotaResetAt !== undefined && (result.requestStartedAt ?? refreshStartedAt) < options.quotaResetAt) {
+    throw new Error("Quota request began before the scheduled reset.");
   }
   if (
     account.resetCreditAttempt &&
@@ -478,6 +482,7 @@ export async function refreshSingleQuotaSafely(
   options: {
     allowTokenRefresh?: boolean;
     forceRefresh?: boolean;
+    quotaResetAt?: number;
     announceFailure?: boolean;
     skipDisabled?: boolean;
     canUseAccount?: (accountId: string) => boolean;
@@ -492,6 +497,7 @@ export async function refreshSingleQuotaSafely(
       allowTokenRefresh: options.allowTokenRefresh,
       skipDisabled: options.skipDisabled ?? true,
       forceRefresh: options.forceRefresh ?? false,
+      ...(options.quotaResetAt !== undefined ? { quotaResetAt: options.quotaResetAt } : {}),
       refreshView: false,
       warnQuota: false,
       canUseAccount: options.canUseAccount

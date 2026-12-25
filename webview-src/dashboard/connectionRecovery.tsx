@@ -38,16 +38,16 @@ export function reloadStage(reload: ReloadProgress, now: number): ConnectionStag
 
 export function connectionCopy(stage: ConnectionStage, system = 'Selected system', transition?: string) {
   switch (stage) {
-    case 'offline': return { title: 'This device is offline', detail: 'The dashboard host could not be reached. We’ll check again automatically.' };
-    case 'system-offline': return { title: `${system} is offline`, detail: 'This system stopped checking in. Its network, power, and VS Code status are not confirmed. Open VS Code there to reconnect.' };
+    case 'offline': return { title: 'Offline', detail: 'Retrying automatically' };
+    case 'system-offline': return { title: 'System offline', detail: `Open Codex Manager on ${system}.` };
     case 'reloading': return { title: transition ? 'Switching accounts · reloading' : 'Reloading VS Code', detail: `${transition ? `${transition} ` : ''}A brief disconnect is expected. We’ll reconnect automatically.` };
     case 'reload-slow': return { title: 'Reload is taking longer than expected', detail: `${transition ? `${transition} ` : ''}The system has not reconnected after 90 seconds. Check VS Code there, then check the connection again. The account switch will not be repeated.` };
     case 'reload-failed': return { title: 'VS Code could not reload', detail: `${transition ? `${transition} ` : ''}Run Developer: Reload Window on that system to finish applying the change. Check the current account before switching again.` };
     case 'reload-cancelled': return { title: 'Automatic reload was cancelled', detail: 'Automatic reload is disabled. Reload VS Code on that system to apply the pending account change.' };
-    case 'degraded': return { title: 'Live updates are unavailable', detail: 'Saved data is available. We’ll keep trying to restore live updates.' };
-    case 'connecting': return { title: 'Connecting to the dashboard', detail: 'Waiting for the system to respond. Your current view stays open.' };
-    case 'reconnecting': return { title: 'Reconnecting to the dashboard', detail: 'The live connection was interrupted. The cause is not confirmed; we’re checking automatically.' };
-    default: return { title: 'Dashboard connection unavailable', detail: 'The dashboard is not responding. The cause is not confirmed. Check the system’s connection and that Codex Manager is running.' };
+    case 'degraded': return { title: 'Connection degraded', detail: 'Saved data may be stale. Retrying live updates.' };
+    case 'connecting': return { title: 'Connecting', detail: 'Waiting for the dashboard host.' };
+    case 'reconnecting': return { title: 'Reconnecting', detail: 'Restoring live updates.' };
+    default: return { title: 'Host unreachable', detail: 'Retrying automatically' };
   }
 }
 
@@ -77,19 +77,25 @@ export function ConnectionRecovery(props: {
   const pending = props.status?.retrying === true;
   const progress = props.stage === 'reloading' || pending;
   const statusLabel = connectionReason(props.stage);
-  const detail = props.status?.detail || copy.detail;
+  const diagnostic = props.stage === props.status?.stage ? props.status?.detail : undefined;
+  const detail = diagnostic || copy.detail;
+  const httpStatus = diagnostic?.match(/\bHTTP \d{3}\b/)?.[0];
+  const shortDetail = props.floating && httpStatus ? `${httpStatus} · Retrying` : detail;
   return <section class={`dashboard-connection-recovery ${props.compact ? 'is-inline' : ''} ${props.floating ? 'is-floating' : ''} is-${props.stage}`} aria-label="Connection status" role={props.floating ? 'region' : undefined}>
     <div class="connection-heading" role="status" aria-live="polite" aria-atomic="true">
       <span class={progress ? 'dashboard-connection-progress' : 'connection-state-mark'} aria-hidden="true" />
-      <h1>{copy.title}</h1><span class="connection-status-label">{statusLabel}</span>
+      <div class="connection-text">
+        <h1 title={props.system}>{copy.title}</h1>
+        <div class="connection-subline" title={detail}>{shortDetail}</div>
+      </div>
+      {!props.floating ? <span class="connection-status-label">{statusLabel}</span> : null}
       <button type="button" class="connection-reload" disabled={pending} aria-busy={pending} aria-label="Reload dashboard" title="Reload dashboard" onClick={props.onRetry}>
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 11a8 8 0 1 0 1 4" /><path d="M20 5v6h-6" /></svg>
       </button>
     </div>
-    <div class="connection-subline" title={detail}>{detail}</div>
-    {(props.system || props.onDismiss) ? <div class="connection-footer">
+    {(props.onDismiss || (!props.floating && props.system)) ? <div class="connection-footer">
       {props.onDismiss ? <button type="button" class="connection-dismiss" onClick={props.onDismiss}>Continue</button> : null}
-      {props.system ? <span class="connection-device" title={props.system}>{props.system}</span> : null}
+      {!props.floating && props.system ? <span class="connection-device" title={props.system}>{props.system}</span> : null}
     </div> : null}
   </section>;
 }

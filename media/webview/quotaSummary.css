@@ -20642,15 +20642,16 @@ html[data-theme] body .dashboard-content .saved-card.active:not(.quota-exhausted
 /* Compact connection recovery card. Keep it clear of mobile browser chrome and system navigation. */
 .dashboard-connection-recovery.is-floating {
   right: max(10px, env(safe-area-inset-right));
-  bottom: max(10px, env(safe-area-inset-bottom));
+  bottom: calc(30px + env(safe-area-inset-bottom, 0px));
   left: auto;
   top: auto;
-  width: min(360px, calc(var(--dashboard-viewport-width, 100vw) - 20px));
+  width: max-content;
+  max-width: min(255px, calc(var(--dashboard-viewport-width, 100vw) - 20px));
   max-height: none;
-  overflow: hidden;
-  padding: 8px 10px;
+  justify-items: stretch;
+  padding: 5px 7px 5px 9px;
   border-radius: 10px;
-  background: color-mix(in srgb, var(--bg-surface) 80%, transparent);
+  background: var(--bg-elevated);
   backdrop-filter: blur(12px);
 }
 .dashboard-connection-recovery .connection-heading { gap: 5px; min-width: 0; }
@@ -20662,6 +20663,10 @@ html[data-theme] body .dashboard-content .saved-card.active:not(.quota-exhausted
 .dashboard-connection-recovery .connection-footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: 14px; margin-top: 3px; }
 .dashboard-connection-recovery .connection-device { max-width: 100%; overflow: hidden; color: var(--text-muted); font-size: calc(9px * var(--dashboard-text-scale, 1)); text-overflow: ellipsis; white-space: nowrap; }
 .dashboard-connection-recovery .connection-dismiss { margin: 0 auto 0 23px; padding: 0; border: 0; color: var(--accent-blue); background: transparent; font-size: calc(9px * var(--dashboard-text-scale, 1)); }
+.dashboard-connection-recovery .connection-text { min-width: 0; }
+.dashboard-connection-recovery .connection-text .connection-subline { margin: 1px 0 0; font-size: calc(10px * var(--dashboard-text-scale, 1)); }
+.dashboard-connection-recovery.is-floating .connection-state-mark { width: 7px; height: 7px; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-orange, #d97706) 14%, transparent); }
+.dashboard-connection-recovery .connection-reload:hover { color: var(--text-primary); background: var(--surface-hover); }
 .dashboard-connection-recovery.is-unreachable,
 .dashboard-connection-recovery.is-offline,
 .dashboard-connection-recovery.is-system-offline { background: color-mix(in srgb, var(--accent-orange, #d97706) 8%, var(--bg-surface) 80%); }
@@ -20670,8 +20675,9 @@ html[data-theme] body .dashboard-content .saved-card.active:not(.quota-exhausted
 .dashboard-connection-recovery.is-connecting { background: color-mix(in srgb, var(--accent-blue, #3b82f6) 8%, var(--bg-surface) 80%); }
 .dashboard-connection-recovery.is-reload-failed { background: color-mix(in srgb, var(--accent-red, #f85149) 9%, var(--bg-surface) 80%); }
 @media (max-width: 760px) {
-  .dashboard-connection-recovery.is-floating { right: max(10px, env(safe-area-inset-right)); bottom: max(10px, env(safe-area-inset-bottom)); left: auto; width: min(360px, calc(var(--dashboard-viewport-width, 100vw) - 20px)); padding: 7px 9px; }
+  .dashboard-connection-recovery.is-floating { max-width: min(212px, calc(var(--dashboard-viewport-width, 100vw) - 20px)); padding: 3px 5px 3px 8px; }
   .dashboard-connection-recovery .connection-heading h1 { font-size: calc(11px * var(--dashboard-text-scale, 1)); }
+  .dashboard-connection-recovery.is-floating .connection-reload { width: 30px; min-width: 30px; height: 30px; min-height: 30px; }
 }
 
 .voice-dictation-inline { position: relative; display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 9px; transition: background .18s ease, box-shadow .18s ease; }
