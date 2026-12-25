@@ -1,11 +1,9 @@
 # Changelog
-## 4.0.2
-- Verify quota with a request made after a saved account's reset and show the updated balance as each check finishes. Skip a 5-hour check when there's no longer quota window or a later weekly or monthly reset still blocks access.
-- Shorten the floating connection notice, make it smaller on phones, and raise it above the bottom edge.
 ## 4.0.1
 - Add speech to the composer as you dictate and keep the session active through pauses until Stop is pressed. Use Android's built-in microphone capture and show a waveform that responds to speech where live mic levels are unavailable.
 - Keep account menu actions beside the filters, simplify mobile toolbar controls, and align Claude and Antigravity account cards with saved Codex cards.
-- Refresh account cards after 5-hour, weekly, and monthly quota resets, skipping standalone 5-hour resets.
+- Refresh each account card after a confirmed quota reset. Skip a 5-hour check when there's no longer quota window or a later weekly or monthly reset still blocks access.
+- Shorten the floating connection notice, make it smaller on phones, and raise it above the bottom edge.
 ## 4.0.0
 - Move feedback, comments, viewport controls, and zoom into one Browser menu. Split dashboard JavaScript into smaller chunks and warn when browser storage cannot save a draft.
 - Resume quota-interrupted Codex conversations after quota verification. Show a dotted waveform that responds to microphone levels during dictation.
