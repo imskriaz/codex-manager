@@ -244,6 +244,37 @@ describe('proxy Codex model discovery', () => {
 });
 
 describe("Team settings webview bridge", () => {
+  it("skips email requests when Web Dashboard is off", async () => {
+    const request = vi.spyOn(teamSettingsRequest, "requestLocalTeamSettings");
+    const startLocalWebDashboard = vi.fn();
+    const result = await executeDashboardActionMessage({ ...createContext(), hostKind: "webview", startLocalWebDashboard }, {
+      type: "dashboard:action", action: "teamSettingsRequest", requestId: "email-dashboard-off",
+      payload: { teamSettingsRequest: { path: "/api/email/preferences", method: "GET" } }
+    });
+    expect(result).toMatchObject({ status: "failed", errorMessage: "Enable Web Dashboard in Modules settings first." });
+    expect(startLocalWebDashboard).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("waits for dashboard startup before sending a settings request", async () => {
+    vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
+      get: (key: string, fallback: unknown) => key === "webDashboardEnabled" ? true : fallback
+    } as never);
+    let finishStartup!: () => void;
+    const started = new Promise<void>(resolve => { finishStartup = resolve; });
+    const startLocalWebDashboard = vi.fn(() => started);
+    const request = vi.spyOn(teamSettingsRequest, "requestLocalTeamSettings").mockResolvedValue({ available: false });
+    const result = executeDashboardActionMessage({ ...createContext(), hostKind: "webview", startLocalWebDashboard }, {
+      type: "dashboard:action", action: "teamSettingsRequest", requestId: "email-dashboard-start",
+      payload: { teamSettingsRequest: { path: "/api/email/preferences", method: "GET" } }
+    });
+    await vi.waitFor(() => expect(startLocalWebDashboard).toHaveBeenCalledOnce());
+    expect(request).not.toHaveBeenCalled();
+    finishStartup();
+    await expect(result).resolves.toMatchObject({ status: "completed", payload: { teamSettingsResponse: { available: false } } });
+    expect(request).toHaveBeenCalledOnce();
+  });
+
   it.each(["browser", "remote"])("denies %s callers before using local administrator access", async caller => {
     const request = vi.spyOn(teamSettingsRequest, "requestLocalTeamSettings");
     const result = await executeDashboardActionMessage({ ...createContext(), hostKind: caller === "browser" ? "browser" : "webview" }, {

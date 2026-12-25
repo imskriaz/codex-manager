@@ -175,6 +175,7 @@ export type DashboardActionContext = {
   localMasterAccess?: boolean;
   authenticatedMasterAccess?: boolean;
   actor?: OfficeActor;
+  startLocalWebDashboard?: () => Promise<void>;
   configureEncryptedSync?: (passphrase: string, confirmation: string, currentPassphrase?: string, deferSync?: boolean) => Promise<boolean>;
   syncEncryptedAccounts?: () => Promise<boolean>;
   setEncryptedSyncRegistryOverride?: (enabled: boolean, passphrase?: string) => Promise<boolean>;
@@ -481,7 +482,10 @@ async function runDashboardAction(
     }
     case "teamSettingsRequest": {
       if (ctx.hostKind === "browser" || (payload?.targetDeviceId && payload.targetDeviceId !== "local")) throw new Error("Manage Team settings on this system in VS Code or its authenticated browser dashboard.");
-      if (!payload?.teamSettingsRequest?.path.startsWith('/api/email/') && getCodexManagerConfiguration().get<boolean>("teamWorkspaceEnabled", false) !== true) throw new Error("Enable Team workspace in Modules settings first.");
+      const config = getCodexManagerConfiguration();
+      if (config.get<boolean>("webDashboardEnabled", false) !== true) throw new Error("Enable Web Dashboard in Modules settings first.");
+      if (!payload?.teamSettingsRequest?.path.startsWith('/api/email/') && config.get<boolean>("teamWorkspaceEnabled", false) !== true) throw new Error("Enable Team workspace in Modules settings first.");
+      await ctx.startLocalWebDashboard?.();
       return { teamSettingsResponse: await requestLocalTeamSettings(payload?.teamSettingsRequest) };
     }
     case "getMasterUsername":

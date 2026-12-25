@@ -38,7 +38,7 @@ import { SystemStartupSetting } from './systemStartupSetup';
 import { MasterUsernameField } from './masterUsernameField';
 import type { SendAction } from "./hookTypes";
 import { TeamManagementPage, TEAM_SETTINGS_SECTIONS, type TeamSettingsSection } from "./teamManagementPage";
-import { settingsGroup, isSettingsSectionEnabled, matchesSettingsSearch, resolveSettingsModuleKey } from "./settingsNavigation";
+import { settingsGroup, isSettingsSectionEnabled, matchesSettingsSearch } from "./settingsNavigation";
 
 const AUTO_REFRESH_VALUES = Array.from({ length: 56 }, (_, index) => index + 5);
 const AUTO_REFRESH_SCALE_VALUES = [5, 15, 30, 45, 60];
@@ -77,8 +77,10 @@ export function canShowTeamSettings(settings: DashboardSettings, office?: Dashbo
 }
 
 export function shouldPatchDashboardSettingOptimistically(key: DashboardSettingKey): boolean {
-  // CLI discovery starts after the host commits the setting.
-  return key !== "cliIntegrationEnabled" && key !== "codexModuleEnabled" && key !== "claudeModuleEnabled" && key !== "antigravityModuleEnabled" && key !== "persistentLoggingEnabled" && key !== "persistentLogRetentionDays" && key !== "persistentLogLevel";
+  // Discovery and dependent panels wait for the host to commit their prerequisites.
+  return !["cliIntegrationEnabled", "codexModuleEnabled", "claudeModuleEnabled", "antigravityModuleEnabled",
+    "webDashboardEnabled", "teamWorkspaceEnabled", "apiAccessEnabled", "webSocketServerEnabled",
+    "persistentLoggingEnabled", "persistentLogRetentionDays", "persistentLogLevel"].includes(key);
 }
 
 export function SettingsOverlay(props: {
@@ -149,7 +151,9 @@ export function SettingsOverlay(props: {
   const transferCopy = resolveTransferCopy(props.lang);
   const passwordCopy = resolvePasswordCopy(props.lang, !props.encryptedSyncNeedsConfiguration);
   const navigationCopy = resolveSettingsNavigationCopy(props.lang);
-  const canManageTeam = canShowTeamSettings(props.settings, props.office, document.documentElement.dataset["dashboardHost"] === "browser", props.targetDeviceId);
+  const browser = document.documentElement.dataset["dashboardHost"] === "browser";
+  const webDashboardEnabled = props.settings.webDashboardEnabled === true;
+  const canManageTeam = canShowTeamSettings(props.settings, props.office, browser, props.targetDeviceId);
   const allTabs = [...navigationCopy.tabs,
     { id: "system" as const, label: "System", heading: "System", description: "Installed runtime versions, executable paths, and updates." },
     { id: "modules" as const, label: "Modules", heading: "Modules", description: "Turn features on or off. Options appear in the related settings sections when their module is enabled." },
@@ -169,9 +173,12 @@ export function SettingsOverlay(props: {
     return [{ ...tab, label: id === 'data' ? 'Data & logs' : id === 'sessions' ? 'Workspace' : id === 'users' ? 'User Workspace' : id === 'connections' ? 'Connections' : tab.label }];
   });
   const panelHidden = (section: string) => searching || settingsGroup(section) !== activeTab || !enabledSections.some(tab => tab.id === section);
+  const activeTeamSection = enabledSections.some(tab => tab.id === teamSection) ? teamSection : undefined;
   const searching = Boolean(sectionSearch.trim());
   const [searchItems, setSearchItems] = useState<SettingsSearchItem[]>([]);
-  const searchResults = searchItems.filter(item => matchesSettingsSearch(item.text, sectionSearch));
+  const searchResults = searchItems.filter(item =>
+    enabledSections.some(tab => tab.id === item.tab) && matchesSettingsSearch(item.text, sectionSearch)
+  );
   const readSearchItems = (): SettingsSearchItem[] => {
     const items: SettingsSearchItem[] = [];
     const selector = ".settings-tab-panel .settings-block-title, .settings-tab-panel .step-slider-copy, .settings-tab-panel input[aria-label], .settings-tab-panel select[aria-label], .settings-tab-panel input[type=range], .settings-tab-panel .maintenance-dashboard-card strong, .settings-tab-panel .settings-action-btn, .settings-tab-panel label";
@@ -185,20 +192,18 @@ export function SettingsOverlay(props: {
       items.push({ title, tab, text: title + " " + description, element });
     });
     for (const [tab, title, keywords] of SEARCH_TEAM_OPTIONS) {
-      if (canManageTeam || !props.targetDeviceId && props.office?.role !== "user") items.push({ tab, title, text: title + " " + keywords });
+      if (enabledSections.some(section => section.id === tab)) items.push({ tab, title, text: title + " " + keywords });
     }
     return items;
   };
   const openSearchResult = (item: SettingsSearchItem) => {
-    const enabled = enabledSections.some(tab => tab.id === item.tab);
     setSectionSearch("");
-    setActiveTab(enabled ? settingsGroup(item.tab) as SettingsTabId : "modules");
-    if (enabled && TEAM_SETTINGS_SECTIONS.some(section => section.id === item.tab)) setTeamSection(item.tab as TeamSettingsSection);
+    setActiveTab(settingsGroup(item.tab) as SettingsTabId);
+    if (TEAM_SETTINGS_SECTIONS.some(section => section.id === item.tab)) setTeamSection(item.tab as TeamSettingsSection);
     requestAnimationFrame(() => {
       const modal = accessibility.modalRef.current;
-      const moduleKey = resolveSettingsModuleKey(item.tab, props.settings);
-      let target = enabled ? item.element : modal?.querySelector<HTMLElement>('[data-setting="' + moduleKey + '"] .settings-inline-toggle');
-      if (enabled && (!target?.isConnected || target.closest("[hidden], .is-hidden"))) {
+      let target: HTMLElement | null | undefined = item.element;
+      if (!target?.isConnected || target.closest("[hidden], .is-hidden")) {
         const collapsed = target?.closest<HTMLElement>(".settings-toggle-content[hidden]");
         target = collapsed?.parentElement?.querySelector<HTMLElement>(":scope > .settings-toggle-head .settings-inline-toggle") ?? modal?.querySelector<HTMLElement>('#settings-panel-' + item.tab);
         // A nested option may require more than one parent switch.
@@ -219,7 +224,7 @@ export function SettingsOverlay(props: {
   }, [activeTab, searching]);
   useEffect(() => {
     if (props.open) setSearchItems(readSearchItems());
-  }, [props.open, props.settings, props.lang, teamSection]);
+  }, [props.open, props.settings, props.lang, teamSection, activeTab, searching, props.targetDeviceId]);
   useEffect(() => {
     if (props.open && props.initialSection && enabledSections.some(tab => tab.id === props.initialSection)) { setActiveTab(settingsGroup(props.initialSection) as SettingsTabId); if (TEAM_SETTINGS_SECTIONS.some(section => section.id === props.initialSection)) setTeamSection(props.initialSection as TeamSettingsSection); }
   }, [props.open, props.initialSection]);
@@ -250,7 +255,7 @@ export function SettingsOverlay(props: {
           }}>{['General','Personalization','Account','Proxy','Usage',...(props.office.features.includes('tasks')?['Scheduled']:[]),...(props.office.features.includes('files')?['Library']:[])].map(label => { const id = label.toLowerCase(); return <button type="button" role="tab" id={`user-settings-tab-${id}`} aria-selected={userTab === id} aria-controls="user-settings-panel" tabIndex={userTab === id ? 0 : -1} onClick={() => setUserTab(id)}>{label}</button>; })}</nav>
           <div class="settings-modal-body" id="user-settings-panel" role="tabpanel" aria-labelledby={`user-settings-tab-${userTab}`} tabIndex={0}>
             <div hidden={userTab !== 'general'}><section class="settings-block user-appearance"><label class="settings-block-title" for="user-theme">Appearance</label><select id="user-theme" value={props.settings.dashboardTheme} onChange={event => { const value = event.currentTarget.value as DashboardSettings['dashboardTheme']; props.onPatchSettings({dashboardTheme:value});props.onSendSetting('dashboardTheme',value); }}><option value="auto">System</option><option value="light">Light</option><option value="dark">Dark</option></select></section>{props.open ? <BrowserNotifications workspace /> : null}</div>
-            {props.open && userTab === 'general' ? <EmailSettings /> : null}
+            {props.open && userTab === 'general' && browser ? <EmailSettings /> : null}
             {props.open && userTab === 'general' ? <UserWorkspaceClear connected={props.connected !== false} files={props.office.features.includes('files')} onFeedback={notice => props.onUserFeedback?.(notice)} /> : null}
             <div hidden={userTab !== 'account'}><UserWorkspaceAccount open={props.open} owner={props.office.id} /></div>
             {props.open && userTab === 'proxy' ? <UserWorkspaceProxy key={props.office.id} connected={props.connected !== false} /> : null}
@@ -349,7 +354,7 @@ export function SettingsOverlay(props: {
             <SettingsPanelIntro tab={allTabs.find(tab => tab.id === 'system')!} />
             {props.open && !panelHidden('system') ? <div class="settings-layout"><WorkspaceRuntimeDetails settings={props.settings} connected={props.connected !== false && props.targetConnected !== false} targetDeviceId={props.targetDeviceId} sendAction={props.sendAction} /></div> : null}
           </div>
-          {searching ? <section class="settings-search-results" aria-label="Settings search results"><div class="settings-panel-heading">Search settings</div><p class="settings-note" role="status">{searchResults.length} matching options</p>{searchResults.map(item => <button type="button" class="settings-search-result" onClick={() => openSearchResult(item)}><span><strong>{item.title}</strong><small>{allTabs.find(tab => tab.id === item.tab)?.label}</small></span><span class="settings-search-result-action">{enabledSections.some(tab => tab.id === item.tab) ? "Open" : "Enable module"}</span></button>)}</section> : null}
+          {searching ? <section class="settings-search-results" aria-label="Settings search results"><div class="settings-panel-heading">Search settings</div><p class="settings-note" role="status">{searchResults.length} matching options</p>{searchResults.map(item => <button type="button" class="settings-search-result" onClick={() => openSearchResult(item)}><span><strong>{item.title}</strong><small>{allTabs.find(tab => tab.id === item.tab)?.label}</small></span><span class="settings-search-result-action">Open</span></button>)}</section> : null}
           <div
             class="settings-tab-panel"
             id="settings-panel-general"
@@ -360,7 +365,7 @@ export function SettingsOverlay(props: {
           <SettingsPanelIntro tab={allTabs[0]!} />
           <div class="settings-local-preferences settings-layout">
             {document.documentElement.dataset["dashboardHost"] === "browser" && <BrowserNotifications settingsOpen={props.open && activeTab === 'general' && !searching} />}
-            {props.open && activeTab === 'general' && !searching ? <EmailSettings master /> : null}
+            {props.open && !panelHidden("general") && webDashboardEnabled && !props.targetDeviceId ? <EmailSettings master /> : null}
               <div class="settings-block settings-block-wide settings-zoom-block" data-setting="webview-zoom">
                 <div class="settings-block-head">
                   <div class="settings-block-title">Dashboard zoom</div>
@@ -434,9 +439,11 @@ export function SettingsOverlay(props: {
           <fieldset class="settings-offline-fieldset" disabled={props.connected === false || props.targetConnected === false}>
 <div class="settings-tab-panel" id="settings-panel-modules" role="tabpanel" aria-labelledby="settings-tab-modules" hidden={panelHidden("modules")} ><SettingsPanelIntro tab={allTabs.find(tab => tab.id === "modules")!} /><div class="settings-layout"><SettingsToggleBlock settingKey="webDashboardEnabled" title="Web Dashboard" sub="Browser access to accounts and this dashboard." enabled={props.settings.webDashboardEnabled}   onToggle={(enabled) => patchAndSend("webDashboardEnabled", enabled)} />
 <div class="settings-block"><div class="settings-block-title">Codex and Claude modules</div><p class="settings-note">Set up each provider separately in Workspace settings.</p><button type="button" class="settings-action-btn" onClick={() => setActiveTab("sessions")}>Set up session modules</button></div><SettingsToggleBlock settingKey="cliIntegrationEnabled" title="Enable workspace" sub="Add chats and terminals to this dashboard." enabled={props.settings.cliIntegrationEnabled === true}   onToggle={(enabled) => patchAndSend("cliIntegrationEnabled", enabled)} />
-<SettingsToggleBlock settingKey="teamWorkspaceEnabled" title="Enable User Workspace" sub="User accounts, permissions, shared tools, and database settings." enabled={props.settings.teamWorkspaceEnabled === true}  disabled={!props.settings.webDashboardEnabled} onToggle={(enabled) => patchAndSend("teamWorkspaceEnabled", enabled)} />
-<SettingsToggleBlock settingKey="apiAccessEnabled" title="Dashboard API" sub="Allow generated Bearer tokens to call the local dashboard API." enabled={props.settings.apiAccessEnabled === true}  disabled={!props.settings.webDashboardEnabled} onToggle={(enabled) => patchAndSend("apiAccessEnabled", enabled)} />
-<SettingsToggleBlock settingKey="webSocketServerEnabled" title="WS Cross System" sub="Connect systems through a shared server." enabled={props.settings.webSocketServerEnabled !== false}   onToggle={(enabled) => patchAndSend("webSocketServerEnabled", enabled)} />
+{webDashboardEnabled && <>
+  <SettingsToggleBlock settingKey="teamWorkspaceEnabled" title="Enable User Workspace" sub="User accounts, permissions, shared tools, and database settings." enabled={props.settings.teamWorkspaceEnabled === true} onToggle={(enabled) => patchAndSend("teamWorkspaceEnabled", enabled)} />
+  <SettingsToggleBlock settingKey="apiAccessEnabled" title="Dashboard API" sub="Allow generated Bearer tokens to call the local dashboard API." enabled={props.settings.apiAccessEnabled === true} onToggle={(enabled) => patchAndSend("apiAccessEnabled", enabled)} />
+  <SettingsToggleBlock settingKey="webSocketServerEnabled" title="WS Cross System" sub="Connect systems through a shared server." enabled={props.settings.webSocketServerEnabled === true} onToggle={(enabled) => patchAndSend("webSocketServerEnabled", enabled)} />
+</>}
 <SettingsToggleBlock settingKey="encryptedSyncEnabled" title="Sync and Claim" sub="Sync account data and reserve accounts across your PCs." enabled={props.settings.encryptedSyncEnabled} disabled={props.crossPcSyncPending}  onToggle={props.onSetCrossPcSyncEnabled} />
 <SettingsToggleBlock settingKey="dailyTokenUsageEnabled" title="Usage log" sub="Record verified token usage for your accounts." enabled={props.settings.dailyTokenUsageEnabled === true}   onToggle={(enabled) => patchAndSend("dailyTokenUsageEnabled", enabled)} />
 <SettingsToggleBlock settingKey="persistentLoggingEnabled" title="System Log" sub="Save diagnostic logs with account secrets hidden." enabled={props.settings.persistentLoggingEnabled === true}   onToggle={(enabled) => patchAndSend("persistentLoggingEnabled", enabled)} /></div></div><div class="settings-tab-panel" id="settings-panel-dashboard" role="tabpanel" aria-labelledby="settings-tab-connections" hidden={panelHidden("dashboard")} ><SettingsPanelIntro tab={allTabs.find(tab => tab.id === "dashboard")!} /><div class="settings-layout"><SettingsToggleBlock
@@ -445,11 +452,7 @@ export function SettingsOverlay(props: {
                       enabled={props.settings.alwaysActive === true}
                       onToggle={(enabled) => patchAndSend("alwaysActive", enabled)}
                     >
-                      <div class="settings-note">
-                        {props.settings.webDashboardEnabled
-                          ? "The standalone Node host will keep using port 39875 after VS Code closes."
-                          : "Enable Web Dashboard for this host to stay active."}
-                      </div>
+                      <div class="settings-note">The standalone Node host will keep using port 39875 after VS Code closes.</div>
                     </SettingsToggleBlock><SystemStartupSetting
                       enabled={props.settings.alwaysActiveStartWithSystem === true}
                       connected={props.connected !== false && props.targetConnected !== false} parentOpen={props.open}
@@ -968,7 +971,7 @@ export function SettingsOverlay(props: {
             <SettingsPanelIntro tab={tabs.find(tab => tab.id === "tools")!} />
             <MaintenanceTools sendAction={props.sendAction} targetDeviceId={props.targetDeviceId} targetName={props.targetName} parentOpen={props.open && activeTab === 'tools'} connected={props.connected !== false && props.targetConnected !== false} />
           </div>
-          {canManageTeam && teamSection ? <div class="settings-tab-panel" id="settings-panel-users" role="tabpanel" aria-labelledby="settings-tab-users" hidden={panelHidden(teamSection)}><label class="settings-team-section">Workspace section<select aria-label="Workspace section" value={teamSection} onChange={event => setTeamSection(event.currentTarget.value as TeamSettingsSection)}>{TEAM_SETTINGS_SECTIONS.filter(section => enabledSections.some(tab => tab.id === section.id)).map(section => <option key={section.id} value={section.id}>{section.title}</option>)}</select></label><TeamManagementPage key={props.office?.id} office={props.office} section={teamSection} open={props.open && activeTab === 'users'} /></div> : null}
+          {activeTeamSection ? <div class="settings-tab-panel" id="settings-panel-users" role="tabpanel" aria-labelledby="settings-tab-users" hidden={panelHidden(activeTeamSection)}><label class="settings-team-section">Workspace section<select aria-label="Workspace section" value={activeTeamSection} onChange={event => setTeamSection(event.currentTarget.value as TeamSettingsSection)}>{TEAM_SETTINGS_SECTIONS.filter(section => enabledSections.some(tab => tab.id === section.id)).map(section => <option key={section.id} value={section.id}>{section.title}</option>)}</select></label><TeamManagementPage key={props.office?.id} office={props.office} section={activeTeamSection} open={props.open && !panelHidden(activeTeamSection)} /></div> : null}
         </div>
       </div>
     </div>

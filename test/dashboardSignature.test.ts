@@ -2,6 +2,13 @@ import { describe, expect, it } from "vitest";
 import { buildDashboardStateSignature } from "../src/presentation/dashboard/signature";
 import type { DashboardState } from "../src/domain/dashboard/types";
 
+it.each(["webDashboardEnabled", "teamWorkspaceEnabled"] as const)("publishes a change to %s", key => {
+  const state = createState();
+  const before = buildDashboardStateSignature(state);
+  state.settings[key] = true;
+  expect(buildDashboardStateSignature(state)).not.toBe(before);
+});
+
 it('publishes workspace file limit changes to connected dashboards', () => {
   const state = createState(), original = buildDashboardStateSignature(state);
   state.settings.workspaceTextFileLimitMb = 16;

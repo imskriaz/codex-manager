@@ -121,7 +121,7 @@ export function useSessionEmailWatch(sessionKey?: string, onToggle?: () => void)
     finally { setBusy(false); }
   };
   return {
-    menuItem: <button type="button" role="menuitemcheckbox" aria-checked={enabled} aria-busy={busy} disabled={!ready || busy} onClick={() => void toggle()}><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m4 7 8 6 8-6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Email me when ready{enabled ? ' (on)' : ''}</button>,
-    feedback: feedback ? <span class="session-email-watch"><span class="session-email-feedback" role={failed ? 'alert' : 'status'}>{feedback}<button type="button" aria-label="Dismiss email notice" onClick={() => setFeedback('')}>×</button></span></span> : null
+    menuItem: sessionKey ? <button type="button" role="menuitemcheckbox" aria-checked={enabled} aria-busy={busy} disabled={!ready || busy} onClick={() => void toggle()}><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m4 7 8 6 8-6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Email me when ready{enabled ? ' (on)' : ''}</button> : null,
+    feedback: sessionKey && feedback ? <span class="session-email-watch"><span class="session-email-feedback" role={failed ? 'alert' : 'status'}>{feedback}<button type="button" aria-label="Dismiss email notice" onClick={() => setFeedback('')}>×</button></span></span> : null
   };
 }

@@ -63,6 +63,7 @@ export interface DashboardPeerHost {
 }
 let dashboardPeerHost: DashboardPeerHost | undefined;
 let dashboardLocalPeer: (() => DashboardPeerView | undefined) | undefined;
+let startLocalWebDashboard: (() => Promise<void>) | undefined;
 
 type PublishDashboardSnapshotParams = {
   context: vscode.ExtensionContext;
@@ -440,6 +441,7 @@ export class DashboardPanelController {
           publishState: async (force = false) => this.publishState(force),
           oauth: this.oauth,
           hostKind: "webview",
+          startLocalWebDashboard,
           getRemoteCliSessions: () => dashboardPeerHost?.getRemoteCliSessions() ?? []
         },
         message
@@ -681,10 +683,12 @@ export async function openQuotaSummaryPanel(context: vscode.ExtensionContext, re
 }
 
 export function registerDashboardPanelSerializer(
-  context: vscode.ExtensionContext, repo: AccountsRepository, peerHost?: DashboardPeerHost, localPeer?: () => DashboardPeerView | undefined
+  context: vscode.ExtensionContext, repo: AccountsRepository, peerHost?: DashboardPeerHost, localPeer?: () => DashboardPeerView | undefined,
+  startWebDashboard?: () => Promise<void>
 ): vscode.Disposable {
   dashboardPeerHost = peerHost;
   dashboardLocalPeer = localPeer;
+  startLocalWebDashboard = startWebDashboard;
   const updateSidebar = () => {
     void Promise.resolve(vscode.commands.executeCommand("setContext", "codexManager.workspaceSidebar", !vscode.extensions.getExtension("openai.chatgpt")))
       .catch(error => { void vscode.window.showErrorMessage(`Workspace sidebar availability could not update: ${error instanceof Error ? error.message : String(error)}`); });

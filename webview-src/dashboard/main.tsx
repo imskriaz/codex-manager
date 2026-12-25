@@ -3107,7 +3107,7 @@ function App() {
         loading={Boolean(apiRequests.current.list) && isActionPending("listApiTokens")}
         onRefresh={() => sendApiRequest("listApiTokens")}
         connected={!isBrowserDashboard || !connectionUnavailable}
-        enabled={snapshot.settings.apiAccessEnabled === true}
+        enabled={snapshot.settings.webDashboardEnabled === true && snapshot.settings.apiAccessEnabled === true}
         onClearProxyLogs={() => sendApiRequest("clearApiProxyLogs")}
         clearingProxyLogs={isActionPending("clearApiProxyLogs")}
         pending={isActionPending("clearApiProxyLogs") || isActionPending("saveApiProxyModelMapping") || isActionPending("generateApiToken") || isActionPending("editApiToken") || isActionPending("copyApiToken") || isActionPending("revokeApiToken")}
@@ -3296,7 +3296,8 @@ function App() {
               taskBoardActive={browserPath === '/tasks'}
               apiActive={apiTokenOpen}
               onTasks={() => navigateDashboardPath('/tasks', setBrowserPath)}
-              apiEnabled={snapshot?.settings.apiAccessEnabled === true}
+              apiEnabled={snapshot.settings.webDashboardEnabled === true && snapshot.settings.apiAccessEnabled === true}
+              emailEnabled={snapshot.settings.webDashboardEnabled === true || (isBrowserDashboard && snapshot.office?.role === "user")}
               onApi={() => navigateDashboardPath(API_VIEW_PATHS.keys, setBrowserPath)}
               showLogout={isBrowserDashboard}
               privacyMode={state.privacyMode}

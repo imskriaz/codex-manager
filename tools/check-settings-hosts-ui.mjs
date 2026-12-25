@@ -6,32 +6,40 @@ import { chromium } from 'playwright';
 import { useWorkspaceDashboardAssets } from './workspace-dashboard-assets.mjs';
 
 // Both host modes use an intercepted in-memory host. No real settings or users change.
-const origin = 'http://127.0.0.1:39875';
+const origin = process.env.CODEX_MANAGER_TEST_ORIGIN || 'http://127.0.0.1:39875';
 const snapshotResponse = await fetch(`${origin}/api/state`, { signal: AbortSignal.timeout(15_000) });
 if (!snapshotResponse.ok) throw new Error('Local snapshot returned '+snapshotResponse.status);
 const original = await snapshotResponse.json();
 const output = path.join(tmpdir(), 'codex-manager-settings-hosts');
 await mkdir(output, { recursive: true });
 const team = { users: [], servers: [], workspaceRoot: 'D:/team', databaseProvider: 'sqlite', postgresConfigured: false, entries: [{id:'audit-fixture',at:Date.now(),actor:{id:'master',name:'Master'},action:'Fixture action',status:'completed',sessionId:'fixture-session'}], requests: [{id:'proxy-fixture',startedAt:Date.now(),method:'POST',path:'/v1/responses',status:'completed',apiKeyName:'Fixture key',inputTokens:12,outputTokens:4}] };
+const emailPreferences = { available: false, watches: [], preferences: { address: '', revision: 'fixture', enabled: false, ready: true, needsAnswer: true, failed: true, includeResult: false } };
+const smtp = { config: { revision: 'fixture', enabled: false, host: '', user: '', from: '', baseUrl: '', hasPassword: false, port: 587, security: 'starttls' } };
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
 try {
   for (const host of ['browser', 'webview'].filter(value=>!process.argv.includes('--webview-phone-only')||value==='webview')) for (const [width, height] of [[1440, 900], [390, 844], [844, 390]].filter(([width])=>!process.argv.includes('--webview-phone-only')||width<1000)) {
     const state = { ...original, lang: 'en', encryptedSyncNeedsConfiguration: false, accounts: [], connectedPeers: [{ id: 'local-fixture', local: true, connected: true, name: 'This system' }], peerAccounts: {}, office: host === 'browser' ? { id: 'master', role: 'unrestricted-admin', displayName: 'Administrator', features: [] } : undefined, onboardingCompleted: true,
-      settings: { ...original.settings, dashboardTheme: 'dark', cliIntegrationEnabled: true, webDashboardEnabled: true, teamWorkspaceEnabled: true, persistentLoggingEnabled: true, dailyTokenUsageEnabled: true, codexAppRestartEnabled: true, encryptedSyncEnabled: true, webSocketServerEnabled: true, apiAccessEnabled: true, autoSwitchEnabled: true, modelCapacityAutoSwitchEnabled: true } };
+      settings: { ...original.settings, dashboardTheme: 'dark', cliIntegrationEnabled: true, webDashboardEnabled: true, teamWorkspaceEnabled: true, persistentLoggingEnabled: true, dailyTokenUsageEnabled: true, encryptedSyncEnabled: true, webSocketServerEnabled: true, apiAccessEnabled: true, autoSwitchEnabled: true, modelCapacityAutoSwitchEnabled: true } };
     const context = await browser.newContext({ viewport: { width, height }, hasTouch: width < 760, serviceWorkers: 'block' });
     const page = await context.newPage(); page.setDefaultTimeout(12_000);
     const errors = []; page.on('pageerror', error => errors.push(error.message));
     await useWorkspaceDashboardAssets(page, origin);
     let activityFailure = false;
+    const emailRequests = [];
     await page.route('**/api/**', route => {
       const request = route.request();
+      const pathname = new URL(request.url()).pathname;
+      if (pathname.startsWith('/api/email/')) {
+        emailRequests.push(pathname);
+        return route.fulfill({ json: pathname.endsWith('/smtp') ? smtp : emailPreferences });
+      }
       if (activityFailure && request.url().endsWith('/api/office/logs')) return route.fulfill({ status: 503, json: { error: 'Activity storage is temporarily unavailable.' } });
       if (request.method() !== 'GET') return route.fulfill({ status: 409, json: { error: 'The user changed in another window. Refresh before retrying.' } });
       return route.fulfill({ json: team });
     });
     await page.route('**/assets/browserHost.js*', route => route.fulfill({ contentType: 'text/javascript', body: `(() => {
       document.documentElement.dataset.dashboardHost=${JSON.stringify(host)};
-      const state=${JSON.stringify(state)}, team=${JSON.stringify(team)};
+      const state=${JSON.stringify(state)}, team=${JSON.stringify(team)}, smtp=${JSON.stringify(smtp)}, emailPreferences=${JSON.stringify(emailPreferences)};
       const dispatch=data=>window.dispatchEvent(new MessageEvent('message',{data:structuredClone(data)}));
       window.__settingsActions=[];
       window.__setPeerConnected=connected=>{state.connectedPeers[0].connected=connected;dispatch({type:'dashboard:snapshot',state});};
@@ -53,6 +61,7 @@ try {
           if(message.action==='teamSettingsRequest'){
             if(message.payload.teamSettingsRequest.method!=='GET')error='The user changed in another window. Refresh before retrying.';
             else if(window.__teamActivityFailure && message.payload.teamSettingsRequest.path==='/api/office/logs')error='Activity storage is temporarily unavailable.';
+            else if(message.payload.teamSettingsRequest.path.startsWith('/api/email/'))payload={teamSettingsResponse:message.payload.teamSettingsRequest.path.endsWith('/smtp') ? smtp : emailPreferences};
             else payload={teamSettingsResponse:team};
           }
           dispatch({type:'dashboard:action-result',requestId:message.requestId,action:message.action,status:error?'failed':'completed',error,payload});
@@ -73,6 +82,10 @@ try {
     }
     if (host === 'webview') await page.locator('#settingsOpenButton').click();
     const settings = page.locator('.settings-master-modal'); await settings.waitFor();
+    const email = settings.getByRole('region', { name: 'Email notifications' });
+    await email.waitFor();
+    const countEmailRequests = () => host === 'browser' ? emailRequests.length : page.evaluate(() =>
+      window.__settingsActions.filter(message => message.action === 'teamSettingsRequest' && message.payload.teamSettingsRequest.path.startsWith('/api/email/')).length);
     const picker = settings.locator('.settings-mobile-picker select');
     const select = async id => {
       const teamIds=['users','workspace','mcp','database','logs','proxy'];
@@ -227,7 +240,7 @@ try {
     await settings.locator('#settings-panel-general').waitFor();
     assert.equal(await picker.locator('option[value=users]').count(), 0, 'The main toggle hides dependent tabs in both pickers');
     assert.equal(await settings.locator('#settings-tab-users').count(), 0);
-    for (const [section, key] of [['sync','encryptedSyncEnabled'], ['desktop','codexAppRestartEnabled'], ['usage','dailyTokenUsageEnabled'], ['system-log','persistentLoggingEnabled'], ['connections','webSocketServerEnabled']]) {
+    for (const [section, key] of [['sync','encryptedSyncEnabled'], ['usage','dailyTokenUsageEnabled'], ['system-log','persistentLoggingEnabled'], ['connections','webSocketServerEnabled']]) {
       await select(section);
       await page.evaluate(key => window.__setSettings({ [key]: false }), key);
       await settings.locator('#settings-panel-'+section).waitFor({state:'hidden'});
@@ -246,11 +259,25 @@ try {
     await select('users');
     await page.evaluate(() => window.__setSettings({ webDashboardEnabled: false }));
     await settings.locator('#settings-panel-general').waitFor();
+    assert.equal(await email.count(), 0, 'Email settings are unmounted while Web Dashboard is disabled');
+    const beforeDisabled = await countEmailRequests();
     assert.equal(await picker.locator('option[value=users]').count(), 0);
     await search.fill('postgresql');
-    await settings.getByRole('button', { name: /Database provider/ }).first().click();
-    const webModule = settings.locator('[data-setting=webDashboardEnabled] .settings-inline-toggle');
-    assert.equal(await webModule.evaluate(element => element === document.activeElement), true, 'Disabled Team result focuses Web Dashboard before Team');
+    await settings.getByText('0 matching options', { exact: true }).waitFor();
+    await settings.getByRole('button', { name: 'Clear settings search' }).click();
+    await select('modules');
+    for (const key of ['teamWorkspaceEnabled', 'apiAccessEnabled', 'webSocketServerEnabled']) {
+      assert.equal(await settings.locator(`[data-setting=${key}]`).count(), 0, `${key} is hidden without Web Dashboard`);
+    }
+    await select('general');
+    assert.equal(await countEmailRequests(), beforeDisabled, 'Opening General makes no email requests while Web Dashboard is off');
+    await select('modules');
+    await settings.locator('[data-setting=webDashboardEnabled] .settings-inline-toggle').click();
+    await settings.locator('[data-setting=teamWorkspaceEnabled]').waitFor();
+    await select('general');
+    await email.waitFor();
+    await settings.getByRole('button', { name: 'Send test email', exact: true }).waitFor();
+    assert.ok(await countEmailRequests() > beforeDisabled, 'Email requests resume after enabling Web Dashboard');
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ host, width, height, sections, gates: true, errorsPreserved: true, runtimeErrors: errors.length }));
     await page.unrouteAll({behavior:'ignoreErrors'});

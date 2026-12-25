@@ -1,10 +1,14 @@
 import type { DashboardSettings } from "../../src/domain/dashboard/types";
 
-export const SETTINGS_MODULE_KEYS: Record<string, keyof DashboardSettings> = {
-  dashboard: "webDashboardEnabled", connections: "webSocketServerEnabled",
-  sync: "encryptedSyncEnabled", usage: "dailyTokenUsageEnabled",
-  "system-log": "persistentLoggingEnabled", users: "teamWorkspaceEnabled", workspace: "teamWorkspaceEnabled",
-  mcp: "teamWorkspaceEnabled", database: "teamWorkspaceEnabled", logs: "teamWorkspaceEnabled", proxy: "apiAccessEnabled"
+const teamModules = ["webDashboardEnabled", "teamWorkspaceEnabled"] as const;
+const SETTINGS_MODULE_KEYS: Record<string, readonly (keyof DashboardSettings)[]> = {
+  dashboard: ["webDashboardEnabled"],
+  connections: ["webDashboardEnabled", "webSocketServerEnabled"],
+  sync: ["encryptedSyncEnabled"],
+  usage: ["dailyTokenUsageEnabled"],
+  "system-log": ["persistentLoggingEnabled"],
+  users: teamModules, workspace: teamModules, mcp: teamModules, database: teamModules, logs: teamModules,
+  proxy: [...teamModules, "apiAccessEnabled"]
 };
 
 export function settingsGroup(section: string): string {
@@ -16,22 +20,11 @@ export function settingsGroup(section: string): string {
 }
 
 export function isSettingsSectionEnabled(section: string, settings: DashboardSettings, canManageTeam: boolean): boolean {
-  if (["users", "workspace", "mcp", "database", "logs", "proxy"].includes(section) && !canManageTeam) return false;
-  if (section === "proxy") return settings.apiAccessEnabled === true;
-  const key = SETTINGS_MODULE_KEYS[section];
-  if (section === "connections") return settings.webSocketServerEnabled === true;
-  return !key || settings[key] === true;
+  if (settingsGroup(section) === "users" && !canManageTeam) return false;
+  return (SETTINGS_MODULE_KEYS[section] ?? []).every(key => settings[key] === true);
 }
 
 export function matchesSettingsSearch(text: string, query: string): boolean {
   const normalized = text.toLocaleLowerCase();
   return query.trim().toLocaleLowerCase().split(/\s+/).every(word => normalized.includes(word));
-}
-
-export function resolveSettingsModuleKey(section: string, settings: DashboardSettings): keyof DashboardSettings | undefined {
-  if (["users", "workspace", "mcp", "database", "logs", "proxy"].includes(section)) {
-    if (!settings.webDashboardEnabled) return "webDashboardEnabled";
-    if (settings.teamWorkspaceEnabled !== true) return "teamWorkspaceEnabled";
-  }
-  return SETTINGS_MODULE_KEYS[section];
 }

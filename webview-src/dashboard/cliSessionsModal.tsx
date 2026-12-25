@@ -220,6 +220,7 @@ export type CliSessionsPageProps = {
   onTasks?: () => void;
   onApi?: () => void;
   apiEnabled?: boolean;
+  emailEnabled?: boolean;
   apiActive?: boolean;
   /** Show the remote dashboard sign-out action in the workspace menu. */
   showLogout?: boolean;
@@ -1870,7 +1871,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
           {props.connectionStatus ? <div class="workspace-connection-status">{props.connectionStatus}</div> : null}
           {props.selectedSession || pendingNewChat ? (
             <>
-              {props.selectedSession ? <ConversationHeader key={`${props.selectedSession.deviceId ?? 'local'}:${props.selectedSession.id}`} projectLabel={props.officeUser ? userProjectLabel(props.selectedSession?.projectPath,composerProjects) : undefined} privateWorkspace={!!props.officeUser}
+              {props.selectedSession ? <ConversationHeader key={`${props.selectedSession.deviceId ?? 'local'}:${props.selectedSession.id}`} projectLabel={props.officeUser ? userProjectLabel(props.selectedSession?.projectPath,composerProjects) : undefined} privateWorkspace={!!props.officeUser} emailEnabled={props.emailEnabled}
                 workWindow={props.browser && window.self === window.top ? <span class="cli-work-window-slot" ref={setWorkWindowButtonTarget} /> : null}
                 session={props.selectedSession}
                 capacityRetry={Boolean(props.selectedSession?.responseRetry?.capacity || currentTurnRunning && props.liveState?.messages.some(message => isCapacityMessage(message)))}
@@ -2195,14 +2196,14 @@ export function ConversationHeader(props: {
   privateWorkspace?: boolean;
   projectLabel?: string;
   workWindow?: preact.ComponentChildren;
-  session: DashboardCliSessionSummary; readOnly?: boolean; archived?: boolean; busy?: boolean; sending?: boolean;
+  session: DashboardCliSessionSummary; readOnly?: boolean; archived?: boolean; busy?: boolean; sending?: boolean; emailEnabled?: boolean;
   onBack?: () => void;
   onRename?: (name: string) => void; onFork?: () => void; onCopyLink?: () => void; onShare?: () => void; onOpenInBrowser?: () => void;
   onArchive?: () => void; onRestore?: () => void; onDelete?: () => void; onRenameCancelled?: () => void; onOpenInCodex?: () => void;
   toolsAvailable?:boolean; terminalCollapsed?: boolean; onToggleTerminal?: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const emailWatch = useSessionEmailWatch(props.readOnly ? undefined : `${props.session.deviceId ?? 'local'}:${props.session.id}`, () => setMenuOpen(false));
+  const emailWatch = useSessionEmailWatch(props.emailEnabled && !props.readOnly ? `${props.session.deviceId ?? 'local'}:${props.session.id}` : undefined, () => setMenuOpen(false));
   const menuRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!menuOpen) return;

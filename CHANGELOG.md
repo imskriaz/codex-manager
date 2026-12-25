@@ -1,4 +1,8 @@
 # Changelog
+## 4.0.2
+- Hide email preferences, conversation email notifications, and dependent dashboard settings until Web Dashboard is enabled. Wait for the local host to start before loading settings.
+- Update the Settings tabs and search results when their required modules are turned off.
+
 ## 4.0.1
 - Add speech to the composer as you dictate and keep the session active through pauses until Stop is pressed. Use Android's built-in microphone capture and show a waveform that responds to speech where live mic levels are unavailable.
 - Keep account menu actions beside the filters, simplify mobile toolbar controls, and align Claude and Antigravity account cards with saved Codex cards.
