@@ -732,7 +732,7 @@ export class AccountsRepository {
     forceActive = false,
     options: {
       allowRecoveryWrite?: boolean;
-      fromCurrentAuth?: boolean;
+      fromCurrentAuth?: "recheck" | "locked";
       persistImmediately?: boolean;
       restoreSource?: CodexManagerRestoreResult["source"];
       addedVia?: CodexManagerAccountRecord["addedVia"];
@@ -775,7 +775,7 @@ export class AccountsRepository {
       this.withAccountCredentials(
         id,
         async () => {
-          if (options.fromCurrentAuth) {
+          if (options.fromCurrentAuth === "recheck") {
             const auth = await readAuthFile();
             const current = auth?.tokens ? { idToken: auth.tokens.id_token, accessToken: auth.tokens.access_token, refreshToken: auth.tokens.refresh_token, accountId: auth.tokens.account_id } : undefined;
             if (toComparableTokenSnapshot(current) !== toComparableTokenSnapshot(tokens)) throw new Error('Codex authentication changed during import. The current login was kept; retry.');
@@ -872,7 +872,7 @@ export class AccountsRepository {
       true,
       {
         addedVia: "local",
-        fromCurrentAuth: true,
+        fromCurrentAuth: "recheck",
         ...(recovering
           ? { allowRecoveryWrite: true, persistImmediately: true, restoreSource: "auth_json" as const }
           : {})
@@ -1644,13 +1644,13 @@ export class AccountsRepository {
   /**
    * 同步激活账号状态 (从 auth.json)
    */
-  async syncActiveAccountFromAuthFile(): Promise<void> {
+  async syncActiveAccountFromAuthFile({ importMissing = false } = {}): Promise<void> {
     await runCodexHomeOperation("Account auth sync", () =>
-      this.runAndFlush(() => this.syncActiveAccountFromAuthFileInternal())
+      this.runAndFlush(() => this.syncActiveAccountFromAuthFileInternal(importMissing)), importMissing ? 2_000 : 0
     );
   }
 
-  private async syncActiveAccountFromAuthFileInternal(): Promise<void> {
+  private async syncActiveAccountFromAuthFileInternal(importMissing: boolean): Promise<void> {
     const auth = await readAuthFile();
     if (auth?.tokens && (!auth.tokens.id_token || !auth.tokens.access_token)) return;
     const index = await this.readIndex();
@@ -1660,6 +1660,18 @@ export class AccountsRepository {
     const derivedId = claims?.email
       ? buildAccountStorageId(claims.email, claims.accountId ?? auth?.tokens?.account_id, claims.organizationId)
       : undefined;
+    const account = derivedId ? index.accounts.find((item) => item.id === derivedId) : undefined;
+    const nextTokens: CodexTokens | undefined = auth?.tokens?.id_token && auth.tokens.access_token ? {
+      idToken: auth.tokens.id_token,
+      accessToken: auth.tokens.access_token,
+      refreshToken: auth.tokens.refresh_token,
+      accountId: auth.tokens.account_id ?? claims?.accountId ?? account?.accountId
+    } : undefined;
+    if (importMissing && derivedId && nextTokens && !account) {
+      await this.upsertFromTokensInternal(nextTokens, true, { addedVia: "local", fromCurrentAuth: "locked" });
+      return;
+    }
+
     let changed = this.homeScopeMigrationPending;
     changed = syncActiveAccountState(index, derivedId, Date.now(), this.codexHomeStateKey) || changed;
     if (derivedId && previousActiveId !== derivedId) {
@@ -1667,37 +1679,27 @@ export class AccountsRepository {
       changed = true;
     }
 
-    if (auth?.tokens?.id_token && auth.tokens.access_token && derivedId) {
-      const account = index.accounts.find((item) => item.id === derivedId);
-      if (account) {
-        const nextTokens: CodexTokens = {
-          idToken: auth.tokens.id_token,
-          accessToken: auth.tokens.access_token,
-          refreshToken: auth.tokens.refresh_token,
-          accountId: auth.tokens.account_id ?? claims?.accountId ?? account.accountId
-        };
-        const storedTokens = await this.secretStore.getTokens(derivedId);
+    if (account && derivedId && nextTokens) {
+      const storedTokens = await this.secretStore.getTokens(derivedId);
+      if (shouldSyncTokensFromAuthFile(storedTokens, nextTokens)) {
+        await this.secretStore.setTokens(derivedId, nextTokens);
+        this.invalidateTokenCache();
+        clearQuotaCacheForAccount(derivedId);
 
-        if (shouldSyncTokensFromAuthFile(storedTokens, nextTokens)) {
-          await this.secretStore.setTokens(derivedId, nextTokens);
-          this.invalidateTokenCache();
-          clearQuotaCacheForAccount(derivedId);
-
-          if (nextTokens.accountId && nextTokens.accountId !== account.accountId) {
-            account.accountId = nextTokens.accountId;
-          }
-
-          if (getQuotaIssueKind(account.quotaError) === "auth") {
-            account.quotaError = undefined;
-            account.dismissedHealthIssueKey = undefined;
-          }
-
-          syncLoginAtFromTokens(account, nextTokens);
-          account.updatedAt = Date.now();
-          account.credentialUpdatedAt = account.updatedAt;
-          changed = true;
-          this.switchCoordinator?.onVaultMutation?.("credentials-changed", [derivedId]);
+        if (nextTokens.accountId && nextTokens.accountId !== account.accountId) {
+          account.accountId = nextTokens.accountId;
         }
+
+        if (getQuotaIssueKind(account.quotaError) === "auth") {
+          account.quotaError = undefined;
+          account.dismissedHealthIssueKey = undefined;
+        }
+
+        syncLoginAtFromTokens(account, nextTokens);
+        account.updatedAt = Date.now();
+        account.credentialUpdatedAt = account.updatedAt;
+        changed = true;
+        this.switchCoordinator?.onVaultMutation?.("credentials-changed", [derivedId]);
       }
     }
 

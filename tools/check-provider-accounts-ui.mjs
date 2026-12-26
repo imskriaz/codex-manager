@@ -23,10 +23,16 @@ store.set('global', 'codexManager.onboarding.v1.completed', true);
 store.close?.();
 const reservation = createServer(); await new Promise(resolve => reservation.listen(0, '127.0.0.1', resolve));
 const port = reservation.address().port; await new Promise(resolve => reservation.close(resolve));
-// `auth login` asks for a code and saves an invented login named by it. Any other use exits like an unreachable CLI.
+// `auth login` saves an invented login named by the code. `auth status` can report a login held by the native store.
 const claudeCli = path.join(root, 'claude.js');
 await writeFile(claudeCli, `const fs = require('fs'), path = require('path');
 if (process.argv[2] !== 'auth') process.exit(1);
+if (process.argv[3] === 'status') {
+  const file = path.join(process.env.CLAUDE_CONFIG_DIR, 'native-email');
+  const email = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : undefined;
+  console.log(JSON.stringify(email ? { loggedIn: true, authMethod: 'claude.ai', email } : { loggedIn: false, authMethod: 'none' }));
+  process.exit(email ? 0 : 1);
+}
 console.log("If the browser didn't open, visit: https://claude.com/cai/oauth/authorize?state=invented ");
 process.stdin.once('data', data => {
   const [, name] = /^ok-(\\w+)/.exec(String(data)) || [];
@@ -71,6 +77,7 @@ try {
       await dialog.getByRole('button', { name: 'Verify and connect' }).click();
     };
     const names = width === 1440 ? ['first', 'second'] : ['third', 'fourth'];
+    await page.addInitScript(() => localStorage.setItem('codexManager.browserOfferDismissedUntil', String(Date.now() + 86_400_000)));
     await page.goto(origin);
     await step('add account', async () => {
       // With no account yet, the same form is part of the page.
@@ -108,6 +115,29 @@ try {
       await access.click(); await page.locator('article.active').filter({ hasText: `${names[1]}@example.test` }).waitFor();
       assert.equal(await activeEmail(), `${names[1]}@example.test`);
     });
+    await step('a login made outside Manager is imported and the earlier one kept', async () => {
+      const name = `outside${width}`, email = `${name}@example.test`, began = Date.now();
+      await writeFile(path.join(profile, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'invented-' + name, refreshToken: 'invented-' + name, expiresAt: Date.now() + 86_400_000, scopes: [], subscriptionType: 'max' } }));
+      await writeFile(path.join(profile, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: email, emailAddress: email } }));
+      await page.locator('article.active').filter({ hasText: email }).waitFor({ timeout: 45_000 });
+      console.log(`${width}px: imported by itself after ${Math.round((Date.now() - began) / 1000)} s`);
+      const database = await SqliteStateStore.open(path.join(root, 'manager.sqlite'));
+      try {
+        const deadline = Date.now() + 10_000;
+        for (;;) {
+          const login = database.prepare('SELECT id FROM provider_accounts WHERE email = ?').get(email);
+          if (login && database.get('secrets', `claude.account.${login.id}`)) break;
+          assert.ok(Date.now() < deadline, 'Claude login was automatically saved to SQLite');
+          await new Promise(resolve => setTimeout(resolve, 200));
+        }
+      } finally { database.close(); }
+      await page.getByRole('button', { name: /add account/i }).first().click();
+      const dialog = page.getByRole('dialog', { name: 'Add account' });
+      await dialog.getByRole('button', { name: /Import current sign-in/ }).click(); await dialog.getByRole('button', { name: 'Import sign-in' }).click();
+      await dialog.getByText(`Imported ${email} (Claude).`).waitFor({ timeout: 45_000 }); await shot('import'); await dialog.getByRole('button', { name: 'Done' }).click();
+      await card(names[1]).locator('.saved-actions button').first().click();
+      await page.locator('article.active').filter({ hasText: `${names[1]}@example.test` }).waitFor(); assert.equal(await activeEmail(), `${names[1]}@example.test`);
+    });
     await step('menu and remove', async () => {
       const target = card(names[0]);
       await target.getByRole('button', { name: /more/i }).click(); await page.locator('.saved-overflow-menu').getByRole('button', { name: /account info/i }).waitFor(); await shot('menu');
@@ -134,6 +164,23 @@ try {
     console.log(`PASS ${width}px (${Date.now() - started} ms)`);
     await context.close();
   }
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  const page = await context.newPage();
+  await page.goto(origin);
+  const nativeEmail = 'native-store@example.test';
+  await writeFile(path.join(profile, 'native-email'), nativeEmail);
+  await writeFile(path.join(profile, '.credentials.json'), '{}');
+  await page.locator('article.active').filter({ hasText: nativeEmail }).waitFor({ timeout: 45_000 });
+  const codexEmail = 'codex-local@example.test';
+  const jwt = payload => `${Buffer.from('{"alg":"HS256"}').toString('base64url')}.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.fixture`;
+  const accountId = 'local-codex-account';
+  const token = jwt({ email: codexEmail, exp: Math.floor(Date.now() / 1000) + 86_400, 'https://api.openai.com/auth': { chatgpt_account_id: accountId } });
+  const raw = JSON.stringify({ auth_mode: 'chatgpt', tokens: { id_token: token, access_token: token, account_id: accountId } });
+  await writeFile(path.join(root, 'auth.json'), raw);
+  await page.locator('article.active').filter({ hasText: codexEmail }).waitFor({ timeout: 45_000 });
+  assert.equal(await readFile(path.join(root, 'auth.json'), 'utf8'), raw);
+  console.log('PASS native Claude status and external Codex sign-in appeared as current accounts');
+  await context.close();
 } finally {
   await browser?.close(); host.kill();
   await Promise.race([stopped, new Promise(resolve => setTimeout(resolve, 8_000))]);

@@ -2,8 +2,7 @@ import type { DashboardAccountViewModel, DashboardState } from '../../domain/das
 import { isRuntimeModuleEnabled } from '../../infrastructure/config/extensionSettings';
 import { activeApiAccount } from '../../services/apiAccounts';
 import { nativeProviderLabels } from '../../services/nativeLogins';
-import { nativeProviders, providerAccountHasLogin, providerQuotaExhausted, readProviderAccounts, refreshDueProviderQuotas, type NativeProvider, type ProviderAccountState } from '../../services/providerAccounts';
-import { cachedClaudeConnection, discoverClaudeModels } from '../../services/claudeCliRuntime';
+import { keepCurrentProviderLogin, nativeProviders, providerAccountHasLogin, providerQuotaExhausted, readProviderAccounts, refreshDueProviderQuotas, type NativeProvider, type ProviderAccountState } from '../../services/providerAccounts';
 import { getSqliteStateStore } from '../../storage/sqliteState';
 import { waitWithin } from '../../utils/concurrency';
 
@@ -35,12 +34,12 @@ function viewModel(provider: NativeProvider, state: ProviderAccountState, accoun
 export async function providerDashboardAccounts(): Promise<{ accounts: DashboardAccountViewModel[]; needsSignIn: NonNullable<DashboardState['providersNeedingSignIn']> }> {
   const accounts: DashboardAccountViewModel[] = [], needsSignIn: NativeProvider[] = [];
   if (!getSqliteStateStore()) return { accounts, needsSignIn };
-  if (isRuntimeModuleEnabled('claude')) void discoverClaudeModels();
   await Promise.all(nativeProviders.filter(isRuntimeModuleEnabled).map(async provider => {
     const state = await waitWithin(readProviderAccounts(provider), 2_000, `${nativeProviderLabels[provider]} accounts are still loading.`).catch(() => undefined);
     if (!state) return;
     accounts.push(...state.accounts.map(account => viewModel(provider, state, account)));
-    if (!state.accounts.length && (provider !== 'claude' || cachedClaudeConnection()?.signedOut === true)) needsSignIn.push(provider);
+    if (!state.accounts.length && state.signedOut) needsSignIn.push(provider);
+    void keepCurrentProviderLogin(provider, state.currentId).catch(error => console.warn(`[codexManager] ${nativeProviderLabels[provider]} login import deferred`, error));
     refreshDueProviderQuotas(provider);
   }));
   const order = (account: DashboardAccountViewModel) => nativeProviders.indexOf(account.provider as NativeProvider);

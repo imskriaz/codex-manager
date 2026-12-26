@@ -3,6 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
+import { execFile } from 'node:child_process';
 import type * as SDK from '@anthropic-ai/claude-agent-sdk';
 import { createClaudeModelOptions } from '../domain/dashboard/claudeModels';
 import type { DashboardCliModelOption, DashboardCliSessionSummary } from '../domain/dashboard/types';
@@ -47,6 +48,42 @@ export function claudeEnvironment(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
   delete env['CLAUDECODE'];
   return apiAccountEnvironment('anthropic', env);
+}
+
+type ClaudeAuthStatus = { email?: string; organization?: string; subscriptionType?: string; signedOut?: boolean };
+let authStatusCache: { key: string; until: number; result: Promise<ClaudeAuthStatus> } | undefined;
+
+/** Check the native store through Claude itself when there is no login file (for example, on macOS). */
+export async function discoverClaudeAuthStatus(refresh = false): Promise<ClaudeAuthStatus> {
+  const key = connectionKey();
+  if (!refresh && authStatusCache?.key === key && authStatusCache.until > Date.now()) return authStatusCache.result;
+  const result = (async () => {
+    const executable = await resolveClaudeCliExecutable();
+    if (!executable) return {};
+    const script = /\.(?:c|m)?js$/i.test(executable);
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' } as NodeJS.ProcessEnv;
+    delete env['CLAUDECODE'];
+    return new Promise<ClaudeAuthStatus>(resolve => {
+      execFile(script ? process.execPath : executable, [...(script ? [executable] : []), 'auth', 'status'],
+        { env, windowsHide: true, timeout: 5_000, maxBuffer: 64 * 1024 }, (error, stdout) => {
+          try {
+            const status = JSON.parse(stdout) as Record<string, unknown>;
+            if (error?.code === 1 && status['loggedIn'] === false && status['authMethod'] === 'none') {
+              resolve({ signedOut: true });
+              return;
+            }
+            if (!error && status['loggedIn'] === true && status['authMethod'] === 'claude.ai' && typeof status['email'] === 'string' && status['email'].trim()) {
+              resolve({ email: status['email'].trim(), organization: typeof status['orgName'] === 'string' ? status['orgName'] : undefined,
+                subscriptionType: typeof status['subscriptionType'] === 'string' ? status['subscriptionType'] : undefined });
+              return;
+            }
+          } catch { /* Older or unavailable clients may not return status JSON. */ }
+          resolve({});
+        });
+    });
+  })();
+  authStatusCache = { key, until: Date.now() + 15_000, result };
+  return result;
 }
 
 type ClaudeConnection = { models: DashboardCliModelOption[]; warning?: string; /** The CLI answered but has no login, key or token to run a turn with. */ signedOut?: boolean; account?: Pick<SDK.AccountInfo, 'email' | 'organization' | 'subscriptionType' | 'apiProvider'> };

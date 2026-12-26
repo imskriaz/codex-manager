@@ -12,7 +12,7 @@ import { providerConversation, providerHistoryPage, presentProviderLive, present
 import { subscribeDashboardRealtime } from '../src/services/dashboardRealtime';
 
 const mocks = vi.hoisted(() => ({ open: vi.fn(), query: vi.fn(), messages: new Map<string, any[]>(), renameSession: vi.fn(), deleteSession: vi.fn() }));
-vi.mock('../src/services/claudeCliRuntime', () => ({ claudeConfigHome: () => 'claude-provider-test', claudeEnvironment: () => ({}), claudeAccountKey: () => 'account', resolveClaudeCliExecutable: async () => 'claude.exe', claudeSdk: async () => ({ ...mocks, getSessionMessages: async (id: string) => mocks.messages.get(id) ?? [] }) }));
+vi.mock('../src/services/claudeCliRuntime', () => ({ claudeConfigHome: () => 'claude-provider-test', claudeEnvironment: () => ({}), claudeAccountKey: () => 'account', resolveClaudeCliExecutable: async () => 'claude.exe', discoverClaudeAuthStatus: async () => ({}), claudeSdk: async () => ({ ...mocks, getSessionMessages: async (id: string) => mocks.messages.get(id) ?? [] }) }));
 vi.mock('../src/services/codexAppServerRpc', async original => ({ ...await original<typeof import('../src/services/codexAppServerRpc')>(), CodexAppServerRpc: { open: mocks.open } }));
 let root: string, previousHome: string | undefined, store: SqliteStateStore;
 const sent: Array<{ provider: string; text: string }> = [];
@@ -22,6 +22,7 @@ beforeEach(async () => {
   store = await SqliteStateStore.open(path.join(root, 'manager.sqlite')); configureSqliteStateStore(store);
   previousHome = process.env['CODEX_HOME']; process.env['CODEX_HOME'] = root;
   vi.stubEnv('CODEX_CLI_PATH', process.execPath);
+  vi.stubEnv('CLAUDE_CONFIG_DIR', root);
   vi.mocked(readNativeCodexSessionRunning).mockResolvedValue(false);
   await mkdir(path.join(root, 'sessions'));
   mocks.query.mockImplementation(({ prompt, options }) => {
@@ -66,6 +67,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   flushSessionRecording(); configureSqliteStateStore(undefined); store.close();
+  vi.unstubAllEnvs();
   if (previousHome === undefined) delete process.env['CODEX_HOME']; else process.env['CODEX_HOME'] = previousHome;
   await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });

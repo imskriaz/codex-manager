@@ -1,11 +1,10 @@
 # Changelog
-## 4.1.3
-- Use the one account card for ChatGPT, Claude and Antigravity, including Unload, account info and quota sorting. Show an enabled provider with no account as a card instead of a banner. Wait for you to create a sign-in link, let you name the Claude account to add, and say when the browser returned another or an already saved one.
-## 4.1.2
-- Clear a completed goal as soon as its turn ends instead of a minute later. Close the More menu on an immediate Escape.
-## 4.1.1
-- Return a finished session's answer from `manager_session` read and wait when its saved and live copies differ. Keep the unconfirmed-outcome warning when a runtime check times out.
 ## 4.1.0
+- Automatically import existing Codex, Claude Code, and Antigravity sign-ins available on this PC and show the current account in Accounts.
+- Show each native Codex message once when it appears in both the live stream and saved history. Keep separate messages with identical text.
+- Use the one account card for ChatGPT, Claude and Antigravity, including Unload, account info and quota sorting. Show an enabled provider with no account as a card instead of a banner. Wait for you to create a sign-in link, let you name the Claude account to add, and say when the browser returned another or an already saved one.
+- Clear a completed goal as soon as its turn ends instead of a minute later. Close the More menu on an immediate Escape.
+- Return a finished session's answer from `manager_session` read and wait when its saved and live copies differ. Keep the unconfirmed-outcome warning when a runtime check times out.
 - Save several Claude and Antigravity accounts and manage them like ChatGPT accounts: sign in from Add account, switch, star, tag, disable, refresh, remove and use bulk actions. Switching replaces the login the provider's CLI uses and restores the previous one if the new login is not accepted.
 - Switch a new Claude or Antigravity turn to another saved account when the active one is disabled or out of quota and Auto Switch is on. Quota recovery tries the provider's other accounts before the next provider.
 - Hide a provider's models while all its accounts are disabled or it is signed out. Show a sign-in prompt for an enabled provider with no account.

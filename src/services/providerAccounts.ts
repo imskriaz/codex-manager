@@ -10,9 +10,9 @@ import { waitWithin } from '../utils/concurrency';
 import { CrossWindowOperationBusyError, runCrossWindowExclusive } from '../utils/crossWindowOperations';
 import { getCodexManagerStorageRoot } from '../utils/storageRoot';
 import { discoverAntigravityAccount, discoverAntigravityModels, discoverAntigravityQuota, resolveAntigravityCli, restartAntigravityServer } from './antigravityCliRuntime';
-import { cachedClaudeConnection, discoverClaudeModels, readClaudeUsage, resolveClaudeCliExecutable } from './claudeCliRuntime';
+import { cachedClaudeConnection, discoverClaudeAuthStatus, discoverClaudeModels, readClaudeUsage, resolveClaudeCliExecutable } from './claudeCliRuntime';
 import { publishDashboardRealtime } from './dashboardRealtime';
-import { claudeLoginFiles, nativeProviderLabels, readAntigravitySecret, readClaudeLogin, writeAntigravitySecret, writeClaudeLogin, type NativeIdentity, type NativeLogin, type NativeProvider } from './nativeLogins';
+import { claudeLoginFiles, nativeProviderLabels, readAntigravitySecret, readClaudeIdentity, readClaudeLogin, writeAntigravitySecret, writeClaudeLogin, type NativeIdentity, type NativeLogin, type NativeProvider } from './nativeLogins';
 
 /**
  * Accounts for every provider whose CLI keeps a single login. The flow matches ChatGPT accounts: logins are saved in
@@ -21,9 +21,9 @@ import { claudeLoginFiles, nativeProviderLabels, readAntigravitySecret, readClau
 export type { NativeProvider } from './nativeLogins';
 export const nativeProviders = ['claude', 'antigravity'] as const;
 type SignInCommand = { executable: string; args: string[]; env: NodeJS.ProcessEnv; hosts: string[] };
+type LoginStatus = { identity?: NativeIdentity; signedOut?: boolean };
 type Driver = {
-  /** Identity of the login the CLI uses now. */
-  current(refresh?: boolean): Promise<NativeIdentity | undefined>;
+  current(refresh?: boolean): Promise<LoginStatus>;
   capture(): Promise<NativeLogin | undefined>;
   apply(secret: string | undefined): Promise<void>;
   /** Drops cached models and identity after the login changed. */
@@ -55,10 +55,17 @@ function claudeProfileEnvironment(profile: string): NodeJS.ProcessEnv {
 const drivers: Record<NativeProvider, Driver> = {
   claude: {
     sharedLogin: false,
-    current: async () => (await readClaudeLogin())?.identity,
+    current: async refresh => {
+      const saved = await readClaudeLogin().catch(() => undefined);
+      if (saved) return { identity: saved.identity };
+      const { email, organization, subscriptionType, signedOut } = await discoverClaudeAuthStatus(refresh);
+      if (!email) return { signedOut };
+      const identity = await readClaudeIdentity(email);
+      return { identity: { ...identity, organization: organization ?? identity.organization, subscriptionType } };
+    },
     capture: () => readClaudeLogin(),
     apply: secret => writeClaudeLogin(secret),
-    changed: async () => { await discoverClaudeModels(true); },
+    changed: async () => { await Promise.all([discoverClaudeAuthStatus(true), discoverClaudeModels(true)]); },
     usage: async saved => {
       if (!saved) return readClaudeUsage();
       return withProfile(async profile => {
@@ -84,11 +91,11 @@ const drivers: Record<NativeProvider, Driver> = {
   antigravity: {
     sharedLogin: true,
     current: async refresh => {
-      const { email } = await discoverAntigravityAccount(refresh);
-      return email ? { key: email.toLowerCase(), email } : undefined;
+      const { email, signedOut } = await discoverAntigravityAccount(refresh);
+      return email ? { identity: { key: email.toLowerCase(), email } } : { signedOut };
     },
     capture: async () => {
-      const identity = await drivers.antigravity.current(true);
+      const { identity } = await drivers.antigravity.current(true);
       const secret = identity && await readAntigravitySecret();
       return identity && secret ? { identity, secret } : undefined;
     },
@@ -141,12 +148,12 @@ function remember(provider: NativeProvider, identity: NativeIdentity): ProviderA
 const lock = <T>(provider: NativeProvider, label: string, work: () => Promise<T>, waitMs = 2_000) =>
   runCrossWindowExclusive(`provider-login:${provider}`, `${nativeProviderLabels[provider]} ${label}`, work, { waitMs });
 
-export type ProviderAccountState = { accounts: ProviderAccount[]; currentId?: string };
+export type ProviderAccountState = { accounts: ProviderAccount[]; currentId?: string; signedOut?: boolean };
 export async function readProviderAccounts(provider: NativeProvider, refresh = false): Promise<ProviderAccountState> {
   await restoreInterruptedSignIn(provider);
-  const identity = await drivers[provider].current(refresh);
+  const { identity, signedOut } = await drivers[provider].current(refresh);
   const currentId = identity && remember(provider, identity).id;
-  return { accounts: listProviderAccounts(storage(), provider), currentId };
+  return { accounts: listProviderAccounts(storage(), provider), currentId, signedOut };
 }
 export const providerAccountHasLogin = (account: ProviderAccount, currentId?: string) => account.id === currentId || readProviderAccountSecret(storage(), account) !== undefined;
 
@@ -184,13 +191,13 @@ function keepLogin(provider: NativeProvider, login: NativeLogin | undefined): Pr
 async function overrideLogin(provider: NativeProvider, target: ProviderAccount): Promise<void> {
   const driver = drivers[provider], label = nativeProviderLabels[provider];
   const previous = await driver.capture();
-  if (!previous && await driver.current(true)) throw new Error(`The active ${label} login could not be saved, so nothing was switched. Retry in a moment.`);
+  if (!previous && (await driver.current(true)).identity) throw new Error(`The active ${label} login could not be saved, so nothing was switched. Retry in a moment.`);
   keepLogin(provider, previous);
   const secret = readProviderAccountSecret(storage(), target);
   if (secret === undefined) throw new Error(`${target.email} has no saved login. Sign in to this account again.`);
   try {
     await driver.apply(secret);
-    const identity = await driver.current(true);
+    const { identity } = await driver.current(true);
     if (!identity || identityId(provider, identity) !== target.id) throw new Error(`${label} did not accept the saved login for ${target.email}. Sign in to this account again.`);
   } catch (error) {
     try { await driver.apply(previous?.secret); }
@@ -257,7 +264,7 @@ export async function providerCanContinue(provider: NativeProvider): Promise<boo
 export async function providerModelsAvailable(provider: NativeProvider): Promise<boolean> {
   if (!getSqliteStateStore()) return true;
   const state = await readProviderAccounts(provider);
-  if (!state.accounts.length) return provider !== 'claude' || cachedClaudeConnection()?.signedOut !== true;
+  if (!state.accounts.length) return !state.signedOut && (provider !== 'claude' || cachedClaudeConnection()?.signedOut !== true);
   return state.accounts.some(account => account.enabled && providerAccountHasLogin(account, state.currentId));
 }
 
@@ -282,7 +289,7 @@ export async function refreshProviderAccount(provider: NativeProvider, id: strin
     try {
       const usage = await drivers[provider].usage(secret === undefined ? undefined : { secret, keep: renewed => saveProviderAccountSecret(storage(), account, renewed) });
       // A login saved earlier goes stale when the CLI renews it, so keep the saved copy current.
-      if (active && readProviderAccountSecret(storage(), account) !== undefined) {
+      if (active && canSaveLogin(provider)) {
         const login = await drivers[provider].capture();
         if (login && identityId(provider, login.identity) === id) saveProviderAccountSecret(storage(), account, login.secret);
       }
@@ -292,6 +299,45 @@ export async function refreshProviderAccount(provider: NativeProvider, id: strin
       throw error;
     }
   }, 10_000);
+}
+
+/** Antigravity logins are kept in Windows Credential Manager; on other systems only its active login can be used. */
+const canSaveLogin = (provider: NativeProvider) => provider === 'claude' || process.platform === 'win32';
+
+/** Imports the login the provider's CLI already uses on this system, like Codex's current sign-in. Undefined when it has none. */
+export async function importProviderLogin(provider: NativeProvider): Promise<ProviderAccount | undefined> {
+  return lock(provider, 'login import', async () => {
+    const { currentId } = await readProviderAccounts(provider, true);
+    if (!currentId) return undefined;
+    if (canSaveLogin(provider)) {
+      const login = await drivers[provider].capture();
+      const identity = login?.identity ?? (await drivers[provider].current(true)).identity;
+      if (!identity || identityId(provider, identity) !== currentId) throw new Error(`The ${nativeProviderLabels[provider]} login changed during import. Retry in a moment.`);
+      keepLogin(provider, login);
+    }
+    return edit(provider, currentId, { enabled: true, error: undefined });
+  }, 10_000);
+}
+
+const KEEP_LOGIN_MS = 60_000;
+const lastKept = new Map<string, number>();
+/**
+ * Saves the login found on this system in the background, so signing in to another account outside Manager does not lose it.
+ * Both providers can renew the same login, so check for updated credentials at a limited rate.
+ */
+export async function keepCurrentProviderLogin(provider: NativeProvider, currentId: string | undefined, now = Date.now()): Promise<void> {
+  if (!currentId || !canSaveLogin(provider) || now - (lastKept.get(currentId) ?? 0) < KEEP_LOGIN_MS) return;
+  if (signIns.get(provider)?.state.status === 'waiting' || storage().get<string>(PENDING, provider)) return;
+  const account = { provider, id: currentId };
+  lastKept.set(currentId, now);
+  await lock(provider, 'login import', async () => {
+    const login = await drivers[provider].capture();
+    if (login && identityId(provider, login.identity) !== currentId) lastKept.delete(currentId);
+    else if (login && readProviderAccountSecret(storage(), account) !== login.secret) keepLogin(provider, login);
+  }, 0).catch(error => {
+    if (error instanceof CrossWindowOperationBusyError) lastKept.delete(currentId);
+    else console.warn(`[codexManager] ${nativeProviderLabels[provider]} login import deferred`, error);
+  });
 }
 
 const refreshing = new Set<NativeProvider>();
@@ -327,7 +373,7 @@ async function restoreInterruptedSignIn(provider: NativeProvider): Promise<void>
     const id = store.get<string>(PENDING, provider);
     const account = id ? readProviderAccount(store, provider, id) : undefined;
     const secret = account && readProviderAccountSecret(store, account);
-    if (secret && !await drivers[provider].current(true)) await drivers[provider].apply(secret);
+    if (secret && !(await drivers[provider].current(true)).identity) await drivers[provider].apply(secret);
     store.set(PENDING, provider, undefined);
     await drivers[provider].current(true);
   }, 0).catch(error => { if (!(error instanceof CrossWindowOperationBusyError)) console.warn(`[codexManager] ${nativeProviderLabels[provider]} login recovery deferred`, error); });
@@ -351,7 +397,7 @@ export async function startProviderSignIn(provider: NativeProvider, busy: () => 
     if (driver.sharedLogin) {
       if (busy()) throw new Error(`A ${label} turn is running. Wait for it to finish or stop it, then sign in.`);
       previous = keepLogin(provider, await driver.capture());
-      if (!previous && await driver.current(true)) throw new Error(`The active ${label} login could not be saved, so sign-in was not started. Retry in a moment.`);
+      if (!previous && (await driver.current(true)).identity) throw new Error(`The active ${label} login could not be saved, so sign-in was not started. Retry in a moment.`);
     }
     try {
       if (previous) { store.set(PENDING, provider, previous.id); await driver.apply(undefined); }
@@ -361,7 +407,7 @@ export async function startProviderSignIn(provider: NativeProvider, busy: () => 
       const known = readProviderAccount(store, provider, identityId(provider, login.identity));
       const account = keepLogin(provider, login)!;
       edit(provider, account.id, { enabled: true, error: undefined });
-      const current = await driver.current(true);
+      const { identity: current } = await driver.current(true);
       const restore = previous && previous.id !== account.id;
       if (restore) await driver.apply(readProviderAccountSecret(store, previous!));
       else if (!current) await driver.apply(login.secret);

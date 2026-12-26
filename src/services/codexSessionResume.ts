@@ -15,7 +15,7 @@ import { reviewCodexHookTrust } from './codexHookTrust';
 import { bindStandaloneQuotaDispatch, captureStandaloneQuotaLaunch, hasPendingStandaloneQuotaRecovery, isDedicatedStandaloneQuotaHome, readStandaloneQuotaAuth, readStandaloneQuotaRecoveryState, recordStandaloneQuotaFailure, rememberStandaloneQuotaOrigin } from './standaloneQuotaState';
 import { parseCodexSessionAccess, recordedCodexSandboxPolicy, codexSessionAccessPolicy, type CodexSessionAccess } from '../domain/codexSessionAccess';
 import { coalesceSessionQuestionMessages, readSessionQuestions } from '../domain/sessionQuestions';
-import { parseCodexTokenUsage } from '../domain/codexSessionLive';
+import { cliChatMessageKey, parseCodexTokenUsage } from '../domain/codexSessionLive';
 import { readNativeCapacityRetry, readNativeResponseRetry } from './codexNativeCapacityLog';
 import { sqliteConfiguration } from "../storage/sqliteContext";
 import { clearExplicitSessionGoalPause, isExplicitSessionGoalPause, markExplicitSessionGoalPause, readCodexSessionGoals } from "./codexSessionGoals";
@@ -4985,8 +4985,10 @@ function mergeCliTranscriptMessage(
   // item_started followed by item_completed). Replace the earlier snapshot
   // in place so the workspace shows the live command/reasoning without
   // duplicating it when the final result arrives.
+  const chatKey = cliChatMessageKey(message);
+  const replayIndex = chatKey === undefined ? -1 : messages.findIndex(candidate => cliChatMessageKey(candidate) === chatKey);
   let existingIndex =
-    message.kind && message.kind !== "message"
+    chatKey !== undefined ? replayIndex : message.kind && message.kind !== "message"
       ? messages.findIndex(
           (candidate) =>
             candidate.id === message.id &&
@@ -5081,6 +5083,7 @@ function mergeCliTranscriptMessage(
           ...message,
           id: message.kind === "compaction" ? message.id : existing.id,
           turnId: message.turnId ?? existing.turnId,
+          ...(replayIndex >= 0 ? { timestamp: existing.timestamp ?? message.timestamp } : {}),
           ...(mergedToolTitle ? { title: mergedToolTitle } : {}),
           ...(images.length ? { images: images.slice(0, MAX_CHAT_ATTACHMENTS) } : {})
         };

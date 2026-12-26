@@ -1,7 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 const fixture = vi.hoisted(() => ({ registrations: [] as string[], recovery: undefined as undefined | (() => Promise<boolean>), resume: vi.fn(), publish: vi.fn(), canUse: undefined as undefined | ((id: string) => boolean), encrypted: false,
-  handlers: new Map<string, (...args: any[]) => unknown>(), refreshQuota: vi.fn().mockResolvedValue(undefined), refreshAll: vi.fn().mockResolvedValue(undefined) }));
+  handlers: new Map<string, (...args: any[]) => unknown>(), refreshQuota: vi.fn().mockResolvedValue(undefined), refreshAll: vi.fn().mockResolvedValue(undefined),
+  syncActiveAccountFromAuthFile: vi.fn().mockResolvedValue(undefined), watchAuth: vi.fn(), unwatchAuth: vi.fn() }));
 function disposable(name: string) { fixture.registrations.push(name); return { dispose: vi.fn() }; }
+vi.mock('node:fs', async original => ({ ...await original<typeof import('node:fs')>(), watchFile: fixture.watchAuth, unwatchFile: fixture.unwatchAuth }));
 vi.mock("vscode", () => ({ commands: { registerCommand: vi.fn((name, handler) => { fixture.handlers.set(name, handler); return { dispose: vi.fn() }; }) } }));
 vi.mock("../src/infrastructure/config/extensionSettings", () => ({ isRuntimeModuleEnabled: () => true, assertRuntimeModuleEnabled: () => undefined, getCodexManagerConfiguration: () => ({ get: (key: string, fallback: unknown) => key === "encryptedSyncEnabled" ? fixture.encrypted : fallback }), normalizeAutoRefreshMinutes: (value: number) => value, getAutoRefreshMinutes: () => 10, getAutoRefreshCurrentMinutes: () => 1 }));
 vi.mock("../src/presentation/workbench/autoSwitchState", () => ({ initAutoSwitchRuntimeState: () => disposable("locks") }));
@@ -40,11 +42,17 @@ vi.mock("../src/services/codexSessionResume", () => ({ resolveCodexHome: () => "
 import { registerNodeBackgroundServices } from "../src/services/nodeBackgroundServices";
 afterEach(() => { fixture.registrations = []; fixture.encrypted = false; fixture.handlers.clear(); vi.clearAllMocks(); });
 it("registers the existing queue, recording, recovery, quota and token services", async () => {
-  const context = { subscriptions: [], workspaceState: { update: vi.fn().mockResolvedValue(undefined) } };
+  const context = { subscriptions: [] as { dispose(): void }[], workspaceState: { update: vi.fn().mockResolvedValue(undefined) } };
   const listAccounts = vi.fn(async () => [{ id: "active", isActive: true, lastQuotaAt: Date.now(), quotaSummary: { hourlyPercentage: 50, hourlyWindowPresent: true, hourlyWindowMinutes: 300 } }]);
-  registerNodeBackgroundServices(context as never, { listAccounts } as never, { publishLocalStateChange: vi.fn() } as never);
+  registerNodeBackgroundServices(context as never, { listAccounts, syncActiveAccountFromAuthFile: fixture.syncActiveAccountFromAuthFile } as never, { publishLocalStateChange: vi.fn() } as never);
   expect(fixture.registrations).toEqual(["locks", "terminals", "recording", "queue", "goals", 'completed-goals', 'storage-maintenance', 'capacity-retry', "tracking", "capacity", "quota-recovery", "switch-recovery", "quota", "tokens", "recovery"]);
-  expect(context.subscriptions).toHaveLength(9);
+  expect(context.subscriptions).toHaveLength(10);
+  expect(fixture.syncActiveAccountFromAuthFile).toHaveBeenCalledWith({ importMissing: true });
+  const [authFile, , onAuthChange] = fixture.watchAuth.mock.calls[0]!;
+  onAuthChange();
+  expect(fixture.syncActiveAccountFromAuthFile).toHaveBeenCalledTimes(2);
+  context.subscriptions.forEach(subscription => subscription.dispose());
+  expect(fixture.unwatchAuth).toHaveBeenCalledWith(authFile, onAuthChange);
   fixture.resume.mockResolvedValue({ failed: [] });
   await expect(fixture.recovery!()).resolves.toBe(false);
   fixture.resume.mockResolvedValue({ failed: ["unconfirmed"] });
@@ -62,7 +70,7 @@ it("registers the existing queue, recording, recovery, quota and token services"
 
 it('retains shared claim checks instead of disabling all accounts in standalone', () => {
   const canUse = vi.fn(id => id === 'owned-here');
-  registerNodeBackgroundServices({ subscriptions: [] } as never, {} as never, { publishLocalStateChange: vi.fn() } as never, canUse);
+  registerNodeBackgroundServices({ subscriptions: [] } as never, { syncActiveAccountFromAuthFile: fixture.syncActiveAccountFromAuthFile } as never, { publishLocalStateChange: vi.fn() } as never, canUse);
   expect(fixture.canUse!('owned-here')).toBe(true);
   expect(fixture.canUse!('foreign')).toBe(false);
 });
@@ -70,7 +78,9 @@ it('retains shared claim checks instead of disabling all accounts in standalone'
 it.each(['none', 'empty', 'exhausted', 'failed-refresh', 'stale', 'disabled', 'foreign', 'resetting'])('silently retains startup recovery while account quota is unavailable: %s', async scenario => {
   const account = { id: 'active', isActive: true, enabled: scenario !== 'disabled', lastQuotaAt: scenario === 'stale' ? 1 : Date.now(), quotaError: scenario === 'failed-refresh' ? { message: 'Offline' } : undefined, resetCreditAttempt: scenario === 'resetting' ? {} : undefined, quotaSummary: scenario === 'empty' ? undefined : { hourlyPercentage: scenario === 'exhausted' ? 0 : 50, hourlyWindowPresent: true, hourlyWindowMinutes: 300 } };
   const update = vi.fn().mockResolvedValue(undefined);
-  registerNodeBackgroundServices({ subscriptions: [], workspaceState: { update } } as never, { listAccounts: async () => scenario === 'none' ? [] : [account] } as never, { publishLocalStateChange: vi.fn() } as never, () => scenario !== 'foreign');
+  registerNodeBackgroundServices({ subscriptions: [], workspaceState: { update } } as never,
+    { listAccounts: async () => scenario === 'none' ? [] : [account], syncActiveAccountFromAuthFile: fixture.syncActiveAccountFromAuthFile } as never,
+    { publishLocalStateChange: vi.fn() } as never, () => scenario !== 'foreign');
   expect(await fixture.recovery!()).toBe("account-not-ready");
   expect(update).toHaveBeenCalledWith('codexManager.quotaRecovery:/node-home', true);
   expect(fixture.resume).not.toHaveBeenCalled(); expect(fixture.publish).not.toHaveBeenCalled();

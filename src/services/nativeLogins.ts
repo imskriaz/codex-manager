@@ -69,14 +69,27 @@ async function editClaudeConfig(file: string, edit: (value: JsonObject) => JsonO
   finally { await fs.rmdir(lock).catch(() => undefined); }
 }
 
+function claudeIdentity(account: JsonObject | undefined): NativeIdentity | undefined {
+  const email = text(account?.['emailAddress']);
+  if (!account || !email) return undefined;
+  return { key: JSON.stringify([text(account['accountUuid']) ?? email.toLowerCase(), text(account['organizationUuid']) ?? '']), email,
+    organization: text(account['organizationName']) };
+}
+
+/** Use profile metadata to keep the same account ID when the CLI confirms the email. */
+export async function readClaudeIdentity(email: string, files = claudeLoginFiles()): Promise<NativeIdentity> {
+  const config = await readJson(files.config).catch(() => undefined);
+  const identity = claudeIdentity(object(config?.['oauthAccount']));
+  return identity?.email.toLowerCase() === email.toLowerCase() ? identity : { key: JSON.stringify([email.toLowerCase(), '']), email };
+}
+
 export async function readClaudeLogin(files = claudeLoginFiles()): Promise<NativeLogin | undefined> {
   const [credentials, config] = await Promise.all([readJson(files.credentials), readJson(files.config)]);
   const oauth = object(credentials['claudeAiOauth']), account = object(config['oauthAccount']);
-  const email = text(account?.['emailAddress']);
-  if (!oauth || !text(oauth['accessToken']) || !account || !email) return undefined;
+  const identity = claudeIdentity(account);
+  if (!oauth || !text(oauth['accessToken']) || !identity) return undefined;
   return {
-    identity: { key: JSON.stringify([text(account['accountUuid']) ?? email.toLowerCase(), text(account['organizationUuid']) ?? '']), email,
-      organization: text(account['organizationName']), subscriptionType: text(oauth['subscriptionType']) },
+    identity: { ...identity, subscriptionType: text(oauth['subscriptionType']) },
     secret: JSON.stringify({ claudeAiOauth: oauth, oauthAccount: account })
   };
 }

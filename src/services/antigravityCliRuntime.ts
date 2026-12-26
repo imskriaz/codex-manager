@@ -142,7 +142,7 @@ function groupAntigravityModels(models: DashboardCliModelOption[]): DashboardCli
 }
 
 type Discovery = { models: DashboardCliModelOption[]; warning?: string };
-type AntigravityConnection = { email?: string; warning?: string };
+type AntigravityConnection = { email?: string; signedOut?: boolean; warning?: string };
 export type AntigravityQuota = { checkedAt: number; accountKey?: string; limits: Array<{ kind: string; status: string; usedPercent?: number; resetsAt?: number }> };
 let discovery: { executable: string; until: number; result: Promise<Discovery> } | undefined;
 let accountCache: { executable: string; until: number; result: Promise<AntigravityConnection> } | undefined;
@@ -177,10 +177,10 @@ export async function discoverAntigravityAccount(refresh = false): Promise<Antig
   const result = runFile(executable, ['login', '--status'], { timeout: 8_000, windowsHide: true, maxBuffer: 128 * 1024 }).then(({ stdout, stderr }) => {
     const text = `${stdout}\n${stderr}`;
     const email = text.match(/signed\s+in\s+as\s+([^\s(]+@[^\s)]+)/i)?.[1]?.trim();
-    return email ? { email } : { warning: 'Antigravity is installed but no Google account is signed in. Run `agy login` on this host.' };
-  }).catch((error: NodeJS.ErrnoException) => ({ warning: error.code === undefined && !('killed' in error) ?
-    'Antigravity authentication could not be checked. Run `agy login --status` on this host.' :
-    'Check the native Google login with `agy login --status`. Run `agy login` if signed out.' }));
+    return email ? { email } : {};
+  }).catch((error: { code?: number | string }) => error.code === 1
+    ? { signedOut: true, warning: 'Antigravity is signed out. Run `agy login` on this host.' }
+    : { warning: 'Antigravity authentication could not be checked. Run `agy login --status` on this host.' });
   accountCache = { executable, until: Date.now() + 30_000, result };
   return result;
 }

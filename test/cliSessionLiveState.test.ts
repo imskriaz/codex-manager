@@ -144,6 +144,12 @@ describe("shared browser/native live turn reconciliation", () => {
     expect(combineCliLiveMessages([message("prior", "prior", "old")], snapshot({ messages: [message("next", "next", "turn")] })).map((item) => item.id)).toEqual(["prior", "next"]);
     expect(combineCliLiveMessages(history, undefined)).toBe(history);
   });
+  it('merges the same native message across history pages and live delivery', () => {
+    const reply = { ...message('reply', 'Done', 'turn'), timestamp: '2026-12-26T10:00:00Z' };
+    const history = [reply, message('reply', 'Done'), message('another-reply', 'Done', 'later')];
+    expect(combineCliLiveMessages(history, undefined)).toEqual([reply, history[2]]);
+    expect(combineCliLiveMessages(history, snapshot({ messages: [message('reply', 'Done', 'turn')] }))).toEqual([reply, history[2]]);
+  });
   it("does not erase an older unannotated turn when the next prompt repeats its text", () => {
     const history = [message("old-user", "again", undefined, "user"), message("old-answer", "prior answer")];
     const live = snapshot({ messages: [message("new-user", "again", "turn", "user")] });

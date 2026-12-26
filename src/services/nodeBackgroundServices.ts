@@ -1,7 +1,9 @@
 import * as vscode from "vscode";
+import { unwatchFile, watchFile } from 'node:fs';
 import type { AccountsRepository } from "../storage";
 import type { WebDashboardServer } from "./webDashboardServer";
-import { getAutoRefreshMinutes, getAutoRefreshCurrentMinutes, getCodexManagerConfiguration } from "../infrastructure/config/extensionSettings";
+import { getAutoRefreshMinutes, getAutoRefreshCurrentMinutes, getCodexManagerConfiguration, isRuntimeModuleEnabled } from "../infrastructure/config/extensionSettings";
+import { getAuthJsonPath } from '../codex/authFile';
 import { initAutoSwitchRuntimeState } from "../presentation/workbench/autoSwitchState";
 import { registerAutoRefreshScheduler, registerTokenRefreshScheduler } from "../presentation/workbench/schedulerRegistration";
 import { registerSessionRecording } from "./sessionRecording";
@@ -21,6 +23,8 @@ import { waitWithin } from '../utils/concurrency';
 import { resolveCodexHome } from './codexSessionResume';
 import { prepareAccountForAutoResume, refreshSingleQuota } from '../application/accounts/quota';
 import { setupManagerMcp } from './codexManagerMcpSetup';
+import { CrossWindowOperationBusyError } from '../utils/crossWindowOperations';
+import { isSqliteBusy } from '../storage/sqliteState';
 
 /** Start only after this host owns the port, so a rejected competing host cannot automate accounts. */
 export function registerNodeBackgroundServices(context: vscode.ExtensionContext, repo: AccountsRepository, dashboard: WebDashboardServer,
@@ -28,6 +32,28 @@ export function registerNodeBackgroundServices(context: vscode.ExtensionContext,
   initAutoSwitchRuntimeState(context);
   void setupManagerMcp(context, true).catch(error => console.warn('[codexManager] automatic local MCP setup failed:', error));
   const refresh = () => dashboard.publishLocalStateChange();
+  const authPath = getAuthJsonPath();
+  let authRetry: NodeJS.Timeout | undefined;
+  let authWatcherDisposed = false;
+  const reconcileAuth = () => {
+    clearTimeout(authRetry);
+    if (authWatcherDisposed || !isRuntimeModuleEnabled('codex')) return;
+    void repo.syncActiveAccountFromAuthFile({ importMissing: true }).then(refresh)
+      .catch(error => {
+        if (authWatcherDisposed) return;
+        if (error instanceof CrossWindowOperationBusyError || isSqliteBusy(error)) {
+          clearTimeout(authRetry);
+          authRetry = setTimeout(reconcileAuth, 1_000).unref();
+        } else console.warn('[codexManager] standalone Codex login sync deferred:', error);
+      });
+  };
+  watchFile(authPath, { persistent: false, interval: 1_000 }, reconcileAuth);
+  context.subscriptions.push({ dispose: () => {
+    authWatcherDisposed = true;
+    clearTimeout(authRetry);
+    unwatchFile(authPath, reconcileAuth);
+  } });
+  reconcileAuth();
   const view = { refresh };
   const commands = new AccountsCommandService(context, repo, view, canUseAccount, undefined, canUseAccount);
   const canResume = async () => {

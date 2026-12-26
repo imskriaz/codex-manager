@@ -13,13 +13,14 @@ import { isRuntimeModuleEnabled } from '../src/infrastructure/config/extensionSe
 const mocks = vi.hoisted(() => ({ query:vi.fn(), renameSession:vi.fn(), archiveSession:vi.fn(),unarchiveSession:vi.fn(),deleteSession:vi.fn(),forkSession:vi.fn(),getSessionMessages:vi.fn(),resolve:vi.fn() }));
 vi.mock('../src/services/claudeCliRuntime', () => ({
   claudeConfigHome:()=> 'claude-test', claudeEnvironment:()=>({}), claudeAccountKey:()=> 'native-account', resolveClaudeCliExecutable:mocks.resolve,
-  claudeSdk:async()=>mocks
+  claudeSdk:async()=>mocks, discoverClaudeAuthStatus:async()=>({})
 }));
 let root: string, store: SqliteStateStore;
 let finish:()=>void, received:unknown[], nativeOptions:any, identity:string, interrupted:boolean, replayFollowUp:boolean;
 
 beforeEach(async()=>{
   root=await mkdtemp(path.join(tmpdir(),'manager-claude-'));store=await SqliteStateStore.open(path.join(root,'manager.sqlite'));configureSqliteStateStore(store);
+  vi.stubEnv('CLAUDE_CONFIG_DIR', root);
   vi.clearAllMocks();mocks.resolve.mockResolvedValue('claude.exe');mocks.getSessionMessages.mockResolvedValue([]);received=[];interrupted=false;replayFollowUp=false;
   mocks.query.mockImplementation(({prompt,options})=>{
     nativeOptions=options;identity=options.sessionId??options.resume;
@@ -40,7 +41,7 @@ beforeEach(async()=>{
     };
   });
 });
-afterEach(async()=>{finish?.();await new Promise(resolve=>setTimeout(resolve,40));flushSessionRecording();configureSqliteStateStore(undefined);store.close();await rm(root,{recursive:true,force:true});});
+afterEach(async()=>{finish?.();await new Promise(resolve=>setTimeout(resolve,40));flushSessionRecording();configureSqliteStateStore(undefined);store.close();vi.unstubAllEnvs();await rm(root,{recursive:true,force:true});});
 const until=async(predicate:()=>boolean)=>{await vi.waitFor(()=>expect(predicate()).toBe(true),{timeout:2000,interval:5});};
 const start=()=>sessions.startClaudeSession({text:'Hello',projectPath:root,model:'claude-code/opus',reasoningEffort:'high',sandboxMode:'danger-full-access',autoApprove:false});
 

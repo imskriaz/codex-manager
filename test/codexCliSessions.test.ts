@@ -762,6 +762,21 @@ describe("Codex session integration", () => {
     ]);
   });
 
+  it('merges native message replays with missing turn IDs in paged and incremental history', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'codex-cli-message-replay-')); roots.push(root);
+    await mkdir(path.join(root, 'sessions'));
+    const transcript = path.join(root, 'sessions', `rollout-${sessionId}.jsonl`);
+    const completed = (id: string, turn_id: string) => ({ type: 'event_msg', payload: { type: 'item_completed', turn_id, item: { type: 'AgentMessage', id, content: [{ type: 'Text', text: 'Done' }] } } });
+    const replay = (id: string) => ({ type: 'response_item', payload: { type: 'message', role: 'assistant', id, content: [{ type: 'output_text', text: 'Done' }] } });
+    const jsonl = (rows: unknown[]) => rows.map(row => JSON.stringify(row)).join('\n') + '\n';
+    await writeFile(transcript, jsonl([completed('msg-first', 'turn-first')]));
+    expect(await readCodexCliSessionMessages(sessionId, root)).toHaveLength(1);
+    await writeFile(transcript, jsonl([replay('msg-first'), completed('msg-second', 'turn-second'), replay('msg-second')]), { flag: 'a' });
+    const expected = [{ id: 'msg-first', turnId: 'turn-first', text: 'Done' }, { id: 'msg-second', turnId: 'turn-second', text: 'Done' }];
+    expect(await readCodexCliSessionMessages(sessionId, root)).toMatchObject(expected);
+    expect((await readCodexCliSessionMessagePage(sessionId, undefined, root, { stableCursor: true })).messages).toMatchObject(expected);
+  });
+
   it.each([false, undefined, true])("uses official activity %s for recovery despite a recent orphaned turn and writer lock", async running => {
     const root = await mkdtemp(path.join(os.tmpdir(), "codex-cli-recovery-runtime-")); roots.push(root);
     await mkdir(path.join(root, "sessions")); await mkdir(path.join(root, "thread-writer-locks"));

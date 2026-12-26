@@ -170,6 +170,9 @@ try {
     const account = async email => (await accounts()).find(item => item.email === email);
     assert.equal((await accounts()).length, 2);
     assert.equal((await account(active)).isActive, true);
+    await act('toggleAccountEnabled', { enabled: false }, accountId(active));
+    assert.match((await act('importCurrent')).notice.message, /Imported active@example\.test \(Claude\)\./);
+    assert.equal((await account(active)).enabled, true);
     await act('setAccountQueuePriority', { queuePriority: true }, accountId(saved));
     await act('setAccountTags', { tags: ['work'] }, accountId(saved));
     assert.deepEqual([(await account(saved)).queuePriority, (await account(saved)).tags], [true, ['work']]);

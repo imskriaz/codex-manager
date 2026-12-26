@@ -329,15 +329,43 @@ function bounded(value: unknown, depth = 0, onTruncated: () => void = () => unde
   return item ? Object.fromEntries(Object.entries(item).slice(0, 64).map(([key, value]) => [key, bounded(value, depth + 1, onTruncated, (item['type'] === 'userMessage' && key === 'content' || item['role'] === 'user' && key === 'text') ? 64_000 : textLimit)])) : undefined;
 }
 
+/** Native chat item IDs survive replay even when a transcript record omits its turn ID. */
+export function cliChatMessageKey(message: DashboardCliSessionMessage): string | undefined {
+  if (!message.role || (message.kind && message.kind !== 'message')) return undefined;
+  return `${message.role}:${message.id}`;
+}
+
+function coalesceChatReplays(messages: DashboardCliSessionMessage[]): DashboardCliSessionMessage[] {
+  const positions = new Map<string, number>();
+  const result: DashboardCliSessionMessage[] = [];
+  for (const message of messages) {
+    const key = cliChatMessageKey(message);
+    const position = key === undefined ? undefined : positions.get(key);
+    if (position === undefined) {
+      if (key !== undefined) positions.set(key, result.length);
+      result.push(message);
+    } else {
+      const previous = result[position]!;
+      result[position] = { ...previous, ...message, turnId: message.turnId ?? previous.turnId, timestamp: previous.timestamp ?? message.timestamp,
+        images: message.images ?? previous.images, textAttachments: message.textAttachments ?? previous.textAttachments };
+    }
+  }
+  return result.length === messages.length ? messages : result;
+}
+
 /** Replace the current turn suffix instead of accumulating duplicate streamed/transcript items. */
 export function combineCliLiveMessages(history: DashboardCliSessionMessage[], live: DashboardCodexSessionLiveState | undefined): DashboardCliSessionMessage[] {
+  history = coalesceChatReplays(history);
   if (!live) return coalesceSessionQuestionMessages(history);
   // A merged task snapshot must not retain a transient retry after recovery.
   history = history.filter(item => !(item.kind === "error" && item.status === "inProgress" && item.id.startsWith("retry-") && UUID.test(item.id.slice(6))) || live.messages.some(current => current.id === item.id));
   if (!live.messages.length) return coalesceSessionQuestionMessages(history);
   const saved = new Map(history.map(item => [item.id, item]));
-  const messages = live.messages.map(item => {
-    const previous = saved.get(item.id);
+  const messages = coalesceChatReplays(live.messages).map(current => {
+    const previous = saved.get(current.id);
+    const chatKey = cliChatMessageKey(current);
+    const item = previous && chatKey && chatKey === cliChatMessageKey(previous) ? { ...current,
+      turnId: current.turnId ?? previous.turnId, timestamp: current.timestamp ?? previous.timestamp } : current;
     if (previous?.images?.length && item.images?.length && previous.kind === item.kind && previous.turnId === item.turnId &&
         previous.images.length === item.images.length && item.images.some(image => !isPreviewableSessionImage(image.src)) &&
         previous.images.every(image => isPreviewableSessionImage(image.src))) return { ...item, images: previous.images };

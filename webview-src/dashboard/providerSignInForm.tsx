@@ -75,7 +75,9 @@ export function ProviderSignInForm(props: { provider: SignInProvider; /** Set wh
     <div class="account-flow-actions"><button type="button" class="modal-primary-btn" onClick={props.onDone}>Done</button></div>
   </>;
   return <>
-    <p>{waiting ? `The ${label} page uses the account your browser is already signed in to. To add a different one, switch account on that page or open the copied link in a private window.` : starting ? `Preparing the official ${label} sign-in page…` : `Create a sign-in link, then choose the ${label} account to add. Accounts you already added stay saved.`}</p>
+    <p>{waiting ? `The ${label} page uses the account your browser is already signed in to. To add a different one, switch account on that page or open the copied link in a private window.` : starting ? `Preparing the official ${label} sign-in page…` : props.provider === 'claude'
+      ? 'Existing Claude Code CLI sign-ins on this PC are imported automatically. If you use Claude Desktop with a separate sign-in, you can connect that account here.'
+      : 'Existing Antigravity sign-ins shared with the CLI on this PC are imported automatically. Create a sign-in link to add another account.'}</p>
     {!props.connected ? <p class="account-flow-feedback is-warning" role="status">Offline. Reconnect to continue.</p> : null}
     {error ? <p class="account-flow-feedback is-error" role="alert">{error}</p> : null}
     {waiting && signIn?.url ? <>

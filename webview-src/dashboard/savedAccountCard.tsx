@@ -79,7 +79,8 @@ export function firstSignInAccount(provider: 'claude' | 'antigravity'): Dashboar
     id: FIRST_SIGN_IN_ID + provider, provider, authMode: 'oauth', displayName: label, email: label, authProviderLabel: label, accountStructureLabel: `${label} login`,
     workspaceLabel: '', isTeamWorkspace: false, subscriptionText: '', subscriptionTitle: '', planTypeLabel: label, addMethodLabel: label, addedAtLabel: '',
     isActive: false, switchQueued: false, isCurrentWindowAccount: false, enabled: true, queuePriority: false, tokenRefreshEnabled: false, canRefreshToken: false,
-    showInStatusBar: false, canToggleStatusBar: false, statusToggleTitle: '', hasQuota402: false, healthKind: 'reauthorize', healthLabel: 'Not signed in', dismissedHealth: true,
+    showInStatusBar: false, canToggleStatusBar: false, statusToggleTitle: '', hasQuota402: false, healthKind: 'reauthorize',
+    healthLabel: provider === 'claude' ? 'Connect Claude Code on this PC' : 'Not signed in', dismissedHealth: true,
     metrics: [{ key: 'hourly', label: '5h', visible: true }, { key: 'weekly', label: 'Weekly', visible: true }]
   };
 }

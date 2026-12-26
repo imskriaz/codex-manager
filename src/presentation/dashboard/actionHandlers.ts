@@ -5,7 +5,7 @@ import { saveCodexFallbackCatalog } from '../../services/codexFallbackCatalog';
 import { loadCodexModels, testCodexModel } from '../../services/codexSessionResume';
 import { apiAccountValidation, clearApiAccountSelection, importCurrentApiAccounts, isApiAccountId, listApiAccounts, removeApiAccount, selectApiAccount, setApiAccountEnabled, setApiAccountQueuePriority, refreshApiAccounts, saveValidatedApiAccount } from '../../services/apiAccounts';
 import { nativeProviderLabels } from '../../services/nativeLogins';
-import { cancelProviderSignIn, nativeAccountProvider, nativeProviders, providerAccountHasLogin, providerSignIn, readProviderAccounts, refreshProviderAccount, removeProviderAccount, setProviderAccountEnabled, setProviderAccountPriority, setProviderAccountTags, startProviderSignIn, submitProviderSignInCode, switchProviderAccount, unloadProviderAccount, type NativeProvider } from '../../services/providerAccounts';
+import { cancelProviderSignIn, nativeAccountProvider, nativeProviders, providerAccountHasLogin, providerSignIn, readProviderAccounts, refreshProviderAccount, removeProviderAccount, setProviderAccountEnabled, setProviderAccountPriority, setProviderAccountTags, startProviderSignIn, submitProviderSignInCode, switchProviderAccount, unloadProviderAccount, importProviderLogin, type NativeProvider } from '../../services/providerAccounts';
 import { isProviderBusy } from '../../services/providerActivity';
 import { readClaudeAdaptiveEffort, readClaudeProxyContextWindows, readClaudeProxyMapping, saveClaudeProxyMapping } from '../../services/aiProxyModelMapping';
 import { requestLocalTeamSettings } from '../../services/teamSettingsRequest';
@@ -107,7 +107,7 @@ import { stabilizeSessionProjectPaths } from "../../services/sessionProjectBindi
 import { getEncryptedSyncSettingsFailure } from "../../services/encryptedSync";
 import type {
   DashboardActionName,
-  DashboardActionPayload,
+  DashboardActionPayload, DashboardActionResultPayload,
   DashboardBatchResultFailure,
   DashboardBatchResult,
   DashboardCliSessionSummary,
@@ -632,7 +632,7 @@ async function runDashboardAction(
         }
       };
     }
-    case "importCurrent": {
+    case "importCurrent": return importCurrentLogins(async (): Promise<DashboardActionResultPayload | undefined> => {
       const apiAccounts = await importCurrentApiAccounts(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath);
       if (apiAccounts.length) {
         ctx.schedulePublishState();
@@ -663,7 +663,7 @@ async function runDashboardAction(
         const reloadRequired = deferWindowReloadForAccount(imported.id);
         return { reloadRequired, reloadAccountId: imported.id, email: imported.email };
       }
-    }
+    });
     case "inspectCurrentAuth": {
       const identity = await ctx.repo.inspectCurrentAuth();
       return {
@@ -2083,6 +2083,27 @@ async function handleDisableAll(repo: AccountsRepository, schedulePublishState: 
         }
       : {})
   };
+}
+
+/** Imports what Codex, Claude and Antigravity already use on this system. One missing login does not stop the others. */
+async function importCurrentLogins(importCodex: () => Promise<DashboardActionResultPayload | undefined>): Promise<DashboardActionResultPayload | undefined> {
+  const providers = nativeProviders.filter(isRuntimeModuleEnabled), imported: string[] = [], missing: string[] = [];
+  const [codex] = await Promise.allSettled([importCodex(), ...providers.map(async provider => {
+    const label = nativeProviderLabels[provider];
+    try {
+      const account = await importProviderLogin(provider);
+      if (account) imported.push(`${account.email} (${label})`); else missing.push(`${label} is not signed in on this system.`);
+    } catch (error) { missing.push(`${label}: ${error instanceof Error ? error.message : String(error)}`); }
+  })]);
+  const others = [...(imported.length ? [`Imported ${imported.sort().join(' and ')}.`] : []), ...missing.sort()].join(' ');
+  if (codex.status === 'rejected') {
+    const reason = codex.reason instanceof Error ? codex.reason.message : String(codex.reason);
+    if (!imported.length) throw others ? new Error(`${reason.replace(/\.?$/, '.')} ${others}`) : codex.reason;
+    return { notice: { level: 'info', message: `${others} Codex was not imported: ${reason}` } };
+  }
+  if (!others) return codex.value;
+  const notice = codex.value?.notice;
+  return { ...codex.value, notice: { level: notice?.level ?? 'info', message: [notice?.message ?? (codex.value?.email ? `Imported ${codex.value.email}.` : ''), others].filter(Boolean).join(' ') } };
 }
 
 /** The same account actions ChatGPT accounts have, for logins kept by another provider's CLI. */

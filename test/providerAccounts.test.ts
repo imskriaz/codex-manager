@@ -3,21 +3,22 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-const fake = vi.hoisted(() => ({ root: '', profile: '', script: '', google: undefined as string | undefined, applied: [] as Array<string | undefined>, rejectApply: false, autoSwitch: true, signedOut: false, usage: undefined as unknown, onUsage: undefined as ((env?: NodeJS.ProcessEnv) => void) | undefined }));
+const fake = vi.hoisted(() => ({ root: '', profile: '', script: '', google: undefined as string | undefined, nativeClaude: undefined as string | undefined, applied: [] as Array<string | undefined>, rejectApply: false, autoSwitch: true, signedOut: false, usage: undefined as unknown, onUsage: undefined as ((env?: NodeJS.ProcessEnv) => void) | undefined }));
 vi.mock('../src/utils/storageRoot', async original => ({ ...await original<object>(), getCodexManagerStorageRoot: () => fake.root }));
 vi.mock('../src/infrastructure/config/extensionSettings', async original => ({ ...await original<object>(), getAutoRefreshMinutes: () => 0, isRuntimeModuleEnabled: () => true,
   getCodexManagerConfiguration: () => ({ get: (key: string, fallback: unknown) => key === 'autoSwitchEnabled' ? fake.autoSwitch : fallback }) }));
-vi.mock('../src/services/claudeCliRuntime', () => ({ cachedClaudeConnection: () => ({ signedOut: fake.signedOut }), discoverClaudeModels: vi.fn(async () => ({ models: [] })), readClaudeUsage: vi.fn(async (env?: NodeJS.ProcessEnv) => { fake.onUsage?.(env); return fake.usage; }), resolveClaudeCliExecutable: async () => fake.script }));
+vi.mock('../src/services/claudeCliRuntime', () => ({ cachedClaudeConnection: () => ({ signedOut: fake.signedOut }), discoverClaudeAuthStatus: async () => ({ email: fake.nativeClaude, signedOut: fake.signedOut }), discoverClaudeModels: vi.fn(async () => ({ models: [] })), readClaudeUsage: vi.fn(async (env?: NodeJS.ProcessEnv) => { fake.onUsage?.(env); return fake.usage; }), resolveClaudeCliExecutable: async () => fake.script }));
 vi.mock('../src/services/antigravityCliRuntime', () => ({ discoverAntigravityAccount: async () => ({ email: fake.google }), discoverAntigravityModels: vi.fn(async () => ({ models: [] })), discoverAntigravityQuota: async () => undefined, resolveAntigravityCli: async () => process.execPath, restartAntigravityServer: vi.fn(async () => undefined) }));
 vi.mock('../src/services/nativeLogins', async original => {
   const real = await original<typeof import('../src/services/nativeLogins')>();
   const files = () => real.claudeLoginFiles(fake.profile);
-  return { ...real, readClaudeLogin: (target = files()) => real.readClaudeLogin(target), writeClaudeLogin: (secret: string | undefined, target = files()) => real.writeClaudeLogin(secret, target),
+  return { ...real, readClaudeLogin: (target = files()) => real.readClaudeLogin(target), readClaudeIdentity: (email: string) => real.readClaudeIdentity(email, files()),
+    writeClaudeLogin: (secret: string | undefined, target = files()) => real.writeClaudeLogin(secret, target),
     readAntigravitySecret: async () => fake.google && `secret:${fake.google}`,
     writeAntigravitySecret: async (secret: string | undefined) => { fake.applied.push(secret); fake.google = fake.rejectApply && secret ? 'someone@else.test' : secret?.replace('secret:', ''); } };
 });
 
-import { unloadProviderAccount, cancelProviderSignIn, markProviderQuotaRejected, nativeAccountProvider, nextProviderAccount, prepareProviderTurn, providerCanContinue, providerModelsAvailable, providerQuotaExhausted, providerSignIn, readProviderAccounts, recordProviderQuota, refreshProviderAccount, removeProviderAccount, setProviderAccountEnabled, setProviderAccountPriority, startProviderSignIn, submitProviderSignInCode, switchProviderAccount } from '../src/services/providerAccounts';
+import { importProviderLogin, keepCurrentProviderLogin, unloadProviderAccount, cancelProviderSignIn, markProviderQuotaRejected, nativeAccountProvider, nextProviderAccount, prepareProviderTurn, providerCanContinue, providerModelsAvailable, providerQuotaExhausted, providerSignIn, readProviderAccounts, recordProviderQuota, refreshProviderAccount, removeProviderAccount, setProviderAccountEnabled, setProviderAccountPriority, startProviderSignIn, submitProviderSignInCode, switchProviderAccount } from '../src/services/providerAccounts';
 import { claudeLoginFiles } from '../src/services/nativeLogins';
 import { readProviderAccountSecret, saveProviderAccountSecret } from '../src/storage/sqliteProviderAccounts';
 import { configureSqliteStateStore, SqliteStateStore } from '../src/storage/sqliteState';
@@ -46,7 +47,7 @@ const rejected = (minutes = 60) => ({ checkedAt: Date.now(), limits: [{ kind: 'f
 beforeEach(async () => {
   fake.root = mkdtempSync(path.join(tmpdir(), 'provider-accounts-'));
   fake.profile = mkdtempSync(path.join(tmpdir(), 'provider-profile-'));
-  Object.assign(fake, { google: undefined, applied: [], rejectApply: false, autoSwitch: true, signedOut: false, onUsage: undefined, usage: { quota: undefined } });
+  Object.assign(fake, { google: undefined, nativeClaude: undefined, applied: [], rejectApply: false, autoSwitch: true, signedOut: false, onUsage: undefined, usage: { quota: undefined } });
   store = await SqliteStateStore.open(path.join(fake.root, 'manager.sqlite'));
   configureSqliteStateStore(store);
 });
@@ -224,6 +225,55 @@ it('unloads the active login, keeps it saved, and a manual switch brings it back
   expect((await readProviderAccounts('claude')).accounts).toHaveLength(2);
   expect(await switchProviderAccount('claude', second, idle, true)).toMatchObject({ enabled: true });
   expect(activeClaude()).toBe('second@example.test');
+});
+
+it.each(['claude', 'antigravity'] as const)('saves the %s login already on this system, so replacing it outside Manager does not lose it', async provider => {
+  const use = (email: string) => { if (provider === 'claude') useClaude(email); else fake.google = email; };
+  use('existing@example.test');
+  const existing = (await readProviderAccounts(provider)).currentId!;
+  expect(readProviderAccountSecret(store, { provider, id: existing })).toBeUndefined();
+  await keepCurrentProviderLogin(provider, existing);
+  expect(readProviderAccountSecret(store, { provider, id: existing })).toContain('existing@example.test');
+  use('outside@example.test');
+  expect((await readProviderAccounts(provider)).currentId).not.toBe(existing);
+  expect(await switchProviderAccount(provider, existing, idle)).toMatchObject({ email: 'existing@example.test' });
+  expect((await readProviderAccounts(provider)).currentId).toBe(existing);
+});
+
+it('imports a login on request, enables it, and reports when there is none', async () => {
+  expect(await importProviderLogin('claude')).toBeUndefined();
+  expect(await importProviderLogin('antigravity')).toBeUndefined();
+  useClaude('existing@example.test');
+  const id = (await readProviderAccounts('claude')).currentId!;
+  setProviderAccountEnabled('claude', id, false);
+  expect(await importProviderLogin('claude')).toMatchObject({ id, enabled: true });
+  expect(readProviderAccountSecret(store, { provider: 'claude', id })).toContain('existing@example.test');
+});
+
+it('imports the Claude account confirmed by the CLI when the shared token file has no login', async () => {
+  const { providerDashboardAccounts } = await import('../src/application/dashboard/providerAccounts');
+  fake.nativeClaude = 'native@example.test';
+  const snapshot = await providerDashboardAccounts();
+  expect(snapshot.needsSignIn).not.toContain('claude');
+  const account = snapshot.accounts.find(value => value.provider === 'claude')!;
+  expect(account).toMatchObject({ email: 'native@example.test', isActive: true, healthKind: 'healthy' });
+  expect(await importProviderLogin('claude')).toMatchObject({ id: account.id });
+  expect(readProviderAccountSecret(store, { id: account.id, provider: 'claude' })).toBeUndefined();
+  fake.nativeClaude = undefined;
+  fake.signedOut = true;
+  expect((await providerDashboardAccounts()).accounts.find(value => value.id === account.id)).toMatchObject({ isActive: false, healthKind: 'reauthorize' });
+});
+
+it('keeps a renewed Claude login and never copies one while signing in', async () => {
+  useClaude('existing@example.test');
+  const id = (await readProviderAccounts('claude')).currentId!, saved = () => readProviderAccountSecret(store, { provider: 'claude', id });
+  store.set('provider-sign-in-pending', 'claude', id);
+  await keepCurrentProviderLogin('claude', id); expect(saved()).toBeUndefined();
+  store.set('provider-sign-in-pending', 'claude', undefined);
+  await keepCurrentProviderLogin('claude', id, Date.now() + 100_000); expect(saved()).toContain('access-existing');
+  const files = claudeLoginFiles(fake.profile);
+  writeFileSync(files.credentials, readFileSync(files.credentials, 'utf8').replace('access-existing', 'access-renewed'));
+  await keepCurrentProviderLogin('claude', id, Date.now() + 300_000); expect(saved()).toContain('access-renewed');
 });
 
 it('restores an Antigravity login that an interrupted sign-in left out', async () => {

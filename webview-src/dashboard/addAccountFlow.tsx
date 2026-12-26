@@ -105,7 +105,7 @@ export function AddAccountModal(props: {
       <MethodButton title="Sign in with Antigravity" detail="Connect a Google account" icon={<GlobeIcon />} onClick={() => choose('antigravity')} />
       <MethodButton title="Add an API key" detail="OpenAI or Anthropic" icon={<AccountKeyIcon />} onClick={() => choose('api')} />
       <MethodButton title="Import a JSON file" detail="Restore from an account export" icon={<ImportIcon />} onClick={() => choose('file')} />
-      <MethodButton title="Import current sign-in" detail="Use the credentials on this system" icon={<ImportIcon />} onClick={() => choose('current')} />
+      <MethodButton title="Import current sign-in" detail="Codex, Claude and Antigravity logins on this system" icon={<ImportIcon />} onClick={() => choose('current')} />
     </div> : null}
     {method === 'sign-in' ? <>
       <p>{link ? 'Open the sign-in page and finish authorization there. Keep this panel open so Manager can detect it.' : reconnect ? 'Use the same ChatGPT account to renew its sign-in.' : 'Create a link to authorize Codex Manager with your ChatGPT account.'}</p>
@@ -150,7 +150,7 @@ export function AddAccountModal(props: {
       </div>
     </> : null}
     {method === 'current' ? <>
-      <p>Use the Codex sign-in or API credentials already configured on this system.</p>
+      <p>Import the Codex, Claude and Antigravity logins, or the API keys, already used on this system.</p>
       {props.currentImportFeedback ? feedback(props.currentImportFeedback) : null}
       <div class="account-flow-actions">
         <button class="modal-secondary-btn" type="button" disabled={busy} onClick={back}>Back</button>
