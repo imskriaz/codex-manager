@@ -5,7 +5,7 @@ import { saveCodexFallbackCatalog } from '../../services/codexFallbackCatalog';
 import { loadCodexModels, testCodexModel } from '../../services/codexSessionResume';
 import { apiAccountValidation, clearApiAccountSelection, importCurrentApiAccounts, isApiAccountId, listApiAccounts, removeApiAccount, selectApiAccount, setApiAccountEnabled, setApiAccountQueuePriority, refreshApiAccounts, saveValidatedApiAccount } from '../../services/apiAccounts';
 import { nativeProviderLabels } from '../../services/nativeLogins';
-import { cancelProviderSignIn, nativeAccountProvider, nativeProviders, providerAccountHasLogin, providerSignIn, readProviderAccounts, refreshProviderAccount, removeProviderAccount, setProviderAccountEnabled, setProviderAccountPriority, setProviderAccountTags, startProviderSignIn, submitProviderSignInCode, switchProviderAccount, type NativeProvider } from '../../services/providerAccounts';
+import { cancelProviderSignIn, nativeAccountProvider, nativeProviders, providerAccountHasLogin, providerSignIn, readProviderAccounts, refreshProviderAccount, removeProviderAccount, setProviderAccountEnabled, setProviderAccountPriority, setProviderAccountTags, startProviderSignIn, submitProviderSignInCode, switchProviderAccount, unloadProviderAccount, type NativeProvider } from '../../services/providerAccounts';
 import { isProviderBusy } from '../../services/providerActivity';
 import { readClaudeAdaptiveEffort, readClaudeProxyContextWindows, readClaudeProxyMapping, saveClaudeProxyMapping } from '../../services/aiProxyModelMapping';
 import { requestLocalTeamSettings } from '../../services/teamSettingsRequest';
@@ -1291,7 +1291,7 @@ async function runDashboardAction(
       if (!request || !provider || !nativeProviders.includes(provider)) throw new Error('Choose Claude or Antigravity.');
       let providerSignInState;
       switch (request.operation) {
-        case 'signIn': providerSignInState = await startProviderSignIn(provider, () => isProviderBusy(provider)); break;
+        case 'signIn': providerSignInState = await startProviderSignIn(provider, () => isProviderBusy(provider), request.email); break;
         case 'submitCode': providerSignInState = submitProviderSignInCode(provider, request.code); break;
         case 'cancel': providerSignInState = cancelProviderSignIn(provider); break;
         case 'status': providerSignInState = providerSignIn(provider); break;
@@ -2090,10 +2090,11 @@ async function runProviderAccountAction(provider: NativeProvider, id: string, ac
   const label = nativeProviderLabels[provider], done = (message: string) => ({ notice: { level: 'info' as const, message } });
   switch (action) {
     case 'switch': {
-      const account = await switchProviderAccount(provider, id, () => isProviderBusy(provider));
+      const account = await switchProviderAccount(provider, id, () => isProviderBusy(provider), true);
       if (provider === 'claude') clearApiAccountSelection('anthropic');
       return { selectedAccountId: id, ...done(`${label} now uses ${account.email} for new turns.`) };
     }
+    case 'unloadAuth': return done(`${(await unloadProviderAccount(provider, id, () => isProviderBusy(provider))).email} was unloaded and disabled on this PC. Switch to it to use it again.`);
     case 'refresh': return done(`${(await refreshProviderAccount(provider, id)).email} was refreshed.`);
     case 'toggleAccountEnabled': {
       const { accounts } = await readProviderAccounts(provider);
@@ -2113,7 +2114,7 @@ async function runProviderAccountAction(provider: NativeProvider, id: string, ac
     case 'remove':
       if (payload?.confirmed !== true) throw new Error('Confirm removal in the account list before retrying.');
       return done(`Removed ${(await removeProviderAccount(provider, id)).email}.`);
-    default: throw new Error(`${label} accounts support switch, refresh, enable, star, tags and remove.`);
+    default: throw new Error(`${label} accounts support switch, unload, refresh, enable, star, tags and remove.`);
   }
 }
 

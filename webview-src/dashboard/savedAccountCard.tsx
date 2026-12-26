@@ -64,6 +64,26 @@ export function resolveCardPlanBadge(planTypeLabel?: string): "Free" | "Plus" | 
   return undefined;
 }
 
+/** Claude and Antigravity cards name their provider where a ChatGPT card shows its plan. */
+export function resolveProviderPlanBadge(provider: 'claude' | 'antigravity', planTypeLabel?: string): string {
+  const label = provider === 'claude' ? 'Claude' : 'Antigravity', plan = planTypeLabel?.trim();
+  return plan && plan.toLowerCase() !== label.toLowerCase() ? `${label} ${plan}` : label;
+}
+
+const FIRST_SIGN_IN_ID = 'first-sign-in:';
+export const isFirstSignInCard = (account: Pick<DashboardAccountViewModel, 'id'>): boolean => account.id.startsWith(FIRST_SIGN_IN_ID);
+/** The card an enabled provider has before its first account is added. */
+export function firstSignInAccount(provider: 'claude' | 'antigravity'): DashboardAccountViewModel {
+  const label = provider === 'claude' ? 'Claude' : 'Antigravity';
+  return {
+    id: FIRST_SIGN_IN_ID + provider, provider, authMode: 'oauth', displayName: label, email: label, authProviderLabel: label, accountStructureLabel: `${label} login`,
+    workspaceLabel: '', isTeamWorkspace: false, subscriptionText: '', subscriptionTitle: '', planTypeLabel: label, addMethodLabel: label, addedAtLabel: '',
+    isActive: false, switchQueued: false, isCurrentWindowAccount: false, enabled: true, queuePriority: false, tokenRefreshEnabled: false, canRefreshToken: false,
+    showInStatusBar: false, canToggleStatusBar: false, statusToggleTitle: '', hasQuota402: false, healthKind: 'reauthorize', healthLabel: 'Not signed in', dismissedHealth: true,
+    metrics: [{ key: 'hourly', label: '5h', visible: true }, { key: 'weekly', label: 'Weekly', visible: true }]
+  };
+}
+
 export function resolveAccountDateDetail(
   account: Pick<DashboardAccountViewModel, "addedAtLabel" | "loginAt" | "lastQuotaAt" | "lastSelectedAt" | "sessionStartedAt">,
   sort: string | undefined,
@@ -198,7 +218,10 @@ export function SavedAccountCard(props: {
     ? resolveRunningDeviceLabel(runningDeviceDisplay)
     : undefined;
   const compactIdentityBadge = resolveCompactIdentityBadge(runningDeviceLabel);
-  const cardPlanBadge = resolveCardPlanBadge(account.planTypeLabel);
+  const nativeProvider = account.authMode !== 'apiKey' && (account.provider === 'claude' || account.provider === 'antigravity') ? account.provider : undefined;
+  // A provider with no account yet has the same card, with signing in as its only action.
+  const firstSignIn = isFirstSignInCard(account);
+  const cardPlanBadge = nativeProvider ? resolveProviderPlanBadge(nativeProvider, account.planTypeLabel) : resolveCardPlanBadge(account.planTypeLabel);
   const enablementToggleLabel =
     runningOnOtherDevice && !registryOverrideEnabled
       ? resolveClaimedToggleLabel(runningDeviceDisplay, props.lang)
@@ -208,8 +231,8 @@ export function SavedAccountCard(props: {
           ? copy.accountDisableTip
           : copy.accountEnableTip;
   const userIdDisplay = getSensitiveDisplayValue(account.userId, privacyMode, "id", "-");
-  const emailDisplay = getSensitiveDisplayValue(account.email, privacyMode, "email");
-  const backEmailDisplay = getSensitiveDisplayValue(account.email, privacyMode, "email");
+  const emailDisplay = firstSignIn ? account.healthLabel : getSensitiveDisplayValue(account.email, privacyMode, "email");
+  const backEmailDisplay = emailDisplay;
   const selectionLabel = props.selected ? copy.deselectAccount : copy.selectAccount;
   const showReauthorizeButton = resolvePrimaryAccountControl(account) === "reauthorize";
   const [flipped, setFlipped] = useState(false);
@@ -273,7 +296,7 @@ export function SavedAccountCard(props: {
       window.removeEventListener("keydown", closeOnEscape);
     };
   }, [claimPopoverOpen]);
-  const showResyncButton = account.healthKind !== "reauthorize";
+  const showResyncButton = !nativeProvider && account.healthKind !== "reauthorize";
   const isLocked = Boolean(account.autoSwitchLockedUntil && account.autoSwitchLockedUntil > now);
   const lockBadge = isLocked ? <button type="button" class="pill warning saved-lock-badge" aria-label="Auto Switch locked. Show unlock option" aria-expanded={actionsOpen} disabled={props.lockPending || props.connected === false} title={`Auto Switch locked until ${new Date(account.autoSwitchLockedUntil!).toLocaleTimeString()}. Show unlock option.`} onClick={event => { event.stopPropagation(); actionsAnchor.current = event.currentTarget; setActionsOpen(open => !open); }}>🔒 Locked</button> : null;
   const unlockAction = isLocked ? <button type="button" disabled={props.lockPending || props.connected === false} onClick={() => { setActionsOpen(false); onAction('setAutoSwitchLock', account.id, { lockMinutes: 0 }); }}><span aria-hidden="true">◇</span><span>Unlock Auto Switch</span></button> : null;
@@ -298,9 +321,9 @@ export function SavedAccountCard(props: {
         ? props.reloadPromptPending
         : props.unloadAuthPending;
   const accessActionDisabled =
-    props.connected === false || (accessAction === "switch" ? !canRunAccountOnThisPc(account, accessActionPending, registryOverrideEnabled) : accessActionPending);
+    firstSignIn || props.connected === false || (accessAction === "switch" ? !canRunAccountOnThisPc(account, accessActionPending, registryOverrideEnabled) : accessActionPending);
   const runAccessAction = (): void => {
-    onAction(accessAction, accessAction === "unloadAuth" ? undefined : account.id);
+    onAction(accessAction, accessAction === "unloadAuth" && !nativeProvider ? undefined : account.id);
   };
   const cardStateClass = [
     account.isActive ? "active" : "",
@@ -329,7 +352,7 @@ export function SavedAccountCard(props: {
     };
     return priority(left.key) - priority(right.key);
   });
-  const cardMetrics = visibleMetrics.filter((metric) => metric.key === "hourly" || metric.key === "weekly");
+  const cardMetrics = visibleMetrics.filter((metric) => ["hourly", "weekly", "five_hour", "seven_day"].includes(metric.key));
   // A newly switched-in account keeps its previous quota summary until the
   // first refresh for the new session. Do not style that stale snapshot as a
   // live low-quota warning.
@@ -423,9 +446,9 @@ export function SavedAccountCard(props: {
         class="saved-control saved-reauthorize-control"
         icon={renderReauthorizeIcon()}
         iconOnly
-        label={copy.reauthorizeBtn}
+        label={firstSignIn ? `Sign in with ${account.displayName}` : copy.reauthorizeBtn}
         pending={props.reauthorizePending}
-        disabled={props.reauthorizePending}
+        disabled={props.reauthorizePending || firstSignIn && props.connected === false}
         onClick={() => onAction("reauthorize", account.id)}
       />
     ) : (
@@ -455,227 +478,6 @@ export function SavedAccountCard(props: {
 
   if (account.authMode === 'apiKey') return <ApiAccountCard {...props} />;
 
-  if (account.provider === 'claude' || account.provider === 'antigravity') {
-    const providerLabel = account.provider === 'claude' ? 'Claude' : 'Antigravity';
-    const managedBy = account.provider === 'claude' ? 'Claude Code' : 'Antigravity CLI';
-    const subscriptionDetail =
-      account.subscriptionText && account.subscriptionText.trim().toLowerCase() !== providerLabel.toLowerCase()
-        ? account.subscriptionText
-        : undefined;
-    const selectionToggle = (
-      <button
-        class={`saved-select-toggle ${props.selected ? "selected" : ""}`}
-        type="button"
-        aria-pressed={props.selected}
-        aria-label={selectionLabel}
-        title={selectionLabel}
-        onClick={(event) => {
-          stopFlip(event);
-          props.onToggleSelected();
-        }}
-      >
-        <span class="saved-select-toggle-mark" aria-hidden="true"></span>
-      </button>
-    );
-    const providerMeta = (
-      <>
-        <span class="pill plan saved-plan-badge" title={providerLabel}>{providerLabel}</span>
-        {subscriptionDetail ? <span class="saved-credits-line" title={account.subscriptionTitle}>{subscriptionDetail}</span> : null}
-        {account.healthKind !== 'healthy' ? <span class="saved-credits-line" title={account.healthMessage ?? account.healthLabel}>{account.healthLabel}</span> : null}
-        <AccountTagChips tags={account.tags} onEdit={props.onEditTags} />
-      </>
-    );
-    const sortedMetrics = visibleMetrics.slice(0, 2);
-    const metrics = sortedMetrics.length
-      ? sortedMetrics.map((metric) => <MetricRow key={metric.key} metric={metric} lang={props.lang} settings={settings} copy={copy} now={now} />)
-      : props.compactRow
-        ? <span role="status">Quota not reported by {providerLabel}</span>
-        : <div class="quota-empty-placeholder">Quota not reported by {providerLabel}</div>;
-    const offline = props.connected === false;
-    const signedOut = account.healthKind === 'reauthorize';
-    const inUse = account.isActive;
-    const starLabel = account.queuePriority ? `Unstar ${providerLabel} account` : `Star ${providerLabel} account`;
-    const enableLabel = account.enabled ? `Disable ${providerLabel} account` : `Enable ${providerLabel} account`;
-    const switchLabel = inUse ? `Active ${providerLabel} account` : `Switch ${providerLabel} to this account`;
-    const switchDisabled = offline || props.switchPending || inUse || signedOut || !account.enabled;
-    const nativePrimaryControls = (
-      <>
-        <button
-          class={`saved-control saved-queue-priority-toggle ${account.queuePriority ? "is-prioritized" : ""}`}
-          type="button"
-          title={starLabel}
-          aria-label={starLabel}
-          aria-pressed={account.queuePriority}
-          aria-busy={props.queuePriorityPending}
-          disabled={offline || props.queuePriorityPending}
-          onClick={() => onAction('setAccountQueuePriority', account.id, { queuePriority: !account.queuePriority })}
-        >
-          <span aria-hidden="true">{account.queuePriority ? "★" : "☆"}</span>
-        </button>
-        {signedOut ? (
-          <ActionButton
-            class="saved-control saved-reauthorize-control"
-            icon={renderReauthorizeIcon()}
-            iconOnly
-            label={`Sign in to this ${providerLabel} account again`}
-            pending={false}
-            disabled={offline}
-            onClick={() => onAction('reauthorize', account.id)}
-          />
-        ) : (
-          <div class="saved-enabled-control-wrap">
-            <button
-              class={`saved-control saved-enabled-toggle ${account.enabled ? "is-checked" : ""}`}
-              type="button"
-              title={enableLabel}
-              aria-label={enableLabel}
-              aria-pressed={account.enabled}
-              aria-busy={props.enabledPending}
-              disabled={offline || props.enabledPending}
-              onClick={() => onAction('toggleAccountEnabled', account.id, { enabled: !account.enabled })}
-            >
-              {props.enabledPending ? <span class="saved-toggle-spinner" aria-hidden="true"></span> : <span class="saved-enabled-toggle-indicator" aria-hidden="true"><span></span></span>}
-            </button>
-          </div>
-        )}
-      </>
-    );
-    const nativeSecondaryControls = (
-      <>
-        <ActionButton
-          icon={renderSwitchIcon()}
-          iconOnly
-          label={switchLabel}
-          pending={props.switchPending}
-          disabled={switchDisabled}
-          onClick={() => onAction('switch', account.id)}
-        />
-        <ActionButton
-          icon={renderRefreshIcon()}
-          iconOnly
-          label={`Refresh ${providerLabel} quota`}
-          pending={props.refreshPending}
-          disabled={offline || props.refreshPending || signedOut}
-          onClick={() => onAction('refresh', account.id)}
-        />
-        <div class="saved-overflow-wrap" ref={actionsMenuRef}>
-          <button
-            class={`saved-overflow-trigger ${actionsOpen ? "active" : ""}`}
-            type="button"
-            aria-label={moreLabel}
-            aria-haspopup="menu"
-            aria-expanded={actionsOpen}
-            onClick={(event) => {
-              actionsAnchor.current = event.currentTarget;
-              setActionsOpen((open) => !open);
-            }}
-          >
-            •••
-          </button>
-          {actionsOpen
-            ? createPortal(
-                <div
-                  ref={actionsMenuContentRef}
-                  class={`saved-overflow-menu ${props.compactRow ? "saved-table-overflow-menu" : ""} saved-overflow-menu-portal`}
-                  role="menu"
-                  onClick={stopFlip}
-                >
-                  <div class="saved-api-details">
-                    {providerLabel} · {account.healthLabel}<br />
-                    {emailDisplay}<br />
-                    Used by {managedBy}
-                  </div>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={switchDisabled}
-                    onClick={() => {
-                      setActionsOpen(false);
-                      onAction('switch', account.id);
-                    }}
-                  >
-                    {renderSwitchIcon()} <span>{switchLabel}</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={offline || props.refreshPending || signedOut}
-                    onClick={() => {
-                      setActionsOpen(false);
-                      onAction('refresh', account.id);
-                    }}
-                  >
-                    {renderRefreshIcon()} <span>Refresh quota</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={offline}
-                    onClick={() => {
-                      setActionsOpen(false);
-                      onAction('reauthorize', account.id);
-                    }}
-                  >
-                    {renderReauthorizeIcon()} <span>Sign in again</span>
-                  </button>
-                  <button type="button" role="menuitem" disabled={offline || !props.onEditTags} onClick={editTags}><EditTagsIcon /><span>Tags</span></button>
-                  <button
-                    class="danger"
-                    type="button"
-                    role="menuitem"
-                    disabled={offline || props.removePending}
-                    onClick={() => {
-                      setActionsOpen(false);
-                      onAction('remove', account.id);
-                    }}
-                  >
-                    {renderRemoveIcon()} <span>{copy.removeBtn}</span>
-                  </button>
-                </div>,
-                document.body
-              )
-            : null}
-        </div>
-      </>
-    );
-    const cardClass = `saved-card-provider-${account.provider}`;
-    return props.compactRow ? (
-      <article class={`saved-table-row ${cardStateClass} ${cardClass} ${actionsOpen ? "has-open-menu" : ""}`} aria-label={emailDisplay}>
-        <div class="saved-table-identity">
-          {selectionToggle}
-          <div class="saved-table-name-block">
-            <div class="saved-table-name-line">
-              <strong title={emailDisplay}>{emailDisplay}</strong>
-            </div>
-            <div class="saved-table-meta">{providerMeta}</div>
-          </div>
-        </div>
-        <div class="saved-table-metrics">{metrics}</div>
-        <div class="saved-table-actions" onClick={stopFlip}>{nativePrimaryControls}{nativeSecondaryControls}</div>
-      </article>
-    ) : (
-      <article class={`saved-card-container ${cardStateClass} ${cardClass} ${actionsOpen ? "has-open-menu" : ""}`} aria-label={emailDisplay}>
-        <section class={`saved-card saved-card-front ${cardStateClass}`} aria-label={emailDisplay}>
-          <div class="saved-head">
-            <div class="saved-title">
-              <div class="saved-identity-line">
-                <h3>
-                  {selectionToggle}
-                  <span class="saved-title-text" title={emailDisplay}>{emailDisplay}</span>
-                </h3>
-              </div>
-            </div>
-            <div class="saved-top-actions" onClick={stopFlip}>{nativePrimaryControls}</div>
-          </div>
-          <div class="saved-progress">{metrics}</div>
-          <div class="saved-card-footer">
-            <div class="saved-credit-summary">{providerMeta}</div>
-            <div class="saved-actions" onClick={stopFlip}>{nativeSecondaryControls}</div>
-          </div>
-        </section>
-      </article>
-    );
-  }
   if (props.compactRow) {
     return (
       <>
@@ -690,6 +492,7 @@ export function SavedAccountCard(props: {
               class={`saved-select-toggle ${props.selected ? "selected" : ""}`}
               type="button"
               aria-pressed={props.selected}
+              disabled={firstSignIn}
               aria-label={selectionLabel}
               title={selectionLabel}
               onClick={props.onToggleSelected}
@@ -779,7 +582,7 @@ export function SavedAccountCard(props: {
               aria-label={queuePriorityLabel}
               aria-pressed={account.queuePriority}
               aria-busy={props.queuePriorityPending}
-              disabled={props.queuePriorityPending}
+              disabled={props.queuePriorityPending || firstSignIn}
               onClick={() => onAction("setAccountQueuePriority", account.id, { queuePriority: !account.queuePriority })}
             >
               <span aria-hidden="true">{account.queuePriority ? "★" : "☆"}</span>
@@ -798,7 +601,7 @@ export function SavedAccountCard(props: {
               iconOnly
               label={copy.refreshBtn}
               pending={props.refreshPending}
-              disabled={props.refreshPending}
+              disabled={props.refreshPending || firstSignIn}
               onClick={() => onAction("refresh", account.id)}
             />
             <div class="saved-overflow-wrap" ref={actionsMenuRef}>
@@ -806,6 +609,7 @@ export function SavedAccountCard(props: {
                 class={`saved-overflow-trigger ${actionsOpen ? "active" : ""}`}
                 type="button"
                 aria-label={moreLabel}
+                disabled={firstSignIn}
                 aria-expanded={actionsOpen}
                 onClick={event => { actionsAnchor.current = event.currentTarget; setActionsOpen((open) => !open); }}
               >
@@ -819,7 +623,7 @@ export function SavedAccountCard(props: {
                       onClick={stopFlip}
 
                     >
-                      <button
+                      {nativeProvider ? null : <button
                         type="button"
                         disabled={props.exportPending}
                         onClick={() => {
@@ -828,9 +632,9 @@ export function SavedAccountCard(props: {
                         }}
                       >
                         <DownloadIcon /> <span>{exportLabel}</span>
-                      </button>
+                      </button>}
                       {unlockAction}
-                      <button type="button" disabled={!props.onEditTags} onClick={editTags}><EditTagsIcon /><span>Tags</span></button>
+                      <button type="button" disabled={!props.onEditTags || firstSignIn} onClick={editTags}><EditTagsIcon /><span>Tags</span></button>
                       {showResyncButton ? (
                         <button
                           type="button"
@@ -860,7 +664,7 @@ export function SavedAccountCard(props: {
                           <span>{manualTokenRefreshLabel}</span>
                         </button>
                       ) : null}
-                      <button
+                      {nativeProvider ? null : <button
                         type="button"
                         disabled={props.tokenRefreshPending}
                         onClick={() => {
@@ -881,11 +685,11 @@ export function SavedAccountCard(props: {
                           </span>
                         )}
                         <span>{tokenRefreshLabel}</span>
-                      </button>
-                      <button type="button" role="menuitemcheckbox" aria-checked={account.autoResetAllowed === true} title="Allow automatic resets for this account. Global Auto Reset never resets accounts without this permission. Requires Auto Switch." onClick={() => { setActionsOpen(false); onAction('setAccountAutoResetAllowed', account.id, { autoResetAllowed: !account.autoResetAllowed }); }}><span class={`saved-menu-check ${account.autoResetAllowed ? 'is-checked' : ''}`} aria-hidden="true">{account.autoResetAllowed ? '✓' : '○'}</span><span>Allow auto reset</span></button>
+                      </button>}
+                      {nativeProvider ? null : <button type="button" role="menuitemcheckbox" aria-checked={account.autoResetAllowed === true} title="Allow automatic resets for this account. Global Auto Reset never resets accounts without this permission. Requires Auto Switch." onClick={() => { setActionsOpen(false); onAction('setAccountAutoResetAllowed', account.id, { autoResetAllowed: !account.autoResetAllowed }); }}><span class={`saved-menu-check ${account.autoResetAllowed ? 'is-checked' : ''}`} aria-hidden="true">{account.autoResetAllowed ? '✓' : '○'}</span><span>Allow auto reset</span></button>}
                       <button
                         type="button"
-                        disabled={props.detailsPending}
+                        disabled={props.detailsPending || firstSignIn}
                         onClick={() => {
                           setActionsOpen(false);
                           onAction("details", account.id);
@@ -901,7 +705,7 @@ export function SavedAccountCard(props: {
                       <button
                         class="danger"
                         type="button"
-                        disabled={props.removePending}
+                        disabled={props.removePending || firstSignIn}
                         onClick={() => {
                           setActionsOpen(false);
                           onAction("remove", account.id);
@@ -943,6 +747,7 @@ export function SavedAccountCard(props: {
                       class={`saved-select-toggle ${props.selected ? "selected" : ""}`}
                       type="button"
                       aria-pressed={props.selected}
+                      disabled={firstSignIn}
                       aria-label={selectionLabel}
                       title={selectionLabel}
                       onClick={(event) => {
@@ -983,7 +788,7 @@ export function SavedAccountCard(props: {
                   aria-label={queuePriorityLabel}
                   aria-pressed={account.queuePriority}
               aria-busy={props.queuePriorityPending}
-                  disabled={props.queuePriorityPending}
+                  disabled={props.queuePriorityPending || firstSignIn}
                   onClick={() =>
                     onAction("setAccountQueuePriority", account.id, { queuePriority: !account.queuePriority })
                   }
@@ -1070,7 +875,7 @@ export function SavedAccountCard(props: {
                   iconOnly
                   label={copy.refreshBtn}
                   pending={props.refreshPending}
-                  disabled={props.refreshPending}
+                  disabled={props.refreshPending || firstSignIn}
                   onClick={() => onAction("refresh", account.id)}
                 />
                 <div class="saved-overflow-wrap" ref={actionsMenuRef}>
@@ -1078,6 +883,7 @@ export function SavedAccountCard(props: {
                     class={`saved-overflow-trigger ${actionsOpen ? "active" : ""}`}
                     type="button"
                     aria-label={moreLabel}
+                    disabled={firstSignIn}
                     aria-expanded={actionsOpen}
                     onClick={event => { actionsAnchor.current = event.currentTarget; setActionsOpen((open) => !open); }}
                   >
@@ -1091,7 +897,7 @@ export function SavedAccountCard(props: {
                           onClick={stopFlip}
 
                         >
-                          <button
+                          {nativeProvider ? null : <button
                             type="button"
                             disabled={props.exportPending}
                             onClick={() => {
@@ -1100,9 +906,9 @@ export function SavedAccountCard(props: {
                             }}
                           >
                             <DownloadIcon /> <span>{exportLabel}</span>
-                          </button>
+                          </button>}
                           {unlockAction}
-                      <button type="button" disabled={!props.onEditTags} onClick={editTags}><EditTagsIcon /><span>Tags</span></button>
+                      <button type="button" disabled={!props.onEditTags || firstSignIn} onClick={editTags}><EditTagsIcon /><span>Tags</span></button>
                           {showResyncButton ? (
                             <button
                               type="button"
@@ -1132,7 +938,7 @@ export function SavedAccountCard(props: {
                               <span>{manualTokenRefreshLabel}</span>
                             </button>
                           ) : null}
-                          <button
+                          {nativeProvider ? null : <button
                             type="button"
                             disabled={props.tokenRefreshPending}
                             onClick={() => {
@@ -1153,11 +959,11 @@ export function SavedAccountCard(props: {
                               </span>
                             )}
                             <span>{tokenRefreshLabel}</span>
-                          </button>
-                          <button type="button" role="menuitemcheckbox" aria-checked={account.autoResetAllowed === true} title="Allow automatic resets for this account. Global Auto Reset never resets accounts without this permission. Requires Auto Switch." onClick={() => { setActionsOpen(false); onAction('setAccountAutoResetAllowed', account.id, { autoResetAllowed: !account.autoResetAllowed }); }}><span class={`saved-menu-check ${account.autoResetAllowed ? 'is-checked' : ''}`} aria-hidden="true">{account.autoResetAllowed ? '✓' : '○'}</span><span>Allow auto reset</span></button>
+                          </button>}
+                          {nativeProvider ? null : <button type="button" role="menuitemcheckbox" aria-checked={account.autoResetAllowed === true} title="Allow automatic resets for this account. Global Auto Reset never resets accounts without this permission. Requires Auto Switch." onClick={() => { setActionsOpen(false); onAction('setAccountAutoResetAllowed', account.id, { autoResetAllowed: !account.autoResetAllowed }); }}><span class={`saved-menu-check ${account.autoResetAllowed ? 'is-checked' : ''}`} aria-hidden="true">{account.autoResetAllowed ? '✓' : '○'}</span><span>Allow auto reset</span></button>}
                           <button
                             type="button"
-                            disabled={props.detailsPending}
+                            disabled={props.detailsPending || firstSignIn}
                             onClick={() => {
                               setActionsOpen(false);
                               onAction("details", account.id);
@@ -1173,7 +979,7 @@ export function SavedAccountCard(props: {
                           <button
                             class="danger"
                             type="button"
-                            disabled={props.removePending}
+                            disabled={props.removePending || firstSignIn}
                             onClick={() => {
                               setActionsOpen(false);
                               onAction("remove", account.id);

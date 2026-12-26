@@ -477,7 +477,7 @@ export class DashboardPanelController {
     }
     if (
       !collected.remote && result.status === "completed" &&
-      (message.action === "unloadAuth" || result.payload?.reloadScheduled === true)
+      (message.action === "unloadAuth" && !message.accountId || result.payload?.reloadScheduled === true)
     ) {
       scheduleExtensionHostReload(
         (errorMessage) => {

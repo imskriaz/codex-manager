@@ -1212,7 +1212,9 @@ html[data-theme="auto"] body.vscode-light .settings-theme-option.active {
 fieldset.cli-workspace { min-width: 0; margin: 0; padding: 0; border: 0; }
 .dashboard-action-scope { display: contents; }
 .dashboard-offline-overlay { position: fixed; inset: 0; z-index: calc(var(--dashboard-z-action) + 1); display: grid; place-items: center; box-sizing: border-box; padding: 24px; background: color-mix(in srgb, var(--bg-page) 82%, transparent); backdrop-filter: blur(5px); }
-.dashboard-offline-overlay .dashboard-connection-recovery { box-sizing: border-box; }
+.dashboard-offline-overlay .saved-overflow-trigger:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.dashboard-connection-recovery { box-sizing: border-box; }
 .cli-review-detail > header svg { flex: 0 0 auto; width: 13px; height: 13px; color: var(--accent); }
 .cli-review-detail > header strong { overflow: hidden; font-size: calc(10px * var(--dashboard-text-scale, 1)); text-overflow: ellipsis; white-space: nowrap; }
 .cli-review-detail > header small { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; }
@@ -20498,8 +20500,6 @@ html[data-theme] body .dashboard-content .saved-card.active:not(.quota-exhausted
 .account-flow-stage { display: flex; align-items: center; gap: 8px; font-size: calc(12px * var(--dashboard-text-scale, 1)); color: var(--text-secondary); }
 .account-flow-stage > :first-child { padding: 3px 8px; border-radius: 20px; color: var(--text-primary); background: color-mix(in srgb, var(--accent-blue) 15%, var(--bg-surface)); font-weight: 700; }
 .account-flow-methods { display: grid; gap: 8px; min-width: 0; }
-.provider-sign-in-prompt { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 12px; }
-.provider-sign-in-prompt > span { flex: 1 1 220px; min-width: 0; }
 .account-flow-actions a.modal-primary-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; text-decoration: none; }
 .account-flow-method, .account-flow-file {
   position: relative; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 10px;
@@ -20597,18 +20597,6 @@ html[data-theme] body .dashboard-content .saved-card.active:not(.quota-exhausted
   gap: 3px;
 }
 
-
-/* Native provider cards share the saved-account layout while retaining provider identity. */
-.saved-card-provider-claude .saved-card,
-.saved-table-row.saved-card-provider-claude {
-  --saved-card-glow-rgb: 217, 119, 87;
-  --saved-card-selected-border: #d97757;
-}
-.saved-card-provider-antigravity .saved-card,
-.saved-table-row.saved-card-provider-antigravity {
-  --saved-card-glow-rgb: 128, 90, 213;
-  --saved-card-selected-border: #8b5cf6;
-}
 
 .dashboard-connection-recovery {
   box-sizing: border-box;

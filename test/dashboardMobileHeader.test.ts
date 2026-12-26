@@ -70,12 +70,13 @@ it('keeps Account Center selectors beside search without repeating the Overview 
   expect(source).not.toContain('More account actions');
 });
 
-it('sizes menu popover icons and matches native provider cards to the saved card controls', () => {
+it('sizes menu popover icons and gives every provider the one saved account card', () => {
   const css = readFileSync('media/webview/quotaSummary.css', 'utf8');
   expect(css).toContain('.workspace-menu-popover button > svg { width: 14px; height: 14px; flex: 0 0 14px; }');
+  expect(css).not.toContain('saved-card-provider-');
   const card = readFileSync('webview-src/dashboard/savedAccountCard.tsx', 'utf8');
-  expect(card).toContain('icon={renderSwitchIcon()}');
-  expect(card).toContain('const managedBy = account.provider === \'claude\' ? \'Claude Code\' : \'Antigravity CLI\';');
+  expect(card.match(/class=\{`saved-card-container /g)).toHaveLength(1);
+  expect(card.match(/class=\{`saved-table-row /g)).toHaveLength(1);
   expect(card).toContain('metricKey === "five_hour" ? "hourly" : metricKey === "seven_day" ? "weekly" : metricKey');
 });
 

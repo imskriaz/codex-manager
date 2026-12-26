@@ -2938,7 +2938,7 @@ export class WebDashboardServer implements vscode.Disposable {
         error: result.errorMessage
       });
       reloadAfterResponse = vscode.env.appHost !== "node" &&
-        result.status === "completed" && (message.action === "unloadAuth" || result.payload?.reloadScheduled === true);
+        result.status === "completed" && (message.action === "unloadAuth" && !message.accountId || result.payload?.reloadScheduled === true);
     } else if (message.type === "dashboard:setting") {
       try {
         if (!(await handleDashboardSettingUpdate(message.key, message.value))) {
@@ -4610,7 +4610,7 @@ export class WebDashboardServer implements vscode.Disposable {
       );
       if (
         vscode.env.appHost !== "node" && result.status === "completed" &&
-        (message.action === "unloadAuth" || result.payload?.reloadScheduled === true)
+        (message.action === "unloadAuth" && !message.accountId || result.payload?.reloadScheduled === true)
       ) {
         scheduleExtensionHostReload(
           (errorMessage) => {

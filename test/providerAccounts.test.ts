@@ -17,7 +17,7 @@ vi.mock('../src/services/nativeLogins', async original => {
     writeAntigravitySecret: async (secret: string | undefined) => { fake.applied.push(secret); fake.google = fake.rejectApply && secret ? 'someone@else.test' : secret?.replace('secret:', ''); } };
 });
 
-import { cancelProviderSignIn, markProviderQuotaRejected, nativeAccountProvider, nextProviderAccount, prepareProviderTurn, providerCanContinue, providerModelsAvailable, providerQuotaExhausted, providerSignIn, readProviderAccounts, recordProviderQuota, refreshProviderAccount, removeProviderAccount, setProviderAccountEnabled, setProviderAccountPriority, startProviderSignIn, submitProviderSignInCode, switchProviderAccount } from '../src/services/providerAccounts';
+import { unloadProviderAccount, cancelProviderSignIn, markProviderQuotaRejected, nativeAccountProvider, nextProviderAccount, prepareProviderTurn, providerCanContinue, providerModelsAvailable, providerQuotaExhausted, providerSignIn, readProviderAccounts, recordProviderQuota, refreshProviderAccount, removeProviderAccount, setProviderAccountEnabled, setProviderAccountPriority, startProviderSignIn, submitProviderSignInCode, switchProviderAccount } from '../src/services/providerAccounts';
 import { claudeLoginFiles } from '../src/services/nativeLogins';
 import { readProviderAccountSecret, saveProviderAccountSecret } from '../src/storage/sqliteProviderAccounts';
 import { configureSqliteStateStore, SqliteStateStore } from '../src/storage/sqliteState';
@@ -170,6 +170,7 @@ const signInScript = (email: string) => `
 const fs = require('fs'), path = require('path');
 console.log('visit: https://evil.example/steal ');
 console.log("If the browser didn't open, visit: https://claude.com/cai/oauth/authorize?state=1 ");
+fs.writeFileSync(path.join(__dirname, 'args.json'), JSON.stringify(process.argv.slice(2)));
 process.stdin.once('data', data => {
   if (!String(data).includes('good-code')) process.exit(1);
   const home = process.env.CLAUDE_CONFIG_DIR;
@@ -202,6 +203,28 @@ it('reports a wrong code and a cancelled sign-in, and uses the first account at 
   await startProviderSignIn('claude', idle); submitProviderSignInCode('claude', 'good-code'); await finish();
   expect(activeClaude()).toBe('only@example.test');
 }, 30_000);
+
+it('asks for the chosen account and says when the browser returned another or a saved one', async () => {
+  useClaude('active@example.test'); await readProviderAccounts('claude');
+  fake.script = path.join(fake.root, 'claude.js'); writeFileSync(fake.script, signInScript('active@example.test'));
+  await expect(startProviderSignIn('claude', idle, '--console@example.test')).rejects.toThrow(/full email/);
+  await startProviderSignIn('claude', idle, 'wanted@example.test'); submitProviderSignInCode('claude', 'good-code'); await finish();
+  expect(JSON.parse(readFileSync(path.join(fake.root, 'args.json'), 'utf8')).slice(-2)).toEqual(['--email', 'wanted@example.test']);
+  expect(providerSignIn('claude')?.message).toMatch(/signed in as active@example\.test, not wanted@example\.test\. active@example\.test was already saved/);
+  expect((await readProviderAccounts('claude')).accounts).toHaveLength(1);
+}, 20_000);
+
+it('unloads the active login, keeps it saved, and a manual switch brings it back enabled', async () => {
+  const { first, second } = await twoClaudeAccounts();
+  await expect(unloadProviderAccount('claude', second, () => true)).rejects.toThrow(/turn is running/);
+  await expect(unloadProviderAccount('claude', first, idle)).rejects.toThrow(/no longer the active/);
+  expect(activeClaude()).toBe('second@example.test');
+  expect(await unloadProviderAccount('claude', second, idle)).toMatchObject({ enabled: false });
+  expect(activeClaude()).toBeUndefined();
+  expect((await readProviderAccounts('claude')).accounts).toHaveLength(2);
+  expect(await switchProviderAccount('claude', second, idle, true)).toMatchObject({ enabled: true });
+  expect(activeClaude()).toBe('second@example.test');
+});
 
 it('restores an Antigravity login that an interrupted sign-in left out', async () => {
   fake.google = 'one@example.test';

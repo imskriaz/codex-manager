@@ -72,11 +72,11 @@ Quota recovery uses the fixed provider order **Codex -> Claude -> Antigravity** 
 
 ### Claude and Antigravity accounts
 
-Choose **Add account > Sign in with Claude** or **Sign in with Antigravity**, open the link, and paste the code the page shows. Manager also lists the login each CLI already uses. Signing in to another Claude account does not affect the active one. Antigravity keeps one login per Windows user, so Manager saves it, signs in to the new account, then puts the previous login back; saved Antigravity accounts need Windows.
+Choose **Add account > Sign in with Claude** or **Sign in with Antigravity**, create the link, open it, and paste the code the page shows. The page uses the account your browser is already signed in to; to add another, switch account there or open the copied link in a private window. Manager also lists the login each CLI already uses. Signing in to another Claude account does not affect the active one. Antigravity keeps one login per Windows user, so Manager saves it, signs in to the new account, then puts the previous login back; saved Antigravity accounts need Windows.
 
 Each provider's CLI has one active login. **Switch** saves it and writes the chosen account's login in its place, so the CLI, and any other app that uses that login, moves to that account too. Wait for the provider's running turns to finish first. With Auto Switch on, a new turn leaves an account that is disabled or out of quota: starred accounts go first, then the one with the most quota left.
 
-Logins are stored in Manager's local database, as ChatGPT logins are, and are not included in encrypted sync. Claude quota refreshes for every saved account. Antigravity reports quota only for the active login. To remove the active account, switch to another first or sign out with the provider's CLI. Models are hidden when all of a provider's accounts are disabled.
+Logins are stored in Manager's local database, as ChatGPT logins are, and are not included in encrypted sync. Claude quota refreshes for every saved account. Antigravity reports quota only for the active login. To remove the active account, unload it or switch to another first. **Unload** signs the provider's CLI out, keeps the login saved, and disables the account until you switch to it again. Models are hidden when all of a provider's accounts are disabled.
 
 ## MCP and delegation
 

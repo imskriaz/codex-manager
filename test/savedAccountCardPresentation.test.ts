@@ -3,6 +3,9 @@ import { readFileSync } from "fs";
 import {
   resolveCardHealthReason,
   resolveCardPlanBadge,
+  resolveProviderPlanBadge,
+  firstSignInAccount,
+  isFirstSignInCard,
   resolveAccountDateDetail,
   resolveClaimPopoverText,
   resolveCompactIdentityBadge,
@@ -36,12 +39,21 @@ describe("saved account card presentation", () => {
     expect(resolveAccountDateDetail(account, 'last-used', 'zh')).toMatch(/^最近使用: /);
     expect(resolveAccountDateDetail(account, 'last-used', 'zh-hant')).toMatch(/^最近使用: /);
   });
+  it("names the provider on Claude and Antigravity cards and gives a first sign-in the same card", () => {
+    expect(resolveProviderPlanBadge("claude", "Max")).toBe("Claude Max");
+    expect(resolveProviderPlanBadge("antigravity", "Antigravity")).toBe("Antigravity");
+    const card = firstSignInAccount("claude");
+    expect(isFirstSignInCard(card)).toBe(true);
+    expect(isFirstSignInCard({ id: `claude:${"a".repeat(64)}` })).toBe(false);
+    expect(resolvePrimaryAccountControl(card)).toBe("reauthorize");
+    expect(card.metrics.map(metric => metric.label)).toEqual(["5h", "Weekly"]);
+  });
   it("keeps unrelated card actions enabled while one action is pending", () => {
     const source = readFileSync("webview-src/dashboard/savedAccountCard.tsx", "utf8");
     expect(source).not.toContain("disabled={props.busy");
     expect(source).toContain("disabled={props.enabledPending}");
     expect(source).toContain("disabled={props.consumeResetCreditPending}");
-    expect(source).toContain("disabled={props.removePending}");
+    expect(source).toContain("disabled={props.removePending || firstSignIn}");
     expect(source).toContain("account, accessActionPending, registryOverrideEnabled");
   });
 
@@ -100,7 +112,7 @@ describe("saved account card presentation", () => {
     expect(table).toContain("{cardPlanBadge}");
     expect(styles).not.toMatch(/\.dashboard-view-cards \.accounts-grid\s*{[^}]*(?:grid-auto-rows:\s*1fr|align-items:\s*stretch)/s);
     expect(cardView).toContain("cardMetrics.map");
-    expect(source).toContain('metric.key === "hourly" || metric.key === "weekly"');
+    expect(source).toContain(`["hourly", "weekly", "five_hour", "seven_day"].includes(metric.key)`);
     expect(styles).toMatch(/\.saved-identity-line h3\s*{[^}]*flex-wrap:\s*nowrap/s);
     expect(styles).toMatch(/\.saved-identity-line h3\s*{[^}]*overflow:\s*hidden/s);
   });

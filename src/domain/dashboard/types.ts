@@ -752,7 +752,7 @@ export interface DashboardOAuthSessionDescriptor {
 
 export interface DashboardActionPayload {
   /** Sign in to a Claude or Antigravity account. `code` is the one-time code the sign-in page shows. */
-  providerAccountRequest?: { provider: 'claude' | 'antigravity'; operation: 'signIn' | 'status' | 'submitCode' | 'cancel'; code?: string };
+  providerAccountRequest?: { provider: 'claude' | 'antigravity'; operation: 'signIn' | 'status' | 'submitCode' | 'cancel'; code?: string; /** Fills in the account on the provider's sign-in page. */ email?: string };
   runtimeRequest?: { provider: WorkspaceSessionProvider; operation: 'check' | 'checkUpdate' | 'enable' | 'update' };
   codexModelRequest?: { operation: 'save' | 'load' | 'test'; ids?: string; expected?: string; model?: string };
   apiAccount?: import('../apiAccounts').ApiAccountInput;

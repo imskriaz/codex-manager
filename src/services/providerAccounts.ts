@@ -30,7 +30,7 @@ type Driver = {
   changed(): Promise<void>;
   /** `saved` is given for a login that is not active. The CLI can renew it even when the check fails, so `keep` always gets the latest. */
   usage(saved?: { secret: string; keep: (secret: string) => void }): Promise<{ quota?: ProviderAccountQuota; subscriptionType?: string }>;
-  signIn(profile: string): Promise<SignInCommand>;
+  signIn(profile: string, email?: string): Promise<SignInCommand>;
   /** Set when signing in cannot be isolated, so the active login is saved and restored around it. */
   sharedLogin: boolean;
   /** Reads the login a finished sign-in created. */
@@ -72,11 +72,11 @@ const drivers: Record<NativeProvider, Driver> = {
         }
       });
     },
-    signIn: async profile => {
+    signIn: async (profile, email) => {
       const executable = await resolveClaudeCliExecutable();
       if (!executable) throw new Error('Claude Code was not found on this host. Enable the Claude module in Settings > Workspace to install it.');
       const script = /\.(?:c|m)?js$/i.test(executable);
-      return { executable: script ? process.execPath : executable, args: [...(script ? [executable] : []), 'auth', 'login', '--claudeai'],
+      return { executable: script ? process.execPath : executable, args: [...(script ? [executable] : []), 'auth', 'login', '--claudeai', ...(email ? ['--email', email] : [])],
         env: { ...claudeProfileEnvironment(profile), BROWSER: noBrowser() }, hosts: ['claude.com', 'claude.ai', 'platform.claude.com'] };
     },
     signedIn: profile => readClaudeLogin(claudeLoginFiles(profile))
@@ -199,11 +199,12 @@ async function overrideLogin(provider: NativeProvider, target: ProviderAccount):
   }
 }
 
-export async function switchProviderAccount(provider: NativeProvider, id: string, busy: () => boolean): Promise<ProviderAccount> {
+/** `manual` is a choice made on the dashboard: it may pick a disabled account, which is enabled once the switch succeeded. */
+export async function switchProviderAccount(provider: NativeProvider, id: string, busy: () => boolean, manual = false): Promise<ProviderAccount> {
   const label = nativeProviderLabels[provider];
   return lock(provider, 'account switch', async () => {
     const account = requireAccount(provider, id);
-    if (!account.enabled) throw new Error(`${account.email} is disabled. Enable it before switching to it.`);
+    if (!account.enabled && !manual) throw new Error(`${account.email} is disabled. Enable it before switching to it.`);
     const { currentId } = await readProviderAccounts(provider, true);
     if (currentId !== id) {
       // A running CLI can renew its own login and write it over the new one.
@@ -211,7 +212,24 @@ export async function switchProviderAccount(provider: NativeProvider, id: string
       await overrideLogin(provider, account);
       await drivers[provider].changed().catch(error => console.warn(`[codexManager] ${label} models will refresh later`, error));
     }
-    return edit(provider, id, { lastSelectedAt: Date.now(), error: undefined });
+    return edit(provider, id, { lastSelectedAt: Date.now(), error: undefined, ...(manual ? { enabled: true } : {}) });
+  });
+}
+
+/** Signs the provider's CLI out on this PC. The login stays saved, and the account is disabled until it is chosen again, as when unloading ChatGPT. */
+export async function unloadProviderAccount(provider: NativeProvider, id: string, busy: () => boolean): Promise<ProviderAccount> {
+  const driver = drivers[provider], label = nativeProviderLabels[provider];
+  return lock(provider, 'unload', async () => {
+    const account = requireAccount(provider, id);
+    if ((await readProviderAccounts(provider, true)).currentId !== id) throw new Error(`${account.email} is no longer the active ${label} login. Refresh the dashboard.`);
+    if (busy()) throw new Error(`A ${label} turn is running. Wait for it to finish or stop it, then unload.`);
+    const login = await driver.capture();
+    if (!login || identityId(provider, login.identity) !== id) throw new Error(`The active ${label} login could not be saved, so nothing was unloaded. Retry in a moment.`);
+    keepLogin(provider, login);
+    await driver.apply(undefined);
+    const unloaded = edit(provider, id, { enabled: false });
+    await driver.changed().catch(error => console.warn(`[codexManager] ${label} models will refresh later`, error));
+    return unloaded;
   });
 }
 
@@ -250,7 +268,7 @@ export function setProviderAccountTags(provider: NativeProvider, id: string, tag
 export async function removeProviderAccount(provider: NativeProvider, id: string): Promise<ProviderAccount> {
   return lock(provider, 'account removal', async () => {
     const account = requireAccount(provider, id), { currentId } = await readProviderAccounts(provider, true);
-    if (id === currentId) throw new Error(`${account.email} is the active ${nativeProviderLabels[provider]} login on this PC. Switch to another account first, or sign out with \`${provider === 'claude' ? 'claude auth logout' : 'agy logout'}\`.`);
+    if (id === currentId) throw new Error(`${account.email} is the active ${nativeProviderLabels[provider]} login on this PC. Unload it or switch to another account first.`);
     deleteProviderAccount(storage(), account);
     return account;
   });
@@ -316,7 +334,9 @@ async function restoreInterruptedSignIn(provider: NativeProvider): Promise<void>
 }
 
 /** Resolves once the sign-in link is ready. The rest runs in the background and is read with `providerSignIn`. */
-export async function startProviderSignIn(provider: NativeProvider, busy: () => boolean): Promise<ProviderSignIn> {
+export async function startProviderSignIn(provider: NativeProvider, busy: () => boolean, email?: unknown): Promise<ProviderSignIn> {
+  const wanted = typeof email === 'string' && email.trim() ? email.trim() : undefined;
+  if (wanted && !/^[^\s@-][^\s@]{0,127}@[^\s@]{1,190}$/.test(wanted)) throw new Error('Enter a full email address, or leave it empty.');
   const running = signIns.get(provider);
   if (running?.state.status === 'waiting') return running.state;
   const driver = drivers[provider], label = nativeProviderLabels[provider];
@@ -326,7 +346,7 @@ export async function startProviderSignIn(provider: NativeProvider, busy: () => 
   let ready!: () => void;
   const started = new Promise<void>(resolve => { ready = resolve; });
   const work = () => withProfile(async profile => {
-    const store = storage(), command = await driver.signIn(profile);
+    const store = storage(), command = await driver.signIn(profile, wanted);
     let previous: ProviderAccount | undefined;
     if (driver.sharedLogin) {
       if (busy()) throw new Error(`A ${label} turn is running. Wait for it to finish or stop it, then sign in.`);
@@ -338,6 +358,7 @@ export async function startProviderSignIn(provider: NativeProvider, busy: () => 
       await runSignIn(entry, command, ready);
       const login = await driver.signedIn(profile);
       if (!login) throw new Error(`${label} finished without a confirmed login. Try signing in again.`);
+      const known = readProviderAccount(store, provider, identityId(provider, login.identity));
       const account = keepLogin(provider, login)!;
       edit(provider, account.id, { enabled: true, error: undefined });
       const current = await driver.current(true);
@@ -345,7 +366,11 @@ export async function startProviderSignIn(provider: NativeProvider, busy: () => 
       if (restore) await driver.apply(readProviderAccountSecret(store, previous!));
       else if (!current) await driver.apply(login.secret);
       entry.state = { ...entry.state, status: 'completed', accountId: account.id, url: undefined,
-        message: restore || current && identityId(provider, current) !== account.id ? `${account.email} was added. Switch to it whenever you want to use it.` : `${account.email} is signed in and active.` };
+        message: [
+          wanted && wanted.toLowerCase() !== account.email.toLowerCase() ? `You signed in as ${account.email}, not ${wanted}.` : '',
+          known ? `${account.email} was already saved, so its login was renewed. To add another account, switch account on the sign-in page or use a private window.`
+            : restore || current && identityId(provider, current) !== account.id ? `${account.email} was added. Switch to it whenever you want to use it.` : `${account.email} is signed in and active.`
+        ].filter(Boolean).join(' ') };
     } catch (error) {
       if (previous) await driver.apply(readProviderAccountSecret(store, previous));
       if (previous) store.set(PENDING, provider, undefined);

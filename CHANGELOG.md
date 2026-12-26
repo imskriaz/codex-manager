@@ -1,4 +1,6 @@
 # Changelog
+## 4.1.3
+- Use the one account card for ChatGPT, Claude and Antigravity, including Unload, account info and quota sorting. Show an enabled provider with no account as a card instead of a banner. Wait for you to create a sign-in link, let you name the Claude account to add, and say when the browser returned another or an already saved one.
 ## 4.1.2
 - Clear a completed goal as soon as its turn ends instead of a minute later. Close the More menu on an immediate Escape.
 ## 4.1.1
@@ -79,9 +81,7 @@
 ## 3.0.7
 - Keep runtime module controls on one row. Show numbered capacity tags with a one-hour failure window, preserve capacity ordering and switch guards, and limit the switch threshold slider to 1–10.
 - Use compact icon controls for file downloads, editing, and saving.
-- Simplify session headers by removing the app-install shortcut and hiding the workspace-tools toggle in VS Code.
-- Rename right-panel tabs to Info and Accounts and remove the duplicate Information heading.
-- Wait for delayed VS Code Workspace sidebar initialization and allow retrying without a window reload.
+- Simplify session headers by removing the app-install shortcut and hiding the workspace-tools toggle in VS Code. Rename right-panel tabs to Info and Accounts and remove the duplicate Information heading. Wait for delayed VS Code Workspace sidebar initialization and allow retrying without a window reload.
 ## 3.0.6
 - Add a Codex-free Workspace sidebar, independently update and verify Codex and Claude runtimes, merge system and session details into Information, and prefer live model catalogs over unverified fallbacks. Preserve runtime selections changed during updates, verify versions before saving readiness atomically, and refresh status after disconnects or uncertain updates. Keep Queue text-only. Present Information as compact icon rows in responsive columns, with System, Session, and Repository groups expanded by default. Browser storage remembers each group's open or closed state, and icons retain accessible field names.
 ## 3.0.5

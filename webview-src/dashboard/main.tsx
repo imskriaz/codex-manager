@@ -92,7 +92,7 @@ import {
   ApiWorkspace
 } from "./panels";
 import { AddAccountModal } from './addAccountFlow';
-import { SavedAccountCard } from "./savedAccountCard";
+import { SavedAccountCard, firstSignInAccount } from "./savedAccountCard";
 import { createInitialState, reducer, visibleDashboardSnapshot } from "./state";
 import { resolveDashboardThemeFromMedia } from "./theme";
 import { createDashboardToastController, scheduleDashboardToastDismiss, type DashboardToast, type DashboardLocalNotice } from "./toast";
@@ -2335,6 +2335,8 @@ function App() {
       return;
     }
     if (action === "reauthorize" && accountId) {
+      const firstSignIn = (snapshot.providersNeedingSignIn ?? []).find(provider => firstSignInAccount(provider).id === accountId);
+      if (firstSignIn) { setProviderSignIn({ provider: firstSignIn }); return; }
       const account = accountsForAction.find((candidate) => candidate.id === accountId);
       if (account?.authMode !== 'apiKey' && (account?.provider === 'claude' || account?.provider === 'antigravity')) {
         setProviderSignIn({ provider: account.provider, email: account.email, targetDeviceId });
@@ -2384,6 +2386,12 @@ function App() {
     sendAction("exportBackup");
   };
 
+  // Providers without an account follow the active ones, so signing in is not hidden below every saved account.
+  const gridAccounts = (() => {
+    if (selectedPeer && !selectedPeer.local || uiPreferences.filter !== 'all' || uiPreferences.accountSearch || uiPreferences.accountTag) return sortedAccounts;
+    const firstIdle = sortedAccounts.findIndex(account => !account.isActive), at = firstIdle < 0 ? sortedAccounts.length : firstIdle;
+    return [...sortedAccounts.slice(0, at), ...(snapshot.providersNeedingSignIn ?? []).map(firstSignInAccount), ...sortedAccounts.slice(at)];
+  })();
   const renderSavedAccount = (account: DashboardAccountViewModel, compactRow: boolean) => (
     <SavedAccountCard
                   key={account.id}
@@ -2398,7 +2406,7 @@ function App() {
                   busy={state.pendingActions.some(request => request.action === "switch")}
                   lockPending={isActionPending('setAutoSwitchLock', account.id)}
                   connected={(!isBrowserDashboard || !connectionUnavailable) && selectedPeer?.connected !== false}
-                  unloadAuthPending={isActionPending("unloadAuth")}
+                  unloadAuthPending={isActionPending("unloadAuth", account.provider === "claude" || account.provider === "antigravity" ? account.id : undefined)}
                   reloadPromptPending={isActionPending("reloadPrompt", account.id)}
                   switchPending={isActionPending("switch", account.id)}
                   reauthorizePending={isActionPending("reauthorize", account.id)}
@@ -2654,7 +2662,7 @@ function App() {
     <ModalShell open title={`Sign in with ${signInProviderLabels[providerSignIn.provider]}`} closeLabel={snapshot.copy.closeModal} className="dashboard-modal-compact account-flow-dialog" closeOnBackdrop={false} onClose={() => setProviderSignIn(undefined)}>
       <div class="account-flow">
         {providerSignIn.email ? <p class="account-flow-identity">{getSensitiveDisplayValue(providerSignIn.email, state.privacyMode, 'email', '')}</p> : null}
-        <ProviderSignInForm provider={providerSignIn.provider} connected={!connectionUnavailable && !selectedPeerOffline} targetDeviceId={providerSignIn.targetDeviceId} sendAction={sendAction} onDone={() => setProviderSignIn(undefined)} />
+        <ProviderSignInForm provider={providerSignIn.provider} email={providerSignIn.email} connected={!connectionUnavailable && !selectedPeerOffline} targetDeviceId={providerSignIn.targetDeviceId} sendAction={sendAction} onDone={() => setProviderSignIn(undefined)} />
       </div>
     </ModalShell>
   ) : null;
@@ -2861,17 +2869,11 @@ function App() {
                 </div>
               </>}
             </div>
-            {(!selectedPeer || selectedPeer.local ? snapshot.providersNeedingSignIn ?? [] : []).map(provider => (
-              <div key={provider} class="account-flow-feedback is-warning provider-sign-in-prompt" role="status">
-                <span><strong>{signInProviderLabels[provider]} is enabled but not signed in.</strong> Sign in to add its account and use its models.</span>
-                <button type="button" class="modal-primary-btn" disabled={connectionUnavailable} onClick={() => setProviderSignIn({ provider })}>Sign in</button>
-              </div>
-            ))}
             <div class="accounts-grid">
-              {sortedAccounts.map((account) => (
+              {gridAccounts.map((account) => (
                 renderSavedAccount(account, view === "list")
               ))}
-              {sortedAccounts.length === 0 ? (
+              {gridAccounts.length === 0 ? (
                 <div class="accounts-empty-filter">{resolveUiText("noResults", snapshot.lang)}</div>
               ) : null}
             </div>

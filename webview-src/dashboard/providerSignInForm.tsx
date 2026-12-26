@@ -9,10 +9,11 @@ type Operation = 'signIn' | 'status' | 'submitCode' | 'cancel';
 const POLL_MS = 2_000;
 
 /** One sign-in flow for every provider with its own CLI login: open the official page, then paste the code it shows. */
-export function ProviderSignInForm(props: { provider: SignInProvider; connected: boolean; targetDeviceId?: string; sendAction: SendAction; onBack?: () => void; onDone: () => void }) {
+export function ProviderSignInForm(props: { provider: SignInProvider; /** Set when signing in to a saved account again. */ email?: string; connected: boolean; targetDeviceId?: string; sendAction: SendAction; onBack?: () => void; onDone: () => void }) {
   const label = signInProviderLabels[props.provider];
   const [signIn, setSignIn] = useState<ProviderSignIn>();
   const [code, setCode] = useState('');
+  const [email, setEmail] = useState(props.email ?? '');
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -23,13 +24,13 @@ export function ProviderSignInForm(props: { provider: SignInProvider; connected:
   latest.current = { props, signIn };
   const run = (operation: Operation, value?: string) => {
     const { sendAction, provider, targetDeviceId } = latest.current.props;
-    const id = sendAction('manageProviderAccount', undefined, { providerAccountRequest: { provider, operation, ...(value ? { code: value } : {}) }, targetDeviceId, automatic: operation === 'status' });
+    const id = sendAction('manageProviderAccount', undefined, { providerAccountRequest: { provider, operation, ...(value ? operation === 'signIn' ? { email: value } : { code: value } : {}) }, targetDeviceId, automatic: operation === 'status' });
     if (id) requests.current.set(id, operation);
     return Boolean(id);
   };
   const start = () => {
     setError(''); setSignIn(undefined); setCode(''); setSubmitted(false);
-    setStarting(run('signIn'));
+    setStarting(run('signIn', props.provider === 'claude' ? email.trim() : undefined));
   };
   const waiting = signIn?.status === 'waiting';
 
@@ -53,7 +54,6 @@ export function ProviderSignInForm(props: { provider: SignInProvider; connected:
       if (next.status === 'failed') setError(next.message || `${label} sign-in did not finish. Try again.`);
     };
     window.addEventListener('message', receive);
-    if (latest.current.props.connected) start();
     return () => {
       window.removeEventListener('message', receive);
       if (latest.current.signIn?.status === 'waiting') run('cancel');
@@ -75,7 +75,7 @@ export function ProviderSignInForm(props: { provider: SignInProvider; connected:
     <div class="account-flow-actions"><button type="button" class="modal-primary-btn" onClick={props.onDone}>Done</button></div>
   </>;
   return <>
-    <p>{waiting ? `Open the official ${label} page, sign in with the account you want to add, then paste the code it shows.` : starting ? `Preparing the official ${label} sign-in page…` : `Create a link to sign in with your ${label} account. Accounts you already added stay saved.`}</p>
+    <p>{waiting ? `The ${label} page uses the account your browser is already signed in to. To add a different one, switch account on that page or open the copied link in a private window.` : starting ? `Preparing the official ${label} sign-in page…` : `Create a sign-in link, then choose the ${label} account to add. Accounts you already added stay saved.`}</p>
     {!props.connected ? <p class="account-flow-feedback is-warning" role="status">Offline. Reconnect to continue.</p> : null}
     {error ? <p class="account-flow-feedback is-error" role="alert">{error}</p> : null}
     {waiting && signIn?.url ? <>
@@ -89,7 +89,10 @@ export function ProviderSignInForm(props: { provider: SignInProvider; connected:
         <div class="account-flow-actions"><button class="modal-primary-btn" type="submit" disabled={!props.connected || submitted || !code.trim()}>{submitted ? 'Verifying…' : 'Verify and connect'}</button></div>
       </form>
       <p class="account-flow-wait" role="status"><span class="account-flow-dot" aria-hidden="true" />{submitted ? 'Checking the code' : 'Waiting for the code'}</p>
-    </> : <div class="account-flow-actions"><button class="modal-primary-btn" type="button" disabled={starting || !props.connected} onClick={start}>{starting ? 'Creating link…' : error ? 'Try again' : 'Create sign-in link'}</button></div>}
+    </> : <form class="account-flow-fields" onSubmit={event => { event.preventDefault(); if (!starting && props.connected) start(); }}>
+      {props.provider === 'claude' ? <label>Account email (optional)<input class="modal-input" type="email" autoComplete="off" spellcheck={false} value={email} disabled={starting} onInput={event => setEmail(event.currentTarget.value)} /></label> : null}
+      <div class="account-flow-actions"><button class="modal-primary-btn" type="submit" disabled={starting || !props.connected}>{starting ? 'Creating link…' : error ? 'Try again' : 'Create sign-in link'}</button></div>
+    </form>}
     {props.onBack ? <div class="account-flow-footer"><button type="button" class="account-flow-back" onClick={props.onBack}>← Methods</button></div> : null}
   </>;
 }

@@ -230,7 +230,7 @@ export const groups = {
     addAccount: a('Start account sign-in. The user completes it.'),
     importCurrent: a('Import the login Codex uses now.'),
     inspectCurrentAuth: a('Check the login Codex uses now.'),
-    unloadAuth: a('Remove the active Codex login from this PC.'),
+    unloadAuth: a('Remove the active login from this PC and disable its account. Without accountId this is the Codex login; give accountId for a Claude or Antigravity account.'),
     reloadPrompt: a('Reload Codex after an account change.', 'confirmed forceReload'),
     prepareOAuthSession: a('Prepare a sign-in.'),
     startOAuthAutoFlow: a('Open the prepared sign-in in the browser.', 'oauthSessionId!'),

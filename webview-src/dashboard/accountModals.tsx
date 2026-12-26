@@ -174,7 +174,7 @@ export function AccountInfoModal(props: {
     >
       {account ? <>
         <div class="account-info-grid">
-          <InfoRow label={copy.workspace} value={account.workspaceLabel} />
+          <InfoRow label={copy.workspace} value={account.workspaceLabel || "—"} />
           <InfoRow label={copy.subscription} value={account.subscriptionText} title={account.subscriptionTitle} />
           <InfoRow label={copy.addedBy} value={account.addMethodLabel} />
           <InfoRow label={copy.created} value={account.addedAtLabel} />

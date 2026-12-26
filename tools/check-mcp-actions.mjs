@@ -174,9 +174,11 @@ try {
     await act('setAccountTags', { tags: ['work'] }, accountId(saved));
     assert.deepEqual([(await account(saved)).queuePriority, (await account(saved)).tags], [true, ['work']]);
     await act('toggleAccountEnabled', { enabled: false }, accountId(saved));
-    await refuses(act('switch', {}, accountId(saved)), /disabled/);
-    await act('toggleAccountEnabled', { enabled: true }, accountId(saved));
+    await act('unloadAuth', {}, accountId(active));
+    assert.deepEqual([(await account(active)).isActive, (await account(active)).enabled], [false, false]);
+    await act('switch', {}, accountId(active));
     await act('switch', {}, accountId(saved));
+    assert.equal((await account(saved)).enabled, true, 'Choosing a disabled account by hand enables it');
     assert.equal(JSON.parse(await readFile(path.join(profile, '.claude.json'), 'utf8')).oauthAccount.emailAddress, saved);
     assert.equal(JSON.parse(await readFile(path.join(profile, '.credentials.json'), 'utf8')).mcpOAuth.keep, true);
     assert.equal((await account(saved)).isActive, true);

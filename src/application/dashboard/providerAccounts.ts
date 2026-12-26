@@ -7,6 +7,8 @@ import { cachedClaudeConnection, discoverClaudeModels } from '../../services/cla
 import { getSqliteStateStore } from '../../storage/sqliteState';
 import { waitWithin } from '../../utils/concurrency';
 
+/** The keys ChatGPT accounts use, so every card sorts, filters and averages the same windows. */
+const metricKeys: Record<string, string> = { five_hour: 'hourly', seven_day: 'weekly' };
 const metricLabels: Record<string, string> = { five_hour: '5h', seven_day: 'Weekly', usage: 'Usage' };
 
 function viewModel(provider: NativeProvider, state: ProviderAccountState, account: ProviderAccountState['accounts'][number]): DashboardAccountViewModel {
@@ -24,7 +26,7 @@ function viewModel(provider: NativeProvider, state: ProviderAccountState, accoun
     healthLabel: signedOut ? 'Sign in again' : account.error ? 'Check failed' : exhausted ? 'Quota exhausted' : current ? 'Signed in on this PC' : 'Login saved',
     healthMessage: signedOut ? `Sign in to ${account.email} again to use it.` : account.error, dismissedHealth: false, lastQuotaAt: account.quota?.checkedAt,
     metrics: (account.quota?.limits ?? []).filter(limit => limit.usedPercent !== undefined || metricLabels[limit.kind] && limit.kind !== 'usage').map(limit => ({
-      key: limit.kind, label: metricLabels[limit.kind] ?? limit.kind.replace(/^seven_day_/, 'Weekly ').replace(/_/g, ' '),
+      key: metricKeys[limit.kind] ?? limit.kind, label: metricLabels[limit.kind] ?? limit.kind.replace(/^seven_day_/, 'Weekly ').replace(/_/g, ' '),
       percentage: limit.usedPercent === undefined || limit.resetsAt && limit.resetsAt * 1000 <= now ? undefined : Math.max(0, 100 - limit.usedPercent), resetAt: limit.resetsAt, visible: true }))
   };
 }

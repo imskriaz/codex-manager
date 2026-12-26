@@ -62,6 +62,9 @@ try {
     const shot = name => page.screenshot({ path: path.join(output, `provider-accounts-${name}-${width}.png`), fullPage: true });
     const card = name => page.locator('article').filter({ hasText: `${name}@example.test` }).first();
     const signIn = async (dialog, code) => {
+      const create = dialog.getByRole('button', { name: /Create sign-in link|Try again/ });
+      await create.waitFor(); assert.equal(await dialog.getByRole('link', { name: 'Open sign-in' }).count(), 0, 'Nothing starts before it is asked for');
+      await create.click();
       const link = dialog.getByRole('link', { name: 'Open sign-in' }); await link.waitFor();
       assert.equal(await link.getAttribute('href'), 'https://claude.com/cai/oauth/authorize?state=invented');
       await dialog.getByLabel('Code from the sign-in page').fill(code);
@@ -76,7 +79,6 @@ try {
       const dialog = first ? page.locator('.account-flow').first() : page.getByRole('dialog', { name: 'Add account' });
       await dialog.getByRole('button', { name: /Sign in with Claude/ }).click();
       await signIn(dialog, 'wrong'); await dialog.getByRole('alert').waitFor(); await shot('wrong-code');
-      await dialog.getByRole('button', { name: 'Try again' }).click();
       await signIn(dialog, `ok-${names[0]}`); await page.getByText(`${names[0]}@example.test`).first().waitFor(); await shot('added');
       await dialog.getByRole('button', { name: 'Done' }).click({ timeout: 3_000 }).catch(error => { if (!first) throw error; });
       await card(names[0]).waitFor();
@@ -89,21 +91,27 @@ try {
     });
     await step('star, disable, enable', async () => {
       const target = card(names[1]);
-      await target.getByRole('button', { name: 'Star Claude account' }).click(); await target.getByRole('button', { name: 'Unstar Claude account' }).waitFor();
-      await target.getByRole('button', { name: 'Disable Claude account' }).click(); await target.getByRole('button', { name: 'Enable Claude account' }).waitFor();
-      assert.ok(await target.getByRole('button', { name: 'Switch Claude to this account' }).isDisabled());
-      await target.getByRole('button', { name: 'Enable Claude account' }).click(); await target.getByRole('button', { name: 'Disable Claude account' }).waitFor();
+      const star = target.locator('.saved-queue-priority-toggle'), toggle = target.locator('.saved-enabled-toggle'), pressed = (control, value) => page.waitForFunction(([element, value]) => element.getAttribute('aria-pressed') === value, [control, value]);
+      await star.click(); await pressed(await star.elementHandle(), 'true');
+      await toggle.click(); await pressed(await toggle.elementHandle(), 'false');
+      await toggle.click(); await pressed(await toggle.elementHandle(), 'true');
     });
     await step('switch', async () => {
-      await card(names[1]).getByRole('button', { name: 'Switch Claude to this account' }).click();
-      await card(names[1]).getByRole('button', { name: 'Active Claude account' }).waitFor();
+      const access = card(names[1]).locator('.saved-actions button').first();
+      await access.click(); await page.locator('article.active').filter({ hasText: `${names[1]}@example.test` }).waitFor();
       assert.equal(await activeEmail(), `${names[1]}@example.test`);
       await page.waitForTimeout(400); await shot('cards');
     });
+    await step('unload and switch back', async () => {
+      const access = card(names[1]).locator('.saved-actions button').first();
+      await access.click(); await page.waitForFunction(() => !document.querySelector('article.active'));
+      await access.click(); await page.locator('article.active').filter({ hasText: `${names[1]}@example.test` }).waitFor();
+      assert.equal(await activeEmail(), `${names[1]}@example.test`);
+    });
     await step('menu and remove', async () => {
       const target = card(names[0]);
-      await target.getByRole('button', { name: /more/i }).click(); await page.getByRole('menuitem', { name: 'Sign in again' }).waitFor(); await shot('menu');
-      await page.locator('.saved-overflow-menu').getByRole('menuitem', { name: /remove/i }).click();
+      await target.getByRole('button', { name: /more/i }).click(); await page.locator('.saved-overflow-menu').getByRole('button', { name: /account info/i }).waitFor(); await shot('menu');
+      await page.locator('.saved-overflow-menu').getByRole('button', { name: /remove/i }).click();
       await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click();
       await card(names[0]).waitFor({ state: 'detached' });
     });
