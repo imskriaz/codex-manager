@@ -1,18 +1,6 @@
-const $ = selector => document.querySelector(selector);
-const send = message => chrome.runtime.sendMessage(message);
-$('#open').onclick = () => send({ type: 'dashboard:open', path: '/workspace' });
-$('#settings').onclick = () => send({ type: 'dashboard:openSettings' });
-document.querySelectorAll('[data-path]').forEach(button => { button.onclick = () => send({ type: 'dashboard:open', path: button.dataset.path }); });
-const result = await send({ type: 'connection:check' });
-$('#status').textContent = result?.result?.ok ? 'Connected' : result?.result?.status === 401 ? 'Sign in required' : 'Dashboard offline';
-$('#status').className = result?.result?.ok ? 'ok' : 'warning';
-if (result?.result?.ok) {
-  const settings = await send({ type: 'settings:get' });
-  try {
-    const response = await fetch(`${settings.settings.origin}/api/state`, { headers: settings.settings.token ? { Authorization: `Bearer ${settings.settings.token}` } : {}, cache: 'no-store' });
-    const state = await response.json();
-    const accounts = Array.isArray(state.accounts) ? state.accounts.length : 0;
-    const sessions = Array.isArray(state.cliSessions) ? state.cliSessions.filter(item => item.status === 'running').length : 0;
-    document.querySelector('#summary').textContent = `${accounts} account${accounts === 1 ? '' : 's'} · ${sessions} running`;
-  } catch { document.querySelector('#summary').textContent = 'Dashboard connected'; }
-}
+import { permissionPattern, readOrigin } from './shared.js';
+const frame=document.querySelector('#workspace'), connection=document.querySelector('#connection'), status=document.querySelector('#status'), connect=document.querySelector('#connect'), openTab=document.querySelector('#open-tab'); let origin,timer,revision=0;
+async function loadWorkspace(){const current=++revision;clearTimeout(timer);frame.hidden=true;frame.removeAttribute('src');connection.hidden=false;connect.hidden=true;status.textContent='Connecting…';const address=await readOrigin();const allowed=await chrome.permissions.contains({origins:[permissionPattern(address)]});if(current!==revision)return;origin=address;const url=new URL('/workspace',origin);openTab.href=url.href;if(!allowed){status.textContent='Connect to your dashboard.';connect.hidden=false;return;}frame.src=url.href;timer=setTimeout(()=>{status.textContent='Workspace unavailable. Open it in a tab.'},10000);}
+window.addEventListener('message',event=>{if(event.source!==frame.contentWindow||event.origin!==origin||event.data?.type!=='codex-manager:sidebar-ready')return;clearTimeout(timer);connection.hidden=true;frame.hidden=false;});
+connect.addEventListener('click',async()=>{try{if(await chrome.permissions.request({origins:[permissionPattern(origin)]}))await loadWorkspace();else status.textContent='Dashboard access declined.'}catch{status.textContent='Could not connect. Retry.'}});
+document.querySelector('#settings').addEventListener('click',()=>void chrome.runtime.openOptionsPage());document.querySelector('#reload').addEventListener('click',()=>void loadWorkspace());chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes.dashboardOrigin)void loadWorkspace()});void loadWorkspace();

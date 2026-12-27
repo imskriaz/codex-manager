@@ -1,7 +1,3 @@
-const $ = selector => document.querySelector(selector);
-const settings = await chrome.runtime.sendMessage({ type: 'settings:get' });
-$('#origin').value = settings.settings.origin;
-$('#token').value = settings.settings.token;
-$('#notifications').checked = settings.settings.notificationsEnabled;
-$('#form').onsubmit = async event => { event.preventDefault(); const result = await chrome.runtime.sendMessage({ type: 'settings:save', origin: $('#origin').value, token: $('#token').value, notifications: $('#notifications').checked }); $('#message').textContent = result.ok ? 'Saved.' : result.error; };
-$('#openSettings').onclick = () => chrome.runtime.sendMessage({ type: 'dashboard:openSettings' });
+import { normalizeOrigin, permissionPattern, readOrigin, RELEASE_URL } from './shared.js';
+const form=document.querySelector('#settings-form'),input=document.querySelector('#origin'),status=document.querySelector('#status');input.value=await readOrigin();document.querySelector('#version').textContent=`Version ${chrome.runtime.getManifest().version}`;document.querySelector('#updates').href=RELEASE_URL;
+form.addEventListener('submit',async event=>{event.preventDefault();const submit=form.querySelector('button');submit.disabled=true;try{const origin=normalizeOrigin(input.value);if(!(await chrome.permissions.request({origins:[permissionPattern(origin)]}))){status.textContent='Dashboard access declined.';return}const previous=await readOrigin();await chrome.storage.local.set({dashboardOrigin:origin});if(permissionPattern(previous)!==permissionPattern(origin))await chrome.permissions.remove({origins:[permissionPattern(previous)]});input.value=origin;status.textContent='Dashboard address saved.'}catch(error){status.textContent=error.message}finally{submit.disabled=false}});

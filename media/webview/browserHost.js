@@ -345,6 +345,7 @@
       return;
     }
     if (message?.type === "dashboard:ready" || message?.type === "dashboard:retry-connection") {
+      if (message.type === "dashboard:ready" && window.parent !== window) window.parent.postMessage({ type: "codex-manager:sidebar-ready" }, "*");
       dashboardReady = true;
       const manual = message.type === "dashboard:retry-connection";
       if (manual && retryInFlight) return retryInFlight;

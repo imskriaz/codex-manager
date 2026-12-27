@@ -8,7 +8,7 @@ const manifest = JSON.parse(readFileSync(resolve(root, 'manifest.json'), 'utf8')
 describe('Chrome extension 5.0.0', () => {
   it('uses MV3 and exposes the Chrome side panel', () => {
     expect(manifest.manifest_version).toBe(3);
-    expect(manifest.version).toBe('5.0.0');
+    expect(manifest.version).toBe('1.0.0');
     expect(manifest.side_panel).toEqual({ default_path: 'sidepanel.html' });
     expect(manifest.background).toMatchObject({ service_worker: 'background.js', type: 'module' });
     expect(manifest.options_page).toBe('options.html');
@@ -18,9 +18,10 @@ describe('Chrome extension 5.0.0', () => {
     const sidepanel = readFileSync(resolve(root, 'sidepanel.html'), 'utf8');
     const options = readFileSync(resolve(root, 'options.html'), 'utf8');
     const background = readFileSync(resolve(root, 'background.js'), 'utf8');
+    const shared = readFileSync(resolve(root, 'shared.js'), 'utf8');
     expect(sidepanel).toContain('sidepanel.js');
     expect(options).toContain('options.js');
-    expect(background).toContain('chrome.storage.local');
-    expect(background).toContain('STORAGE_KEYS.token');
+    expect(shared).toContain('chrome.storage.local');
+    expect(background).toContain('onMessageExternal');
   });
 });
