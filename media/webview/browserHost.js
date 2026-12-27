@@ -538,6 +538,11 @@
     if (!isRealtimeOpen()) connectRealtime();
     void loadSnapshot().catch(() => undefined);
   });
+  if (window.location.ancestorOrigins?.[0] === sidebarOrigin) {
+    window.setInterval(() => {
+      if (document.visibilityState === "visible") void loadSnapshot().catch(() => undefined);
+    }, 5_000);
+  }
   publishStatus("connecting");
   connectRealtime();
 })();
