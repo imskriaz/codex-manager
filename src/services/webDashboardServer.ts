@@ -161,6 +161,7 @@ import {
 const WEB_DASHBOARD_PORT = Number(process.env["CODEX_MANAGER_PORT"] ?? 39875);
 const LEGACY_PASSWORD_SECRET_KEY = "codexManager.webDashboard.passwordHash.v1";
 const SESSION_COOKIE = "codex_dashboard_session";
+const CHROME_SIDEBAR_ORIGIN = 'chrome-extension://jmhanhkmiocbhjkikhmnobcbmokfjldm';
 // Browsers cap persistent cookies at 400 days; renew on authenticated requests.
 const SESSION_COOKIE_MAX_AGE_SECONDS = 400 * 24 * 60 * 60;
 const MAX_LOGIN_ATTEMPTS = 8;
@@ -1119,14 +1120,14 @@ export class WebDashboardServer implements vscode.Disposable {
     }
     const isDashboardPage = isWebDashboardPagePath(path) || path === '/login' || path === '/logout';
     const frameAncestors = isDashboardPage ? "'self'" : "'none'";
-    const extensionFrameOrigin = 'chrome-extension://jmhanhkmiocbhjkikhmnobcbmokfjldm';
-    const allowedFrameAncestors = isDashboardPage ? `${frameAncestors} ${extensionFrameOrigin}` : frameAncestors;
+    const sidebarDocument = isDashboardPage && path !== '/logout' && request.headers['sec-fetch-dest'] === 'iframe';
+    const allowedFrameAncestors = sidebarDocument ? `'self' ${CHROME_SIDEBAR_ORIGIN}` : frameAncestors;
     const configuredCloudflaredOrigin = normalizeCloudflaredDomain(
       this.settingsStore.getDashboardSettings().cloudflaredDomain ?? ""
     );
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("X-Content-Type-Options", "nosniff");
-    if (!isDashboardPage) response.setHeader("X-Frame-Options", "DENY");
+    if (!sidebarDocument) response.setHeader("X-Frame-Options", isDashboardPage ? "SAMEORIGIN" : "DENY");
     // Keep same-origin form POSTs from becoming Origin: null in Chromium.
     response.setHeader("Referrer-Policy", isDashboardPage ? "same-origin" : "no-referrer");
     response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
@@ -2608,8 +2609,7 @@ export class WebDashboardServer implements vscode.Disposable {
 
   private renewSessionCookie(request: http.IncomingMessage, response: http.ServerResponse, token = readDashboardSessionToken(request)): void {
     if (!token || this.sessions.get(token) !== 0) return;
-    const forwardedHttps = isForwardedHttpsRequest(request);
-    response.setHeader("Set-Cookie", `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=${forwardedHttps ? 'None' : 'Strict'}; Path=/; Max-Age=${SESSION_COOKIE_MAX_AGE_SECONDS}${forwardedHttps ? '; Secure' : ''}`);
+    response.setHeader("Set-Cookie", `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_COOKIE_MAX_AGE_SECONDS}${isForwardedHttpsRequest(request) ? '; Secure' : ''}`);
   }
 
   private async rememberSession(token: string, expiresAt: number, credential?: string, office?: OfficeUser): Promise<void> {
@@ -5099,7 +5099,7 @@ export function readDashboardRequestBody(request: http.IncomingMessage, maxBytes
 
 function loginPage(configured: boolean, error = "", returnPath = "/", username = ""): string {
   const action = `/login?returnTo=${encodeURIComponent(normalizeWebDashboardReturnPath(returnPath))}`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><meta name="theme-color" content="#0b1220"><title>Sign in · Codex Manager</title><link rel="icon" href="/assets/codex.svg" type="image/svg+xml"><link rel="manifest" href="/manifest.webmanifest"><style>${BASE_CSS}</style></head><body><main class="login-shell"><section class="login-card" aria-labelledby="login-title"><div class="login-brand"><span class="login-brand-mark" aria-hidden="true">CM</span><span>Codex Manager</span></div>${configured ? `<div class="login-heading"><p class="login-kicker">YOUR WORKSPACE</p><h1 id="login-title">Welcome back</h1><p id="login-hint">Sign in to continue to your dashboard.</p></div><form class="login-form" method="post" action="${action}"><div class="login-field"><label for="dashboard-username">Email</label><input id="dashboard-username" name="username" type="text" inputmode="email" autocomplete="username" autocapitalize="none" spellcheck="false" value="${escapeHtml(username)}" maxlength="254" autofocus required></div><div class="login-field"><label for="dashboard-password">Password</label><input id="dashboard-password" name="password" type="password" autocomplete="current-password" aria-describedby="login-hint" required></div><button type="submit">Sign in</button></form>${error ? `<div class="error" role="alert">${escapeHtml(error)}</div>` : ""}<p class="login-footer">Codex Manager &middot; Workspace access</p>` : `<div class="login-heading"><p class="login-kicker">SETUP REQUIRED</p><h1 id="login-title">Dashboard locked</h1><p>Set a shared password in General settings to enable dashboard access.</p></div>`}</section></main></body></html>`;
+  return `<!doctype html><html lang="en" data-dashboard-host="login"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><meta name="theme-color" content="#0b1220"><title>Sign in · Codex Manager</title><link rel="icon" href="/assets/codex.svg" type="image/svg+xml"><link rel="manifest" href="/manifest.webmanifest"><style>${BASE_CSS}</style></head><body><main class="login-shell"><section class="login-card" aria-labelledby="login-title"><div class="login-brand"><span class="login-brand-mark" aria-hidden="true">CM</span><span>Codex Manager</span></div>${configured ? `<div class="login-heading"><p class="login-kicker">YOUR WORKSPACE</p><h1 id="login-title">Welcome back</h1><p id="login-hint">Sign in to continue to your dashboard.</p></div><form class="login-form" method="post" action="${action}"><div class="login-field"><label for="dashboard-username">Email</label><input id="dashboard-username" name="username" type="text" inputmode="email" autocomplete="username" autocapitalize="none" spellcheck="false" value="${escapeHtml(username)}" maxlength="254" autofocus required></div><div class="login-field"><label for="dashboard-password">Password</label><input id="dashboard-password" name="password" type="password" autocomplete="current-password" aria-describedby="login-hint" required></div><button type="submit">Sign in</button></form>${error ? `<div class="error" role="alert">${escapeHtml(error)}</div>` : ""}<p class="login-footer">Codex Manager &middot; Workspace access</p>` : `<div class="login-heading"><p class="login-kicker">SETUP REQUIRED</p><h1 id="login-title">Dashboard locked</h1><p>Set a shared password in General settings to enable dashboard access.</p></div>`}</section></main><script src="/assets/browserHost.js"></script></body></html>`;
 }
 
 function versionPublicAssets(html: string, version: string): string {

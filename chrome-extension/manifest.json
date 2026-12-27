@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
   "name": "Codex Manager",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Keep your existing Codex Manager Workspace open in Chrome's side panel.",
   "minimum_chrome_version": "116",
-  "permissions": ["storage", "sidePanel", "alarms"],
+  "permissions": ["storage", "sidePanel"],
+  "host_permissions": ["https://api.github.com/*"],
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmbvMJkAGNdTw/ebFO7JpowHGIGmRwdTK5qUB0qXj/oNFSNEJziEkoPV3ShG/EMdyH4KiUYs4THDHl4GIcQiMuy2Ca2DMTg7uK2+UixiXMOOb2FY9PZ7/V1SQaPkW24U6K7SQpjsZop9Sc7BUF9yP6Pg4jppC/EKY9qqeDQWf3cJZdKkiK0uKaMPcSXQJyJUtEnFYgaiX3D0Zmz5j93d3cvJQdF3NiWpiFx8cDybSINmA/tYMtgT0inwtWu+OQMLCgTs1kE0Kg36sxVbmj55RK/1QJLSwKJxttlrKFWLi+XCU/QrSbKvvBr25x9O3N+Oa4chEaiUISsnL/6lBf20gOwIDAQAB",
   "optional_host_permissions": ["http://localhost/*", "http://127.0.0.1/*", "https://*/*"],
   "background": {"service_worker":"background.js","type":"module"},

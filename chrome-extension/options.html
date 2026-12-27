@@ -1,1 +1,40 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Codex Manager sidebar settings</title><link rel="stylesheet" href="ui.css"></head><body><main class="options"><header class="options-brand"><img src="icons/icon-128.png" alt=""><div><h1>Codex Manager</h1><p>Chrome sidebar</p></div></header><section class="panel"><h2>Dashboard connection</h2><p class="muted">Use the same address you open in your browser. Sign-in stays in Codex Manager.</p><form id="settings-form"><label for="origin">Dashboard address</label><input type="url" id="origin" required placeholder="https://codex.madebydevs.com"><button type="submit">Save address</button><p id="status" role="status"></p></form></section><section class="panel"><h2>Updates</h2><p id="version" class="muted"></p><p id="update-status" role="status">Checking for updates…</p><a id="updates" target="_blank" rel="noreferrer">View extension releases ↗</a></section></main><script type="module" src="options.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Codex Manager settings</title><link rel="stylesheet" href="ui.css">
+</head>
+<body>
+  <main class="options">
+    <header class="options-brand">
+      <img src="icons/icon-128.png" alt="">
+      <div><h1>Sidebar settings</h1><p>Codex Manager</p></div>
+    </header>
+    <section class="panel" aria-labelledby="connection-title">
+      <h2 id="connection-title">Dashboard</h2>
+      <form id="settings-form">
+        <label for="origin">Address</label>
+        <div class="address-row">
+          <input type="url" id="origin" required placeholder="https://codex.madebydevs.com" autocomplete="url">
+          <button class="primary" type="submit">Save</button>
+        </div>
+        <p id="status" role="status"></p>
+      </form>
+    </section>
+    <section class="panel" aria-labelledby="updates-title">
+      <div class="section-heading"><h2 id="updates-title">Updates</h2><span id="version"></span></div>
+      <p id="update-status" role="status">Checking…</p>
+      <div class="update-actions">
+        <button id="check-update" type="button">Check GitHub</button>
+        <a id="download-update" class="primary" hidden>Download update</a>
+        <a id="updates" target="_blank" rel="noreferrer">Release notes ↗</a>
+      </div>
+      <details id="update-help" hidden>
+        <summary>Apply the update</summary>
+        <p>Extract the ZIP over the existing extension folder. In <code>chrome://extensions</code>, select Reload for Codex Manager.</p>
+      </details>
+    </section>
+  </main>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

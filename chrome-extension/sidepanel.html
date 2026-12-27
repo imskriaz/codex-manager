@@ -1,1 +1,24 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Codex Manager sidebar</title><link rel="stylesheet" href="ui.css"></head><body class="sidebar"><header><img src="icons/icon-128.png" alt=""><strong>Codex Manager</strong><button type="button" id="reload" title="Reload Workspace" aria-label="Reload Workspace">↻</button><a id="open-tab" target="_blank" rel="noreferrer" title="Open in tab" aria-label="Open in tab">↗</a><button type="button" id="settings" title="Sidebar settings" aria-label="Sidebar settings">⚙</button></header><div class="connection" id="connection" role="status"><p id="status">Connecting…</p><button type="button" id="connect" hidden>Connect</button></div><iframe id="workspace" title="Codex Manager Workspace" hidden sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads" allow="clipboard-write *; microphone *"></iframe><script type="module" src="sidepanel.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Codex Manager sidebar</title><link rel="stylesheet" href="ui.css">
+</head>
+<body class="sidebar">
+  <header class="sidebar-toolbar">
+    <img src="icons/icon-128.png" alt=""><strong>Codex Manager</strong>
+    <button type="button" id="reload" title="Reload Workspace" aria-label="Reload Workspace">↻</button>
+    <a id="open-tab" target="_blank" rel="noreferrer" title="Open in tab" aria-label="Open in tab">↗</a>
+    <button type="button" id="settings" title="Sidebar settings" aria-label="Sidebar settings">⚙</button>
+  </header>
+  <div class="connection" id="connection">
+    <p id="status" role="status">Connecting…</p>
+    <button type="button" id="connect" class="primary" hidden>Connect</button>
+    <button type="button" id="retry" hidden>Retry</button>
+  </div>
+  <iframe id="workspace" title="Codex Manager Workspace" hidden
+    sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"
+    allow="clipboard-write 'src'; microphone 'src'"></iframe>
+  <script type="module" src="sidepanel.js"></script>
+</body>
+</html>

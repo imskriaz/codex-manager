@@ -1,4 +1,11 @@
 (() => {
+  const notifySidebar = (type) => {
+    if (window.parent && window.parent !== window) window.parent.postMessage({ type }, "chrome-extension://jmhanhkmiocbhjkikhmnobcbmokfjldm");
+  };
+  if (typeof document !== "undefined" && document.documentElement?.dataset?.dashboardHost === "login") {
+    notifySidebar("codex-manager:sidebar-login");
+    return;
+  }
   let realtimeSocket;
   let connectingSocket;
   let handshakeTimer;
@@ -345,7 +352,7 @@
       return;
     }
     if (message?.type === "dashboard:ready" || message?.type === "dashboard:retry-connection") {
-      if (message.type === "dashboard:ready" && window.parent !== window) window.parent.postMessage({ type: "codex-manager:sidebar-ready" }, "*");
+      if (message.type === "dashboard:ready") notifySidebar("codex-manager:sidebar-ready");
       dashboardReady = true;
       const manual = message.type === "dashboard:retry-connection";
       if (manual && retryInFlight) return retryInFlight;

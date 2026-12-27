@@ -31,7 +31,7 @@ import type { DashboardAccountViewModel } from "../src/domain/dashboard/types";
 import * as sessionMetadata from "../src/services/codexSessionResume";
 import { normalizeCloudflaredDomain } from "../src/presentation/dashboard/settings";
 
-it('permits only same-origin dashboard frames and retains authentication and private response headers', async () => {
+it('allows the Chrome sidebar on dashboard iframe navigations and preserves private response headers', async () => {
   let authorized = true;
   const server = Object.assign(Object.create(WebDashboardServer.prototype), {
     settingsStore: { getDashboardSettings: () => ({}) },
@@ -46,12 +46,12 @@ it('permits only same-origin dashboard frames and retains authentication and pri
       const response = { statusCode: 200, setHeader: (key: string, value: string) => headers.set(key.toLowerCase(), value), end: (value?: string) => { body = value ?? ''; } };
       // API response bodies are covered elsewhere; inspect their denied frame policy before authorization.
       if (path === '/api/state') authorized = false;
-      await server.handle({ method: 'GET', url: path, headers: { host: '127.0.0.1:39875' }, socket: { remoteAddress: '127.0.0.1' } }, response);
+      await server.handle({ method: 'GET', url: path, headers: { host: '127.0.0.1:39875', 'sec-fetch-dest': 'iframe' }, socket: { remoteAddress: '127.0.0.1' } }, response);
       authorized = authenticated;
       const dashboard = path !== '/api/state' && path !== '/missing';
-      expect(headers.get('x-frame-options') ?? null).toBe(dashboard ? null : 'DENY');
-      expect(headers.get('content-security-policy')).toContain(`frame-ancestors '${dashboard ? 'self' : 'none'}'`);
-      if (dashboard) expect(headers.get('content-security-policy')).toContain('chrome-extension://jmhanhkmiocbhjkikhmnobcbmokfjldm');
+      const sidebar = dashboard && path !== '/logout';
+      expect(headers.get('x-frame-options')).toBe(sidebar ? undefined : dashboard ? 'SAMEORIGIN' : 'DENY');
+      expect(headers.get('content-security-policy')).toContain(`frame-ancestors '${dashboard ? 'self' : 'none'}'${sidebar ? ' chrome-extension://jmhanhkmiocbhjkikhmnobcbmokfjldm' : ''};`);
       expect(headers.get('content-security-policy')).toContain("form-action 'self'");
       expect(headers.get('content-security-policy')).toContain("manifest-src 'self'");
       expect(headers.get('cache-control')).toBe('no-store');

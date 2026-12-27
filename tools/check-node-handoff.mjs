@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, cp, writeFile } from "node:fs/promises";
 import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -99,6 +99,74 @@ async function stop() {
 }
 const timings = {};
 let first;
+async function checkChromeSidebar() {
+  const { chromium } = await import('playwright');
+  const { execFileSync } = await import('node:child_process');
+  const http = await import('node:http');
+  const https = await import('node:https');
+  const key = path.join(root, 'sidebar-test.key');
+  const cert = path.join(root, 'sidebar-test.pem');
+  execFileSync(process.env.OPENSSL_COMMAND || (process.platform === 'win32' ? 'C:/Program Files/Git/usr/bin/openssl.exe' : 'openssl'),
+    ['req', '-x509', '-newkey', 'rsa:2048', '-keyout', key, '-out', cert, '-days', '1', '-nodes', '-subj', '/CN=localhost',
+     '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1'], { stdio: 'ignore' });
+  const proxy = https.createServer({ key: await readFile(key), cert: await readFile(cert) }, (request, response) => {
+    const headers = { ...request.headers, host: 'dashboard.example', 'x-forwarded-proto': 'https' };
+    if (headers.origin === testOrigin) headers.origin = 'https://dashboard.example';
+    const upstream = http.request(origin + request.url, { method: request.method, headers }, reply => {
+      response.writeHead(reply.statusCode, reply.headers);
+      reply.pipe(response);
+    });
+    upstream.on('error', () => response.writeHead(502).end());
+    request.pipe(upstream);
+  });
+  await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
+  const testOrigin = 'https://127.0.0.1:' + proxy.address().port;
+  const extension = path.join(root, 'chrome-extension');
+  await cp(path.join(project, 'chrome-extension'), extension, { recursive: true });
+  const manifestPath = path.join(extension, 'manifest.json');
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  // Grant access to the disposable host without a native permission dialog.
+  manifest.host_permissions.push('https://127.0.0.1/*');
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  let context;
+  try {
+    context = await chromium.launchPersistentContext(path.join(root, 'chrome-profile'), {
+      channel: 'chromium', headless: true, ignoreHTTPSErrors: true, viewport: { width: 390, height: 780 },
+      args: ['--ignore-certificate-errors', `--disable-extensions-except=${extension}`, `--load-extension=${extension}`]
+    });
+    const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
+    const extensionOrigin = 'chrome-extension://' + new URL(worker.url()).hostname;
+    const behavior = await worker.evaluate(() => chrome.sidePanel.getPanelBehavior());
+    assert.equal(behavior.openPanelOnActionClick, true);
+    await worker.evaluate(address => chrome.storage.local.set({ dashboardOrigin: address }), testOrigin);
+    const settings = await context.newPage();
+    await settings.route('https://api.github.com/repos/**', route => route.fulfill({ json: {
+      tag_name: 'v1.0.10', assets: [{ name: 'codex-manager-chrome-1.0.10.zip', browser_download_url: 'https://github.com/imskriaz/codex-manager-chrome-extension/releases/download/v1.0.10/codex-manager-chrome-1.0.10.zip' }]
+    } }));
+    await settings.goto(extensionOrigin + '/options.html');
+    await settings.getByRole('link', { name: 'Download update' }).waitFor();
+    assert.equal(await settings.getByRole('status').filter({hasText: 'Version 1.0.10 available.'}).count(), 1);
+    const sidebar = await context.newPage();
+    await sidebar.goto(extensionOrigin + '/sidepanel.html');
+    const workspace = sidebar.frameLocator('#workspace');
+    await workspace.getByRole('button', { name: 'Sign in' }).waitFor();
+    const tab = await context.newPage();
+    await tab.goto(testOrigin + '/login');
+    await tab.getByLabel('Email').fill('manager-test');
+    await tab.getByLabel('Password').fill(password);
+    await Promise.all([tab.waitForURL(testOrigin + '/'), tab.getByRole('button', { name: 'Sign in' }).click()]);
+    await sidebar.getByRole('button', { name: 'Reload Workspace' }).click();
+    await workspace.locator('#dashboard-main').waitFor({ timeout: 15_000 });
+    const frame = sidebar.frames().find(frame => frame.url().startsWith(testOrigin + '/workspace'));
+    assert.equal(await frame.evaluate(() => fetch('/api/state', { cache: 'no-store' }).then(result => result.status)), 200);
+    assert.equal((await context.cookies(testOrigin)).find(cookie => cookie.name === 'codex_dashboard_session')?.sameSite, 'Strict');
+    console.log('Chrome sidebar, existing Master sign-in, and GitHub update action passed.');
+  } finally {
+    await context?.close();
+    proxy.closeAllConnections();
+    await new Promise(resolve => proxy.close(resolve));
+  }
+}
 try {
   const started = performance.now();
   first = launch(["--config", configPath]);
@@ -107,6 +175,9 @@ try {
   await new Promise(resolve => placeholder.close(resolve));
   await ready();
   timings.handoffReadyMs = Math.round(performance.now() - started);
+  if (process.argv.includes('--chrome-sidebar')) {
+    await checkChromeSidebar();
+  } else {
   let workerPid = readSqliteStateFile(pidPath);
   assert.notEqual(workerPid, String(first.child.pid), 'The supervisor keeps the port-owning worker in a separate process');
   process.kill(Number(workerPid), 0);
@@ -175,6 +246,7 @@ try {
     assert.ok(records.some(record => record.message === 'Authenticated standalone shutdown requested' && record.details?.reason === 'standalone-restart'), 'System log identifies a standalone restart request');
   } finally { logs.close(); }
   console.log(JSON.stringify({ passed: true, checks: ["handoff", "same-device-id", "same-password", "existing-cookie", "fresh-login", "wrong-password", "exclusive-port-owner", "sqlite-pid", "hidden-background", "restart-cookie", "independent-standalone-restart", "shutdown-reason", "shared-logout", "shared-diagnostics", "disabled-startup-error"], timings }));
+  }
 } catch (error) {
   console.error(first?.output ?? 'Worker output unavailable.');
   console.error(await readFile(path.join(root, 'always-online-relay-startup.log'), 'utf8').catch(() => 'Startup log unavailable.'));

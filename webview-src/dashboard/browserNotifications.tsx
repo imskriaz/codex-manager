@@ -2,6 +2,7 @@ import { FeedbackText } from './feedbackText';
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { useBrowserAppInstall } from './browserAppInstall';
+import { extensionReleaseUrl } from './browserExtensionOffer';
 import { ModalShell } from './primitives';
 
 
@@ -226,6 +227,7 @@ export function BrowserNotifications(props: { passive?: boolean; workspace?:bool
     {!supported ? <p class="settings-note">Notifications are unavailable in this browser.</p> : null}
     <div class="browser-notification-actions"><button type="button" class={`browser-notification-button ${enabled ? "" : "is-primary"}`} aria-busy={busy} disabled={busy || !supported} onClick={() => void toggle()}>{busy ? "Please wait…" : enabled ? "Disable notifications" : "Enable notifications"}</button><button type="button" class="browser-notification-button" aria-busy={testBusy} disabled={testBusy || !supported} onClick={() => void sendTest()}>{testBusy ? "Sending…" : "Send test notification"}</button>{app.available ? <button type="button" class="browser-notification-button" disabled={app.busy} aria-busy={app.busy} onClick={() => void app.installApp()}>Install app</button> : null}</div>
     {feedbackView}{installFeedback}
+    {window.isSecureContext && window.parent === window ? <a class="browser-notification-help" href={extensionReleaseUrl} target="_blank" rel="noreferrer">Chrome extension ↗</a> : null}
     <button class="settings-action-btn browser-notification-help" type="button" aria-haspopup="dialog" onClick={() => setHelpOpen(true)}>Install &amp; offline help</button>
     <ModalShell open={helpOpen && props.settingsOpen === true} title="Install & offline help" closeLabel="Close install help" className="dashboard-modal-compact" onClose={() => setHelpOpen(false)}>
       <p>Open the installed app from your apps or taskbar. On iPhone or iPad, use Safari → Share → Add to Home Screen.</p>
