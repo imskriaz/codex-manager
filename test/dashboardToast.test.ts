@@ -13,7 +13,7 @@ describe("dashboard toast", () => {
     const main = readFileSync('webview-src/dashboard/main.tsx', 'utf8');
     const view = readFileSync('webview-src/dashboard/toastView.tsx', 'utf8');
     expect(main).toContain('notice={notice ?? requestNotice ?? connectionNotice}');
-    expect(view).toContain("role={notice.level === 'error' ? 'alert' : 'status'}");
+    expect(view).toContain("role={level === 'error' ? 'alert' : 'status'}");
   });
   it('keeps generic disconnected-action notices out of toasts without hiding other failures or action prompts', () => {
     const changed = vi.fn(), controller = createDashboardToastController(changed);

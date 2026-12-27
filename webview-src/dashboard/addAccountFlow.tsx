@@ -1,3 +1,4 @@
+import { FeedbackText } from './feedbackText';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { CodexImportResultSummary } from '../../src/core/types';
@@ -88,7 +89,7 @@ export function AddAccountModal(props: {
   const back = () => { choose(); setFileName(''); setManual(false); setApiSaved(false); };
   const primary = (label: string, run: () => void, disabled = false) =>
     <button class="modal-primary-btn" type="button" disabled={disabled || !props.connected} onClick={run}>{label}</button>;
-  const feedback = (notice: DashboardNotice) => <div class={`account-flow-feedback is-${notice.level}`} role={notice.level === 'error' ? 'alert' : 'status'}>{notice.level === 'info' ? <SuccessIcon /> : null}<span>{notice.message}</span></div>;
+  const feedback = (notice: DashboardNotice) => <div class={`account-flow-feedback is-${notice.level}`} role={notice.level === 'error' ? 'alert' : 'status'}>{notice.level === 'info' ? <SuccessIcon /> : null}<FeedbackText message={notice.message} /></div>;
   const error = (message?: string) => message ? feedback({ level: 'error', message }) : null;
 
   const content = <div class="account-flow">

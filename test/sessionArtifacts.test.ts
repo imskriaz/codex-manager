@@ -76,7 +76,7 @@ it('issues a distinct redirect for every share and revokes only the matching ses
   const port = await gateway();
   const first = await manage(request);
   const second = await manage(request);
-  expect(first.warning).toMatch(/public link could not be verified/);
+  expect(first.warning).toBe('Link saved. Public access unverified.');
   expect(first.artifact?.url).not.toBe(second.artifact?.url);
   expect(first.artifact?.url).toMatch(/^https:\/\/example\.test\/artifacts\/demo-[a-f0-9]{32}$/);
   expect((await manage({ operation: 'list' }, 'session-two')).sessionArtifacts).toEqual([]);
@@ -158,7 +158,8 @@ it('proxies the selected loopback app, reports reachability, and supports its We
   const webSocket = new WebSocketServer({ server: app });
   webSocket.on('connection', client => client.on('message', message => client.send(message)));
   const appPort = await listen(app);
-  const secondAppPort = await listen(http.createServer((_request, response) => response.end('second app')));
+  const secondApp = http.createServer((_request, response) => response.end('second app'));
+  const secondAppPort = await listen(secondApp);
   const port = await gateway();
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     const probe = await get(port, url, undefined, 'HEAD', { 'x-codex-artifact-check': '1' });
@@ -194,6 +195,8 @@ it('proxies the selected loopback app, reports reachability, and supports its We
   await manage({ operation: 'revoke', id: artifact!.id });
   expect((await get(port, artifact!.url)).status).toBe(404);
   expect((await get(port, secondEntry.href)).status).toBe(200);
+  await new Promise<void>(resolve => secondApp.close(() => resolve()));
+  expect(await get(port, secondEntry.href)).toMatchObject({ status: 503, body: 'App server offline.' });
   expect(() => artifactAppSource('http://192.168.1.10:3000')).toThrow(/loopback/);
   expect(() => artifactAppSource('39875')).toThrow(/loopback/);
 });

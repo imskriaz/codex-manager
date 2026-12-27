@@ -5,7 +5,9 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 import { useWorkspaceDashboardAssets } from './workspace-dashboard-assets.mjs';
 
-const origin = 'http://127.0.0.1:39875';
+const origin = process.env.CODEX_MANAGER_UI_URL || 'http://127.0.0.1:39875';
+const artifactsOnly = process.argv.includes('--artifacts-only');
+const fileTimeout = 'The file did not respond within 3 seconds. Try again after the other app finishes writing it.';
 const output = path.join(tmpdir(), 'codex-manager-compact-session-ui');
 await mkdir(output, { recursive: true });
 const response = await fetch(`${origin}/api/state`);
@@ -33,7 +35,7 @@ const fixtureHost = `(() => {
   const task = {id:'session:'+session.id,title:session.title,prompt:'Check compact notices',stage:'planned',revision:1,createdAt:1,updatedAt:1,sessionId:session.id};
   const dispatch = data => window.dispatchEvent(new MessageEvent('message',{data}));
   let links = [{id:'existing',kind:'file',title:'Release notes and install ZIP',url:'https://example.invalid/artifacts/release-notes',expiresAt:Date.now()+3600000}];
-  let failList = true, failCreate = true;
+  let failList = true, failCreate = true, failRead = ${artifactsOnly};
   window.__artifactActions = [];
   window.acquireVsCodeApi = () => ({ getState(){}, setState(){}, postMessage(message) {
     setTimeout(() => {
@@ -41,7 +43,10 @@ const fixtureHost = `(() => {
       if(message.type !== 'dashboard:action') return;
       let payload = {}, error;
       if(message.action === 'listCodexCliSessions') payload = {cliSessions:[session,agent],cliComposerConfig:config};
-      if(message.action === 'getCodexCliSessionMessages') payload = {cliSession:session,cliSessionMessages:messages};
+      if(message.action === 'getCodexCliSessionMessages') {
+        if(failRead) { failRead = false; error = ${JSON.stringify(fileTimeout)}; }
+        else payload = {cliSession:session,cliSessionMessages:messages};
+      }
       if(message.action === 'getProjectBoard') payload = {projectBoard:{projectPath:'D:/demo',homeKey:'fixture',revision:1,tasks:[task],comments:[],sessions:[session],updatedAt:Date.now()}};
       if(message.action === 'getProjectTaskDetails') payload = {projectTaskDetails:{taskId:task.id,initialPrompt:task.prompt,messages,files:[],warnings:[]}};
       if(message.action === 'getWorkspaceEnvironment') payload = {workspaceEnvironment:{projectPath:'D:/demo',projectName:'demo',branch:'main',isGitRepository:true,changes:0}};
@@ -79,30 +84,47 @@ try {
     await context.route('**/assets/browserHost.js*', route => route.fulfill({ contentType: 'text/javascript', body: themedHost }));
     const start = Date.now();
     await page.goto(`${origin}/workspace/${session.id}`, { waitUntil: 'domcontentloaded' });
+    if (artifactsOnly) {
+      const toast = page.getByRole('alert').filter({ hasText: 'File read timed out.' });
+      const copy = toast.locator('.dashboard-notice-message');
+      await copy.waitFor();
+      assert.equal(await copy.getAttribute('title'), fileTimeout);
+      assert.ok(await copy.evaluate(element => {
+        const style = getComputedStyle(element);
+        return style.whiteSpace === 'nowrap' && element.getBoundingClientRect().height <= parseFloat(style.lineHeight) + 1;
+      }), 'The file timeout and Refresh button fit on one row');
+      const refresh = toast.getByRole('button', { name: 'Refresh conversation' });
+      assert.equal(await refresh.innerText(), 'Refresh');
+      await refresh.click();
+    }
     await page.locator('.dashboard-notice.is-error').filter({ hasText: messages.at(-1).text }).waitFor();
     assert.equal(await page.locator('.cli-conversation .cli-error-notice').count(), 0, 'General errors use initiating UI feedback');
     const loadMs = Date.now() - start;
-    const recovery = page.locator('.cli-conversation .cli-capacity-notice').filter({ hasText: /Temporarily unavailable\. Expected back at/ });
-    await recovery.waitFor();
-    assert.match(await recovery.innerText(), /1d 1h(?: 0m)? left/);
-    assert.equal(await page.getByText('Account usage limit · saved for recovery', { exact: true }).count(), 0);
-    assert.equal(await page.locator('.cli-conversation .cli-quota-recovery-detail').count(), 0);
-    const geometry = await page.locator('.cli-conversation .cli-capacity-notice, .cli-conversation .cli-error-notice').evaluateAll(elements => elements.map(element => {
-      const style = getComputedStyle(element), label = element.querySelector(':scope > span');
-      return { height: element.getBoundingClientRect().height, labelHeight: label.getBoundingClientRect().height, lineHeight: parseFloat(style.lineHeight), diagnosticsHeight: element.querySelector('.cli-debug-details')?.getBoundingClientRect().height ?? 0, border: style.borderBottomWidth, width: element.clientWidth, scroll: element.scrollWidth };
-    }));
-    assert.equal(geometry.length, 3, 'Capacity, retry and one quota recovery notice remain inline');
-    assert.ok(geometry.every(item => item.height <= Math.max(22, item.lineHeight) + item.diagnosticsHeight + 1 && item.labelHeight <= item.lineHeight + 1 && item.border === '0px' && item.scroll <= item.width + 1), JSON.stringify(geometry));
-    const diagnostics = recovery.locator('summary');
-    await diagnostics.click();
-    await recovery.getByText('Quota diagnostics preserved', { exact: false }).waitFor();
-    await diagnostics.click();
-    await page.screenshot({ path: path.join(output, `notices-${width}.png`) });
-    const agentActivity = page.locator('.cli-agent-activity-link').filter({ hasText: 'Arendt · Started working' });
-    await page.locator('.cli-model-change').filter({ hasText: 'Model changed from GPT-6.2 Sol to GPT-6.1 Sol.' }).waitFor();
-    await agentActivity.waitFor();
-    assert.match(await agentActivity.getAttribute('title'), /Open Arendt conversation/);
-    assert.doesNotMatch(await agentActivity.innerText(), /\/root\//);
+    let noticeCount = 0;
+    if (!artifactsOnly) {
+      const recovery = page.locator('.cli-conversation .cli-capacity-notice').filter({ hasText: /Temporarily unavailable\. Expected back at/ });
+      await recovery.waitFor();
+      assert.match(await recovery.innerText(), /1d 1h(?: 0m)? left/);
+      assert.equal(await page.getByText('Account usage limit · saved for recovery', { exact: true }).count(), 0);
+      assert.equal(await page.locator('.cli-conversation .cli-quota-recovery-detail').count(), 0);
+      const geometry = await page.locator('.cli-conversation .cli-capacity-notice, .cli-conversation .cli-error-notice').evaluateAll(elements => elements.map(element => {
+        const style = getComputedStyle(element), label = element.querySelector(':scope > span');
+        return { height: element.getBoundingClientRect().height, labelHeight: label.getBoundingClientRect().height, lineHeight: parseFloat(style.lineHeight), diagnosticsHeight: element.querySelector('.cli-debug-details')?.getBoundingClientRect().height ?? 0, border: style.borderBottomWidth, width: element.clientWidth, scroll: element.scrollWidth };
+      }));
+      assert.equal(geometry.length, 3, 'Capacity, retry and one quota recovery notice remain inline');
+      noticeCount = geometry.length;
+      assert.ok(geometry.every(item => item.height <= Math.max(22, item.lineHeight) + item.diagnosticsHeight + 1 && item.labelHeight <= item.lineHeight + 1 && item.border === '0px' && item.scroll <= item.width + 1), JSON.stringify(geometry));
+      const diagnostics = recovery.locator('summary');
+      await diagnostics.click();
+      await recovery.getByText('Quota diagnostics preserved', { exact: false }).waitFor();
+      await diagnostics.click();
+      await page.screenshot({ path: path.join(output, `notices-${width}.png`) });
+      const agentActivity = page.locator('.cli-agent-activity-link').filter({ hasText: 'Arendt · Started working' });
+      await page.locator('.cli-model-change').filter({ hasText: 'Model changed from GPT-6.2 Sol to GPT-6.1 Sol.' }).waitFor();
+      await agentActivity.waitFor();
+      assert.match(await agentActivity.getAttribute('title'), /Open Arendt conversation/);
+      assert.doesNotMatch(await agentActivity.innerText(), /\/root\//);
+    }
 
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
     await page.getByRole('button', { name: 'Session actions', exact: true }).click();
@@ -121,14 +143,18 @@ try {
     await artifacts.getByRole('button', { name: 'Refresh', exact: true }).click();
     const existing = artifacts.getByRole('listitem').filter({ hasText: 'Release notes and install ZIP' });
     await existing.waitFor();
-    assert.equal(await artifacts.getByRole('radio', { name: 'File', exact: true }).isChecked(), true);
+    assert.equal(await artifacts.locator('form').count(), 0, 'Active links open without the share form');
     assert.ok(await artifacts.evaluate(dialog => {
       const bounds = dialog.getBoundingClientRect();
       return bounds.left >= 0 && bounds.right <= innerWidth && dialog.querySelector('.dashboard-modal-body').scrollWidth <= dialog.clientWidth;
     }), 'Artifacts dialog fits the viewport');
     await artifacts.screenshot({ path: path.join(output, `artifacts-${width}.png`) });
+    await artifacts.getByRole('button', { name: 'New link', exact: true }).click();
+    assert.equal(await artifacts.getByRole('radio', { name: 'File', exact: true }).isChecked(), true);
+    assert.equal(await artifacts.getByRole('list').count(), 0, 'New link form has no stacked list');
+    await artifacts.screenshot({ path: path.join(output, `artifact-create-${width}.png`) });
     const allow = artifacts.getByRole('checkbox', { name: /Allow public access/ });
-    const create = artifacts.getByRole('button', { name: 'Create share link', exact: true });
+    const create = artifacts.getByRole('button', { name: 'Create link', exact: true });
     await artifacts.getByRole('textbox', { name: 'Link title' }).fill('Test preview');
     await artifacts.getByLabel('Choose file', { exact: true }).setInputFiles({ name:'report.html', mimeType:'text/html', buffer:Buffer.from('<p>report</p>') });
     assert.equal(await create.isDisabled(), true, 'Public access requires confirmation');
@@ -155,7 +181,8 @@ try {
     assert.equal(await newLink.getByRole('link', { name: 'Open Test preview' }).getAttribute('href'), 'https://example.invalid/artifacts/new');
     await newLink.getByRole('button', { name: 'Revoke Test preview' }).click();
     await newLink.waitFor({ state: 'detached' });
-    await artifacts.getByRole('status').filter({ hasText: 'Artifact link revoked.' }).waitFor();
+    await artifacts.getByRole('status').filter({ hasText: 'Link revoked.' }).waitFor();
+    await artifacts.getByRole('button', { name: 'New link', exact: true }).click();
     await artifacts.getByRole('radio', { name: 'File', exact: true }).check();
     await artifacts.getByRole('textbox', { name: 'Link title' }).fill('File upload');
     await artifacts.getByLabel('Choose file', { exact: true }).setInputFiles({ name:'report.html', mimeType:'text/html', buffer:Buffer.from('<p>report</p>') });
@@ -171,6 +198,12 @@ try {
     await tools.getByRole('button', { name: /Artifact Manager/ }).waitFor();
     await page.keyboard.press('Escape');
     await tools.waitFor({ state: 'detached' });
+    if (artifactsOnly) {
+      assert.deepEqual(errors, []);
+      results.push({ width, theme, loadMs, artifacts: 'layout, retry, create, copy and revoke passed' });
+      await context.close();
+      continue;
+    }
 
     if (await showSidebar.isVisible()) await showSidebar.click();
     await menuTrigger.click();
@@ -200,7 +233,7 @@ try {
     assert.ok(await task.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
     await page.screenshot({ path: path.join(output, `task-${width}.png`) });
     assert.deepEqual(errors, []);
-    results.push({ width, theme, loadMs, notices: geometry.length, artifacts: 'layout, retry, create, copy and revoke passed', consoleErrors: errors.length });
+    results.push({ width, theme, loadMs, notices: noticeCount, artifacts: 'layout, retry, create, copy and revoke passed', consoleErrors: errors.length });
     await context.close();
   }
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });

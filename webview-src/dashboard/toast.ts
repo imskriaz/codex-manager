@@ -6,7 +6,7 @@ export const DASHBOARD_INFO_TOAST_DURATION_MS = 3_000;
 
 export type DashboardLocalNotice = DashboardNotice & {
   cancel?: () => Promise<boolean>;
-  toastAction?: { label: string; disabled?: boolean; run: () => void };
+  toastAction?: { label: string; ariaLabel?: string; disabled?: boolean; run: () => void };
 };
 export type DashboardToast = DashboardLocalNotice & { id: number; pendingAction?: 'copy' | 'cancel'; actionError?: string };
 

@@ -1,5 +1,6 @@
 import type { DashboardActionName, DashboardHostMessage, DashboardNotice } from "../../src/domain/dashboard/types";
 import { sessionFailureMessage } from '../../src/domain/sessionFailure';
+import { notificationSummary } from '../../src/domain/dashboard/notificationText';
 
 export function noticeFromActionResult(
   message: Extract<DashboardHostMessage, { type: "dashboard:action-result" }>,
@@ -23,17 +24,17 @@ export function noticeFromActionResult(
   if (message.status === "cancelled") {
     return {
       level: "warning",
-      message: message.error?.trim() || `${formatActionName(message.action)} was cancelled.`
+      message: message.error?.trim() || `${formatActionName(message.action)} cancelled.`
     };
   }
   if (message.status === "failed") {
     let errorMessage = message.error?.trim();
     if (!errorMessage) {
-      errorMessage = `The ${formatActionName(message.action)} action failed. Please try again.`;
+      errorMessage = `${formatActionName(message.action)} failed. Retry.`;
     }
     return {
       level: "error",
-      message: compactDashboardNotice(formatSessionReadError(message.action, errorMessage))
+      message: notificationSummary(formatSessionReadError(message.action, errorMessage))
     };
   }
 
@@ -54,7 +55,7 @@ export function noticeFromActionResult(
     const firstFailure = batch.failures[0]?.message?.trim();
     return {
       level: "warning",
-      message: `${formatActionName(message.action)}: ${batch.successCount} done, ${batch.failedCount} failed.${firstFailure ? ` ${compactDashboardNotice(firstFailure)}` : ""}`
+      message: `${batch.successCount} done, ${batch.failedCount} failed.${firstFailure ? ` ${notificationSummary(firstFailure)}` : ""}`
     };
   }
 
@@ -68,20 +69,15 @@ export function noticeFromActionResult(
 
 export function formatSessionReadError(action: DashboardActionName, message: string): string {
   if (action === "getCodexCliSessionMessages" && /(?:session|transcript).*not found/i.test(message))
-    return "Conversation history is temporarily unavailable. Saved messages were kept. Refresh to retry.";
+    return "Chat history unavailable. Messages saved. Refresh to retry.";
   return sessionFailureMessage(message);
 }
 
 export function noticeFromActionTimeout(action: DashboardActionName): DashboardNotice {
   return {
     level: "warning",
-    message: `${formatActionName(action)} is still running. Refresh to check before trying again.`
+    message: `${formatActionName(action)} pending. Refresh before retrying.`
   };
-}
-
-function compactDashboardNotice(message: string): string {
-  const value = message.trim().replace(/\s+/g, " ");
-  return value.length > 180 ? `${value.slice(0, 179).trimEnd()}…` : value;
 }
 
 function formatActionName(action: DashboardActionName): string {

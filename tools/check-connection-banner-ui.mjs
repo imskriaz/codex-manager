@@ -90,13 +90,12 @@ export async function checkConnectionBannerUi(page, { origin, parentId, width, o
   assert.equal(await page.getByRole('alert').filter({ hasText: 'HTTP 502' }).count(), 1, 'An explicit change gets one shared error');
   await notice.getByRole('button', { name: 'Dismiss notification' }).click();
   await page.unroute(emailRoute, emailResponse);
-  const longWarning = 'Quota recovery paused after 3 tries. Check the chat before resuming. ' + 'Extra diagnostics remain in System Log. '.repeat(8);
+  const longWarning = 'Automatic quota recovery paused after 3 attempts. Saved work was kept. Review the conversation before resuming. Running Codex session metadata is missing or incomplete.';
   await page.evaluate(message => window.dispatchEvent(new MessageEvent('message', {
     data: { type: 'dashboard:notice', level: 'warning', message }
   })), longWarning);
   const compactText = notice.locator('span');
-  await compactText.getByText(/Quota recovery paused/).waitFor();
-  assert.ok(Array.from(await compactText.innerText()).length <= 112);
+  await compactText.getByText('Quota recovery paused (3 tries). Review chat.', { exact: true }).waitFor();
   assert.equal(await compactText.getAttribute('title'), longWarning);
   await notice.getByRole('button', { name: 'Dismiss notification' }).click();
   for (const stage of ['unreachable', 'offline']) {

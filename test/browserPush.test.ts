@@ -188,7 +188,7 @@ describe("persistent browser push", () => {
     await service.subscribe(subscription("expired"), "other", "https://dashboard.example", password);
     send.mockResolvedValueOnce({ statusCode: 201 }).mockRejectedValueOnce({ statusCode: 410 });
     expect(await service.sendTest()).toEqual({ subscriptions: 2, accepted: 1, failed: 1 });
-    expect(send).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("Test notification:"), expect.objectContaining({ TTL: 120, timeout: 8000, urgency: "high" }));
+    expect(send).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("Test notification received."), expect.objectContaining({ TTL: 120, timeout: 8000, urgency: "high" }));
     send.mockClear();
     expect(await service.sendTest()).toEqual({ subscriptions: 1, accepted: 1, failed: 0 });
     expect(send).toHaveBeenCalledOnce();
@@ -333,12 +333,11 @@ describe("persistent browser push", () => {
     await service.subscribe(subscription(), "phone", "https://dashboard.example", password);
     service.notify({
       level: "warning", notificationId: "quota-warning", actions: ["Review"], url: "/workspace",
-      message: "Quota recovery paused. Check the conversation. " + "Detailed recovery diagnostics. ".repeat(12)
+      message: "Automatic quota recovery paused after 3 attempts. Saved work was kept. Review the conversation before resuming. Running Codex session metadata is missing or incomplete."
     });
     await settle();
     const payload = JSON.parse(send.mock.calls[0]![1]);
-    expect(payload.body).toMatch(/^Quota recovery paused\..*…$/);
-    expect(Array.from(payload.body).length).toBeLessThanOrEqual(112);
+    expect(payload.body).toBe("Quota recovery paused (3 tries). Review chat.");
     expect(payload).toMatchObject({ actions: ["Review"], url: "/workspace" });
   });
   it("rejects arbitrary endpoints, private hosts, credentials, and malformed keys", () => {

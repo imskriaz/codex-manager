@@ -1097,8 +1097,7 @@ describe("Codex session auto resume", () => {
 
   it("bounds failure notification size", () => {
     const failed = Array.from({ length: 200 }, () => ({ sessionId: id1, message: "x".repeat(10_000) }));
-    expect(formatAutoResumeResult({ attempted: 200, opened: 0, failed })!.length).toBeLessThan(1_200);
-    expect(formatAutoResumeResult({ attempted: 200, opened: 0, failed })).toContain("200 still need recovery");
+    expect(formatAutoResumeResult({ attempted: 200, opened: 0, failed })).toBe("200 chats need recovery.");
   });
 
   it("restores a disk-backed record through fresh contexts and retries only failed tabs", async () => {
@@ -1421,7 +1420,7 @@ describe("Codex session auto resume", () => {
     expect((await resumePersistedCodexSessions(state.context, open)).opened).toBe(1);
     expect(open).toHaveBeenCalledOnce();
     expect(formatAutoResumeResult({ attempted: 1, opened: 1, failed: [] })).toBe(
-      "Auto resume resumed 1 Codex conversation in VS Code."
+      "1 chat resumed."
     );
     expect(
       formatAutoResumeResult({
@@ -1429,7 +1428,7 @@ describe("Codex session auto resume", () => {
         opened: 1,
         failed: [{ sessionId: "01a04882-d037-7a42-ad24-9afb61901182", message: "editor unavailable" }]
       })
-    ).toContain("Saved work was kept");
+    ).toBe("1 resumed, 1 pending. Check the chats.");
     expect(formatAutoResumeResult({ attempted: 0, opened: 0, failed: [] })).toBeUndefined();
   });
 

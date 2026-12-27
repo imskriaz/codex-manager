@@ -704,7 +704,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     props.onActionFeedback({
       level: historyFeedback ? 'error' : 'warning',
       message: readFeedback,
-      toastAction: { label: 'Refresh conversation', run: () => { if (currentDraftKey.current === draftKey) retryMessages.current(); } }
+      toastAction: { label: 'Refresh', ariaLabel: 'Refresh conversation', run: () => { if (currentDraftKey.current === draftKey) retryMessages.current(); } }
     });
   }, [readFeedback, historyFeedback, draftKey]);
   const [shareOpen, setShareOpen] = useState(false);

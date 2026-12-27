@@ -1,3 +1,4 @@
+import { FeedbackText } from './feedbackText';
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { useBrowserAppInstall } from './browserAppInstall';
@@ -217,8 +218,8 @@ export function BrowserNotifications(props: { passive?: boolean; workspace?:bool
 
   if (props.passive) return null;
   const bell = <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>;
-  const installFeedback = app.notice ? <p class={`browser-notification-feedback ${app.notice.level === "warning" ? "is-failed" : ""}`} role={app.notice.level === "warning" ? "alert" : "status"}>{app.notice.message}</p> : null;
-  const feedbackView = feedback ? <p class={`browser-notification-feedback ${failed ? "is-failed" : ""}`} role={failed ? "alert" : "status"}>{feedback}</p> : null;
+  const installFeedback = app.notice ? <p class={`browser-notification-feedback ${app.notice.level === "warning" ? "is-failed" : ""}`} role={app.notice.level === "warning" ? "alert" : "status"}><FeedbackText message={app.notice.message} /></p> : null;
+  const feedbackView = feedback ? <p class={`browser-notification-feedback ${failed ? "is-failed" : ""}`} role={failed ? "alert" : "status"}><FeedbackText message={feedback} /></p> : null;
   if(props.workspace)return <div class="settings-block settings-block-wide browser-notification-settings"><div class="browser-notification-heading"><span class="browser-notification-mark">{bell}</span><div><div class="settings-block-title">Notifications</div><p class="settings-block-sub">When work finishes or needs you.</p></div><button type="button" class="browser-notification-button" aria-busy={busy} disabled={busy||!supported} onClick={()=>void toggle()}>{busy?'Please wait...':enabled?'Disable':'Enable'}</button></div>{!supported?<p class="settings-note">Notifications are unavailable in this browser.</p>:null}{feedbackView}</div>;
   return <div class="settings-block settings-block-wide browser-notification-settings">
     <div class="browser-notification-heading"><span class="browser-notification-mark">{bell}</span><div><div class="settings-block-title">Browser notifications</div><p class="settings-block-sub" title="Get account switches and alerts on this device.">{enabled ? "Notifications are on for this device." : "Get account switches and alerts on this device."}</p></div><span class={`browser-notification-badge ${enabled ? "is-enabled" : ""}`}>{enabled ? "On" : "Off"}</span></div>

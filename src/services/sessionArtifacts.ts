@@ -181,7 +181,9 @@ export async function manageSessionArtifacts(
   const publicReady = await fetch(url, {
     method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(4_000), headers: { [probeHeader]: '1' }
   }).then(response => response.status === 204 && response.headers.get(probeHeader) === id, () => false);
-  const warning = publicReady ? undefined : 'Artifact saved, but the public link could not be verified. Check that the public dashboard and the selected app are reachable.';
+  const warning = publicReady ? undefined : source.kind === 'app'
+    ? 'Link saved. Check that the app and dashboard are online.'
+    : 'Link saved. Public access unverified.';
   return { artifact: visible(record), sessionArtifacts: list(sessionId), warning };
 }
 
@@ -314,7 +316,7 @@ function proxyHttp(request: http.IncomingMessage, response: http.ServerResponse,
     if (probe) {
       incoming.destroy();
       if (incoming.statusCode && incoming.statusCode < 400) ready(response, record);
-      else reply(response, 502, 'The app did not serve its entry page.');
+      else reply(response, 503, 'App entry unavailable.');
       return;
     }
     const upstreamHeaders = endToEnd(incoming.headers);
@@ -348,7 +350,7 @@ function proxyHttp(request: http.IncomingMessage, response: http.ServerResponse,
   upstream.setTimeout(probe ? 2_000 : 30_000, () => upstream.destroy(new Error('The app did not respond.')));
   upstream.on('error', () => {
     if (response.headersSent) response.destroy();
-    else reply(response, 502, 'This app could not be reached on the host system.');
+    else reply(response, 503, 'App server offline.');
   });
   response.once('close', () => { clearInterval(timer); upstream.destroy(); });
   request.once('error', () => upstream.destroy());

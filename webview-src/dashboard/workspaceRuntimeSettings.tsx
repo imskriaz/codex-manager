@@ -1,3 +1,4 @@
+import { FeedbackText } from './feedbackText';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { DashboardActionPayload, DashboardHostMessage, DashboardSettings, WorkspaceRuntime, WorkspaceSessionProvider } from '../../src/domain/dashboard/types';
 import { SettingsToggleBlock } from './components';
@@ -105,12 +106,12 @@ function RuntimeModule(props: { provider: WorkspaceSessionProvider; enabled: boo
     <SettingsToggleBlock className="settings-runtime-module" title={label} sub="Requires Node.js, npm, internet and disk space." enabled={props.enabled} disabled={busy || !props.connected}
       action={<button type="button" class={`settings-runtime-update${updateAvailable ? ' is-available' : ''}`} title={updateLabel} aria-label={updateLabel} aria-busy={busy} disabled={busy || !props.connected} onClick={() => void (updateAvailable ? update() : checkUpdate())}>{updateAvailable ? <DownloadIcon /> : renderRefreshIcon()}</button>}
       onToggle={enabled => { if (enabled) void enable(); else props.onDisable(); }} />
-    {!open && notice ? <p class="settings-note" role={notice.error ? 'alert' : 'status'}>{notice.message}</p> : null}
+    {!open && notice ? <p class="settings-note" role={notice.error ? 'alert' : 'status'}><FeedbackText message={notice.message} /></p> : null}
     <ModalShell open={props.parentOpen && open} title={`Set up ${label} module`} closeLabel={`Close ${label} setup`} className="dashboard-modal-compact dashboard-confirm-modal" closeDisabled={busy} onClose={close}>
       <p>Verify an existing {label} runtime or download it on the host PC.</p>
       <p>Sign in separately on the host PC.</p>
       <a href={props.provider === 'codex' ? 'https://developers.openai.com/codex/cli/' : props.provider === 'claude' ? 'https://code.claude.com/docs/en/setup' : 'https://antigravity.google/docs/getting-started/?tab=cli'} target="_blank" rel="noopener noreferrer">Official {label} installation instructions</a>
-      {notice ? <p class={`settings-note ${notice.error ? 'settings-notice-warning' : ''}`} role={notice.error ? 'alert' : 'status'}>{notice.message}</p> : null}
+      {notice ? <p class={`settings-note ${notice.error ? 'settings-notice-warning' : ''}`} role={notice.error ? 'alert' : 'status'}><FeedbackText message={notice.message} /></p> : null}
       {runtime?.loginCommand ? <p class="settings-note">Sign in on this host (PowerShell on Windows, a terminal on macOS/Linux): <code style={{ overflowWrap: 'anywhere' }}>{runtime.loginCommand}</code>. Then refresh the model list. Existing API-key accounts can also authenticate new turns.</p> : null}
       <div class="modal-actions"><button type="button" disabled={busy} onClick={close}>{runtime?.enabled ? 'Done' : 'Close'}</button>
         {notice?.error ? <button type="button" class="primary" disabled={busy || !props.connected} onClick={() => void (updating ? checkUpdate() : enable())}>{updating ? 'Check update status' : 'Retry setup'}</button> : null}</div>

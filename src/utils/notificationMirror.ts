@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from "async_hooks";
 import * as vscode from "vscode";
 import type { DashboardActionPrompt } from "../domain/dashboard/types";
 import { publishDashboardRealtime } from "../services/dashboardRealtime";
-import { shortenNotificationText } from "../domain/dashboard/notificationText";
+import { NOTIFICATION_BODY_LIMIT, notificationSummary, shortenNotificationText } from "../domain/dashboard/notificationText";
 
 export type MirroredNotificationLevel = "info" | "warning" | "error";
 
@@ -25,8 +25,8 @@ export interface MirroredNotification {
 }
 
 /** Keep passive notifications readable in VS Code, the dashboard, and push. */
-export function compactNotificationMessage(message: string, maxLength = 180): string {
-  let value = message.trim().replace(/\s+/g, " ");
+export function compactNotificationMessage(message: string, maxLength = NOTIFICATION_BODY_LIMIT): string {
+  let value = notificationSummary(message);
   const replacements: Array<[RegExp, string]> = [
     [/^Codex Manager could not initialize persistent diagnostics[.:].*$/i, "Logs are unavailable. The app will continue."],
     [/^Parallel window isolation could not initialize\..*$/i, "Multi-window mode is unavailable. Reload and try again."],
@@ -35,7 +35,7 @@ export function compactNotificationMessage(message: string, maxLength = 180): st
     [/^The dashboard could not be reopened\..*$/i, "The dashboard could not reopen. Open it again from Codex Manager."],
     [/^Notification setup was not confirmed in time\..*$/i, "Notification setup timed out. Check your connection and retry."],
     [/^(.+) was not confirmed in time\..*$/i, "$1 unconfirmed. Refresh before retrying."],
-    [/^Cross-PC claim sync did not complete\..*$/i, "Cross-PC sync disconnected. Check VS Code Accounts > Turn on Settings Sync or Manager > Settings > General."],
+    [/^Cross-PC claim sync did not complete\..*$/i, "Cross-PC sync disconnected. Check Settings → General."],
     [/^Dashboard login expired\..*$/i, "Your session expired. Sign in again."]
   ];
   for (const [pattern, replacement] of replacements) {
@@ -177,7 +177,7 @@ function wrap(level: MirroredNotificationLevel, original: NotificationMethod): N
       }
     }
 
-    const compactArgs = args.length && typeof args[0] === "string" ? [message, ...args.slice(1)] : args;
+    const compactArgs = !actions.length && typeof args[0] === "string" ? [message, ...args.slice(1)] : args;
     if (transientNoticeUsers && args.length === 1 && !commandNotificationContext.getStore()) return Promise.resolve(undefined);
 
     const nativeResult = actions.length && transientNoticeUsers

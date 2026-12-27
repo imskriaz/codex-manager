@@ -1,3 +1,4 @@
+import { FeedbackText } from './feedbackText';
 import type { AccountFilter } from './preferences';
 import type { UserWorkspaceNavigation } from './userWorkspacePages';
 import { bindLocalFolderConnections, selectLocalFolderProject, setWorkspaceFileLimitMb } from './localFolderConnection';
@@ -96,7 +97,7 @@ import { createInitialState, reducer, visibleDashboardSnapshot } from "./state";
 import { resolveDashboardThemeFromMedia } from "./theme";
 import { createDashboardToastController, scheduleDashboardToastDismiss, type DashboardToast, type DashboardLocalNotice } from "./toast";
 import { DashboardToastContext, DashboardToastView } from './toastView';
-import { shortenNotificationText } from '../../src/domain/dashboard/notificationText';
+import { NOTIFICATION_TITLE_LIMIT, notificationSummary, shortenNotificationText } from '../../src/domain/dashboard/notificationText';
 import { BrowserNotifications } from './browserNotifications';
 import { useSessionQuestionNotifications } from './sessionQuestionNotifications';
 import { BrowserActionModal, type BrowserActionRequest } from "./browserActionModal";
@@ -456,8 +457,8 @@ function App() {
         if (browserPushGenerationRef.current !== generation || Notification.permission !== "granted") return;
         try {
           const systemName = notice.systemName?.trim() || state.snapshot?.connectedPeers?.find(peer => peer.id === selectedPeerId || selectedPeerId === "local" && peer.local)?.name || (selectedPeerId === "local" ? "This system" : "Remote system");
-          const notification = new Notification(shortenNotificationText(`${systemName} · Codex Manager`, 120), {
-            body: shortenNotificationText(notice.message),
+          const notification = new Notification(shortenNotificationText(`${systemName} · Codex Manager`, NOTIFICATION_TITLE_LIMIT), {
+            body: shortenNotificationText(notificationSummary(notice.message)),
             tag: `codex-manager-${notificationKey}`
           });
           recentBrowserPushes.current.set(notificationKey, now + (notice.notificationId ? 24 * 60 * 60_000 : 5 * 60_000));
@@ -540,12 +541,12 @@ function App() {
 
       if (action === "viewLogs" && logConsoleRequestRef.current === requestId) {
         logConsoleRequestRef.current = undefined;
-        setLogConsoleError("Logs timed out. Saved records are still shown; retrying automatically.");
+        setLogConsoleError("Logs timed out. Retrying…");
       }
-      if (action === "clearLogs") setLogConsoleError("Log clearing timed out. Refresh to check the result before retrying.");
+      if (action === "clearLogs") setLogConsoleError("Log clear unconfirmed. Refresh before retrying.");
       if (action === 'clearCapacityHistory' && capacityHistoryClearRequest.current?.requestId === requestId) {
         setCapacityHistoryClearNotice({ deviceId: capacityHistoryClearRequest.current.deviceId, notice: {
-          level: 'warning', message: 'The system did not confirm that the capacity log was cleared. Check the selected system before retrying.'
+          level: 'warning', message: 'Log clear unconfirmed. Check the selected system.'
         } });
       }
       if (action === "getDailyUsage") tokenHistoryRefresh.finish(requestId, false, "Token refresh timed out. Saved history was kept; verify before retrying.");
@@ -2079,11 +2080,12 @@ function App() {
   const [dismissedConnection, setDismissedConnection] = useState<string>();
   useEffect(() => setDismissedConnection(undefined), [connectionKey]);
   const connection = connectionStage && connectionCopy(connectionStage, getSensitiveDisplayValue(selectedPeer?.name, state.privacyMode, 'name', 'Selected system'), transition);
-  const connectionNotice: DashboardLocalNotice | undefined = connection && connectionKey !== dismissedConnection ? {
+  const connectionNotice = connection && connectionKey !== dismissedConnection ? {
     level: connectionStage === 'reload-failed' ? 'error' : 'warning',
-    message: compactConnection ? connection.title : `${connection.title}. ${connection.detail}`,
-    toastAction: { label: 'Reload dashboard', disabled: browserHostStatus.retrying, run: reloadDashboard }
-  } : undefined;
+    message: connection.title,
+    detail: connection.detail,
+    toastAction: { label: 'Reload', ariaLabel: 'Reload dashboard', disabled: browserHostStatus.retrying, run: reloadDashboard }
+  } satisfies DashboardLocalNotice & { detail: string } : undefined;
   const dismissConnection = () => setDismissedConnection(connectionKey);
   const dismissNotice = () => {
     if (notice) noticeControllerRef.current?.dismiss(notice.id);
@@ -2723,7 +2725,7 @@ function App() {
   );
 
   const syncFeedback = !state.settingsOpen && (syncPending || syncNotice)
-    ? <p class="account-sync-feedback" role="status">{syncPending ? "Syncing account claims…" : syncNotice?.message}</p>
+    ? <p class="account-sync-feedback" role="status">{syncPending ? "Syncing account claims…" : syncNotice ? <FeedbackText message={syncNotice.message} /> : null}</p>
     : null;
 
   const renderAccountSection = () => {
@@ -3213,7 +3215,7 @@ function App() {
           <button class="settings-action-btn" type="button" disabled={connectionUnavailable || isActionPending("downloadLogs")} onClick={() => { logDownloadRequestRef.current = sendAction("downloadLogs"); }}>Download</button>
           <ClearLogsButton label="Clear all system logs" disabled={connectionUnavailable || isActionPending("clearLogs")} onClear={() => { setLogClearNotice(undefined); setLogConsoleError(undefined); sendAction("clearLogs"); }} />
         </div>
-        {logConsoleError ? <div role="alert" class="settings-note">{logConsoleError}</div> : logClearNotice ? <div role="status" class="settings-note">{logClearNotice}</div> : null}
+        {logConsoleError ? <div role="alert" class="settings-note"><FeedbackText message={logConsoleError} /></div> : logClearNotice ? <div role="status" class="settings-note">{logClearNotice}</div> : null}
         {logConsoleLimited && <div class="settings-note">Showing the latest 1,000 records.</div>}
         <SystemLogConsole open={logConsoleOpen} records={logConsoleRecords} loading={isActionPending("viewLogs")} emptyMessage={logConsoleError && !logConsoleRecords.length ? "No records loaded." : undefined} />
       </ModalShell>

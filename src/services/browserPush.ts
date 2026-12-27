@@ -5,7 +5,7 @@ import type * as vscode from "vscode";
 import { hostname } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import { compactNotificationMessage, type MirroredNotification } from "../utils/notificationMirror";
-import { NOTIFICATION_BODY_LIMIT } from "../domain/dashboard/notificationText";
+import { NOTIFICATION_TITLE_LIMIT } from "../domain/dashboard/notificationText";
 import { runCrossWindowExclusive } from "../utils/crossWindowOperations";
 import {getSqliteStateStore} from '../storage/sqliteState';
 
@@ -204,8 +204,8 @@ export class BrowserPushService {
         const accepted: Array<[string, number]> = [];
         let retryable = false;
         const payload = JSON.stringify({
-          title: compactNotificationMessage(`${notice.workspaceOwner?"User Workspace":notice.systemName?.trim() || hostname()} · ${notice.title ?? "Codex Manager"}`, 120),
-          body: compactNotificationMessage(notice.message, NOTIFICATION_BODY_LIMIT),
+          title: compactNotificationMessage(`${notice.workspaceOwner?"User Workspace":notice.systemName?.trim() || hostname()} · ${notice.title ?? "Codex Manager"}`, NOTIFICATION_TITLE_LIMIT),
+          body: compactNotificationMessage(notice.message),
           tag: `codex-manager-${key}`,
           eventId: key,
           dedupeUntil: expiresAt,
@@ -280,7 +280,7 @@ export class BrowserPushService {
         subscription.expiresAt > Date.now() && (subscription.password === undefined || subscription.password === password));
       const result = { subscriptions: subscriptions.length, accepted: 0, failed: 0 };
       const expired = new Set<string>();
-      const payload = JSON.stringify({ title: `${hostname()} · Codex Manager`, body: "Test notification: this device is connected.", tag: "codex-manager-delivery-test", eventId: randomUUID(), url: "/", createdAt: Date.now() });
+      const payload = JSON.stringify({ title: compactNotificationMessage(`${hostname()} · Codex Manager`, NOTIFICATION_TITLE_LIMIT), body: "Test notification received.", tag: "codex-manager-delivery-test", eventId: randomUUID(), url: "/", createdAt: Date.now() });
       await Promise.all(subscriptions.map(async subscription => {
         try {
           await webPush.sendNotification(validateBrowserPushSubscription(subscription), payload, {

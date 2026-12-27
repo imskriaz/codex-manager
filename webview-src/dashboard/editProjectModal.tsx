@@ -1,3 +1,4 @@
+import { FeedbackText } from './feedbackText';
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { DashboardCliProject, DashboardHostMessage, DashboardNotice } from "../../src/domain/dashboard/types";
 import { createActionRequestId, postMessageToHost } from "./host";
@@ -86,7 +87,7 @@ export function EditProjectModal(props: {
   return <><ModalShell open={!confirmDelete} title={props.reconnectOnly ? `Reconnect ${props.project.localFolder?.name ?? props.project.label}` : `Edit ${props.project.label}`} closeLabel="Close project editor" className="edit-project-modal dashboard-modal-compact" closeDisabled={pending} closeOnBackdrop={false} onClose={cancel}>
     <div class="workspace-dialog-fields">
       {props.reconnectOnly ? null : <p class="workspace-dialog-description">Rename or remove this project entry. Its folder and chats stay on the system.</p>}
-      {notice ? <p role="alert" class="edit-project-notice">{notice.message}</p> : null}
+      {notice ? <p role="alert" class="edit-project-notice"><FeedbackText message={notice.message} /></p> : null}
       {props.reconnectOnly ? null : <label>Project name<input autoFocus value={name} maxLength={120} disabled={pending || props.disabled} onInput={event => setName(event.currentTarget.value)} /></label>}
       {props.simple && props.project.localFolder ? <div class="create-project-local-folder"><span>Local folder <small>{props.project.localFolder.name}</small></span><button type="button" disabled={pending || props.disabled} onClick={() => {
         if (pending) return;
@@ -103,7 +104,7 @@ export function EditProjectModal(props: {
   </ModalShell>
   <ModalShell open={confirmDelete} title="Remove project?" closeLabel="Cancel project removal" className="dashboard-modal-compact dashboard-confirm-modal" closeDisabled={pending} closeOnBackdrop={false} onClose={()=>{setConfirmDelete(false);setNotice({level:'info',message:'Project removal cancelled.'});}}>
     <p>Remove {props.project.label} from the project list? Files and conversations are kept.</p>
-    {notice?<p role="alert">{notice.message}</p>:null}
+    {notice?<p role="alert"><FeedbackText message={notice.message} /></p>:null}
     <div class="dialog-actions"><button type="button" disabled={pending} onClick={()=>{setConfirmDelete(false);setNotice({level:'info',message:'Project removal cancelled.'});}}>Cancel</button><button type="button" class="is-danger" disabled={pending||props.disabled} onClick={()=>submit('removeWorkspaceProject',{confirmed:true})}>{pending?'Removing...':'Remove project'}</button></div>
   </ModalShell></>;
 }

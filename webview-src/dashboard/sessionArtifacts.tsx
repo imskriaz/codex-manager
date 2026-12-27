@@ -5,15 +5,16 @@ import type { DashboardNotice } from '../../src/domain/dashboard/types';
 import { ModalShell } from './primitives';
 import { ShareLinkField } from './shareControls';
 import type { useWorkspaceRequest } from './workspaceRequest';
+import { FeedbackText } from './feedbackText';
 
 const sources = {
   file: {
     name: 'File', label: 'Choose file', placeholder: '',
-    help: 'Up to 8 MiB. HTML opens as a preview. Other files download.'
+    help: 'Up to 8 MiB. HTML previews. Other files download.'
   },
   app: {
     name: 'Running app', label: 'Local HTTP URL or port', placeholder: 'http://localhost:3000',
-    help: 'Keep the app running. Use relative URLs for its routes and assets.'
+    help: 'Keep the app running on this host. Use relative URLs.'
   },
   link: { name: 'Existing URL', label: 'Public URL', placeholder: 'https://example.com/report', help: '' }
 } satisfies Record<SessionArtifactKind, { name: string; label: string; placeholder: string; help: string }>;
@@ -43,6 +44,7 @@ function readFileBase64(file: File): Promise<string> {
 
 export function SessionArtifactsModal(props: { request: ArtifactManagerRequest; onClose: () => void; onBack: () => void }) {
   const [items, setItems] = useState<SessionArtifact[]>([]);
+  const [creating, setCreating] = useState(false);
   const [kind, setKind] = useState<SessionArtifactKind>('file');
   const [title, setTitle] = useState('');
   const [source, setSource] = useState('');
@@ -65,7 +67,7 @@ export function SessionArtifactsModal(props: { request: ArtifactManagerRequest; 
     setLoading(true);
     setListError(undefined);
     void props.request('sessionArtifact', { artifactRequest: { operation: 'list' } }).then(result => {
-      if (!result.sessionArtifacts) throw new Error('The system did not return the active links.');
+      if (!result.sessionArtifacts) throw new Error('Links unavailable. Refresh to retry.');
       if (current && initialRevision === revision.current) setItems(result.sessionArtifacts);
     }).catch((error: unknown) => {
       if (current && initialRevision === revision.current) setListError(error instanceof Error ? error.message : String(error));
@@ -88,7 +90,7 @@ export function SessionArtifactsModal(props: { request: ArtifactManagerRequest; 
       if (!mounted.current) return;
       const result = await props.request('sessionArtifact', { artifactRequest, confirmed });
       if (!mounted.current) return;
-      if (!result.sessionArtifacts) throw new Error('The system did not return the updated links. Refresh the list before retrying.');
+      if (!result.sessionArtifacts) throw new Error('Change unconfirmed. Refresh before retrying.');
       revision.current++;
       setItems(result.sessionArtifacts);
       setListError(undefined);
@@ -99,8 +101,9 @@ export function SessionArtifactsModal(props: { request: ArtifactManagerRequest; 
         setFile(undefined);
         if (fileInput.current) fileInput.current.value = '';
         setConfirmed(false);
+        setCreating(false);
       }
-      setNotice(result.notice ?? { level: 'info', message: operation.operation === 'create' ? 'Artifact link created.' : 'Artifact link revoked.' });
+      setNotice(result.notice ?? { level: 'info', message: operation.operation === 'create' ? 'Link created.' : 'Link revoked.' });
     } catch (error) {
       if (mounted.current) setNotice({ level: 'error', message: error instanceof Error ? error.message : String(error) });
     } finally {
@@ -112,13 +115,18 @@ export function SessionArtifactsModal(props: { request: ArtifactManagerRequest; 
   const busy = pending !== undefined;
   const selected = sources[kind];
   const canCreate = confirmed && !!title.trim() && (kind === 'file' ? !!file : !!source.trim());
+  const status = notice ? <p class={`artifact-feedback is-${notice.level}`} role={notice.level === 'error' ? 'alert' : 'status'}><FeedbackText message={notice.message} /></p> : null;
   return <ModalShell open title="Artifact Manager" closeLabel="Close Artifact Manager" className="dashboard-modal-compact share-dialog artifact-dialog" closeDisabled={busy} onClose={props.onClose}>
-    <form class="artifact-form" onSubmit={event => {
+    {creating ? <form class="artifact-form" onSubmit={event => {
       event.preventDefault();
       if (canCreate) void change({ operation: 'create' });
     }}>
+      <div class="artifact-toolbar">
+        <h2>New share link</h2>
+        <button type="button" class="artifact-quiet" disabled={busy} onClick={() => { setCreating(false); setFile(undefined); setConfirmed(false); setNotice(undefined); }}>Back to links</button>
+      </div>
       <fieldset class="artifact-sources" disabled={busy}>
-        <legend>What do you want to share?</legend>
+        <legend class="sr-only">Source type</legend>
         <div>{sourceKinds.map(value => <label key={value}>
           <input type="radio" name="artifact-source-kind" checked={kind === value} onChange={() => {
             setKind(value);
@@ -130,7 +138,7 @@ export function SessionArtifactsModal(props: { request: ArtifactManagerRequest; 
         </label>)}</div>
       </fieldset>
       <label class="artifact-field">Link title
-        <input type="text" required value={title} maxLength={120} disabled={busy} placeholder="Name shown in the link list" onInput={event => setTitle(event.currentTarget.value)} />
+        <input type="text" required value={title} maxLength={120} disabled={busy} placeholder="e.g. Release notes" onInput={event => setTitle(event.currentTarget.value)} />
       </label>
       <div class="artifact-source">
         <label class="artifact-field">{selected.label}
@@ -151,38 +159,41 @@ export function SessionArtifactsModal(props: { request: ArtifactManagerRequest; 
         </label>
         {selected.help ? <p id="artifact-source-help">{selected.help}</p> : null}
       </div>
+      {status}
       <div class="artifact-publish">
         <label class="artifact-consent">
           <input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.currentTarget.checked)} />
-          <span><strong>Allow public access</strong><small>Anyone with the link can open it until you revoke it.</small></span>
+          <span><strong>Allow public access</strong><small>Anyone with the link can open it.</small></span>
         </label>
         <button type="submit" class="modal-primary-btn" disabled={busy || !canCreate}>
-          {pending?.operation === 'create' ? 'Creating link…' : 'Create share link'}
+          {pending?.operation === 'create' ? 'Creating…' : 'Create link'}
         </button>
       </div>
-    </form>
-    {notice ? <p class={`share-outcome is-${notice.level}`} role={notice.level === 'error' ? 'alert' : 'status'}>{notice.message}</p> : null}
-    <section class="artifact-links" aria-labelledby="artifact-links-title">
-      <div class="artifact-links-heading">
+    </form> : <section class="artifact-links" aria-labelledby="artifact-links-title">
+      <div class="artifact-toolbar">
         <h2 id="artifact-links-title">Active links{items.length ? ` (${items.length})` : ''}</h2>
-        <button type="button" class="artifact-refresh" disabled={busy || loading} onClick={() => setListAttempt(attempt => attempt + 1)}>Refresh</button>
+        <div class="artifact-actions">
+          <button type="button" class="artifact-quiet" disabled={busy || loading} onClick={() => setListAttempt(attempt => attempt + 1)}>Refresh</button>
+          <button type="button" class="modal-primary-btn" disabled={busy} onClick={() => { setNotice(undefined); setCreating(true); }}>New link</button>
+        </div>
       </div>
-      {loading ? <p class="artifact-list-status" role="status">Loading active links…</p> : null}
-      {listError ? <p class="share-outcome is-error" role="alert">{listError}</p> : null}
-      {!loading && !listError && !items.length ? <p class="artifact-list-status">No active links on this system.</p> : null}
+      {status}
+      {loading ? <p class="artifact-list-status" role="status">Loading links…</p> : null}
+      {listError ? <p class="artifact-feedback is-error" role="alert"><FeedbackText message={listError} /></p> : null}
+      {!loading && !listError && !items.length ? <p class="artifact-list-status">No active links.</p> : null}
       {items.length ? <ul class="artifact-link-list">{items.map(item => <li key={item.id} class="artifact-link-card">
         <ShareLinkField url={item.url} label={item.title} disabled={busy} onFeedback={feedback => { if (!running.current) setNotice(feedback); }} />
-        <div class="artifact-link-footer">
+        <div class="artifact-link-side">
           <small>{sources[item.kind].name}<span aria-hidden="true"> · </span>{item.expiresAt === 0 ? <span>No expiry</span> : <span>Expires <time dateTime={new Date(item.expiresAt).toISOString()}>{new Date(item.expiresAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</time></span>}</small>
-          <div>
-            <a href={item.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${item.title}`}>Open ↗</a>
-            <button type="button" class="artifact-revoke" disabled={busy} onClick={() => void change({ operation: 'revoke', id: item.id })} aria-label={`Revoke ${item.title}`}>
+          <div class="artifact-actions">
+            <a class="artifact-quiet" href={item.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${item.title}`}>Open ↗</a>
+            <button type="button" class="artifact-quiet artifact-revoke" disabled={busy} onClick={() => void change({ operation: 'revoke', id: item.id })} aria-label={`Revoke ${item.title}`}>
               {pending?.operation === 'revoke' && pending.id === item.id ? 'Revoking…' : 'Revoke'}
             </button>
           </div>
         </div>
       </li>)}</ul> : null}
-    </section>
-    <div class="modal-actions"><button type="button" class="modal-secondary-btn" disabled={busy} onClick={props.onBack}>Back to Tools</button></div>
+      <footer class="artifact-footer"><button type="button" class="artifact-quiet" disabled={busy} onClick={props.onBack}><span aria-hidden="true">←</span> Back to Tools</button></footer>
+    </section>}
   </ModalShell>;
 }

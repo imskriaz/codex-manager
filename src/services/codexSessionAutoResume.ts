@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { recordPersistentEvent, runWithDebugOperation } from "../utils/persistentLog";
+import { shortenNotificationText } from "../domain/dashboard/notificationText";
 import { onDidChangeConfiguration } from "../storage/configurationEvents";
 import * as vscode from "vscode";
 import { getCodexManagerConfiguration, isAutoResumeEnabled, isRuntimeModuleEnabled } from "../infrastructure/config/extensionSettings";
@@ -963,21 +964,18 @@ export function isAutoResumeAvailable(): boolean {
 
 export function formatAutoResumeResult(result: AutoResumeResult): string | undefined {
   if (!result.attempted) return undefined;
-  const standalone = vscode.env.appHost === "node" || !vscode.extensions.getExtension('openai.chatgpt');
-  if (!result.opened && !result.failed.length) return "Auto Resume checked saved conversations; none needed continuation.";
+  if (!result.opened && !result.failed.length) return "No chats to resume.";
   const titles = autoResumeTitles.get(result) ?? [];
-  const titleText = titles.filter((entry) => entry.status === "opened").slice(0, 3).map((entry) => `“${entry.title}”`).join(", ");
-  if (!result.failed.length)
-    return `Auto resume resumed ${result.opened} Codex conversation${result.opened === 1 ? "" : "s"} ${standalone ? "in the background" : "in VS Code"}${titleText ? `: ${titleText}` : ""}.`;
-  const failures = result.failed.slice(0, 3).map(failure => titles.find(entry => entry.sessionId === failure.sessionId)?.title)
-    .filter((title): title is string => Boolean(title)).map(title => `“${title}”`).join(", ");
-  const extra = result.failed.length > 3 ? `; and ${result.failed.length - 3} more` : "";
-  const review = result.failed.filter(failure => failure.held === "goal-review-required").length;
-  const held = result.failed.filter(failure => failure.held).length - review;
-  const next = held || review ? [
-    review ? `${review} need${review === 1 ? "s" : ""} your review: open the conversation and choose Resume goal.` : "",
-    held ? `${held} waiting for the original runtime or dedicated quota recovery.` : ""
-  ].filter(Boolean).join(" ") :
-    standalone ? "Recovery will retry automatically." : "Open Codex to review.";
-  return `Auto resume resumed ${result.opened} of ${result.attempted} conversations ${standalone ? "in the background" : "in VS Code"}.${failures ? ` Pending: ${failures}${extra}.` : ` ${result.failed.length} still need recovery.`} Saved work was kept. ${next}`;
+  const pending = result.failed.length;
+  if (!pending) {
+    const title = result.opened === 1 && titles.find(entry => entry.status === "opened")?.title;
+    return title ? `Resumed “${shortenNotificationText(title, 60)}”.` : `${result.opened} ${result.opened === 1 ? "chat" : "chats"} resumed.`;
+  }
+  if (result.failed.some(failure => failure.held === "goal-review-required")) {
+    return `${pending} pending. Review goals and choose Resume goal.`;
+  }
+  if (result.failed.every(failure => failure.held)) return `${pending} pending. Waiting for Codex or quota recovery.`;
+  if (result.opened) return `${result.opened} resumed, ${pending} pending. Check the chats.`;
+  const title = pending === 1 && titles.find(entry => entry.status === "failed")?.title;
+  return title ? `Recovery pending for “${shortenNotificationText(title, 48)}”.` : `${pending} ${pending === 1 ? "chat needs" : "chats need"} recovery.`;
 }

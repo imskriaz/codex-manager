@@ -56,7 +56,7 @@ describe("dashboard action feedback", () => {
   });
   it('preserves saved history on unconfirmed absence, including older remote errors', () => {
     for (const error of ['This session was not found.', 'Session transcript not found while offline.'])
-      expect(formatSessionReadError('getCodexCliSessionMessages', error)).toContain('Saved messages were kept');
+      expect(formatSessionReadError('getCodexCliSessionMessages', error)).toContain('Messages saved');
     expect(noticeFromActionResult({ type: 'dashboard:action-result', requestId: 'rename', action: 'renameCodexCliSession', status: 'completed', payload: { notice: { level: 'warning', message: 'The session action completed, but the session list could not refresh: Session discovery is still pending.' } } })).toBeUndefined();
   });
   it.each(['renameCodexCliSession','archiveCodexCliSession','unarchiveCodexCliSession','deleteCodexCliSession','forkCodexCliSession'] as const)('keeps a confirmed %s refresh warning toast-only and quiet for automatic results', action => {
@@ -78,7 +78,7 @@ describe("dashboard action feedback", () => {
   it("shows a warning when the cross-PC sync toggle times out", () => {
     expect(noticeFromActionTimeout("setCrossPcSyncEnabled")).toMatchObject({
       level: "warning",
-      message: expect.stringMatching(/still running.*refresh to check/i)
+      message: expect.stringMatching(/pending.*refresh before retrying/i)
     });
   });
   it("surfaces the host error from every failed action result", () => {
@@ -131,13 +131,13 @@ describe("dashboard action feedback", () => {
         action: "refreshAll",
         status: "failed"
       })?.message
-    ).toMatch(/refresh all action failed/i);
+    ).toMatch(/refresh all failed/i);
   });
 
   it("turns a client-side action timeout into an actionable warning", () => {
     expect(noticeFromActionTimeout("configureEncryptedSync")).toEqual({
       level: "warning",
-      message: "Configure encrypted sync is still running. Refresh to check before trying again."
+      message: "Configure encrypted sync pending. Refresh before retrying."
     });
   });
 
@@ -207,7 +207,7 @@ describe("dashboard action feedback", () => {
       })
     ).toEqual({
       level: "warning",
-      message: "Batch refresh: 2 done, 1 failed. Session expired."
+      message: "2 done, 1 failed. Session expired."
     });
   });
 
@@ -229,7 +229,7 @@ describe("dashboard action feedback", () => {
       })
     ).toEqual({
       level: "warning",
-      message: "Disable all: 2 done, 1 failed. Account is claimed by another PC."
+      message: "2 done, 1 failed. Account is claimed by another PC."
     });
   });
 });

@@ -246,7 +246,7 @@ export async function readAutoResumeCodexSessionIds(
           sourceType: typeof metadata?.["source"], hasWorkingDirectory: typeof metadata?.["cwd"] === "string"
         });
         const error = new Error(
-          "Running Codex session metadata is missing or incomplete. Retry Reload after Codex finishes writing it."
+          "Codex session data is incomplete. Retry Reload shortly."
         );
         if (!retainUnverified) throw error;
         retainUnverified(id, error);

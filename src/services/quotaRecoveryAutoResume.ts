@@ -7,6 +7,7 @@ import { getAccountAutoQueuePolicy, toAutoQueueOrderValue } from "../application
 import { isAutoQueueSnapshotFresh } from "../domain/autoQueuePolicy";
 import { needsWindowReloadForAccount } from "../presentation/workbench/windowRuntimeAccount";
 import { autoSwitchSessionProviderForQuota, resolveCodexHome } from "./codexSessionResume";
+import { quotaRecoveryPausedText } from '../domain/dashboard/notificationText';
 import {
   formatAutoResumeResult,
   isAutoResumeAvailable,
@@ -197,7 +198,7 @@ export function registerQuotaRecoveryAutoResume(
         scheduleRetry("quota-rejection-selection-pending");
         if (await waitWithin(requestSelection(active.id), 30_000, 'Automatic quota selection is still pending. Saved recovery was retained.')) { selectionAccepted = true; dirty = true; }
         else if (!scheduledSelection && attempts >= MAX_RECOVERY_ATTEMPTS)
-          publishDashboardRealtime({ type: 'dashboard:notice', level: 'warning', message: 'Quota switching paused after 3 tries. Check account quota, then resume.' });
+          publishDashboardRealtime({ type: 'dashboard:notice', level: 'warning', message: 'Quota switch paused. Check account quota.' });
         return;
       }
       if (!isAutoResumeAvailable()) return;
@@ -288,7 +289,7 @@ export function registerQuotaRecoveryAutoResume(
         attempts, sessionRef: toLogRef(paused.sessionId), reason: paused.message
       });
       const message = hitRetryLimit
-        ? `Quota recovery paused after ${attempts} tries. Check the chat before resuming.`
+        ? quotaRecoveryPausedText(attempts)
         : formatAutoResumeResult(result);
       if (vscode.env.appHost === 'node') {
         if (message) recordPersistentEvent(result.failed.length ? 'warning' : 'info', 'auto-resume', "Quota recovery outcome", {
@@ -383,7 +384,7 @@ export function registerQuotaRecoveryAutoResume(
     });
     if (attempts > 0 && attempts < MAX_RECOVERY_ATTEMPTS && !retryTimer) scheduleRetry("another-turn-rejected");
     if (attempts >= MAX_RECOVERY_ATTEMPTS && lastFailureAccountId === observedAccountId)
-      publishDashboardRealtime({ type: 'dashboard:notice', level: 'warning', message: `Quota recovery paused after ${attempts} tries. Check the chat before resuming.` });
+      publishDashboardRealtime({ type: 'dashboard:notice', level: 'warning', message: quotaRecoveryPausedText(attempts) });
     if (!quotaRefresh || quotaRefresh.accountId !== observedAccountId) {
       const rejectedAccountId = lastFailureAccountId;
       const refresh = { accountId: rejectedAccountId };
