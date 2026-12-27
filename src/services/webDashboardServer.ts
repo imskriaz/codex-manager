@@ -457,11 +457,12 @@ const WEB_DASHBOARD_ASSETS: Record<string, { parts: string[]; contentType: strin
     contentType: "image/svg+xml"
   }
   ,"/assets/sharedConversation.js": { parts: ["media", "webview", "sharedConversation.js"], contentType: "text/javascript; charset=utf-8" }
+  ,"/downloads/codex-manager-chrome.zip": { parts: ["dist", "codex-manager-chrome.zip"], contentType: "application/zip" }
 };
 const WEB_DASHBOARD_PUBLIC_ASSETS = new Set([
   '/assets/workspace.svg', '/assets/dashboard-manifest.json', '/assets/projectShare.js', '/offline-dashboard.html', '/assets/dashboard.js', '/assets/browserHost.js', '/assets/dashboard.css', '/assets/shared.css',
   "/manifest.webmanifest", "/service-worker.js", "/offline.html", "/assets/pwaRecovery.js",
-  "/assets/icon-192.png", "/assets/icon-512.png", "/assets/codex.svg", "/assets/sharedConversation.js"
+  "/assets/icon-192.png", "/assets/icon-512.png", "/assets/codex.svg", "/assets/sharedConversation.js", "/downloads/codex-manager-chrome.zip"
 ]);
 
 export function getWebDashboardAssetVersion(extensionPath: string, version: string): string {
@@ -522,6 +523,7 @@ export class WebDashboardServer implements vscode.Disposable {
   private serverRetryAt = 0;
   private legacyPasswordCleanupStarted = false;
   private readonly webSocketClients = new Set<WebSocket>();
+  private readonly sidebarSocketTickets = new Map<string, { session: string; origin: string; expiresAt: number }>();
   private readonly incrementalClients = new WeakSet<WebSocket>();
   private readonly snapshotBaselines = new WeakMap<WebSocket, DashboardSnapshotBaseline>();
   private readonly webSocketServer = new WebSocketServer({ noServer: true, maxPayload: MAX_DASHBOARD_MESSAGE_BYTES });
@@ -1333,6 +1335,24 @@ export class WebDashboardServer implements vscode.Disposable {
       return;
     }
     if (!apiAuthorized) this.renewSessionCookie(request, response);
+    if (method === "POST" && path === "/api/sidebar/socket-ticket") {
+      const origin = request.headers.origin;
+      if (apiAuthorized || typeof origin !== "string" || request.headers["x-codex-dashboard"] !== "1") {
+        response.statusCode = 403;
+        this.sendJson(response, { error: "Dashboard sign-in required." });
+        return;
+      }
+      const session = readDashboardSessionToken(request);
+      if (!session && isLocalWebDashboardRequest(request)) { this.sendJson(response, {}); return; }
+      if (!session) { response.statusCode = 401; this.sendJson(response, { error: "Sign in again." }); return; }
+      const now = Date.now();
+      for (const [key, value] of this.sidebarSocketTickets) if (value.expiresAt <= now) this.sidebarSocketTickets.delete(key);
+      if (this.sidebarSocketTickets.size >= 512) { response.statusCode = 503; this.sendJson(response, { error: "Try again shortly." }); return; }
+      const ticket = crypto.randomBytes(32).toString("hex");
+      this.sidebarSocketTickets.set(ticket, { session, origin, expiresAt: now + 20_000 });
+      this.sendJson(response, { ticket });
+      return;
+    }
     if(officeUser?.role === "user" && path.startsWith("/api/") && !["/api/email/preferences","/api/email/test","/api/state","/api/message","/api/workspace/preferences","/api/workspace/memory","/api/workspace/preview","/api/workspace/files","/api/workspace/image","/api/workspace/file-history","/api/workspace/account","/api/workspace/proxy","/api/workspace/clear","/api/workspace/local-folder","/api/push/key","/api/push/subscribe","/api/push/unsubscribe","/api/push/status"].includes(path) && path!=='/api/workspace/schedules' && !/^\/api\/workspace\/schedules\/[a-f0-9-]{36}$/.test(path)) {
       response.statusCode=403;this.sendJson(response,{error:"This page is unavailable in your workspace."});return;
     }
@@ -3186,20 +3206,29 @@ export class WebDashboardServer implements vscode.Disposable {
     if (isPeer && !this.encryptedSync?.isCrossPcEnabled()) { socket.destroy(); return; }
     const domainConfigured = this.settingsStore.getDashboardSettings().webSocketServerEnabled !== false && Boolean(normalizeCloudflaredDomain(this.settingsStore.getDashboardSettings().cloudflaredDomain ?? ""));
     const localBrowser = !isPeer && isLocalWebDashboardRequest(request);
-    const browserAuthorized = isPeer ? domainConfigured : await this.isAuthorized(request);
-    const browserPassphraseFingerprint =
-      !isPeer && !localBrowser ? await this.auth.getDashboardPassphraseFingerprint() : undefined;
     if (
       requestUrl.pathname !== "/ws" ||
       !isTrustedWebDashboardOrigin(
         request,
         normalizeCloudflaredDomain(this.settingsStore.getDashboardSettings().cloudflaredDomain ?? "") || undefined
-      ) ||
-      !browserAuthorized
+      )
     ) {
       socket.destroy();
       return;
     }
+    const protocols = request.headers["sec-websocket-protocol"];
+    const ticket = typeof protocols === "string" ? /^codex-manager,\s*sidebar-([a-f0-9]{64})$/.exec(protocols)?.[1] : undefined;
+    if (!isPeer && ticket) {
+      const grant = this.sidebarSocketTickets.get(ticket);
+      if (!grant || grant.expiresAt <= Date.now() || grant.origin !== request.headers.origin) { socket.destroy(); return; }
+      this.sidebarSocketTickets.delete(ticket);
+      // Reuse the ordinary session lookup so revocation and role checks also apply here.
+      request.headers.cookie = `${SESSION_COOKIE}=${grant.session}`;
+    }
+    const browserAuthorized = isPeer ? domainConfigured : await this.isAuthorized(request);
+    if (!browserAuthorized) { socket.destroy(); return; }
+    const browserPassphraseFingerprint =
+      !isPeer && !localBrowser ? await this.auth.getDashboardPassphraseFingerprint() : undefined;
     const browserOfficeUser = !isPeer ? await this.officeUserForRequest(request) : undefined;
     if (!isPeer && (!browserOfficeUser || !browserOfficeUser.enabled || browserOfficeUser.role === "user" && this.settingsStore.getDashboardSettings().teamWorkspaceEnabled !== true)) {
       socket.destroy(); return;
@@ -4970,6 +4999,7 @@ export class WebDashboardServer implements vscode.Disposable {
         this.assetCache.set(requestPath, cached);
       }
       response.setHeader("Content-Type", asset.contentType);
+      if (requestPath === "/downloads/codex-manager-chrome.zip") response.setHeader("Content-Disposition", "attachment; filename=codex-manager-chrome.zip");
       const requestedVersion = new URL(request.url ?? requestPath, this.getUrl()).searchParams.get("v");
       const currentVersion = this.assetVersion;
       response.setHeader("Cache-Control", requestPath === "/service-worker.js" ? "no-store"

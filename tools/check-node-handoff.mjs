@@ -124,6 +124,30 @@ async function checkChromeSidebar() {
     upstream.on('error', () => response.writeHead(502).end());
     request.pipe(upstream);
   });
+  const sockets = new Set();
+  const upgrades = [];
+  proxy.on('upgrade', (request, socket, head) => {
+    const headers = { ...request.headers, host: 'dashboard.example', 'x-forwarded-proto': 'https' };
+    if (headers.origin === testOrigin) headers.origin = 'https://dashboard.example';
+    const upgrade = { origin: headers.origin, cookie: Boolean(headers.cookie) };
+    upgrades.push(upgrade);
+    const upstream = http.request(origin + request.url, { headers });
+    sockets.add(socket);
+    socket.on('error', () => upstream.destroy());
+    socket.on('close', () => sockets.delete(socket));
+    upstream.on('error', error => { upgrade.error = error.code; socket.destroy(); });
+    upstream.on('response', response => { upgrade.status = response.statusCode; response.resume(); socket.destroy(); });
+    upstream.on('upgrade', (response, peer, pending) => {
+      upgrade.status = 101;
+      socket.write(`HTTP/1.1 101 Switching Protocols\r\n${Object.entries(response.headers).map(([name, value]) => `${name}: ${value}\r\n`).join('')}\r\n`);
+      if (pending.length) socket.write(pending);
+      if (head.length) peer.write(head);
+      socket.on('close', () => peer.destroy());
+      peer.on('error', () => socket.destroy());
+      socket.pipe(peer).pipe(socket);
+    });
+    upstream.end();
+  });
   await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
   const testOrigin = 'https://127.0.0.1:' + proxy.address().port;
   const extension = path.join(root, 'chrome-extension');
@@ -132,6 +156,7 @@ async function checkChromeSidebar() {
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
   // Grant access to the disposable host without a native permission dialog.
   manifest.host_permissions.push('https://127.0.0.1/*');
+  manifest.externally_connectable.matches.push('https://127.0.0.1/*');
   await writeFile(manifestPath, JSON.stringify(manifest));
   let context;
   try {
@@ -159,14 +184,24 @@ async function checkChromeSidebar() {
       tag_name: 'v1.0.10', assets: [{ name: 'codex-manager-chrome-1.0.10.zip', browser_download_url: 'https://github.com/imskriaz/codex-manager-chrome-extension/releases/download/v1.0.10/codex-manager-chrome-1.0.10.zip' }]
     } }));
     await sidebar.goto(extensionOrigin + '/sidepanel.html');
+    const workspace = sidebar.frameLocator('#workspace');
+    await workspace.getByLabel('Email').waitFor();
+    assert.equal(await sidebar.getByRole('heading', { name: 'Connection settings' }).isVisible(), false);
     await sidebar.getByRole('button', { name: 'Sidebar settings' }).click();
     await sidebar.getByRole('link', { name: /Download update/ }).waitFor();
     assert.equal(await sidebar.getByRole('status').filter({hasText: 'Version 1.0.10 available.'}).count(), 1);
     await sidebar.getByRole('button', { name: 'Back to Workspace' }).click();
-    const workspace = sidebar.frameLocator('#workspace');
+    const frameSnapshot = sidebar.waitForEvent('websocket', socket => socket.url().startsWith(testOrigin.replace('https:', 'wss:') + '/ws?'));
     await workspace.getByLabel('Email').fill('manager-test');
     await workspace.getByLabel('Password').fill(password);
     await workspace.locator('button[type="submit"]').click();
+    try {
+      await (await frameSnapshot).waitForEvent('framereceived', { predicate: event => JSON.parse(event.payload).type === 'dashboard:snapshot', timeout: 15_000 });
+    } catch (error) {
+      console.error('Sidebar socket handshakes', upgrades);
+      throw error;
+    }
+    console.log('Chrome sidebar received the authenticated WebSocket snapshot.');
     await workspace.locator('#dashboard-main').waitFor({ state: 'attached', timeout: 15_000 });
     const frame = sidebar.frames().find(frame => frame.url().startsWith(testOrigin + '/workspace'));
     assert.ok(frame);
@@ -204,8 +239,37 @@ async function checkChromeSidebar() {
         await sidebar.locator('#workspace').evaluate(node => ({ src: node.src, hidden: node.hidden, width: node.offsetWidth })));
       throw error;
     }
-    console.log('Chrome sidebar toolbar placement, sign-in, settings, offline retry, and GitHub update passed.');
+    const tab = await context.newPage();
+    await tab.goto(testOrigin + '/workspace');
+    await tab.getByRole('button', { name: 'Show sessions sidebar' }).click();
+    await tab.getByRole('button', { name: 'Account menu' }).click();
+    await tab.getByRole('menuitem', { name: 'Open account center' }).click();
+    try {
+      await workspace.locator('#settingsOpenButton').waitFor({ timeout: 10_000 });
+    } catch (error) {
+      console.error('Sidebar account center', await worker.evaluate(async () => ({
+        native: (await chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'] })).length,
+        intents: Object.keys(await chrome.storage.session.get(null))
+      })), sidebar.frames().map(frame => frame.url()), context.pages().map(page => page.url()));
+      throw error;
+    }
+    assert.equal((await worker.evaluate(() => chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'] }))).length, 1);
+    assert.equal(new URL(tab.url()).pathname, '/workspace');
+    assert.equal(await workspace.locator('.account-count-badges').count(), 0);
+    await sidebar.locator('.sidebar-toolbar').waitFor({ state: 'hidden' });
+    if (await tab.getByRole('button', { name: 'Show sessions sidebar' }).isVisible()) {
+      await tab.getByRole('button', { name: 'Show sessions sidebar' }).click();
+    }
+    await tab.locator('.cli-settings-shortcut').click();
+    const notificationSettings = tab.locator('.browser-notification-settings');
+    assert.equal(await notificationSettings.getByRole('link', { name: 'Download Chrome extension' }).getAttribute('href'), '/downloads/codex-manager-chrome.zip');
+    const zip = await context.request.get(testOrigin + '/downloads/codex-manager-chrome.zip');
+    assert.equal(zip.status(), 200);
+    assert.ok(zip.headers()['content-disposition'].startsWith('attachment'));
+    assert.deepEqual(await zip.body(), await readFile(path.join(project, 'dist', 'codex-manager-chrome.zip')));
+    console.log('Chrome sidebar placement, sign-in, WebSocket, account center, retry, and download passed.');
   } finally {
+    for (const socket of sockets) socket.destroy();
     await context?.close();
     proxy.closeAllConnections();
     await new Promise(resolve => proxy.close(resolve));

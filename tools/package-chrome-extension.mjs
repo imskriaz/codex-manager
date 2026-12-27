@@ -1,4 +1,4 @@
-import { readFile, readdir, stat, mkdir, writeFile } from 'node:fs/promises';
+import { readFile, readdir, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import JSZip from 'jszip';
 const root = path.resolve('chrome-extension');
@@ -14,5 +14,7 @@ async function add(directory, relative = '') {
 await add(root);
 await mkdir('dist', { recursive: true });
 const output = path.join('dist', `codex-manager-chrome-${extensionManifest.version}.zip`);
-await writeFile(output, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
+const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+await writeFile(output, buffer);
+await writeFile(path.join('dist', 'codex-manager-chrome.zip'), buffer);
 console.log(`Chrome extension packaged: ${output}`);

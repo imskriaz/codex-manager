@@ -99,7 +99,7 @@ import { createDashboardToastController, scheduleDashboardToastDismiss, type Das
 import { DashboardToastContext, DashboardToastView } from './toastView';
 import { NOTIFICATION_TITLE_LIMIT, notificationSummary, shortenNotificationText } from '../../src/domain/dashboard/notificationText';
 import { BrowserNotifications } from './browserNotifications';
-import { BrowserExtensionOffer } from './browserExtensionOffer';
+import { isChromeSidebar, openChromeSidebarSettings, sidebarOrigin, useChromeSidebarToolbar } from './browserExtensionOffer';
 import { useSessionQuestionNotifications } from './sessionQuestionNotifications';
 import { BrowserActionModal, type BrowserActionRequest } from "./browserActionModal";
 import { OnboardingModal } from "./onboardingModal";
@@ -1877,6 +1877,17 @@ function App() {
     replaceDashboardPath(`${url.pathname}${url.search}`, setBrowserPath);
   }, [isBrowserDashboard, browserPath, selectedPeerId, selectedPeer?.local]);
 
+  const sidebarDashboardToolbar = useChromeSidebarToolbar(isBrowserDashboard && browserPath === '/');
+  useLayoutEffect(() => {
+    if (!isBrowserDashboard || !isChromeSidebar()) return;
+    const openAccountCenter = (event: MessageEvent) => {
+      if (event.origin === sidebarOrigin && event.source === window.parent &&
+          event.data?.type === 'codex-manager:open-account-center') navigateDashboardPath('/', setBrowserPath);
+    };
+    window.addEventListener('message', openAccountCenter);
+    return () => window.removeEventListener('message', openAccountCenter);
+  }, [isBrowserDashboard]);
+
   const workspaceShellVisible = !isBrowserDashboard || hasBrowserWorkspaceShell(browserPath);
   useLayoutEffect(() => {
     if (!snapshot?.settings.cliIntegrationEnabled) return;
@@ -2819,13 +2830,6 @@ function App() {
     );
     return (
           <section class={`section dashboard-view-${view}`}>
-            <div class="header accounts-section-header">
-              <div class="account-filters" role="group" aria-label={snapshot.copy.savedAccounts}>
-                <span class="account-count-badges">
-                  {statusOptions.filter(option => option.value === 'all' || shouldShowAccountCountFilter(option.count, searchedAccounts.length)).map(option => <button key={option.value} type="button" class={`header-count-badge header-count-link ${uiPreferences.filter === option.value ? 'is-selected' : ''}`} aria-pressed={uiPreferences.filter === option.value} onClick={() => setUiPreferences(current => ({ ...current, filter: option.value }))}>{option.label} {option.count}</button>)}
-                </span>
-              </div>
-            </div>
             <div class="dashboard-account-toolbar">
               <label class="account-search-control">
                 <SearchIcon />
@@ -2918,13 +2922,14 @@ function App() {
           <div class="hero">
             <div class="brand">
               <span id="dashboard-sidebar-toggle-slot" class="content-sidebar-slot" />
-              <img class="brand-logo" src={snapshot.logoUri} alt="" aria-hidden="true" width="28" height="28" />
+              <img class="brand-logo" src={snapshot.logoUri} alt={sidebarDashboardToolbar ? 'Codex Manager' : ''} width="28" height="28" />
               <div class="brand-copy">
                 <h1><span class="brand-name">Codex Manager</span><span class="brand-version" aria-label={`Version ${packageJson.version}`}>v{packageJson.version}</span></h1>
                 <p>{brandSubtitle}</p>
               </div>
             </div>
             <div class="hero-settings">
+              {sidebarDashboardToolbar ? <button type="button" class="settings-btn action-btn icon-only" aria-label="Sidebar settings" title="Sidebar settings" onClick={openChromeSidebarSettings}>⋮</button> : null}
               {snapshot.settings.cliIntegrationEnabled === true ? (
                 <CliSessionsMenu
                   browser={isWorkspaceHost}
@@ -3106,7 +3111,6 @@ function App() {
         kind={notice ? undefined : requestNotice ? 'session-request' : compactConnection ? 'connection' : undefined}
         onDismiss={notice ? dismissNotice : requestNotice ? dismissRequest : dismissConnection} />
       {isBrowserDashboard && !state.settingsOpen ? <BrowserNotifications passive /> : null}
-      {isBrowserDashboard && !state.settingsOpen ? <BrowserExtensionOffer /> : null}
       <main
         id="dashboard-main"
         class={`panel dashboard-density-compact dashboard-view-${uiPreferences.view} ${state.privacyMode ? "privacy-hidden" : ""} ${isWorkspaceHost && isCliSessionsPath(browserPath) ? "workspace-route-dashboard-hidden" : ""}`}

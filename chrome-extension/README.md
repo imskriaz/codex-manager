@@ -6,4 +6,4 @@ Use the existing Codex Manager Workspace in Chrome's side panel. Master and User
 2. Open `chrome://extensions`, enable Developer mode, and select **Load unpacked**. Choose the extracted folder.
 3. Click Codex Manager in the Chrome toolbar. Set your dashboard address and grant access. Once connected, use **⋮** in the Workspace toolbar or **Sidebar connection settings** in Workspace settings.
 
-Use Codex Manager 5.0.4 or newer for the integrated Workspace toolbar. The sidebar checks GitHub for updates. To apply one, extract the ZIP over the installed folder and reload the extension at `chrome://extensions`.
+Use Codex Manager 5.0.0 or newer for the integrated Workspace toolbar. The sidebar checks GitHub for updates. To apply one, extract the ZIP over the installed folder and reload the extension at `chrome://extensions`.

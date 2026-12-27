@@ -1,6 +1,7 @@
 (() => {
+  const sidebarOrigin = "chrome-extension://jmhanhkmiocbhjkikhmnobcbmokfjldm";
   const notifySidebar = (type) => {
-    if (window.parent && window.parent !== window) window.parent.postMessage({ type }, "chrome-extension://jmhanhkmiocbhjkikhmnobcbmokfjldm");
+    if (window.parent && window.parent !== window) window.parent.postMessage({ type }, sidebarOrigin);
   };
   if (typeof document !== "undefined" && document.documentElement?.dataset?.dashboardHost === "login") {
     notifySidebar("codex-manager:sidebar-login");
@@ -8,6 +9,7 @@
   }
   let realtimeSocket;
   let connectingSocket;
+  let preparingSidebarSocket = false;
   let handshakeTimer;
   let reconnectTimer;
   let reconnectDelayMs = 500;
@@ -213,9 +215,9 @@
     }, delay);
   };
 
-  const connectRealtime = () => {
+  const connectRealtime = async () => {
     if (authenticationRequired) return;
-    if (connectingSocket || realtimeSocket) return;
+    if (connectingSocket || realtimeSocket || preparingSidebarSocket) return;
     if (typeof window.WebSocket !== "function") {
       dispatch({ type: "dashboard:connection", transport: "websocket", connected: false });
       publishStatus(lastSyncAt ? "degraded" : "connecting");
@@ -224,11 +226,24 @@
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     let socket;
     try {
-      socket = new window.WebSocket(`${protocol}//${window.location.host}/ws?updates=1`);
+      const url = `${protocol}//${window.location.host}/ws?updates=1`;
+      if (window.location.ancestorOrigins?.[0] === sidebarOrigin) {
+        preparingSidebarSocket = true;
+        const response = await fetch('/api/sidebar/socket-ticket', {
+          method: 'POST', headers: { 'X-Codex-Dashboard': '1' }, cache: 'no-store', signal: AbortSignal.timeout(6_000)
+        });
+        if (response.status === 401) { requireSignIn(); return; }
+        if (!response.ok) throw new Error(`Sidebar connection returned HTTP ${response.status}.`);
+        const { ticket } = await response.json();
+        if (authenticationRequired) return;
+        socket = ticket ? new window.WebSocket(url, ['codex-manager', `sidebar-${ticket}`]) : new window.WebSocket(url);
+      } else socket = new window.WebSocket(url);
     } catch (error) {
       console.warn("[codex-manager] realtime connection could not start", error);
       scheduleReconnect();
       return;
+    } finally {
+      preparingSidebarSocket = false;
     }
     connectingSocket = socket;
     handshakeTimer = window.setTimeout?.(() => {

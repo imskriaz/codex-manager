@@ -56,8 +56,8 @@ function stageBuild(source, compile) {
   const staged = path.join(buildDir, `build-${randomUUID()}`);
   fs.mkdirSync(staged, { mode: 0o700 });
   const paths = compile
-    ? ['src', 'webview-src', 'tsconfig.json', 'tsconfig.webview.json', 'vite.webview.config.mts', 'package-lock.json', 'package.json', 'media', 'tools', 'skills', 'docs']
-    : ['package.json', 'out', 'media', 'tools', 'skills', 'docs', 'node_modules'];
+    ? ['src', 'webview-src', 'tsconfig.json', 'tsconfig.webview.json', 'vite.webview.config.mts', 'package-lock.json', 'package.json', 'media', 'tools', 'skills', 'docs', 'chrome-extension']
+    : ['package.json', 'out', 'media', 'tools', 'skills', 'docs', 'dist', 'node_modules'];
   try {
     for (const name of paths) {
       const from = path.join(source, name);
@@ -66,6 +66,7 @@ function stageBuild(source, compile) {
     if (compile) {
       runNpm(['ci', '--include=dev'], staged);
       runNpm(['run', 'compile'], staged);
+      if (fs.existsSync(path.join(staged, 'chrome-extension', 'manifest.json'))) runNpm(['run', 'package:chrome-extension'], staged);
     }
     fs.accessSync(path.join(staged, 'out', 'node.js'));
     return staged;

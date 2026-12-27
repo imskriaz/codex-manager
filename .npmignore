@@ -6,6 +6,8 @@ out/*.png
 !media/**
 !tools/
 !tools/**
+!dist/
+!dist/codex-manager-chrome.zip
 !skills/
 !skills/**
 !README.md

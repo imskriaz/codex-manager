@@ -20,12 +20,25 @@ let origin;
 let ready = false;
 let settingsOpen = false;
 let workspaceToolbar = false;
+let failed = false;
 let updateChecked = false;
 let timer;
 let revision = 0;
+const accountCenterKey = chrome.windows.getCurrent().then(window => `accountCenter:${window.id}`);
+
+async function showAccountCenter() {
+  if (!ready || !origin) return;
+  const key = await accountCenterKey;
+  const pending = (await chrome.storage.session.get(key))[key];
+  if (!ready || !pending || pending.origin !== origin || pending.expiresAt < Date.now()) return;
+  await chrome.storage.session.remove(key);
+  if (!ready || pending.origin !== origin) return;
+  toggleSettings(false);
+  frame.contentWindow.postMessage({ type: 'codex-manager:open-account-center' }, origin);
+}
 
 function render() {
-  setup.hidden = ready && !settingsOpen;
+  setup.hidden = Boolean(origin) && !settingsOpen && !failed;
   toolbar.hidden = !setup.hidden || workspaceToolbar;
   frame.hidden = !origin;
   frame.inert = !setup.hidden;
@@ -46,6 +59,7 @@ async function loadWorkspace(address) {
   const attempt = ++revision;
   clearTimeout(timer);
   ready = false;
+  failed = false;
   workspaceToolbar = false;
   origin = undefined;
   if (frame.hasAttribute('src')) {
@@ -71,13 +85,17 @@ async function loadWorkspace(address) {
     frame.src = new URL('/workspace', origin).href;
     render();
     timer = setTimeout(() => {
+      failed = true;
       status.textContent = 'Workspace unavailable.';
       retry.hidden = false;
+      render();
     }, 10_000);
   } catch {
     if (attempt !== revision) return;
+    failed = true;
     status.textContent = 'Couldn’t connect.';
     retry.hidden = false;
+    render();
   }
 }
 
@@ -98,8 +116,10 @@ window.addEventListener('message', event => {
   clearTimeout(timer);
   status.textContent = '';
   retry.hidden = true;
+  failed = false;
   ready = true;
   render();
+  if (event.data.type === 'codex-manager:sidebar-ready') void showAccountCenter();
 });
 
 form.addEventListener('submit', async event => {
@@ -126,6 +146,9 @@ settings.addEventListener('click', () => toggleSettings(!ready || !settingsOpen)
 back.addEventListener('click', () => toggleSettings(false));
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.dashboardOrigin && !save.disabled) void loadWorkspace();
+  if (area === 'session') void accountCenterKey.then(key => {
+    if (changes[key]?.newValue) return showAccountCenter();
+  });
 });
 
 function compareVersions(latest, installed) {

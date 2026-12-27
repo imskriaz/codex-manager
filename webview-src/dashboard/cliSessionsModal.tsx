@@ -81,7 +81,7 @@ import type { DashboardAccountViewModel } from "../../src/domain/dashboard/types
 import { chatAttachmentPreviews, validateChatAttachments, prepareChatInput, type ChatAttachment } from "../../src/domain/chatAttachments";
 import { presentAgentName, readSubAgentMetadata } from "../../src/domain/sessionSource";
 import { BrowserWorkWindow } from './browserWorkWindow';
-import { openChromeSidebarSettings, useChromeSidebarToolbar } from './browserExtensionOffer';
+import { isChromeSidebar, openChromeSidebarAccountCenter, openChromeSidebarSettings, useChromeSidebarToolbar } from './browserExtensionOffer';
 import { buildCliSessionPath, cliSessionTargetKey, sameCliSessionTarget } from "./cliSessionRoute";
 import { isCliTurnActive, isCliLiveStateCurrent, isCliTranscriptRunning, reconcileCliSessionStatuses } from "./cliSessionLiveState";
 import { handleTabKeyDown, ModalShell, useModalAccessibility } from "./primitives";
@@ -1779,6 +1779,13 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
   }, [toolsCollapsed, layout.railWidth, layout.terminalWidth, railCollapsed]);
 
   const chromeSidebarToolbar = useChromeSidebarToolbar(Boolean(props.browser && !props.dashboardMode && !props.nativeWorkspace));
+  const openAccountCenter = () => {
+    if (isChromeSidebar()) {
+      if (mobileLayout) setRailCollapsed(true);
+      props.onDashboard();
+    } else if (props.browser) openChromeSidebarAccountCenter(() => openContextTab('accounts'));
+    else openContextTab('accounts');
+  };
   const chromeSidebarSettings = chromeSidebarToolbar ? <IconButton label="Sidebar settings" className="cli-chrome-sidebar-settings" onClick={openChromeSidebarSettings}><MoreIcon /></IconButton> : null;
   const sidebarToggle = <button ref={sidebarToggleRef} type="button" class="cli-rail-toggle" aria-expanded={!railCollapsed} aria-controls="cli-session-sidebar" aria-label={railCollapsed ? "Show sessions sidebar" : "Hide sessions sidebar"} title={railCollapsed ? "Show sessions sidebar" : "Hide sessions sidebar"} onClick={() => setRailCollapsed((collapsed) => !collapsed)}><SidebarIcon /></button>;
   return (
@@ -1855,7 +1862,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
             <div class="workspace-dialog-fields"><p>Future work in this conversation will use the destination project folder.</p><div>Destination project<ProjectPicker label="Destination project" value={moveDestination} projects={composerProjects.filter(project => canonicalWebPath(project.path) !== canonicalWebPath(moveTarget?.projectPath ?? ''))} scope={moveTarget?.deviceId} disabled={props.connected === false} onChange={setMoveDestination} /></div><footer class="workspace-dialog-footer"><button type="button" disabled={!moveDestination || props.connected === false} onClick={() => { if (moveTarget) props.onMoveSession?.(moveTarget, moveDestination); setMoveTarget(undefined); }}>Move session</button></footer></div>
           </ModalShell>
           </div>
-          {props.officeUser ? <UserWorkspaceFooter user={props.officeUser} onSettings={()=>{if(mobileLayout)setRailCollapsed(true);props.onSettings();}} /> : <SessionAccountFooter hostConnected={props.hostConnected} onOpenPanel={() => openContextTab("accounts")} connected={props.connected} artifactRequest={artifactRequest}
+          {props.officeUser ? <UserWorkspaceFooter user={props.officeUser} onSettings={()=>{if(mobileLayout)setRailCollapsed(true);props.onSettings();}} /> : <SessionAccountFooter hostConnected={props.hostConnected} onOpenPanel={openAccountCenter} connected={props.connected} artifactRequest={artifactRequest}
 
             account={props.account}
             privacyMode={props.privacyMode}
@@ -1945,7 +1952,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
               </section>
               {showLatestButton ? <button type="button" class={"cli-scroll-latest" + (currentTurnRunning ? " is-running" : "")} aria-label="Scroll to latest message" title="Scroll to latest message" onClick={scrollToLatest}>{currentTurnRunning ? <span class="cli-scroll-dots" aria-hidden="true"><i /><i /><i /></span> : <ChevronIcon />}</button> : null}</div>
               {props.requestPanel}
-              {props.officeUser ? <TurnUsageStrip privacyMode={props.privacyMode} status={officeOffline ? quotaOfflineMessage(props.officeUser.availability!) : props.selectedSession?.queueRetryAt ? officeCapacityMessage(props.selectedSession.queueRetryAt)+(props.selectedSession.queuePosition?` Queue position ${props.selectedSession.queuePosition}.`:'') : props.selectedSession?.queueError || (currentTurnRunning ? "Working on your request…" : undefined)} changedFiles={officeFeatures?.has('files') ? turnChanges?.files : undefined} additions={turnChanges?.additions} deletions={turnChanges?.deletions} onOpenChanges={() => { if (hasUserProjectContext) openContextTab('files'); else setUserView('library'); }} /> : <TurnUsageStrip nativeSession={props.selectedSession?.provider === 'claude' ? props.selectedSession : undefined} nativeLive={props.liveState} account={props.selectedSession?.provider === 'claude' ? undefined : props.account} quotaWarningSettings={props.quotaWarningSettings} privacyMode={props.privacyMode} saved={props.connected === false} changedFiles={turnChanges?.files} additions={turnChanges?.additions} deletions={turnChanges?.deletions} onOpenChanges={() => openContextTab('reviews')} onOpenAccountCenter={() => openContextTab("accounts")} />}
+              {props.officeUser ? <TurnUsageStrip privacyMode={props.privacyMode} status={officeOffline ? quotaOfflineMessage(props.officeUser.availability!) : props.selectedSession?.queueRetryAt ? officeCapacityMessage(props.selectedSession.queueRetryAt)+(props.selectedSession.queuePosition?` Queue position ${props.selectedSession.queuePosition}.`:'') : props.selectedSession?.queueError || (currentTurnRunning ? "Working on your request…" : undefined)} changedFiles={officeFeatures?.has('files') ? turnChanges?.files : undefined} additions={turnChanges?.additions} deletions={turnChanges?.deletions} onOpenChanges={() => { if (hasUserProjectContext) openContextTab('files'); else setUserView('library'); }} /> : <TurnUsageStrip nativeSession={props.selectedSession?.provider === 'claude' ? props.selectedSession : undefined} nativeLive={props.liveState} account={props.selectedSession?.provider === 'claude' ? undefined : props.account} quotaWarningSettings={props.quotaWarningSettings} privacyMode={props.privacyMode} saved={props.connected === false} changedFiles={turnChanges?.files} additions={turnChanges?.additions} deletions={turnChanges?.deletions} onOpenChanges={() => openContextTab('reviews')} onOpenAccountCenter={openAccountCenter} />}
 
               {goal ? <details class={"cli-goal-strip is-" + goal.status}>
                 <summary>
@@ -2386,7 +2393,7 @@ export function Composer(props: {
   const hasMessage = Boolean(props.draft.trim() || props.attachments.length);
   const showResume = !props.sending && !hasMessage && !!props.onResume;
   const projectChoices = [...new Map([...props.projects, ...(createdProjects ?? [])].map(project => [canonicalWebPath(project.path), project])).values()];
-  const projectPicker = !props.projectLocked ? <><div class="cli-composer-location is-top"><EmptyFolderIcon /><ProjectPicker name="project-path" label="Project" value={props.projectPath ?? ''} projects={projectChoices} scope={props.deviceId} title={props.simple ? userProjectLabel(props.projectPath, projectChoices) : props.projectPath ?? 'Work locally'} disabled={props.submitDisabled} onChange={props.onProject} onAdd={() => setCreateProject(true)} /></div>{createProject ? <CreateProjectModal simple={props.simple} key={props.deviceId ?? 'local'} deviceId={props.deviceId} initialFolder={props.projectPath} disabled={props.submitDisabled} onClose={() => setCreateProject(false)} onFeedback={props.onFeedback} onCreated={project => { setCreatedProjects(previous => [...(previous ?? []), project]); props.onProject(project.path); }} /> : null}</> : null;
+  const projectPicker = !props.projectLocked ? <><div class="cli-composer-location is-top"><EmptyFolderIcon /><ProjectPicker name="project-path" label="Project" value={props.projectPath ?? ''} projects={projectChoices} scope={props.deviceId} title={props.simple ? userProjectLabel(props.projectPath, projectChoices) : props.projectPath ?? 'Work locally'} disabled={props.sending} onChange={props.onProject} onAdd={() => setCreateProject(true)} /></div>{createProject ? <CreateProjectModal simple={props.simple} key={props.deviceId ?? 'local'} deviceId={props.deviceId} initialFolder={props.projectPath} disabled={props.submitDisabled} onClose={() => setCreateProject(false)} onFeedback={props.onFeedback} onCreated={project => { setCreatedProjects(previous => [...(previous ?? []), project]); props.onProject(project.path); }} /> : null}</> : null;
 
   return <>{projectPicker}<form ref={composerRef} class={`cli-composer ${!props.draft && !props.attachments.length ? "is-empty" : ""}`} style={`--cli-composer-text-limit:${props.composerHeight}px`} onDragOver={(event) => { if (event.dataTransfer?.types.includes("Files")) event.preventDefault(); }} onDrop={(event) => { if (!event.dataTransfer?.files.length) return; event.preventDefault(); props.onAttach(Array.from(event.dataTransfer.files)); }} onSubmit={(event) => { event.preventDefault(); if (!showResume) props.onSubmit(); }}>
     <input ref={fileInput} type="file" hidden multiple aria-label="Choose attachments" onChange={(event) => { props.onAttach(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = ""; }} />

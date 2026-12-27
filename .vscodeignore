@@ -18,6 +18,7 @@ WORKSPACE-GOAL.md
 .playwright-mcp/**
 output/**
 dist/**
+!dist/codex-manager-chrome.zip
 
 src/**
 webview-src/**
