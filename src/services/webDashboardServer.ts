@@ -1119,19 +1119,21 @@ export class WebDashboardServer implements vscode.Disposable {
     }
     const isDashboardPage = isWebDashboardPagePath(path) || path === '/login' || path === '/logout';
     const frameAncestors = isDashboardPage ? "'self'" : "'none'";
+    const extensionFrameOrigin = 'chrome-extension://jmhanhkmiocbhjkikhmnobcbmokfjldm';
+    const allowedFrameAncestors = isDashboardPage ? `${frameAncestors} ${extensionFrameOrigin}` : frameAncestors;
     const configuredCloudflaredOrigin = normalizeCloudflaredDomain(
       this.settingsStore.getDashboardSettings().cloudflaredDomain ?? ""
     );
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("X-Content-Type-Options", "nosniff");
-    response.setHeader("X-Frame-Options", frameAncestors === "'self'" ? "SAMEORIGIN" : "DENY");
+    if (!isDashboardPage) response.setHeader("X-Frame-Options", "DENY");
     // Keep same-origin form POSTs from becoming Origin: null in Chromium.
     response.setHeader("Referrer-Policy", isDashboardPage ? "same-origin" : "no-referrer");
     response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
     response.setHeader("Permissions-Policy", "camera=(), microphone=(self), geolocation=()");
     response.setHeader(
       "Content-Security-Policy",
-      `default-src 'none'; manifest-src 'self'; img-src 'self' https: data: blob:; media-src data:; frame-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src ${getWebDashboardConnectSources(request, configuredCloudflaredOrigin)}; form-action 'self'; frame-ancestors ${frameAncestors}; base-uri 'none'`
+      `default-src 'none'; manifest-src 'self'; img-src 'self' https: data: blob:; media-src data:; frame-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src ${getWebDashboardConnectSources(request, configuredCloudflaredOrigin)}; form-action 'self'; frame-ancestors ${allowedFrameAncestors}; base-uri 'none'`
     );
     const method = request.method ?? "GET";
     if (path.startsWith('/projects/share/') || path.startsWith('/api/projects/share/')) {
@@ -2606,7 +2608,8 @@ export class WebDashboardServer implements vscode.Disposable {
 
   private renewSessionCookie(request: http.IncomingMessage, response: http.ServerResponse, token = readDashboardSessionToken(request)): void {
     if (!token || this.sessions.get(token) !== 0) return;
-    response.setHeader("Set-Cookie", `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_COOKIE_MAX_AGE_SECONDS}${isForwardedHttpsRequest(request) ? '; Secure' : ''}`);
+    const forwardedHttps = isForwardedHttpsRequest(request);
+    response.setHeader("Set-Cookie", `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=${forwardedHttps ? 'None' : 'Strict'}; Path=/; Max-Age=${SESSION_COOKIE_MAX_AGE_SECONDS}${forwardedHttps ? '; Secure' : ''}`);
   }
 
   private async rememberSession(token: string, expiresAt: number, credential?: string, office?: OfficeUser): Promise<void> {

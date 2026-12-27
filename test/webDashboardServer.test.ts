@@ -49,8 +49,9 @@ it('permits only same-origin dashboard frames and retains authentication and pri
       await server.handle({ method: 'GET', url: path, headers: { host: '127.0.0.1:39875' }, socket: { remoteAddress: '127.0.0.1' } }, response);
       authorized = authenticated;
       const dashboard = path !== '/api/state' && path !== '/missing';
-      expect(headers.get('x-frame-options')).toBe(dashboard ? 'SAMEORIGIN' : 'DENY');
+      expect(headers.get('x-frame-options') ?? null).toBe(dashboard ? null : 'DENY');
       expect(headers.get('content-security-policy')).toContain(`frame-ancestors '${dashboard ? 'self' : 'none'}'`);
+      if (dashboard) expect(headers.get('content-security-policy')).toContain('chrome-extension://jmhanhkmiocbhjkikhmnobcbmokfjldm');
       expect(headers.get('content-security-policy')).toContain("form-action 'self'");
       expect(headers.get('content-security-policy')).toContain("manifest-src 'self'");
       expect(headers.get('cache-control')).toBe('no-store');
