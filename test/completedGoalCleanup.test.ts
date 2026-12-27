@@ -48,6 +48,17 @@ it("clears only complete goals on startup and live completion, retains failed cl
   await vi.advanceTimersByTimeAsync(60_000);
   expect(clearCodexSessionGoal).toHaveBeenCalledTimes(calls);
 });
+it("clears a goal as soon as its turn ends when the first attempt found the session busy", async () => {
+  vi.useFakeTimers();
+  vi.mocked(readCodexSessionGoals).mockResolvedValue(new Map([["busy", { status: "complete", objective: "Done" }]]));
+  vi.mocked(clearCodexSessionGoal).mockRejectedValueOnce(new Error("Session busy")).mockResolvedValue(undefined as never);
+  registerCompletedGoalCleanup({ subscriptions } as never);
+  await vi.advanceTimersByTimeAsync(501);
+  expect(clearCodexSessionGoal).toHaveBeenCalledOnce();
+  publishDashboardRealtime({ type: "dashboard:codex-session-live", state: { sessionId: "busy", status: "completed" } as never });
+  await vi.advanceTimersByTimeAsync(501);
+  expect(clearCodexSessionGoal).toHaveBeenCalledTimes(2);
+});
 it("does not delete when goal storage is unavailable", async () => {
   vi.useFakeTimers();
   vi.mocked(readCodexSessionGoals).mockResolvedValue(undefined);

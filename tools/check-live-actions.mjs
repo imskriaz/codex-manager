@@ -71,7 +71,10 @@ if (process.argv.includes("--workspace-assets")) {
 }
 const results = [];
 const owned = new Set();
+// --only=<pattern> reruns matching steps; setup and cleanup always run.
+const only = process.argv.find(value => value.startsWith("--only="))?.slice(7);
 const record = async (name, operation) => {
+  if (only && !new RegExp(`${only}|new chat|cleanup`, "i").test(name)) return;
   const started = Date.now();
   try {
     await operation();
@@ -255,7 +258,7 @@ try {
     await page.waitForFunction(({id, offset}) => window.__liveEvents.slice(offset).some(event => event.type === "dashboard:codex-session-live" && event.state?.sessionId === id && event.state?.status === "running" && event.state?.turnId), { id: sessionId, offset: liveEventOffset }, { timeout: 95_000 });
     const live = await page.evaluate(({id, offset}) => window.__liveEvents.slice(offset).filter(event => event.type === "dashboard:codex-session-live" && event.state?.sessionId === id && event.state?.status === "running" && event.state?.turnId).at(-1)?.state, { id: sessionId, offset: liveEventOffset });
     assert.ok(live?.turnId, "The live turn exposes a turn fence before steering");
-    await action("steerCodexCliSessionTurn", { sessionId, projectPath: project, targetDeviceId: undefined, expectedTurnId: "stale-turn", text: "Stale test" }, "failed");
+    await action("steerCodexCliSessionTurn", { sessionId, projectPath: project, targetDeviceId: undefined, expectedTurnId: "stale-turn", text: "Also keep the reply short." });
     await action("steerCodexCliSessionTurn", { sessionId, projectPath: project, targetDeviceId: undefined, expectedTurnId: live.turnId, text: "After this command, reply LIVE STEER OK. Do not modify files." });
     await clickAction("cancelCodexCliSessionTurn", () => page.getByRole("button", { name: "Stop", exact: true }).click());
     await waitIdle(sessionId);
@@ -305,8 +308,7 @@ try {
   });
   await record("Files refresh, open, edit, save and disk content", async () => {
     if (await page.getByRole("button", { name: "Show workspace tools", exact: true }).count()) await page.getByRole("button", { name: "Show workspace tools", exact: true }).click();
-    await addTool("Files");
-    await clickAction("listWorkspaceFiles", () => page.getByRole("button", { name: "Refresh files", exact: true }).click());
+    await clickAction("listWorkspaceFiles", () => addTool("Files"));
     await clickAction("readWorkspaceFile", () => page.locator(".cli-file-tree").getByRole("button", { name: "editable.txt", exact: true }).click());
     await page.locator(".cm-content").fill("saved from real browser\n");
     await clickAction("saveWorkspaceFile", () => page.locator(".cli-file-editor").getByRole("button", { name: "Save file", exact: true }).click());
@@ -340,11 +342,11 @@ try {
     await addTool("Files");
     await clickAction("readWorkspaceFile", () => page.locator(".cli-file-tree").getByRole("button", { name: "README.md", exact: true }).click());
     await page.locator(".cli-file-editor").getByRole("heading", { name: "Disposable preview", exact: true }).waitFor();
-    await page.locator(".cli-file-editor").getByRole("button", { name: "Edit", exact: true }).click();
+    await page.locator(".cli-file-editor").getByRole("button", { name: "Edit Markdown", exact: true }).click();
     await page.locator(".cli-file-editor .cm-content").fill("# Edited Markdown\n");
     await clickAction("saveWorkspaceFile", () => page.locator(".cli-file-editor").getByRole("button", { name: "Save file", exact: true }).click());
     assert.equal(await readFile(path.join(project, "README.md"), "utf8"), "# Edited Markdown\n");
-    await page.locator(".cli-file-editor").getByRole("button", { name: "Preview", exact: true }).click();
+    await page.locator(".cli-file-editor").getByRole("button", { name: "Preview Markdown", exact: true }).click();
     await page.locator(".cli-file-editor").getByRole("heading", { name: "Edited Markdown", exact: true }).waitFor();
   });
   const terminalClient = 'live-' + randomUUID();
@@ -355,7 +357,7 @@ try {
   await record('Shared terminal creation and raw streaming', async () => {
     const created = await action('workspaceTerminal', {projectPath:project,terminalProfile:'powershell',terminalRequest:{operation:'create',clientId:terminalClient,operationId:randomUUID()}});
     terminalId=created.payload.workspaceTerminal.id;terminalEpoch=created.payload.terminalSnapshot.epoch;
-    await addTool('Terminal'); await page.getByRole('button',{name:'Refresh terminals',exact:true}).click();
+    await addTool('Terminal');
     await page.getByRole('combobox',{name:'Select terminal',exact:true}).selectOption(terminalId);
     const claimed = await action('workspaceTerminal', { projectPath: project, terminalId, terminalRequest: { operation: 'claim', clientId: terminalClient, takeControl: true } });
     terminalEpoch = claimed.payload.terminalSnapshot.epoch;
@@ -384,7 +386,7 @@ try {
     await page.getByRole('button', { name: 'Session actions', exact: true }).click();
     assert.equal(await page.getByRole('menuitem', { name: 'Open in Codex', exact: true }).count(), 0);
     await page.keyboard.press('Escape');
-    await addTool('Information');
+    await addTool('Info');
     assert.equal(await page.getByRole('tab', { name: 'Terminal', exact: true }).count(), 0);
     assert.equal(await page.locator('.cli-inspector-shortcuts button').filter({ hasText: 'Terminals' }).count(), 0);
     await page.getByRole('button', { name: 'Add workspace tool', exact: true }).click();
@@ -393,7 +395,7 @@ try {
   });
   await record("Git Environment, commit and local-remote push", async () => {
     if(await page.getByRole("button",{name:"Show workspace tools",exact:true}).count()) await page.getByRole("button",{name:"Show workspace tools",exact:true}).click();
-    await addTool("Information");
+    await addTool("Info");
     const inspected = await action("getWorkspaceEnvironment", { projectPath: project });
     assert.ok(inspected.payload.workspaceEnvironment, "The environment panel returned a real repository state");
     const scopedEnvironment = await action("getWorkspaceEnvironment", { projectPath: project });
@@ -405,6 +407,7 @@ try {
     await action('workspaceGit', { projectPath: project, gitRequest: { operation: 'stage', operationId: randomUUID(), revision: gitRevision }, confirmed: true });
     const compared=await action('workspaceGit',{projectPath:project,gitRequest:{operation:'diff',staged:true,revision:gitRevision}});
     assert.ok(compared.payload.workspaceGit.diff.includes('+newer external content'));
+    await page.getByRole('button', { name: 'Repository actions', exact: true }).click();
     await clickAction('workspaceGit', () => page.getByRole('button', { name: 'Refresh Git', exact: true }).click());
     await page.getByRole('textbox',{name:'Commit message',exact:true}).fill('Verified disposable browser changes');
     await clickAction('workspaceGit',()=>page.getByRole('button',{name:/^Commit staged/}).click());
@@ -455,7 +458,7 @@ try {
     if (await page.getByRole("button", { name: "Show turn changes", exact: true }).count()) await page.getByRole("button", { name: "Show turn changes", exact: true }).click();
     await page.locator(".cli-reviews-view").waitFor();
     await addTool("Agents");
-    if (await page.locator(".cli-agent-row").count() === 0) await page.getByText("No sub-agents recorded for this session.", { exact: true }).waitFor();
+    if (await page.locator(".cli-agent-row").count() === 0) await page.getByText("No agents recorded for this session.", { exact: true }).waitFor();
     for (const name of ["Files", ...(terminalSupported ? ["Terminal"] : []), "Reviews", "Agents"]) await addTool(name);
   });
   await record("Fork, archive, restore, delete and refreshed list", async () => {
@@ -488,8 +491,10 @@ try {
     await page.goto(`${origin}/`);
     if (standalone) {
       await page.locator('.overview-more-wrap button').first().click();
+      await page.locator('.overview-more-menu').waitFor();
       assert.equal(await page.getByRole('menuitem', { name: 'Codex', exact: true }).count(), 0);
       await page.keyboard.press('Escape');
+      await page.locator('.overview-more-menu').waitFor({ state: 'detached' });
     }
     if (!accountState.accounts?.length) {
       await page.locator("#dashboard-main").waitFor();

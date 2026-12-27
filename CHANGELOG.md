@@ -1,4 +1,6 @@
 # Changelog
+## 4.1.2
+- Clear a completed goal as soon as its turn ends instead of a minute later. Close the More menu on an immediate Escape.
 ## 4.1.1
 - Return a finished session's answer from `manager_session` read and wait when its saved and live copies differ. Keep the unconfirmed-outcome warning when a runtime check times out.
 ## 4.1.0
@@ -81,11 +83,9 @@
 - Rename right-panel tabs to Info and Accounts and remove the duplicate Information heading.
 - Wait for delayed VS Code Workspace sidebar initialization and allow retrying without a window reload.
 ## 3.0.6
-- Add a Codex-free Workspace sidebar, independently update and verify Codex and Claude runtimes, merge system and session details into Information, and prefer live model catalogs over unverified fallbacks.
-- Preserve runtime selections changed during updates, verify versions before saving readiness atomically, and refresh status after disconnects or uncertain updates. Keep Queue text-only. Present Information as compact icon rows in responsive columns, with System, Session, and Repository groups expanded by default. Browser storage remembers each group's open or closed state, and icons retain accessible field names.
+- Add a Codex-free Workspace sidebar, independently update and verify Codex and Claude runtimes, merge system and session details into Information, and prefer live model catalogs over unverified fallbacks. Preserve runtime selections changed during updates, verify versions before saving readiness atomically, and refresh status after disconnects or uncertain updates. Keep Queue text-only. Present Information as compact icon rows in responsive columns, with System, Session, and Repository groups expanded by default. Browser storage remembers each group's open or closed state, and icons retain accessible field names.
 ## 3.0.5
-- Remember Env section expansion across projects, sessions, and reloads. Simplify Queue, keep agent activity visible, retain Stop, and move conversation reload into the session menu.
-- Support the Windows ChatGPT desktop app and prefer verified native session owners, with app-server and CLI fallbacks. Improve Windows startup, standalone switching, queue feedback, and background notification recovery. Align capacity retries with settings, protect manual tags, clear automatic tags on recovery or expiry, and skip capacity-tagged replacement accounts. Restore mobile pull-to-refresh and add immediate download feedback, clickable file links, and clear remote-host errors.
+- Remember Env section expansion across projects, sessions, and reloads. Simplify Queue, keep agent activity visible, retain Stop, and move conversation reload into the session menu. Support the Windows ChatGPT desktop app and prefer verified native session owners, with app-server and CLI fallbacks. Improve Windows startup, standalone switching, queue feedback, and background notification recovery. Align capacity retries with settings, protect manual tags, clear automatic tags on recovery or expiry, and skip capacity-tagged replacement accounts. Restore mobile pull-to-refresh and add immediate download feedback, clickable file links, and clear remote-host errors.
 ## 3.0.4-3.0.1
 - Add native model-capacity recovery, usage-credit reset feedback, and confirmed session-file downloads. Improve Claude gateway configuration, Codex recovery, proxy setup, encrypted peer sync, queues, workspace terminals, and dashboard reconnect behavior. Preserve proxy usage and API-key metrics, improve maintenance cleanup, compact settings and metrics, add Claude model mappings, and harden account and session storage. Improve account switching, queues, session recovery, quota handling, workspace tools, browser controls, and action feedback.
 ## 3.0.0

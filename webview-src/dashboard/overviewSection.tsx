@@ -157,7 +157,7 @@ export function OverviewSection(props: {
     if (!moreOpen) return;
     morePopoverContentRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus({ preventScroll: true });
   }, [moreOpen]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!moreOpen) return;
     const trigger = moreRef.current?.querySelector<HTMLButtonElement>("button");
     const close = (event: PointerEvent) => {

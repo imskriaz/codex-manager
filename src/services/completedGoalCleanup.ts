@@ -51,8 +51,11 @@ export function registerCompletedGoalCleanup(context: vscode.ExtensionContext): 
       message.type === "dashboard:codex-session-live" &&
       !message.state.deviceId &&
       ["completed", "failed", "cancelled"].includes(message.state.status)
-    )
+    ) {
+      // A goal completes while its turn still runs, so the first attempt can find the session busy.
+      retries.delete(message.state.sessionId);
       wake();
+    }
   });
   const timer = setInterval(wake, 10_000);
   timer.unref?.();
