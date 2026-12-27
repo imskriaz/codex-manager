@@ -17,6 +17,15 @@ function markdown(onFeedback?: typeof fixture.feedback, text = '```ts\nhello\n``
   return nodes((component.type as (props: any) => VNode<any>)(component.props)).find(node => node.props.class === 'cli-message-markdown')!;
 }
 afterEach(() => { fixture.links = undefined; fixture.feedback.mockReset(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+it('loads local Markdown images through the workspace and preserves remote image URLs', () => {
+  const local = markdown(undefined, '![Landscape](/C:/Projects/tour/docs/evidence/inspection-landscape.jpg)').props.dangerouslySetInnerHTML.__html;
+  expect(local).toContain('data-workspace-image="C:/Projects/tour/docs/evidence/inspection-landscape.jpg"');
+  expect(local).toContain('alt="Landscape"');
+  expect(local).not.toContain('src=');
+  const remote = markdown(undefined, '![Landscape](https://example.com/landscape.jpg)').props.dangerouslySetInnerHTML.__html;
+  expect(remote).toContain('src="https://example.com/landscape.jpg"');
+  expect(remote).not.toContain('data-workspace-image');
+});
 it('classifies remote workspace and download links before external links', () => {
   const anchor = { hasAttribute: (name: string) => name === 'download', textContent: 'Download report' };
   expect(isInternalWorkspaceLink('/reports/latest')).toBe(false);

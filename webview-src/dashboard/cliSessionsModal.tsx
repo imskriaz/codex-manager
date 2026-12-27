@@ -193,11 +193,20 @@ markdownRenderer.renderer.rules["link_open"] = (tokens, index, options, _env, re
 };
 const renderMarkdownImage = markdownRenderer.renderer.rules["image"]!;
 markdownRenderer.renderer.rules["image"] = (tokens, index, options, env, renderer) => {
-  tokens[index]!.attrSet("loading", "lazy");
-  tokens[index]!.attrSet("decoding", "async");
-  tokens[index]!.attrSet("tabindex", "0");
-  tokens[index]!.attrSet("role", "button");
-  tokens[index]!.attrSet("aria-label", "Preview image");
+  const token = tokens[index]!;
+  const src = token.attrGet("src") ?? "";
+  const local = isSessionImageReference(src) ? src : workspaceFileFromLink(src);
+  token.attrSet("decoding", "async");
+  token.attrSet("tabindex", "0");
+  token.attrSet("role", "button");
+  token.attrSet("aria-label", "Preview image");
+  if (local) {
+    token.attrs?.splice(token.attrIndex("src"), 1);
+    token.attrSet("data-workspace-image", local);
+    token.attrSet("hidden", "");
+    return `<span>${renderMarkdownImage(tokens, index, options, env, renderer)}<span role="status">Loading image…</span></span>`;
+  }
+  token.attrSet("loading", "lazy");
   return renderMarkdownImage(tokens, index, options, env, renderer);
 };
 const DEFAULT_WORKSPACE_LAYOUT: WorkspaceLayout = {
@@ -1457,6 +1466,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
   const sessionLinkActions = {
     privateWorkspace:!!props.officeUser,
     connected:props.connected !== false,
+    projectPath: props.selectedSession?.projectPath ?? newChatProject ?? projectPath,
     openInternal: openSessionUrl,
     download: downloadSessionUrl,
     downloadFile: downloadWorkspacePath,
@@ -2480,7 +2490,7 @@ const SessionQuotaRecoveryContext = createContext<string | undefined>(undefined)
 const SessionFeedbackContext = createContext<((notice: DashboardNotice) => void) | undefined>(undefined);
 const SessionAgentContext = createContext<{ open: (id?: string) => void; names: Record<string, string> } | undefined>(undefined);
 const SessionImagesContext = createContext<SessionImage[]>([]);
-const SessionLinkContext = createContext<{ privateWorkspace?:boolean; connected?:boolean; browserNeeded?: (url: string) => boolean; openInternal: (url: string) => void; download: (url: string) => void; downloadFile: (path: string, onProgress?: (received: number, total: number) => void) => Promise<boolean>; loadSessionImage?: (src: string, signal: AbortSignal) => Promise<Blob>; onDownloadStart?: () => void; confirmOutsideFile?: (path: string) => boolean; external: (url: string) => void }>({ openInternal: () => undefined, download: () => undefined, downloadFile: () => Promise.resolve(false), external: () => undefined });
+const SessionLinkContext = createContext<{ privateWorkspace?:boolean; connected?:boolean; projectPath?: string; browserNeeded?: (url: string) => boolean; openInternal: (url: string) => void; download: (url: string) => void; downloadFile: (path: string, onProgress?: (received: number, total: number) => void) => Promise<boolean>; loadSessionImage?: (src: string, signal: AbortSignal) => Promise<Blob>; onDownloadStart?: () => void; confirmOutsideFile?: (path: string) => boolean; external: (url: string) => void }>({ openInternal: () => undefined, download: () => undefined, downloadFile: () => Promise.resolve(false), external: () => undefined });
 
 function uniqueMessageImages(message: DashboardCliSessionMessage): SessionImage[] {
   const seen = new Set<string>();
@@ -2710,8 +2720,46 @@ function MarkdownMessage({ text, onOpenFile, onFeedback, fileLinks }: { text: st
   const downloadPending = useRef(false);
   const markdownRoot = useRef<HTMLDivElement>(null);
   const links = useContext(SessionLinkContext);
+  const { loadSessionImage } = links;
+  const imageProject = fileLinks?.projectPath ?? links.projectPath;
+  const imageDocument = fileLinks?.documentPath ?? "";
+  useEffect(() => {
+    const images = markdownRoot.current?.querySelectorAll<HTMLImageElement>('img[data-workspace-image]');
+    if (!images?.length) return;
+    const controller = new AbortController();
+    const urls = new Set<string>();
+    for (const image of images) {
+      const reference = image.dataset['workspaceImage']!;
+      const path = isSessionImageReference(reference) ? reference : workspaceDocumentLink(reference, imageDocument, imageProject);
+      const status = image.nextElementSibling as HTMLElement;
+      const unavailable = () => {
+        image.hidden = true;
+        status.hidden = false;
+        status.textContent = image.alt ? `${image.alt} — Image preview unavailable.` : 'Image preview unavailable.';
+      };
+      image.hidden = true;
+      image.removeAttribute('src');
+      status.hidden = false;
+      if (!path || !loadSessionImage) { unavailable(); continue; }
+      status.textContent = 'Loading image…';
+      void loadSessionImage(path, controller.signal).then(blob => {
+        if (controller.signal.aborted) return;
+        if (!blob.type.startsWith('image/')) { unavailable(); return; }
+        const url = URL.createObjectURL(blob);
+        urls.add(url);
+        image.addEventListener('error', unavailable, { once: true, signal: controller.signal });
+        image.src = url;
+        image.hidden = false;
+        status.hidden = true;
+      }).catch(() => { if (!controller.signal.aborted) unavailable(); });
+    }
+    return () => {
+      controller.abort();
+      for (const url of urls) URL.revokeObjectURL(url);
+    };
+  }, [html, imageProject, imageDocument, loadSessionImage]);
   const generatedFiles = links.privateWorkspace && !fileLinks ? generatedWorkspaceFiles(text) : [];
-  const gallery = () => Array.from(markdownRoot.current?.querySelectorAll('img') ?? []).map(image => ({ src: image.getAttribute('src') || image.src, alt: image.alt }));
+  const gallery = () => Array.from(markdownRoot.current?.querySelectorAll('img[src]:not([hidden])') ?? []).map(image => ({ src: image.getAttribute('src') || image.src, alt: image.alt }));
   const copyCode = async (event: JSX.TargetedMouseEvent<HTMLDivElement>): Promise<void> => {
     const file = (event.target as Element).closest<HTMLAnchorElement>('a[data-workspace-file]');
     if (file) {

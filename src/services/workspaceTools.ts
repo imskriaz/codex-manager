@@ -316,7 +316,9 @@ export async function readWorkspaceFileRevision(projectPath: string | undefined,
 /** Read original bytes in bounded chunks, fencing every chunk to the same file version. */
 export async function readWorkspaceFileDownload(projectPath: string | undefined, filePath: string | undefined, offset: number, expectedRevision?: string): Promise<WorkspaceFileDownload> {
   const { relative, absolute } = await resolveReadableWorkspaceFile(projectPath, filePath);
-  return readFileDownload(absolute, relative, offset, expectedRevision);
+  const download = await readFileDownload(absolute, relative, offset, expectedRevision);
+  const preview = previewTypeForFile(relative);
+  return preview?.kind === 'image' ? { ...download, mimeType: preview.mimeType } : download;
 }
 
 export async function readFileDownload(absolute: string, relative: string, offset: number, expectedRevision?: string): Promise<WorkspaceFileDownload> {
