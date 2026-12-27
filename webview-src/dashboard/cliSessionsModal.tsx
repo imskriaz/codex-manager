@@ -194,7 +194,7 @@ markdownRenderer.renderer.rules["link_open"] = (tokens, index, options, _env, re
 const renderMarkdownImage = markdownRenderer.renderer.rules["image"]!;
 markdownRenderer.renderer.rules["image"] = (tokens, index, options, env, renderer) => {
   const token = tokens[index]!;
-  const src = token.attrGet("src") ?? "";
+  const src = String(token.attrGet("src") ?? "");
   const local = isSessionImageReference(src) ? src : workspaceFileFromLink(src);
   token.attrSet("decoding", "async");
   token.attrSet("tabindex", "0");
@@ -2759,7 +2759,7 @@ function MarkdownMessage({ text, onOpenFile, onFeedback, fileLinks }: { text: st
     };
   }, [html, imageProject, imageDocument, loadSessionImage]);
   const generatedFiles = links.privateWorkspace && !fileLinks ? generatedWorkspaceFiles(text) : [];
-  const gallery = () => Array.from(markdownRoot.current?.querySelectorAll('img[src]:not([hidden])') ?? []).map(image => ({ src: image.getAttribute('src') || image.src, alt: image.alt }));
+  const gallery = () => Array.from(markdownRoot.current?.querySelectorAll<HTMLImageElement>('img[src]:not([hidden])') ?? []).map(image => ({ src: image.getAttribute('src') || image.src, alt: image.alt }));
   const copyCode = async (event: JSX.TargetedMouseEvent<HTMLDivElement>): Promise<void> => {
     const file = (event.target as Element).closest<HTMLAnchorElement>('a[data-workspace-file]');
     if (file) {
