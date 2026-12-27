@@ -73,7 +73,8 @@ try {
         if (request.url === '/shutdown') {
           if (request.headers['x-codex-admin'] !== process.env.CODEX_MANAGER_ADMIN_TOKEN) { response.statusCode = 403; response.end(); return; }
           if (request.headers['x-codex-owner-pid'] && request.headers['x-codex-owner-pid'] !== String(process.pid)) { response.statusCode = 409; response.end(); return; }
-          response.end('Stopping');
+          if (request.headers['x-codex-shutdown-reason'] === 'standalone-restart' && fs.existsSync(path.join(process.env.CODEX_MANAGER_STORAGE_ROOT, 'drop-shutdown-response'))) request.socket.destroy();
+          else response.end('Stopping');
           process.send?.({ type: 'codex-manager-stopping' });
           fs.writeFileSync(path.join(process.env.CODEX_MANAGER_STORAGE_ROOT, 'stopping'), '1');
           setTimeout(() => server.close(() => process.exit(0)), 1500);
@@ -174,6 +175,7 @@ try {
   await rm(path.join(storage, 'legacy-status'));
 
   await rm(path.join(storage, 'stopping'));
+  await writeFile(path.join(storage, 'drop-shutdown-response'), '1');
   const interrupted = launch('update-standalone.cjs', ['--restart-only', '--data-dir', storage]);
   await Promise.race([
     until(async () => (await readFile(path.join(storage, 'stopping'), 'utf8')) === '1', 60_000),
@@ -189,7 +191,8 @@ try {
   } else interrupted.child.kill();
   await interrupted.done;
   const thirdPid = await until(async () => { const current = await state(); return current.pid !== secondPid && current.pid; });
-  assert.notEqual(thirdPid, secondPid, 'Restart survives losing the initiating process tree after shutdown');
+  assert.notEqual(thirdPid, secondPid, 'Restart survives a lost shutdown response and the initiating process tree');
+  await rm(path.join(storage, 'drop-shutdown-response'));
 
   const npmFixture = path.join(fixture, 'npm-cli.cjs');
   await writeFile(npmFixture, `const fs = require('node:fs'); fs.appendFileSync(${JSON.stringify(path.join(fixture, 'npm-trace'))},process.argv.slice(2).join(' ')+String.fromCharCode(10)); if (process.argv.includes('compile')) { fs.writeFileSync('media/webview/dashboard/dashboard.js', 'failed new bundle'); process.exit(7); }`);

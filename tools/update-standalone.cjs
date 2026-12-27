@@ -205,14 +205,23 @@ async function readHostStatus(port, token) {
 }
 
 async function stopHost(port, token, pid) {
-  const response = await fetch(`http://127.0.0.1:${port}/shutdown`, {
-    method: 'POST', headers: { 'X-Codex-Admin': token, 'X-Codex-Shutdown-Reason': 'standalone-restart', ...(pid ? { 'X-Codex-Owner-Pid': String(pid) } : {}) }, signal: AbortSignal.timeout(2_000), redirect: 'error'
-  });
-  await response.body?.cancel();
-  if (!response.ok) throw new Error(`Shutdown refused (HTTP ${response.status}); the existing host was left running.`);
+  let response, requestError;
+  try {
+    response = await fetch(`http://127.0.0.1:${port}/shutdown`, {
+      method: 'POST', headers: { 'X-Codex-Admin': token, 'X-Codex-Shutdown-Reason': 'standalone-restart', ...(pid ? { 'X-Codex-Owner-Pid': String(pid) } : {}) }, signal: AbortSignal.timeout(5_000), redirect: 'error'
+    });
+  } catch (error) {
+    requestError = error;
+  }
+  if (response) {
+    await response.body?.cancel().catch(() => undefined);
+    if (!response.ok) throw new Error(`Shutdown refused (HTTP ${response.status}); the existing host was left running.`);
+  }
+  // The host can close its HTTP connection before the shutdown response arrives.
+  // Continue only after the configured port is released.
   const deadline = Date.now() + 15_000;
   while (await portIsOpen(port)) {
-    if (Date.now() >= deadline) throw new Error(`Host still owns port ${port}; no process was forcibly stopped.`);
+    if (Date.now() >= deadline) throw new Error(`Host still owns port ${port}; no process was forcibly stopped.`, { cause: requestError });
     await new Promise(resolve => setTimeout(resolve, 100));
   }
 }
@@ -363,7 +372,7 @@ async function launchWindowsRestartWorker() {
   `], {
     input: JSON.stringify({ commandLine: commandArgs.map(value => `"${value}"`).join(' '), directory: root,
       environment: Object.entries(process.env).map(([key, value]) => `${key}=${value}`) }),
-    encoding: 'utf8', windowsHide: true, timeout: 10_000
+    encoding: 'utf8', windowsHide: true, timeout: 30_000
   });
   if (launch.error || launch.status !== 0) throw new Error(`Independent restart launch failed or was not confirmed. Check ${logPath}. ${launch.error?.message || launch.stderr.trim()}`);
   console.log(`Independent restart worker started (PID ${launch.stdout.trim()}); log: ${logPath}`);
