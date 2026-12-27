@@ -120,7 +120,7 @@ it('keeps the mobile account name from being squeezed out by quota metadata', ()
   expect(css).toContain('.cli-turn-usage-strip .cli-turn-quota { gap: 5px; }');
 });
 
-it('keeps routine results quiet while showing task form failures inline', () => {
+it('keeps routine results quiet and sends task form feedback to the top toast', () => {
   const source = readFileSync('webview-src/dashboard/cliSessionsModal.tsx', 'utf8');
   const tasks = readFileSync('webview-src/dashboard/taskBoard.tsx', 'utf8');
   expect(source).not.toContain('projectNotice');
@@ -130,8 +130,8 @@ it('keeps routine results quiet while showing task form failures inline', () => 
   expect(source).not.toContain('>{props.feedback.message}');
   expect(source).toContain('onClick={props.onRetryFeedback}>Retry</button>');
   expect(tasks).not.toContain('task-inline-feedback');
-  expect(tasks).toContain("status && (statusLevel === 'info' || props.shared || !props.onActionFeedback) ? createPortal");
-  expect(tasks).toContain("status && statusLevel !== 'info' ? <p class=\"settings-note\" role=\"alert\">{status}</p>");
+  expect(tasks).toContain('notify({ level, message }, true)');
+  expect(tasks).not.toContain('dashboard-notice-stack');
 });
 
 it('keeps task agent views mounted and cached messages available through refresh', () => {

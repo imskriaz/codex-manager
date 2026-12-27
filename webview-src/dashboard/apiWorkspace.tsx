@@ -1,7 +1,7 @@
 import {MobileSectionPicker} from './mobileSectionPicker';
 import { ProjectPicker } from './projectPicker';
 import { useEffect, useRef, useState } from "preact/hooks";
-import { createPortal } from "preact/compat";
+import { useDashboardNotice } from './toastView';
 import type { DashboardCliProject, DashboardNotice } from "../../src/domain/dashboard/types";
 import type { DashboardApiToken } from "../../src/domain/dashboard/apiActions";
 import { DASHBOARD_API_ACTIONS, PROJECT_API_ACTIONS, apiTokenProjects } from "../../src/domain/dashboard/apiActions";
@@ -84,18 +84,16 @@ export function ApiWorkspace(props: {
   const checked = access?.credential === bearer ? access : undefined;
   const [createdToken, setCreatedToken] = useState<string>(),
     [copyStatus, setCopyStatus] = useState("");
-  const [visibleNotice, setVisibleNotice] = useState<DashboardNotice>();
+  const notify = useDashboardNotice();
   const showNotice = (message: string, level: DashboardNotice['level'] = 'info') => {
-    setVisibleNotice({ message, level });
+    notify({ message, level }, true);
   };
   useEffect(() => {
     if (props.open && props.notice) showNotice(props.notice);
   }, [props.open, props.notice]);
   useEffect(() => {
-    if (!visibleNotice) return;
-    const timer = window.setTimeout(() => setVisibleNotice(undefined), visibleNotice.level === 'info' ? 4500 : 10000);
-    return () => window.clearTimeout(timer);
-  }, [visibleNotice]);
+    if (props.open && props.error) showNotice(props.error, 'error');
+  }, [props.open, props.error]);
   useEffect(() => {
     if (props.token && createOpen && !editing && !copyTarget) setCreatedToken(props.token);
   }, [props.token]);
@@ -121,7 +119,6 @@ export function ApiWorkspace(props: {
       setEditing(undefined);
       setCopyTarget(undefined);
       setKeyCopyStatus('');
-      setVisibleNotice(undefined);
       setTab("keys");
       setDetailsOpen(false);
       setDocsOpen(false);
@@ -328,15 +325,6 @@ export function ApiWorkspace(props: {
   if (!props.open) return null;
   return (
     <>
-      {visibleNotice ? createPortal(
-        <div class="dashboard-notice-stack api-workspace-toast" aria-label="API notifications" aria-live="polite">
-          <div class={`dashboard-notice is-${visibleNotice.level}`} role={visibleNotice.level === 'error' ? 'alert' : 'status'}>
-            <span>{visibleNotice.message}</span>
-            <button type="button" aria-label="Dismiss API notification" onClick={() => setVisibleNotice(undefined)}>×</button>
-          </div>
-        </div>,
-        document.body
-      ) : null}
       <section class="api-workspace-screen" aria-label="API access">
         {requestCopy && !detailsOpen ? (
           <p class="api-inline-feedback" role="status">
@@ -345,11 +333,6 @@ export function ApiWorkspace(props: {
         ) : null}
         {!props.enabled ? <p role="status">Enable Dashboard API in Settings to create and use tokens.</p> : null}
         {!props.connected ? <p role="status">Offline. Reconnect before managing API keys.</p> : null}
-        {props.error ? (
-          <p class="share-outcome is-error" role="alert">
-            {props.error}
-          </p>
-        ) : null}
         {props.uncertain ? (
           <p role="status">Refresh the list to verify the previous request before creating another token.</p>
         ) : null}
@@ -563,7 +546,6 @@ export function ApiWorkspace(props: {
                 onClose={closeKeyEditor}
               >
                 <section class="api-key-create-panel" aria-label={editing ? "Edit API key" : "Create API key"} tabIndex={0}>
-                {props.error ? <p class="share-outcome is-error" role="alert">{props.error}</p> : null}
                 {props.uncertain ? <p role="status">Refresh the list to verify the previous request before creating another token.<button type="button" disabled={!props.connected || props.loading || props.pending} onClick={props.onRefresh}>Refresh keys</button></p> : null}
                 {!props.connected ? <p role="status">Offline. Your draft is kept; reconnect before saving.</p> : null}
                 <fieldset

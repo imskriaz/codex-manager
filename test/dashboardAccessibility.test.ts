@@ -76,7 +76,8 @@ describe("dashboard accessibility and interaction flow", () => {
     expect(source).toContain("const selectedPeerOffline = selectedPeer?.connected === false;");
     expect(source).toContain("if (!snapshot)");
     expect(source).not.toContain("if (!snapshot || selectedPeerOffline)");
-    expect(source).toContain('const connectionBannerStage: ConnectionStage | undefined = reloadStatus ?? connectionIssue');
+    expect(source).toContain("const connectionStage: ConnectionStage | undefined = reloadStatus ?? (selectedPeerOffline ? 'system-offline'");
+    expect(source).toContain('notice={notice ?? requestNotice ?? connectionNotice}');
     expect(source).toContain('connectionStatus={null}');
     expect(source).toContain('hostConnected={!connectionUnavailable && !reloadInProgress}');
     expect(source).not.toContain('function BrowserConnectionBanner');
@@ -155,7 +156,7 @@ describe("dashboard accessibility and interaction flow", () => {
   it("shows only the newest notification without allowing background result spam", () => {
     const source = readFileSync("webview-src/dashboard/main.tsx", "utf8");
     const feedback = readFileSync("webview-src/dashboard/actionFeedback.ts", "utf8");
-    expect(source).toContain("dashboard-notice-stack");
+    expect(source).toContain("<DashboardToastView notice={notice ?? requestNotice ?? connectionNotice}");
     expect(source).toContain("createDashboardToastController(setNotice)");
     expect(source).not.toContain(".slice(-4)");
     expect(feedback).toContain('"listCodexCliSessions"');

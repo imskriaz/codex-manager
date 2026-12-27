@@ -21,7 +21,7 @@ beforeEach(() => {
   fixture.installCodex.mockResolvedValue('/managed/codex.js'); fixture.installClaude.mockResolvedValue('/managed/claude.exe');
   fixture.exec.mockImplementation((_command, _args, _options, callback) => queueMicrotask(() => callback(null, '2.1.330 (Claude Code)')));
   fixture.update.mockImplementation(async (key, value) => { fixture.values.set(key, value); });
-  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, text: async () => JSON.stringify({ latest: '2.1.331' }) })));
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, text: async () => JSON.stringify({ version: '2.1.331' }) })));
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -121,20 +121,20 @@ it('rejects a conflicting setup action while an update is running', async () => 
 
 it.each(['codex', 'claude'] as const)('checks %s against its official package without installing anything', async provider => {
   expect(await manageWorkspaceRuntime(provider, 'checkUpdate')).toMatchObject({ version: '2.1.330 (Claude Code)', latestVersion: '2.1.331', updateAvailable: true });
-  expect(fetch).toHaveBeenCalledWith(`https://registry.npmjs.org/${encodeURIComponent(provider === 'codex' ? '@openai/codex' : '@anthropic-ai/claude-code')}/dist-tags`, expect.objectContaining({ signal: expect.any(AbortSignal), redirect: 'error' }));
+  expect(fetch).toHaveBeenCalledWith(`https://registry.npmjs.org/${provider === 'codex' ? '@openai/codex' : '@anthropic-ai/claude-code'}/latest`, expect.objectContaining({ signal: expect.any(AbortSignal), redirect: 'error' }));
   expect(fixture.installCodex).not.toHaveBeenCalled(); expect(fixture.installClaude).not.toHaveBeenCalled();
   expect(fixture.update).not.toHaveBeenCalled();
 });
 
 it.each(['2.1.330', '2.0.999', '1.99.999'])('does not offer a downgrade or reinstall for registry version %s', async latest => {
-  vi.mocked(fetch).mockResolvedValue({ ok: true, text: async () => JSON.stringify({ latest }) } as never);
+  vi.mocked(fetch).mockResolvedValue({ ok: true, text: async () => JSON.stringify({ version: latest }) } as never);
   expect(await manageWorkspaceRuntime('codex', 'checkUpdate')).toMatchObject({ updateAvailable: false });
 });
 
 it.each(['network', 'invalid', 'partial', 'oversized', 'http'])('preserves update-check failures without changing installation state: %s', async kind => {
   vi.mocked(fetch).mockImplementationOnce(async () => {
     if (kind === 'network') throw new Error('Network unavailable');
-    return { ok: kind !== 'http', status: 503, text: async () => kind === 'oversized' ? 'x'.repeat(16001) : kind === 'partial' ? '{' : JSON.stringify({ latest: 'unverified' }) } as never;
+    return { ok: kind !== 'http', status: 503, text: async () => kind === 'oversized' ? 'x'.repeat(16001) : kind === 'partial' ? '{' : JSON.stringify({ version: 'unverified' }) } as never;
   });
   await expect(manageWorkspaceRuntime('codex', 'checkUpdate')).rejects.toThrow();
   expect(fixture.installCodex).not.toHaveBeenCalled(); expect(fixture.update).not.toHaveBeenCalled();

@@ -3615,10 +3615,12 @@ export class WebDashboardServer implements vscode.Disposable {
       return;
     const sessions = await this.readLocalCliSessions(true);
     if (!this.hasWorkspaceViewer() || !getCodexManagerConfiguration().get<boolean>("cliIntegrationEnabled", false)) return;
-    const previous = this.localPeerState ?? this.lastLocalPeerState;
-    if (previous) {
+    if (this.localPeerState) {
       this.localPeerStateRevision++;
-      this.localPeerState = this.lastLocalPeerState = { ...previous, sessions };
+      this.localPeerState = this.lastLocalPeerState = { ...this.localPeerState, sessions };
+    } else if (this.lastLocalPeerState) {
+      this.localPeerStateRevision++;
+      this.lastLocalPeerState = { ...this.lastLocalPeerState, sessions };
     }
     void this.publishPeerSessions();
     if (this.peerSockets.size) void this.broadcastPeerAggregate().catch(error => console.warn("[codexManager] session catalogue delivery failed", error));
@@ -4495,7 +4497,7 @@ export class WebDashboardServer implements vscode.Disposable {
       const enabled = getCodexManagerConfiguration().get<boolean>("cliIntegrationEnabled", false);
       const [sessions, dashboard] = await Promise.all([
         enabled ? this.readLocalCliSessions() : Promise.resolve([]),
-        buildDashboardState(this.repo, this.settingsStore, "/assets/codex.svg")
+        buildDashboardState(this.repo, this.settingsStore, "/assets/codex.svg", undefined, { waitForTokenRefresh: false })
       ]);
       return {
         revision,

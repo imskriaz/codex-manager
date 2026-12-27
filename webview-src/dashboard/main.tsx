@@ -19,7 +19,6 @@ import { ClearLogsButton } from "./clearLogsButton";
 import { useTokenHistoryRefresh } from "./tokenHistoryRefresh";
 import { ProviderSignInForm, signInProviderLabels, type SignInProvider } from "./providerSignInForm";
 import { render } from "preact";
-import { BrowserNotifications } from "./browserNotifications";
 import { createPortal } from "preact/compat";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "preact/hooks";
 import packageJson from "../../package.json";
@@ -96,6 +95,8 @@ import { SavedAccountCard, firstSignInAccount } from "./savedAccountCard";
 import { createInitialState, reducer, visibleDashboardSnapshot } from "./state";
 import { resolveDashboardThemeFromMedia } from "./theme";
 import { createDashboardToastController, scheduleDashboardToastDismiss, type DashboardToast, type DashboardLocalNotice } from "./toast";
+import { DashboardToastContext, DashboardToastView } from './toastView';
+import { BrowserNotifications } from './browserNotifications';
 import { useSessionQuestionNotifications } from './sessionQuestionNotifications';
 import { BrowserActionModal, type BrowserActionRequest } from "./browserActionModal";
 import { OnboardingModal } from "./onboardingModal";
@@ -139,7 +140,7 @@ const TaskBoard=deferredPanel<Parameters<typeof import('./taskBoard').TaskBoard>
 import { scheduleDashboardReopen } from "./reopenView";
 import { initializePublicMessages } from './publicMessages';
 import { isAccountTagResult, isAccountTagUpdate } from '../../src/domain/accountTags';
-import { ConnectionRecovery, receiveReload, reconcileReloads, reloadStage, type Reloads, type ConnectionStage } from './connectionRecovery';
+import { connectionCopy, receiveReload, reconcileReloads, reloadStage, type Reloads, type ConnectionStage } from './connectionRecovery';
 
 const ACCOUNT_SORT_STORAGE_KEY = "codexManager.dashboardAccountSort.v3";
 type AccountSort =
@@ -495,7 +496,6 @@ function App() {
 
   const [browserHostStage, setBrowserHostStage] = useState<Extract<DashboardHostMessage, { type: "dashboard:host-status" }>["stage"]>("connecting");
   const [browserHostStatus, setBrowserHostStatus] = useState<Extract<DashboardHostMessage, { type: "dashboard:host-status" }>>({ type: "dashboard:host-status", stage: "connecting" });
-  const [browserLastSyncAt, setBrowserLastSyncAt] = useState<number>();
   const [hostReloads, setHostReloads] = useState<Reloads>({});
   const [connectionClock, setConnectionClock] = useState(Date.now());
   const connectionStartedAt = useRef(Date.now());
@@ -970,7 +970,6 @@ function App() {
         dashboardCacheHydratedRef.current = true;
         bindBrowserCacheSystem(message.state.office?.role === "user" ? `user:${message.state.office.id}` : message.state.connectedPeers?.find(peer => peer.local)?.id);
         if (isBrowserDashboard) {
-          setBrowserLastSyncAt(Date.now());
           for (const id of Object.keys(message.state.peerAccounts ?? {}))
             peerAccountsRevision.current.set(id, (peerAccountsRevision.current.get(id) ?? 0) + 1);
           const scoped = scopeDashboardAccounts(retainOfflineAccounts(message.state, snapshot), cliListViewTarget.current);
@@ -1067,7 +1066,6 @@ function App() {
         setBrowserHostStatus(message);
         setBrowserHostStage(message.stage);
         if (message.stage === "live") noticeControllerRef.current?.connectionRestored();
-        if (message.lastSyncAt) setBrowserLastSyncAt(message.lastSyncAt);
         return;
       }
       if (message.type === "dashboard:host-reload") {
@@ -2065,15 +2063,24 @@ function App() {
     if (isBrowserDashboard) window.location.reload();
     else postMessageToHost({ type: 'dashboard:retry-connection' });
   };
-  const connectionBannerStage: ConnectionStage | undefined = reloadStatus ?? connectionIssue ?? (selectedPeerOffline ? 'system-offline' : browserHostStage === 'offline' ? 'offline' : browserHostStage === 'unreachable' ? 'unreachable' : undefined);
+  const startupTimedOut = !snapshot && connectionClock - connectionStartedAt.current >= 10_000;
+  const connectionStage: ConnectionStage | undefined = reloadStatus ?? (selectedPeerOffline ? 'system-offline' : browserOffline ? 'offline' : browserHostStage === 'unreachable' ? 'unreachable' : connectionIssue ?? (startupTimedOut ? 'unreachable' : undefined));
   const dashboardUnavailable = reloadInProgress || selectedPeerOffline || isBrowserDashboard && (browserHostStage === "offline" || browserHostStage === "unreachable");
   offlineNoticeMode.current = dashboardUnavailable;
-  const dismissReload = () => setHostReloads(current => Object.fromEntries(Object.entries(current).filter(([, reload]) => reload !== hostReload)));
-  const floatingRecovery = connectionBannerStage ? <ConnectionRecovery compact floating stage={connectionBannerStage} transition={transition}
-    system={getSensitiveDisplayValue(selectedPeer?.name, state.privacyMode, 'name', 'Selected system')}
-    status={browserHostStatus} lastSyncAt={browserLastSyncAt}
-    onRetry={isBrowserDashboard ? reloadDashboard : () => postMessageToHost({ type: 'dashboard:retry-connection' })}
-    onDismiss={hostReload && !reloadInProgress ? dismissReload : undefined} /> : null;
+  const connectionKey = connectionStage ? JSON.stringify([connectionStage, reloadKey, hostReload?.startedAt]) : undefined;
+  const [dismissedConnection, setDismissedConnection] = useState<string>();
+  useEffect(() => setDismissedConnection(undefined), [connectionKey]);
+  const connection = connectionStage && connectionCopy(connectionStage, getSensitiveDisplayValue(selectedPeer?.name, state.privacyMode, 'name', 'Selected system'), transition);
+  const connectionNotice: DashboardLocalNotice | undefined = connection && connectionKey !== dismissedConnection ? {
+    level: connectionStage === 'reload-failed' ? 'error' : 'warning',
+    message: `${connection.title}. ${(connectionStage === browserHostStatus.stage && browserHostStatus.detail) || connection.detail}`,
+    toastAction: { label: 'Reload dashboard', disabled: browserHostStatus.retrying, run: reloadDashboard }
+  } : undefined;
+  const dismissConnection = () => setDismissedConnection(connectionKey);
+  const dismissNotice = () => {
+    if (notice) noticeControllerRef.current?.dismiss(notice.id);
+    closeBrowserPush();
+  };
   useEffect(() => { if (dashboardUnavailable) document.querySelectorAll<HTMLElement>(':popover-open').forEach(element => element.hidePopover?.()); }, [dashboardUnavailable]);
   useEffect(() => { if (selectedPeer?.connected) noticeControllerRef.current?.connectionRestored(true); }, [selectedPeer?.id, selectedPeer?.connected]);
   const hasPendingActions = state.pendingActions.length > 0;
@@ -2082,14 +2089,14 @@ function App() {
     return scheduleDashboardReopen(selectedPeerOffline, hasPendingActions || state.settingsOpen || workspaceHasDrafts, () => postMessageToHost({ type: 'dashboard:retry-connection' }));
   }, [isBrowserDashboard, selectedPeerOffline, hasPendingActions, state.settingsOpen, workspaceHasDrafts]);
   if (!snapshot) {
-    const connectionFailed = Boolean(hostReload) || Boolean(connectionIssue) || connectionClock - connectionStartedAt.current >= 10_000 || isBrowserDashboard && (browserHostStage === "unreachable" || browserHostStage === "offline");
     return (
       <main
         class="panel"
         id="dashboard-main"
       >
         <section class="section loading-section">
-          {connectionFailed ? <ConnectionRecovery compact floating stage={reloadStatus ?? (browserHostStage === 'offline' ? 'offline' : 'unreachable')} transition={transition} status={browserHostStatus} onRetry={reloadDashboard} /> : <div class="loading-screen" role="status" aria-live="polite" aria-label="Loading…">
+          <DashboardToastView notice={notice ?? connectionNotice} onDismiss={notice ? dismissNotice : dismissConnection} />
+          <div class="loading-screen" role="status" aria-live="polite" aria-label="Loading…">
             <div class="loading-logo-wrap" aria-hidden="true">
               {isBrowserDashboard ? (
                 <img class="loading-logo" src="/assets/codex.svg" alt="" width="72" height="72" />
@@ -2103,7 +2110,7 @@ function App() {
               <span />
             </div>
             <span class="loading-label">{isBrowserDashboard ? "Starting…" : "Loading"}</span>
-          </div>}
+          </div>
         </section>
       </main>
     );
@@ -3067,44 +3074,27 @@ function App() {
         ) : null}
   </>);
 
+  const requestNotice: DashboardLocalNotice | undefined = isCliSessionsPath(browserPath) && backgroundCodexRequest
+    && (backgroundCodexRequest.kind === 'question' || !activeCodexRequest) ? {
+      level: 'warning',
+      message: sameCliSessionTarget({ id: backgroundCodexRequest.threadId, deviceId: backgroundCodexRequest.deviceId }, currentSessionTarget())
+        ? 'Your answer is needed' : 'Question in another chat',
+      toastAction: { label: backgroundCodexRequest.kind === 'question' ? 'Answer' : 'Review', run: reviewBackgroundCodexRequest }
+    } : undefined;
+  const dismissRequest = () => {
+    if (!backgroundCodexRequest) return;
+    codexPrompts.dismiss(codexPromptKey(backgroundCodexRequest));
+    if (questionNotifications.active) questionNotifications.dismiss(questionNotifications.active);
+  };
   return (
-    <>
+    <DashboardToastContext.Provider value={showNotice}>
       <a class="skip-link" href="#dashboard-main">
         Skip to main content
       </a>
-      {notice
-        ? createPortal(
-            <div class="dashboard-notice-stack" aria-label="Notifications" aria-live="polite">
-              {notice ? <div
-                key={notice.id}
-                class={`dashboard-notice is-${notice.level}`}
-                role={notice.level === "error" ? "alert" : "status"}
-              >
-                <span>{notice.message}{notice.actionError ? <small class="dashboard-notice-action-error" role="alert">{notice.actionError}</small> : null}</span>
-                <button
-                  type="button"
-                  aria-label="Dismiss notification"
-                  onClick={() => {
-                    noticeControllerRef.current?.dismiss(notice.id);
-                    closeBrowserPush();
-                  }}
-                >
-                  ×
-                </button>
-              </div> : null}
-            </div>, document.body
-          )
-        : null}
-      {isCliSessionsPath(browserPath) && backgroundCodexRequest && (backgroundCodexRequest.kind === 'question' || !activeCodexRequest)
-        ? createPortal(
-            <div class="codex-request-background" role="alert">
-              <span>{sameCliSessionTarget({ id: backgroundCodexRequest.threadId, deviceId: backgroundCodexRequest.deviceId }, currentSessionTarget()) ? 'Your answer is needed' : 'Question in another chat'}</span>
-              <button type="button" onClick={reviewBackgroundCodexRequest}>{backgroundCodexRequest.kind==='question'?'Answer':'Review'}</button>
-              <button type="button" class="codex-request-dismiss" aria-label="Dismiss request notification" title="Dismiss notification" onClick={() => { if (questionNotifications.active) { codexPrompts.dismiss(codexPromptKey(questionNotifications.active)); questionNotifications.dismiss(questionNotifications.active); } else codexPrompts.dismiss(codexPromptKey(backgroundCodexRequest)); }}>×</button>
-            </div>,
-            document.body
-          )
-        : null}
+      <DashboardToastView notice={notice ?? requestNotice ?? connectionNotice}
+        kind={!notice && requestNotice ? 'session-request' : undefined}
+        onDismiss={notice ? dismissNotice : requestNotice ? dismissRequest : dismissConnection} />
+      {isBrowserDashboard && !state.settingsOpen ? <BrowserNotifications passive /> : null}
       <main
         id="dashboard-main"
         class={`panel dashboard-density-compact dashboard-view-${uiPreferences.view} ${state.privacyMode ? "privacy-hidden" : ""} ${isWorkspaceHost && isCliSessionsPath(browserPath) ? "workspace-route-dashboard-hidden" : ""}`}
@@ -3144,7 +3134,7 @@ function App() {
         onRevoke={tokenId => sendApiRequest('revokeApiToken',{tokenId})}
       />
         </div>
-        <div hidden={browserPath !== '/tasks'}><TaskBoard onTitleItemChange={setTaskTitleItem} onActionFeedback={showNotice} active={browserPath === '/tasks'}
+        <div hidden={browserPath !== '/tasks'}><TaskBoard onTitleItemChange={setTaskTitleItem} active={browserPath === '/tasks'}
           sessions={cliSessions} composerConfig={cliComposerConfig} liveStates={cliLiveStates} peers={pcOptions} projects={cliComposerConfig?.projects} systemName={selectedPeer?.name}
           selectedSystem={selectedPeer?.id}
           connected={(!isBrowserDashboard || !connectionUnavailable) && selectedPeer?.connected !== false}
@@ -3220,7 +3210,6 @@ function App() {
         <SystemLogConsole open={logConsoleOpen} records={logConsoleRecords} loading={isActionPending("viewLogs")} emptyMessage={logConsoleError && !logConsoleRecords.length ? "No records loaded." : undefined} />
       </ModalShell>
 
-      {floatingRecovery ?? (!connectionBannerStage && isBrowserDashboard && !isCliSessionsPath(browserPath) && !state.settingsOpen ? <BrowserNotifications offerOnLoad /> : null)}
       <OnboardingModal
         open={onboardingOpen}
         lang={snapshot.lang}
@@ -3569,7 +3558,7 @@ function App() {
         onCopyJson={modals.handleCopyShareJson}
         onDownloadJson={modals.handleDownloadShareJson}
       />
-    </>
+    </DashboardToastContext.Provider>
   );
 }
 

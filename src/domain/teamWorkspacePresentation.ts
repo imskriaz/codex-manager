@@ -91,7 +91,7 @@ export function userSessionActivity(message: DashboardCliSessionMessage, folders
   }
   const plan=messageSessionPlan(message);
   const argumentsText=plan?JSON.stringify({...plan,explanation:mask(plan.explanation),steps:plan.steps.map(step=>({...step,step:mask(step.step)!}))}):mask(message.arguments);
-  return {...message,cwd:undefined,debug:undefined,text:mask(message.text)!,command:mask(message.command),arguments:argumentsText,output:mask(message.output),result:mask(message.result),title,subtitle:mask(message.subtitle),questions:message.questions?.map(question=>({...question,title:mask(question.title)!,options:question.options?.map(option=>mask(option)!)})),changes:message.changes?.map(change=>({...change,path:mask(change.path)!,diff:mask(change.diff)}))};
+  return {...message,cwd:undefined,debug:undefined,text:mask(message.text)!,command:mask(message.command),arguments:argumentsText,output:mask(message.output),result:mask(message.result),toolProgress:mask(message.toolProgress),title,subtitle:mask(message.subtitle),questions:message.questions?.map(question=>({...question,title:mask(question.title)!,options:question.options?.map(option=>mask(option)!)})),changes:message.changes?.map(change=>({...change,path:mask(change.path)!,diff:mask(change.diff)}))};
 }
 
 /** User-facing operational feedback must not reveal host or provider diagnostics. */

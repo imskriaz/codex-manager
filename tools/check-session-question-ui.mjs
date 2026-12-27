@@ -2,14 +2,18 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 
 export async function checkSessionQuestionUi(page, { parentId, width, output }) {
+  const waiting = { id: 'waiting-question', role: 'assistant', kind: 'message', text: '', timestamp: new Date().toISOString(), questions: [{ title: 'Continue the waiting turn?', options: ['Continue', 'Stop'] }] };
+  await page.evaluate(sessionId => {
+    for (const session of window.__uiSessions.filter(item => item.id === sessionId)) Object.assign(session, { status: 'running', steerTurnId: 'waiting-turn' });
+    dispatchEvent(new MessageEvent('message', { data: { type: 'dashboard:action-result', action: 'listCodexCliSessions', requestId: 'dashboard-auto-question-owner', status: 'completed', payload: { cliSessions: window.__uiSessions } } }));
+  }, parentId);
   await page.getByRole('button', { name: 'Message settings', exact: true }).click();
   await page.getByRole('combobox', { name: 'Follow-up mode', exact: true }).selectOption('queue');
   await page.keyboard.press('Escape');
-  const waiting = { id: 'waiting-question', role: 'assistant', kind: 'message', text: '', timestamp: new Date().toISOString(), questions: [{ title: 'Continue the waiting turn?', options: ['Continue', 'Stop'] }] };
   await page.evaluate(({ sessionId, question }) => {
-    for (const session of window.__uiSessions.filter(item => item.id === sessionId)) Object.assign(session, { status: 'running', steerTurnId: 'waiting-turn' });
-    dispatchEvent(new MessageEvent('message', { data: { type: 'dashboard:action-result', action: 'listCodexCliSessions', requestId: 'dashboard-auto-question-owner', status: 'completed', payload: { cliSessions: window.__uiSessions } } }));
-    dispatchEvent(new MessageEvent('message', { data: { type: 'dashboard:codex-session-live', state: { sessionId, streamId: 'waiting-question-stream', sequence: 1, turnId: 'waiting-turn', status: 'running', updatedAt: Date.now(), messages: [question] } } }));
+    window.__questionHistory = [question];
+    window.__questionFixture = { sessionId, streamId: 'waiting-question-stream', sequence: 1, turnId: 'waiting-turn', status: 'running', updatedAt: Date.now(), messages: [question] };
+    dispatchEvent(new MessageEvent('message', { data: { type: 'dashboard:codex-session-live', state: window.__questionFixture } }));
   }, { sessionId: parentId, question: waiting });
   const waitingForm = page.getByRole('form', { name: 'Answer Codex question', exact: true });
   await waitingForm.getByRole('radio', { name: 'Continue', exact: true }).check();
@@ -20,12 +24,11 @@ export async function checkSessionQuestionUi(page, { parentId, width, output }) 
   assert.match(answer.payload.text, /waiting-question/);
   await page.evaluate(({ sessionId, question, text }) => {
     for (const session of window.__uiSessions.filter(item => item.id === sessionId)) Object.assign(session, { status: 'idle', steerTurnId: undefined });
-    dispatchEvent(new MessageEvent('message', { data: { type: 'dashboard:codex-session-live', state: { sessionId, streamId: 'waiting-question-stream', sequence: 2, status: 'completed', updatedAt: Date.now(), messages: [question, { id: 'waiting-answer', role: 'user', kind: 'message', text, turnId: 'waiting-turn' }] } } }));
+    window.__questionHistory = [question, { id: 'waiting-answer', role: 'user', kind: 'message', text, turnId: 'waiting-turn' }];
+    window.__questionFixture = { sessionId, streamId: 'waiting-question-stream', sequence: 2, status: 'completed', updatedAt: Date.now(), messages: window.__questionHistory };
+    dispatchEvent(new MessageEvent('message', { data: { type: 'dashboard:codex-session-live', state: window.__questionFixture } }));
     dispatchEvent(new MessageEvent('message', { data: { type: 'dashboard:action-result', action: 'listCodexCliSessions', requestId: 'dashboard-auto-question-completed', status: 'completed', payload: { cliSessions: window.__uiSessions } } }));
   }, { sessionId: parentId, question: waiting, text: answer.payload.text });
-  await page.getByRole('button', { name: 'Message settings', exact: true }).click();
-  await page.getByRole('combobox', { name: 'Follow-up mode', exact: true }).selectOption('steer');
-  await page.keyboard.press('Escape');
   const inject = async (messages, sequence) => page.evaluate(({ messages, sequence, sessionId }) => {
     window.__questionHistory = messages;
     window.__questionFixture = { sessionId, streamId: '55555555-5555-4555-8555-555555555555', sequence, status: 'completed', updatedAt: Date.now(), messages };
@@ -39,11 +42,11 @@ export async function checkSessionQuestionUi(page, { parentId, width, output }) 
   assert.equal(await form.isVisible(), true, 'The waiting question stays open past its former two minute limit');
   await page.getByRole('button', { name: 'Close question', exact: true }).click();
   await page.evaluate(({ sessionId, sourceMessageId }) => dispatchEvent(new MessageEvent('message', { data: { type: 'dashboard:codex-request', request: { id: 'banner-question', threadId: sessionId, sourceMessageId, kind: 'question', title: 'Codex has a question' } } })), { sessionId: parentId, sourceMessageId: ask.id });
-  await page.locator('.codex-request-background').getByRole('button', { name: 'Answer', exact: true }).click();
+  await page.locator('.dashboard-notice[data-kind="session-request"]').getByRole('button', { name: 'Answer', exact: true }).click();
   await form.waitFor();
   await page.getByRole('button', { name: 'Close question', exact: true }).click();
   await inject([ask, { id: 'after-banner', kind: 'command', text: 'Continuing work', command: 'echo working', status: 'completed' }], 2);
-  await page.locator('.codex-request-background').waitFor({ state: 'hidden' });
+  await page.locator('.dashboard-notice[data-kind="session-request"]').waitFor({ state: 'hidden' });
   const question = page.locator('.cli-question-message[data-question-id="question-fresh"]');
   await question.getByRole('button', { name: 'Answer', exact: true }).waitFor();
   await question.getByRole('button', { name: 'Answer', exact: true }).click();

@@ -211,11 +211,6 @@ export function ApiProxyConnection(props: {
               </span>
             ))}
           </div>
-          {keyAccess.error ? (
-            <p role="alert" class="api-key-error">
-              {keyAccess.error}
-            </p>
-          ) : null}
           {keyAccess.uncertain ? (
             <div role="status">
               The last change was not confirmed. Refresh before trying again.{" "}

@@ -12,6 +12,21 @@ const params = (values: Record<string, unknown>) => ({ threadId: sessionId, turn
 afterEach(() => vi.useRealTimers());
 
 describe("Codex live current turn", () => {
+  it('publishes the latest MCP task progress and clears it when the item finishes', () => {
+    const live = reducer();
+    live.started('turn-1');
+    const item = { id: 'inspection', type: 'mcpToolCall', server: 'local', tool: 'inspect' };
+    live.accept('item/started', params({ item: { ...item, status: 'inProgress' } }));
+    live.accept('item/mcpToolCall/progress', params({ itemId: item.id, message: 'Scanning files' }));
+    live.accept('item/mcpToolCall/progress', params({ itemId: item.id, message: 'Checking results' }));
+    const active = live.snapshot();
+    expect(active.messages).toHaveLength(1);
+    expect(active.messages[0]).toMatchObject({ id: item.id, toolProgress: 'Checking results', status: 'inProgress' });
+    expect(isCodexSessionLiveState(active)).toBe(true);
+    live.accept('item/completed', params({ item: { ...item, status: 'completed', result: { content: [{ type: 'text', text: 'Done' }] } } }));
+    expect(live.snapshot().messages[0]).toMatchObject({ result: 'Done', status: 'completed' });
+    expect(live.snapshot().messages[0]?.toolProgress).toBeUndefined();
+  });
   it.each([false, true])('retains recorded model changes when live messages replace current-turn history (mirror %s)', mirror => {
     const change = { id: 'context-model-1', kind: 'model-change' as const, turnId: 'turn-1', text: 'Model changed from fast to quality.', status: 'completed' as const };
     const reply = { id: 'live-reply', role: 'assistant' as const, turnId: 'turn-1', text: 'Working' };

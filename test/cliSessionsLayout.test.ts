@@ -207,7 +207,8 @@ describe("sessions sidebar layout", () => {
     expect(source).toContain('"Status unavailable"');
     expect(source).toContain("Running state will be checked when sending");
     expect(source).toContain('placeholder={props.simple ? presentation.composerPlaceholder : `Message ${runtimeName}…`}');
-    expect(source).toContain('onRetryFeedback={messageQueue.error ? messageQueue.retryLoad : sessionReadError ? props.onRefreshMessages : undefined}');
+    expect(source).toContain('onRetryFeedback={messageQueue.error ? messageQueue.retryLoad : undefined}');
+    expect(source).toContain("toastAction: { label: 'Refresh conversation'");
     expect(source).not.toContain('class="cli-workspace-feedback is-warning"');
     expect(source).toContain('accessDisabled={props.connected === false || access.pending || props.selectedSession.status === "unknown"}');
     expect(source).toContain('stopDisabled={props.connected === false}');
@@ -257,7 +258,7 @@ describe("sessions sidebar layout", () => {
     expect(source).toContain("function CopySnippet");
     expect(main).not.toContain('if (feedback.level === "info") return;');
     expect(source).toContain("if (notice.level !== 'info') props.onActionFeedback(notice)");
-    expect(source).toContain("setComposerFeedback(notice.level === 'error' ? undefined : notice); props.onActionFeedback(notice);");
+    expect(source).not.toContain('setComposerFeedback');
     expect(main).toContain("onActionFeedback={showNotice}");
     expect(main).not.toContain('feedback.message.startsWith("The session action completed, but the session list could not refresh:")');
     expect(css).toContain("touch-action: pan-x");
@@ -1172,7 +1173,7 @@ it('keeps startup visible in workspace routes and removes the remote transport b
   const startup=source.slice(source.indexOf('  const selectedPeerOffline ='),source.indexOf('  const cliListLoading'));
   expect(startup).not.toContain('workspace-route-dashboard-hidden');
   expect(startup).toContain('if (!snapshot)');
-  expect(startup).toContain('connectionFailed ? <ConnectionRecovery');
+  expect(startup).toContain('<DashboardToastView notice={notice ?? connectionNotice}');
   expect(startup).toContain('"Starting…"');
   expect(source).not.toContain('actions are relayed over the secure connection');
 });

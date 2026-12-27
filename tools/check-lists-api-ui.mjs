@@ -18,10 +18,12 @@ export async function checkListsApiUi(page, { origin, width, height, output, api
     assert.equal(await task.evaluate(element => element.nextElementSibling?.getAttribute('aria-label')), 'API access');
     await shortcut.click();
     await page.waitForURL(origin + '/api/keys');
-    let list = page.getByRole('region', { name: 'API access', exact: true });
-    const main = list;
+    const list = page.getByRole('region', { name: 'API access', exact: true });
+    const view = list.getByRole('combobox', { name: 'API view', exact: true });
+    const tabs = list.getByRole('tab', { includeHidden: true });
     assert.equal(await page.getByRole('dialog').count(), 0, 'API is a page');
-    assert.equal(await list.getByRole('tab', {name:'API keys',exact:true}).getAttribute('aria-selected'), 'true');
+    if (width <= 760) assert.equal(await view.inputValue(), 'keys');
+    else assert.equal(await tabs.filter({ hasText: 'API keys' }).getAttribute('aria-selected'), 'true');
     await page.waitForFunction(() => !!window.__heldApiList);
     await list.getByRole('button', { name: 'Create API key', exact: true }).click();
     const form = page.getByRole('region', { name: 'Create API key', exact: true });
@@ -47,10 +49,12 @@ export async function checkListsApiUi(page, { origin, width, height, output, api
     await form.getByRole('button', { name: 'Create token', exact: true }).click();
     await page.waitForFunction(() => !!window.__heldApiCreate);
     await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { ...window.__heldApiCreate, status: 'failed', payload: undefined, error: 'The connection closed before confirmation. Outcome unknown.' } })));
-    await main.getByRole('alert').waitFor();
+    const errorToast = page.locator('.dashboard-notice[role="alert"]');
+    await errorToast.waitFor();
+    assert.equal(await errorToast.count(), 1, 'An unconfirmed request shows one top toast');
     assert.equal(await form.getByRole('button', { name: 'Create token', exact: true }).isDisabled(), true);
     await form.getByRole('button', { name: 'Refresh keys', exact: true }).click();
-    await main.getByRole('alert').waitFor({ state: 'detached' });
+    await errorToast.getByRole('button', { name: 'Dismiss notification', exact: true }).click();
     await page.getByRole('dialog', { name: 'Create API key', exact: true }).getByRole('button', { name: 'Close form', exact: true }).click();
     await list.getByRole('cell', { name: 'Unknown confirmation', exact: true }).waitFor();
 
@@ -66,8 +70,9 @@ export async function checkListsApiUi(page, { origin, width, height, output, api
       sent.push(route.request().postDataJSON());
       await route.fulfill({ status: failure ? 403 : 200, contentType: 'application/json', body: JSON.stringify(failure ? { error: 'Token was revoked after inspection.' } : { messages: [{ status: 'completed', payload: { notice: { level: 'info', message: 'Refresh completed.' } } }] }) });
     });
-    assert.deepEqual(await list.getByRole('tab').allTextContents(), ['API keys', 'API Explorer', 'Proxy'], 'API workspace has three tabs');
-    await list.getByRole('tab', {name:'API Explorer', exact:true}).click();
+    assert.deepEqual(await tabs.allTextContents(), ['API keys', 'API Explorer', 'Proxy'], 'API workspace has three views');
+    if (width <= 760) await view.selectOption('explorer');
+    else await list.getByRole('tab', {name:'API Explorer', exact:true}).click();
     assert.equal(await list.getByLabel('Request URL',{exact:true}).inputValue(),origin+'/api/message','Absolute endpoint is visible in a copyable field');
     if(width>900) {const panels=await list.locator('.api-playground-layout').evaluate(element=>[...element.children].map(child=>child.getBoundingClientRect().width));assert.equal(panels.length,2);assert.ok(Math.abs(panels[0]-panels[1])<3,'Request and response panels are balanced');}
     const tokenInput = list.getByLabel('Bearer token', { exact: true });
@@ -143,9 +148,9 @@ export async function checkListsApiUi(page, { origin, width, height, output, api
     assert.equal(proxy.length,before+1,'Proxy errors are displayed without UI retries');
     await page.screenshot({path:path.join(output,`api-playground-${width}x${height}.png`)});
     await list.getByRole('button',{name:'Request details',exact:true}).click();
-    const details=page.getByRole('region',{name:'Request details',exact:true});
+    const details=page.getByRole('dialog',{name:'Request details',exact:true});
     await details.waitFor();assert.ok((await details.locator('pre').innerText()).includes('/v1/messages'),'Details contain only the selected endpoint request');
-    await list.getByRole('button',{name:'Request details',exact:true}).click();
+    await details.getByRole('button',{name:'Close request details',exact:true}).click();
     if (width===1440) {
       let waiting;
       let arrived;
@@ -172,28 +177,43 @@ export async function checkListsApiUi(page, { origin, width, height, output, api
     if (await show.isVisible()) await show.click();
     await shortcut.click();
     await list.waitFor();
-    assert.equal(await list.getByRole('tab',{name:'API keys',exact:true}).getAttribute('aria-selected'),'true');
+    if (width <= 760) assert.equal(await view.inputValue(), 'keys');
+    else assert.equal(await tabs.filter({ hasText: 'API keys' }).getAttribute('aria-selected'), 'true');
     await list.getByRole('button',{name:'Create API key',exact:true}).click();
     assert.equal(await form.getByRole('textbox',{name:'New API token',exact:true}).count(),0,'Late key confirmation is not shown on reentry');
     await form.getByRole('button',{name:'Cancel',exact:true}).click();
-    await page.locator('.api-workspace-toast').getByRole('status').filter({hasText:'Key creation cancelled.'}).waitFor();
+    await page.locator('.dashboard-notice').filter({hasText:'Key creation cancelled.'}).waitFor();
     // Remove the fixture owner key so the proxy setup can create its minimal key.
     const owner=list.locator('tbody tr').filter({hasText:'Owner operations'});
     await owner.getByRole('button',{name:'Revoke',exact:true}).click();
     await owner.waitFor({state:'detached'});
-    await list.getByRole('tab',{name:'Proxy',exact:true}).click();
+    if (width <= 760) await view.selectOption('proxy');
+    else await list.getByRole('tab',{name:'Proxy',exact:true}).click();
     await list.getByRole('button',{name:'Proxy connection settings',exact:true}).click();
     const connection=page.getByRole('dialog',{name:'Proxy connection',exact:true});
+    await page.evaluate(() => { window.__heldApiCreate = undefined; window.__holdNextApiCreate = true; });
     await connection.getByRole('button',{name:'Create proxy key',exact:true}).click();
+    await page.waitForFunction(() => Boolean(window.__heldApiCreate));
+    await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: {
+      ...window.__heldApiCreate, status: 'failed', payload: undefined, error: 'The connection closed before confirmation. Outcome unknown.'
+    } })));
+    await errorToast.waitFor();
+    assert.equal(await connection.getByRole('alert').count(), 0, 'Proxy key failure shows only the top toast');
+    await connection.getByRole('button',{name:'Refresh keys',exact:true}).click();
     const proxyKeys=connection.getByRole('combobox',{name:'Proxy API key',exact:true});
     await proxyKeys.waitFor();
     assert.equal(await proxyKeys.locator('option:checked').innerText(),'Claude proxy');
     const creation=await page.evaluate(()=>window.__uiActions.filter(action=>action.action==='generateApiToken').at(-1));
     assert.deepEqual(creation.payload.tokenPermissions,['aiProxy']);
     assert.equal(creation.payload.tokenProjectPaths,undefined);
-    assert.ok((await connection.getByLabel('Codex PowerShell setup',{exact:true}).innerText()).includes('cm_'+'c'.repeat(64)),'Real action acknowledgement fills the selected key secret');
-    await connection.getByRole('tab',{name:'Claude',exact:true}).click();
-    assert.equal(JSON.parse(await connection.getByLabel('Claude configuration',{exact:true}).innerText()).env.ANTHROPIC_AUTH_TOKEN,'cm_'+'c'.repeat(64));
+    await connection.getByRole('status').filter({hasText:'Key ready to copy.'}).waitFor();
+    assert.equal(await proxyKeys.locator('option').count(),1,'Refreshing recovers the existing key without creating another');
+    assert.ok((await connection.getByLabel('Codex PowerShell setup',{exact:true}).innerText()).includes('cm_'+'c'.repeat(64)),'Loading the confirmed key fills its setup commands');
+    if (width <= 760) await connection.getByRole('combobox',{name:'Proxy client',exact:true}).selectOption({label:'Claude'});
+    else await connection.getByRole('tab',{name:'Claude',exact:true}).click();
+    const claudeConfiguration = connection.locator('pre[aria-label="Claude configuration"]');
+    await claudeConfiguration.locator('xpath=preceding-sibling::summary').click();
+    assert.equal(JSON.parse(await claudeConfiguration.innerText()).env.ANTHROPIC_AUTH_TOKEN,'cm_'+'c'.repeat(64));
     await connection.getByRole('button',{name:'Close proxy connection',exact:true}).click();
   } else {
     await page.evaluate(() => window.__fillListFixture());

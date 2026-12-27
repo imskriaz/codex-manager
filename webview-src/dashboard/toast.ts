@@ -4,7 +4,10 @@ import type { DashboardNotice } from "../../src/domain/dashboard/types";
 export const DASHBOARD_TOAST_DURATION_MS = 10_000;
 export const DASHBOARD_INFO_TOAST_DURATION_MS = 3_000;
 
-export type DashboardLocalNotice = DashboardNotice & { cancel?: () => Promise<boolean> };
+export type DashboardLocalNotice = DashboardNotice & {
+  cancel?: () => Promise<boolean>;
+  toastAction?: { label: string; disabled?: boolean; run: () => void };
+};
 export type DashboardToast = DashboardLocalNotice & { id: number; pendingAction?: 'copy' | 'cancel'; actionError?: string };
 
 export function scheduleDashboardToastDismiss(onDismiss: () => void, durationMs = DASHBOARD_TOAST_DURATION_MS): () => void {
@@ -30,7 +33,7 @@ export function createDashboardToastController(onChange: (toast: DashboardToast 
       if (disposed || isCodexSessionInspectionNotice(notice.message) || (notice.level === "info" && !showInfo)) {
         return;
       }
-      if (current?.level === notice.level && current.message === notice.message && current.notificationId === notice.notificationId && current.systemName === notice.systemName && current.cancel === notice.cancel) return;
+      if (current?.level === notice.level && current.message === notice.message && current.notificationId === notice.notificationId && current.systemName === notice.systemName && current.cancel === notice.cancel && current.toastAction?.run === notice.toastAction?.run) return;
       clearTimer();
       const toast = { ...notice, id: ++nextId };
       current = toast;

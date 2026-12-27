@@ -67,6 +67,25 @@ it('replays live activity and forces vault delivery once per peer connection, no
   expect(vault).toHaveBeenCalledTimes(2);
 });
 
+it('updates saved sessions without marking invalidated account data fresh', async () => {
+  vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
+    get: (key: string, fallback?: unknown) => key === 'cliIntegrationEnabled' ? true : fallback
+  } as never);
+  vi.spyOn(internal, 'hasWorkspaceViewer').mockReturnValue(true);
+  vi.spyOn(internal, 'publishPeerSessions').mockResolvedValue(undefined);
+  const sessions = [{ id: 'local-session', title: 'Current title', status: 'idle' }];
+  vi.spyOn(internal, 'readLocalCliSessions').mockResolvedValue(sessions);
+  internal.lastLocalPeerState = { sessions: [], accounts: [{ id: 'saved-account' }], enablementRegistry: [] };
+  internal.invalidateLocalPeerState();
+  const revision = internal.localPeerStateRevision;
+
+  await internal.publishCliSessionsRealtimeCore();
+
+  expect(internal.localPeerState).toBeUndefined();
+  expect(internal.lastLocalPeerState).toMatchObject({ sessions, accounts: [{ id: 'saved-account' }] });
+  expect(internal.localPeerStateRevision).toBeGreaterThan(revision);
+});
+
 describe("canonical cross-PC WebSocket domain", () => {
   it('delivers authenticated remote notices once to push and browsers, retaining the system name', async () => {
     const source = { readyState: 1, bufferedAmount: 0, send: vi.fn(), close: vi.fn() }, browser = { readyState: 1, send: vi.fn(), close: vi.fn() };

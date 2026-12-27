@@ -11,6 +11,7 @@ import { AttachmentPicker, AttachmentIcon } from './attachmentUploads';
 import { chatUploadTimeoutMs, validateChatAttachments, type ChatAttachment } from '../../src/domain/chatAttachments';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
+import { useDashboardNotice } from './toastView';
 import type { ComponentChildren } from 'preact';
 import type { DashboardCliProject, DashboardCliSessionSummary, DashboardHostMessage, DashboardActionName, DashboardActionPayload, DashboardActionResultPayload, DashboardNotice } from '../../src/domain/dashboard/types';
 import type { ProjectBoard, ProjectTask, ProjectTaskDetails, ProjectTaskFile, ProjectTaskMutation, TaskStage, ProjectSharePermission, ProjectCommentInput, ProjectAttachment } from '../../src/domain/projectTasks';
@@ -45,7 +46,6 @@ export function TaskBoard(props: {
   shared?: { draftKey: string; board: ProjectBoard; permissions: ProjectSharePermission[]; request: (action: DashboardActionName, payload: DashboardActionPayload) => Promise<DashboardActionResultPayload> };
   selectedSystem?: string;
   onTitleItemChange?: (item: string | undefined) => void;
-  onActionFeedback?: (notice: DashboardNotice) => void;
   systemName?: string; sendAction: SendAction; onOpenSession: (session: DashboardCliSessionSummary) => void;
 }) {
   const can = (feature: ProjectSharePermission) => !props.shared || props.shared.permissions.includes(feature) || feature === 'activities' && props.shared.permissions.includes('messages');
@@ -88,17 +88,12 @@ export function TaskBoard(props: {
   const readTab: DetailTab = tab === 'agents' ? 'activities' : tab === 'overview' && props.shared ? can('activities') ? 'activities' : can('files') ? 'files' : 'changes' : tab;
   const canReadTab = readTab === 'overview' ? !props.shared : can(readTab);
   const [file, setFile] = useState<DashboardActionResultPayload['workspaceFile']>();
-  const [status, setStatusValue] = useState(''), [busy, setBusy] = useState(false);
-  const [statusLevel, setStatusLevel] = useState<'info' | 'warning' | 'error'>('warning');
-  const setStatus = (message: string, level: 'info' | 'warning' | 'error' = 'warning') => { setStatusValue(message); setStatusLevel(level); if (message && level !== 'info' && !props.shared) props.onActionFeedback?.({level, message}); };
+  const [busy, setBusy] = useState(false);
+  const notify = useDashboardNotice();
+  const setStatus = (message: string, level: DashboardNotice['level'] = 'warning') => { notify({ level, message }, true); };
   const [shareOpen, setShareOpen] = useState(false), [share, setShare] = useState<{ url: string; token: string; expiresAt: number; permissions: ProjectSharePermission[] }>();
   const [sharePermissions, setSharePermissions] = useState<ProjectSharePermission[]>(['activities', 'comments', 'submissions']);
   const [shareDays, setShareDays] = useState(0);
-  useEffect(() => {
-    if (!status) return;
-    const timer = setTimeout(() => setStatusValue(''), statusLevel === 'info' ? 3000 : 10000);
-    return () => clearTimeout(timer);
-  }, [status, statusLevel]);
   const shareBusy = useRef(false);
   const [attachId, setAttachId] = useState(''), [newSession, setNewSession] = useState(false), [subtaskPrompt, setSubtaskPrompt] = useState('');
   useEffect(() => { setSearch(''); setSearchOpen(false); }, [props.targetDeviceId, project]);
@@ -175,7 +170,7 @@ export function TaskBoard(props: {
   }, [props.targetDeviceId, props.selectedSystem]);
   useLayoutEffect(() => {
     let disposed = false; receivedBoard.current = false;
-    setBoard(recentBoards.current.get(scope)); setSelected(undefined); setTaskUploads([]); setCommentUploads([]); setAttachmentPreview(undefined); attachmentRequest.current++; setShare(undefined); setShareOpen(false); setConfirmation(undefined); setHiddenOpen(false); setHiddenSearch(''); setSearchOpen(false); setStatus('');
+    setBoard(recentBoards.current.get(scope)); setSelected(undefined); setTaskUploads([]); setCommentUploads([]); setAttachmentPreview(undefined); attachmentRequest.current++; setShare(undefined); setShareOpen(false); setConfirmation(undefined); setHiddenOpen(false); setHiddenSearch(''); setSearchOpen(false);
     if (props.shared) { setBoard(props.shared.board); return; }
     void readBrowserCache<ProjectBoard>(`board:${scope}`).then(saved => { if (!disposed && !receivedBoard.current && saved) setBoard(rememberBoard(scope, saved)); });
     void listBrowserOutbox<Outbox>().then(rows => { if (!disposed) setOutbox(rows); });
@@ -454,7 +449,7 @@ export function TaskBoard(props: {
   };
   const shareAction = async (revoke: boolean) => {
     if (shareBusy.current) return false;
-    shareBusy.current = true; setStatus('');
+    shareBusy.current = true;
     const origin = scope;
     try {
       const success = await action(revoke ? 'revokeProjectShares' : 'shareProjectBoard', revoke ? {} : { sharePermissions, shareDays, shareToken: share?.token, shareBoardConfig: { showArchive, view, columns: visibleStages, stageFilter } });
@@ -481,7 +476,7 @@ export function TaskBoard(props: {
     const request = ++fileRequest.current;
     if (entry.attachment && !props.shared) {
       const preview = readConversationAttachment(details?.messages ?? [], entry.path);
-      if (preview) { setFile(preview); setStatus(''); } else setStatus('This attachment is unavailable. Open its history page when connected.');
+      if (preview) { setFile(preview); } else setStatus('This attachment is unavailable. Open its history page when connected.');
       return;
     }
     const filePath = entry.path;
@@ -496,7 +491,7 @@ export function TaskBoard(props: {
       if (!props.connected) { if (!cached && request === fileRequest.current && generation === detailGeneration.current) setStatus('This file has no offline copy. Open it when connected.'); return; }
       const next = (await liveRead!)?.workspaceFile; received = true;
       if (!next) throw new Error('File unavailable. Retry opening it.');
-      if (next && request === fileRequest.current && generation === detailGeneration.current) { setFile(next); setStatus(''); if (!props.shared) void writeBrowserCache(key, next); }
+      if (next && request === fileRequest.current && generation === detailGeneration.current) { setFile(next); if (!props.shared) void writeBrowserCache(key, next); }
     } catch (error) { if (request === fileRequest.current && generation === detailGeneration.current) setStatus((error as Error).message); }
   };
   const closeTask = () => { detailGeneration.current++; selection.current = undefined; setSelected(undefined); setTaskUploads([]); setCommentUploads([]); setAttachmentPreview(undefined); attachmentRequest.current++; };
@@ -514,7 +509,7 @@ export function TaskBoard(props: {
       const next = (await call('readWorkspaceFile', { taskId, filePath })).workspaceFile;
       if (!next) throw new Error('The attachment was not returned. Retry shortly.');
       received = true; if (!current()) return;
-      setAttachmentPreview(next); setStatus(''); if (!props.shared) void writeBrowserCache(key, next);
+      setAttachmentPreview(next); if (!props.shared) void writeBrowserCache(key, next);
     } catch (error) { received = true; if (current()) setStatus((error as Error).message, 'error'); }
   };
   const detailPosition = useTaskViewPosition(!props.shared && selected?.id ? `task-view:${JSON.stringify([ownerDeviceId, project, selected.id, tab, cursor])}` : undefined, true);
@@ -553,17 +548,15 @@ export function TaskBoard(props: {
         {!props.shared ? <button type="button" role="menuitem" onClick={() => { setHiddenSearch(''); setHiddenLimit(100); setHiddenOpen(true); }}>Hidden sessions <span>{cards.filter(task => task.hidden).length}</span></button> : null}
 
         {!props.shared ? <button type="button" role="menuitem" disabled={!project || !props.connected || busy} onClick={() => { void sync(true); }}>{renderSyncIcon()} Sync drafts{rows.length ? ` · ${rows.length}` : ''}</button> : null}
-        {!props.shared ? <button type="button" role="menuitem" disabled={!project || !props.connected || busy} onClick={() => { setStatus(''); setShareOpen(true); }}><ShareIcon /> Share project</button> : null}
+        {!props.shared ? <button type="button" role="menuitem" disabled={!project || !props.connected || busy} onClick={() => { setShareOpen(true); }}><ShareIcon /> Share project</button> : null}
       </TaskMenu>
     </div></header>
-    {status && (statusLevel === 'info' || props.shared || !props.onActionFeedback) ? createPortal(<div class="dashboard-notice-stack task-feedback" aria-live="polite"><div class={`dashboard-notice is-${statusLevel}`} role={statusLevel === 'error' ? 'alert' : 'status'}><span>{status}</span><button type="button" aria-label="Dismiss task notification" onClick={() => setStatus('')}>×</button></div></div>, document.body) : null}
     {view !== 'board' ? <TaskAlternateView key={`${scope}:${search}:${stageFilter}:${showArchive}`} view={view} tasks={visibleCards} stages={effectiveStages} onOpen={open} readOnly={!!props.shared} connected={props.connected} busy={busy} pendingIds={pendingIds} onSessionAction={sessionAction} onMove={(task, stage) => { void action('moveProjectTask', { taskId: task.id, taskRevision: task.revision, taskStage: stage }); }} /> : <div class="task-board-columns" style={{gridTemplateColumns:`repeat(${visibleStages.length},minmax(240px,1fr))`}}>{visibleStages.map(stage => <TaskColumn readOnly={!!props.shared} key={`${scope}:${stage}:${search}:${stageFilter}`} stage={stage} tasks={roots.filter(task => effectiveStages.get(task.id) === stage)} children={search.trim() ? new Map() : children} pendingIds={pendingIds} onOpen={open} systemName={props.systemName} agentCounts={agentCounts} connected={props.connected} busy={busy} onSessionAction={sessionAction} onMove={(task, stage) => { void action('moveProjectTask', { taskId: task.id, taskRevision: task.revision, taskStage: stage }); }} onAdd={can('submissions') && (!props.shared || stage === 'idea') ? () => open({ id: '', title: '', prompt: '', stage: props.shared ? 'idea' : stage, revision: 0, createdAt: 0, updatedAt: 0 }) : undefined} onGroup={(parentId, event) => { void groupDropped(parentId, event); }} onDrop={(stage, event) => { void moveDropped(stage, event); }} isDropTarget={dropStage === stage} onDragOver={() => setDropStage(stage)} onDragLeave={() => setDropStage(undefined)} />)}</div>}
     {legacyRows.length ? <details class="task-sync-conflicts"><summary>Saved changes need a system ({legacyRows.length})</summary>{legacyRows.map(row => <article key={row.key}><p>{row.value.project} · Original system unavailable</p><pre>{JSON.stringify(row.value.task ?? row.value.comment, (key: string, value: unknown) => key === 'data' ? undefined : value, 2)}</pre><button type="button" disabled={!ownerDeviceId || ownerDeviceId === 'local' || busy} onClick={() => setConfirmation({ title: 'Assign saved change?', danger: false, description: `Assign this change to ${props.systemName || 'this system'}? It will sync there when connected. The original system could not be verified.`, confirm: 'Assign to this system', run: () => { void writeBrowserCache(row.key, { ...row.value, device: ownerDeviceId, lastError: undefined }).then(async saved => { if (!saved) { setStatus('Browser storage did not confirm the assignment. The saved change was kept.'); return; } setOutbox(await listBrowserOutbox<Outbox>()); setStatus('System assigned.', 'info'); void sync(); }); } })}>Assign to this system</button></article>)}</details> : null}
     {rows.some(row => syncErrors[row.key]) ? <details class="task-sync-conflicts"><summary>Review unsynced changes</summary>{rows.filter(row => syncErrors[row.key]).map(row => <article key={row.key}><p>{syncErrors[row.key]}</p><pre>{JSON.stringify(row.value.task ?? row.value.comment, (key: string, value: unknown) => key === 'data' ? undefined : value, 2)}</pre><button type="button" onClick={() => { setConfirmation({ title: 'Discard local change?', description: 'The host version will be kept. This removes only the unsynced change on this browser.', confirm: 'Discard change', run: () => { void deleteBrowserCache(row.key).then(async removed => { if (removed) { setOutbox(await listBrowserOutbox<Outbox>()); setStatus('Local change discarded. Host version kept.', 'info'); } else setStatus('Browser storage did not confirm removal. Local change kept.'); }).catch(error => setStatus(String(error))); } }); }}>Discard local change</button></article>)}</details> : null}
     {createProject && !props.shared ? <CreateProjectModal key={props.targetDeviceId ?? 'local'} deviceId={props.targetDeviceId} initialFolder={project} disabled={!props.connected} onClose={() => setCreateProject(false)} onFeedback={notice => setStatus(notice.message, notice.level)} onCreated={value => { setExtraProjects(previous => [value.path, ...previous.filter(path => path !== value.path)]); setProject(value.path); }} /> : null}
     <ModalShell open={!!selected && !selected.id} title="New task" closeLabel="Close new task" className="task-create-modal dashboard-modal-compact" closeDisabled={busy || taskReading} closeOnBackdrop={false} onClose={closeTask}>
       {selected && !selected.id ? <form class="task-edit task-create-form" onSubmit={event => { event.preventDefault(); if (!busy && !taskReading && title.trim()) void save(); }}>
-        {status && statusLevel !== 'info' ? <p class="settings-note" role="alert">{status}</p> : null}
         <label>Title<input autoFocus required readOnly={busy} value={title} maxLength={240} placeholder="What needs to be done?" onInput={event => setTitle(event.currentTarget.value)} /></label>
         <label>Prompt / idea<textarea readOnly={busy} value={prompt} maxLength={32000} rows={4} placeholder="Describe the task…" onInput={event => setPrompt(event.currentTarget.value)} /></label>
         <AttachmentPicker key={`task:${scope}`} files={taskUploads} onChange={setTaskUploads} disabled={busy} label="Attach files to task" onReading={setTaskReading} onFeedback={(message, error) => setStatus(message, error ? 'error' : 'info')} />
@@ -612,7 +605,7 @@ export function TaskBoard(props: {
       {!props.connected ? <p class="settings-note" role="status">Reconnect to restore sessions.</p> : null}
     </ModalShell>
     <ModalShell open={!!confirmation} title={confirmation?.title || 'Confirm action'} closeLabel="Cancel confirmation" className="dashboard-modal-compact dashboard-confirm-modal" onClose={() => setConfirmation(undefined)}><p class="dialog-description">{confirmation?.description}</p><div class="dialog-actions"><button type="button" class="modal-secondary-btn" onClick={() => setConfirmation(undefined)}>Cancel</button><button type="button" class={`modal-primary-btn ${confirmation?.danger === false ? '' : 'danger'}`} onClick={() => { const run = confirmation?.run; setConfirmation(undefined); run?.(); }}>{confirmation?.confirm}</button></div></ModalShell>
-    <ModalShell open={shareOpen} title="Share project" closeLabel="Close" closeDisabled={busy} onClose={() => { setShareOpen(false); setStatus(''); }} className="project-share-modal share-dialog">
+    <ModalShell open={shareOpen} title="Share project" closeLabel="Close" closeDisabled={busy} onClose={() => { setShareOpen(false); }} className="project-share-modal share-dialog">
       <div class="share-context"><span class="share-context-icon"><ShareIcon /></span><div><strong>{basename(project)}</strong><small>Public board link</small></div><span class="share-access-badge">Anyone with the link</span></div>
       <p class="dialog-description">Task titles, descriptions and subtasks are visible. Choose what else visitors can see or do.</p>
       <div class="share-section-heading"><strong>Visitor permissions <small>{sharePermissions.length} selected</small></strong><label><input type="checkbox" checked={sharePermissions.length === PROJECT_SHARE_FEATURES.length} disabled={busy} ref={element => { if (element) element.indeterminate = sharePermissions.length > 0 && sharePermissions.length < PROJECT_SHARE_FEATURES.length; }} onChange={event => setSharePermissions(event.currentTarget.checked ? PROJECT_SHARE_FEATURES.map(feature => feature.key) : [])}/>Check all</label></div>

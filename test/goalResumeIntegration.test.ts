@@ -297,6 +297,32 @@ it.each(["corrupt", "schema", "missing", "partial"])("keeps recovery without ope
   expect(state.saved.get(AUTO_RESUME_SESSION_IDS_KEY)).toEqual([saved]);
 });
 
+it("recovers verified conversations while retaining an unrelated session with incomplete metadata", async () => {
+  const state = context();
+  const pending = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+  const verified = ids[0]!;
+  state.saved.set(AUTO_RESUME_OPEN_SESSION_IDS_KEY, [pending, verified]);
+  const metadata = new DatabaseSync(path.join(home, "state_5.sqlite"));
+  try {
+    metadata.exec("CREATE TABLE threads(id TEXT PRIMARY KEY, source TEXT, cwd TEXT, archived INTEGER)");
+    const addSession = metadata.prepare("INSERT INTO threads VALUES (?, 'vscode', ?, 0)");
+    addSession.run(verified, home);
+    const open = vi.fn(async () => undefined);
+
+    const result = await resumePersistedCodexSessions(state.context, open);
+    expect(result).toEqual({ attempted: 2, opened: 1, failed: [{ sessionId: pending, message: expect.stringContaining("metadata is missing or incomplete") }] });
+    expect(open).toHaveBeenCalledExactlyOnceWith(verified, expect.any(AbortSignal));
+    expect(state.saved.get(AUTO_RESUME_SESSION_IDS_KEY)).toEqual([pending]);
+    expect(state.saved.get(AUTO_RESUME_OPEN_SESSION_IDS_KEY)).toBeUndefined();
+
+    addSession.run(pending, home);
+    expect(await resumePersistedCodexSessions(state.context, open)).toEqual({ attempted: 1, opened: 1, failed: [] });
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(open).toHaveBeenLastCalledWith(pending, expect.any(AbortSignal));
+    expect(state.saved.get(AUTO_RESUME_SESSION_IDS_KEY)).toBeUndefined();
+  } finally { metadata.close(); }
+});
+
 it("preserves recovery without closing tabs when native goal storage becomes incompatible", async () => {
   const state = context();
   await persistRunningCodexSessions(state.context, select);

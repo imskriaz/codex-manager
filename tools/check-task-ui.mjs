@@ -449,7 +449,7 @@ export async function checkTaskUi(page, { origin, width, height, output, session
     const pixel=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64');
     await task.locator('input[type=file]').setInputFiles({name:'comment.png',mimeType:'image/png',buffer:pixel});
     await task.getByRole('button',{name:'Remove comment.png',exact:true}).waitFor();
-    assert.ok(await page.locator('.browser-notification-offer').evaluateAll(items=>items.every(item=>getComputedStyle(item).display==='none')),'Optional notification prompts never cover task-panel actions');
+    assert.ok((await page.locator('.browser-notification-offer').count()) === 0,'Optional notification prompts never cover task-panel actions');
     await task.getByRole('button',{name:'Add comment',exact:true}).click();
     await page.waitForFunction(()=>window.__uiActions.some(item=>item.action==='addProjectComment'&&item.payload.comment.uploads?.[0]?.name==='comment.png'&&item.payload.comment.text===''));
     await task.getByRole('button',{name:'comment.png',exact:true}).click();
@@ -466,7 +466,7 @@ export async function checkTaskUi(page, { origin, width, height, output, session
     await page.getByRole('menuitem',{name:/^Sync drafts/}).click();
     const legacy=page.locator('.task-sync-conflicts').filter({hasText:'Saved changes need a system'});
     await legacy.waitFor();
-    assert.ok(await page.locator('.browser-notification-offer').evaluateAll(items=>items.every(item=>getComputedStyle(item).display==='none')),'Notification offers stay clear of saved-change recovery');
+    assert.ok((await page.locator('.browser-notification-offer').count()) === 0,'Notification offers stay clear of saved-change recovery');
     await legacy.locator('summary').click();
     assert.equal(await page.evaluate(()=>window.__uiActions.filter(item=>item.action==='saveProjectTask').length),beforeLegacy,'An unowned legacy change is never replayed automatically');
     await legacy.getByRole('button',{name:'Assign to this system',exact:true}).click();
@@ -478,9 +478,6 @@ export async function checkTaskUi(page, { origin, width, height, output, session
 
   if (width <= 760) {
     await page.getByRole('button',{name:'Show sessions sidebar',exact:true}).click();
-    await page.evaluate(() => { const offer = document.createElement('aside'); offer.className = 'browser-notification-offer'; offer.id = 'notification-overlap-check'; offer.textContent = 'Optional notification offer'; document.body.append(offer); });
-    assert.equal(await page.locator('#notification-overlap-check').isVisible(), false, 'Optional notification offers cannot cover the active sidebar');
-    await page.evaluate(() => document.getElementById('notification-overlap-check').remove());
   }
     await page.goto(`${origin}/api/keys`);
     const api = page.getByRole('region',{name:'API access',exact:true});

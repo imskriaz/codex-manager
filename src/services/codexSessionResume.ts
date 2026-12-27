@@ -140,6 +140,7 @@ export function browserCodexAppServerTransport(): AppServerTransport {
 
 export function shouldFallbackToLocalCodexCli(error: unknown, preferred: AppServerTransport): boolean {
   if (preferred === "stdio") return false;
+  if (error instanceof Error && error.name === "CodexAppServerShutdownUnconfirmedError") return false;
   const message = error instanceof Error ? error.message : String(error);
   return /app-server|daemon|proxy|websocket|connect|exited|unavailable|did not start|closed/i.test(message);
 }
@@ -2351,11 +2352,6 @@ export async function setCodexSessionAccess(id: string, mode?: DashboardCliSandb
   id = id.toLowerCase();
   if (mode !== undefined && !isCliSandboxMode(mode)) throw new Error('Choose Read only, Workspace write, or Full access.');
   if (autoApprove !== undefined && typeof autoApprove !== 'boolean' || mode === undefined && autoApprove === undefined) throw new Error('Choose permissions or an approval policy.');
-  if (vscode.env.appHost === 'node') {
-    if (mode && mode !== 'danger-full-access') throw new Error('Standalone sessions use Full access. Auto approve can be changed separately.');
-    // Changing approvals must not widen a session that was started with a restricted sandbox.
-    mode ??= readSavedCodexSessionAccess(resolveCodexHome(), id)?.access.mode ?? 'danger-full-access';
-  }
   const home = resolveCodexHome();
   return runCrossWindowExclusive(`codex:session-settings:${id}`, 'Change Codex access', async () => {
     const session = await readCodexCliSessionSummary(id, home);
@@ -3176,12 +3172,14 @@ function parseAppServerThreadItem(
       result: item["result"] ?? item["contentItems"] ?? item["success"]
     });
     const failed = Boolean(error) || status === "failed";
+    const toolProgress = status === 'inProgress' && typeof item['progress'] === 'string' ? item['progress'].trim() || undefined : undefined;
     return {
       id,
       kind: "tool-call",
       title: status === "inProgress" ? `Using ${tool}` : failed ? `${tool} failed` : `Used ${tool}`,
       subtitle: server,
       text: error ?? (typeof item["progress"] === "string" ? item["progress"] : `${server} used ${tool}.`),
+      toolProgress,
       arguments: safeDisplayJson(rawArguments),
       result: error ?? readToolResult(item["result"] ?? item["contentItems"] ?? item["success"]) ?? safeDisplayJson(item["result"] ?? item["contentItems"] ?? item["success"]),
       debug,

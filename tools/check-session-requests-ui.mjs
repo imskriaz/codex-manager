@@ -68,7 +68,7 @@ export async function checkSessionRequestsUi(page, width, height, output, thread
   assert.equal(declined.payload.codexRequestId, "permission-ui");
 
   await inject(question);
-  const banner = page.locator('.codex-request-background');
+  const banner = page.locator('.dashboard-notice[data-kind="session-request"]');
   await banner.waitFor();
   await page.evaluate(() => { history.pushState({}, '', '/'); dispatchEvent(new PopStateEvent('popstate')); });
   await page.locator('.hero').waitFor();
@@ -95,18 +95,18 @@ export async function checkSessionRequestsUi(page, width, height, output, thread
   assert.equal(await send.isEnabled(), true);
 
   await page.evaluate(otherId => { history.pushState({}, "", "/workspace/" + otherId); dispatchEvent(new PopStateEvent("popstate")); }, otherId);
-  await page.getByText("Codex is waiting for input in another session.", { exact: true }).waitFor();
+  await banner.getByText('Question in another chat', { exact: true }).waitFor();
   if (width <= 760) {
     await page.getByRole('button',{name:'Show sessions sidebar',exact:true}).click();
-    await page.locator('.codex-request-background').waitFor({state:'hidden'});
+    await page.locator('.dashboard-notice[data-kind="session-request"]').waitFor({state:'hidden'});
     await page.getByRole('button',{name:'Show projects and sessions',exact:true}).click();
     await page.getByRole('button',{name:'Hide sessions sidebar',exact:true}).click();
-    await page.locator('.codex-request-background').waitFor({state:'visible'});
+    await page.locator('.dashboard-notice[data-kind="session-request"]').waitFor({state:'visible'});
   }
-  await page.getByRole('button',{name:'Dismiss request notification',exact:true}).click();
-  await page.locator('.codex-request-background').waitFor({state:'hidden'});
+  await page.getByRole('button',{name:'Dismiss notification',exact:true}).click();
+  await page.locator('.dashboard-notice[data-kind="session-request"]').waitFor({state:'hidden'});
   await page.evaluate(()=>dispatchEvent(new MessageEvent('message',{data:{type:'dashboard:codex-requests',requests:window.__uiCodexRequests}})));
-  assert.equal(await page.locator('.codex-request-background').count(),0,'A reconnect snapshot does not restore a dismissed banner');
+  assert.equal(await page.locator('.dashboard-notice[data-kind="session-request"]').count(),0,'A reconnect snapshot does not restore a dismissed banner');
   await page.goBack();
   await panel.waitFor();
   assert.equal(await custom.inputValue(), "Custom compact answer", "Navigating between sessions retains the answer draft");

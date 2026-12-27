@@ -1,4 +1,7 @@
 # Changelog
+## 4.1.1
+- Use one dismissible top toast across the app, including connection and chat errors with retry controls. Let standalone conversations switch access modes for the next turn. Show live Codex MCP progress in collapsed activity, fix runtime update checks, and link to the [official Codex changelog](https://learn.chatgpt.com/docs/changelog) in runtime settings. Publish peer account updates without waiting for token refreshes, and block fallback startup after an unconfirmed app-server shutdown.
+- Resume verified conversations after a restart while retaining any individual sessions whose metadata is still incomplete.
 ## 4.1.0
 - Automatically import existing Codex, Claude Code, and Antigravity sign-ins available on this PC and show the current account in Accounts.
 - Show each native Codex message once when it appears in both the live stream and saved history. Keep separate messages with identical text.
@@ -6,8 +9,7 @@
 - Clear a completed goal as soon as its turn ends instead of a minute later. Close the More menu on an immediate Escape.
 - Return a finished session's answer from `manager_session` read and wait when its saved and live copies differ. Keep the unconfirmed-outcome warning when a runtime check times out.
 - Save several Claude and Antigravity accounts and manage them like ChatGPT accounts: sign in from Add account, switch, star, tag, disable, refresh, remove and use bulk actions. Switching replaces the login the provider's CLI uses and restores the previous one if the new login is not accepted.
-- Switch a new Claude or Antigravity turn to another saved account when the active one is disabled or out of quota and Auto Switch is on. Quota recovery tries the provider's other accounts before the next provider.
-- Hide a provider's models while all its accounts are disabled or it is signed out. Show a sign-in prompt for an enabled provider with no account.
+- Switch a new Claude or Antigravity turn to another saved account when the active one is disabled or out of quota and Auto Switch is on. Quota recovery tries the provider's other accounts before the next provider. Hide a provider's models while all its accounts are disabled or it is signed out. Show a sign-in prompt for an enabled provider with no account.
 - Choose your own master username in Settings. Remove the duplicate menu from the accounts toolbar.
 - Create project files through the file action and MCP. Read runtime and sign-in status over local MCP.
 - Register Manager MCP for Claude Code, Codex and Antigravity with `npm run mcp:setup`, Set Up MCP, or automatic setup. Refresh entries Manager created, including Antigravity entries left on an older build, and keep entries you manage or disabled.
@@ -69,13 +71,11 @@
 - Keep recent history, saved task boards, account confirmations, and queue admission responsive during background work.
 - Consolidate setup and feature documentation for standalone, VS Code, browser/mobile, API, and MCP use; exclude internal notes from distribution.
 ## 3.0.9
-- Restore model-switch notices and improve session/agent activity, artifacts, and queued-follow-up feedback.
-- Add connected ChatGPT desktop steering on Windows and preserve native runtime ownership during Auto Resume.
+- Restore model-switch notices and improve session/agent activity, artifacts, and queued-follow-up feedback. Add connected ChatGPT desktop steering on Windows and preserve native runtime ownership during Auto Resume.
 - Separate capacity tags from switching, expose account issue history, and preserve history when counters are cleared.
 - Confirm desktop continuations from recorded progress, prevent duplicate dispatch, and retain manual runtime choices.
 ## 3.0.8
-- Rebuild account sign-in/reconnect for ChatGPT OAuth, API keys, JSON import, and current-login import.
-- Repair Windows owner launchers and recover interrupted desktop work through verified native or standalone routes.
+- Rebuild account sign-in/reconnect for ChatGPT OAuth, API keys, JSON import, and current-login import. Repair Windows owner launchers and recover interrupted desktop work through verified native or standalone routes.
 - Continue eligible idle goals, retain queue/recovery guards, and avoid VS Code reloads in standalone mode.
 ## 3.0.7
 - Keep runtime module controls on one row. Show numbered capacity tags with a one-hour failure window, preserve capacity ordering and switch guards, and limit the switch threshold slider to 1–10.

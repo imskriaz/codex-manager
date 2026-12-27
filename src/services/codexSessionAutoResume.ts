@@ -765,12 +765,17 @@ export function resumePersistedCodexSessions(
       const recoveryHome = resolveCodexHome();
       let startupVerificationHadError = false;
       // Retry read-only verification before dispatch; editor opens and turns are never replayed here.
-      const verify = async (candidates: string[]): Promise<string[]> => {
+      const verify = async (candidates: string[], allowPartial = false) => {
         for (let attempt = 0; ; attempt++) {
           controller.signal.throwIfAborted();
           if (resolveCodexHome() !== recoveryHome) throw new Error("The Codex home changed. Saved recovery was retained.");
           try {
-            return await readAutoResumeCodexSessionIds(recoveryHome, undefined, candidates, controller.signal, "recovery", goalOnly);
+            const unverified = new Map<string, Error>();
+            const verified = await readAutoResumeCodexSessionIds(recoveryHome, undefined, candidates, controller.signal, "recovery", goalOnly,
+              undefined, undefined, undefined, allowPartial ? (id, error) => { unverified.set(id, error); } : undefined);
+            const firstError = unverified.values().next().value;
+            if (!verified.length && firstError) throw firstError;
+            return { verified, unverified };
           } catch (error) {
             startupVerificationHadError = true;
             if (attempt >= 2 || controller.signal.aborted || !isAutoResumeAvailable()) throw error;
@@ -796,7 +801,7 @@ export function resumePersistedCodexSessions(
       const queuedIds = readQueuedCodexSessionPreferences(resolveCodexHome());
       const selectEligibleIds = (verified: string[]) =>
         orderCodexSessionRecoveryIds(resolveCodexHome(), filterSessionAutoResumeIds(resolveCodexHome(), verified)).filter(id => !queuedIds.has(id));
-      let verifiedIds = await bounded(() => verify(savedIds), Math.min(OPERATION_TIMEOUT_MS, deadline - Date.now()),
+      let { verified: verifiedIds, unverified } = await bounded(() => verify(savedIds, true), Math.min(OPERATION_TIMEOUT_MS, deadline - Date.now()),
         "Auto Resume could not verify saved sessions within 30 seconds. Saved recovery was retained.", controller.signal);
       let ids = selectEligibleIds(verifiedIds);
       // Codex can briefly expose an empty session set while its native databases finish opening.
@@ -805,8 +810,8 @@ export function resumePersistedCodexSessions(
         for (const delayMs of EMPTY_STARTUP_RETRY_DELAYS_MS) {
           recordPersistentEvent("debug", "auto-resume", "Waiting to verify saved sessions again", { reason: "saved-sessions-absent-from-first-snapshot", delayMs });
           await delay(delayMs, undefined, { signal: controller.signal });
-          verifiedIds = await bounded(() => verify(savedIds), Math.min(OPERATION_TIMEOUT_MS, deadline - Date.now()),
-            "Auto Resume could not verify saved sessions within 30 seconds. Saved recovery was retained.", controller.signal);
+          ({ verified: verifiedIds, unverified } = await bounded(() => verify(savedIds, true), Math.min(OPERATION_TIMEOUT_MS, deadline - Date.now()),
+            "Auto Resume could not verify saved sessions within 30 seconds. Saved recovery was retained.", controller.signal));
           ids = selectEligibleIds(verifiedIds);
           if (ids.length) {
             recordPersistentEvent("info", "auto-resume", "Startup recovery retry found eligible sessions", { count: ids.length });
@@ -822,19 +827,21 @@ export function resumePersistedCodexSessions(
       recordPersistentEvent("info", "auto-resume", "Startup goal filtering completed", { savedCount: savedIds.length, eligibleCount: ids.length });
       recordPersistentEvent("debug", "auto-resume", "Saved recovery eligibility checked", {
         savedCount: savedIds.length, verifiedCount: verifiedIds.length, eligibleCount: ids.length,
-        queuedCount: verifiedIds.filter(id => queuedIds.has(id)).length, goalOnly
+        queuedCount: verifiedIds.filter(id => queuedIds.has(id)).length, unverifiedCount: unverified.size, goalOnly
       });
+      let remaining = [...ids, ...unverified.keys()];
       if (savedIds.length || context.workspaceState.get(AUTO_RESUME_METADATA_KEY) !== undefined)
-        await writeIds(context, ids, deadline, false, { remove: savedIds, consumeOpen: savedIds, titles: savedTitles });
-      if (!ids.length) {
-        unrestoredOpenSnapshots.delete(context.workspaceState);
-        return { attempted: 0, opened: 0, failed: [] };
-      }
+        await writeIds(context, remaining, deadline, false, { remove: savedIds, consumeOpen: savedIds, titles: savedTitles });
       unrestoredOpenSnapshots.delete(context.workspaceState);
-      let remaining = [...ids];
-      const result: AutoResumeResult = { attempted: ids.length, opened: 0, failed: [] };
+      const result: AutoResumeResult = { attempted: remaining.length, opened: 0, failed: [] };
       const titleRecords: Array<{ sessionId: string; title: string; status: "opened" | "failed" }> = [];
       autoResumeTitles.set(result, titleRecords);
+      for (const [sessionId, error] of unverified) {
+        result.failed.push({ sessionId, message: error.message });
+        const title = savedTitles[sessionId]?.title;
+        if (title) titleRecords.push({ sessionId, title, status: "failed" });
+      }
+      if (!ids.length) return result;
       try {
         controller.signal.throwIfAborted();
         await bounded(() => closeSessions(controller.signal), Math.min(8_000, deadline - Date.now()),
@@ -843,7 +850,7 @@ export function resumePersistedCodexSessions(
         recordPersistentEvent("info", "auto-resume", "Startup UI preparation completed; existing Codex owners preserved", { count: ids.length });
       } catch (error) {
         controller.abort(error);
-        result.failed = ids.map(sessionId => ({ sessionId, message: error instanceof Error ? error.message : String(error) }));
+        result.failed.push(...ids.map(sessionId => ({ sessionId, message: error instanceof Error ? error.message : String(error) })));
         recordPersistentEvent("warning", "auto-resume", "Startup UI preparation failed; recovery retained", { count: ids.length }, error);
         if (!isAutoResumeAvailable()) await clearIds(context, Date.now() + STORAGE_TIMEOUT_MS * 2);
         return result;
@@ -866,7 +873,7 @@ export function resumePersistedCodexSessions(
             break;
           }
           if (!(await bounded(() => verify([id]), Math.min(OPERATION_TIMEOUT_MS,deadline - Date.now()),
-            "Auto Resume could not verify this saved session before its deadline.", controller.signal)).length) {
+            "Auto Resume could not verify this saved session before its deadline.", controller.signal)).verified.length) {
             recordPersistentEvent("info", "auto-resume", "Session skipped because recovery is no longer eligible", { sessionRef: toSessionLogRef(id) });
             remaining = remaining.filter((candidate) => candidate !== id);
             await writeIds(context, remaining, deadline, false, { remove: [id] });

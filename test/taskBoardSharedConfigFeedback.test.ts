@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { VNode } from 'preact';
 import type { ProjectBoard, TaskStage } from '../src/domain/projectTasks';
-const fixture = vi.hoisted(() => ({ slots: [] as any[], cursor: 0, effects: [] as Array<() => void>, readCache: vi.fn(), writeCache: vi.fn(), outbox: vi.fn() }));
+const fixture = vi.hoisted(() => ({ slots: [] as any[], cursor: 0, effects: [] as Array<() => void>, readCache: vi.fn(), writeCache: vi.fn(), outbox: vi.fn(), notify: vi.fn() }));
 vi.mock('preact/hooks', () => {
   const effect = (setup: () => void | (() => void), deps: unknown[]) => {
     const i = fixture.cursor++, previous = fixture.slots[i];
@@ -17,10 +17,11 @@ vi.mock('preact/hooks', () => {
 });
 vi.mock('preact/compat', async importOriginal => ({ ...await importOriginal<typeof import('preact/compat')>(), createPortal: (node: unknown) => node }));
 vi.mock('../webview-src/dashboard/taskViewPosition', () => ({ useTaskViewPosition: () => ({ current: null }) }));
+vi.mock('../webview-src/dashboard/toastView', () => ({ useDashboardNotice: () => fixture.notify }));
 vi.mock('../webview-src/dashboard/cliSessionCache', () => ({ readBrowserCache: fixture.readCache, writeBrowserCache: fixture.writeCache, listBrowserOutbox: fixture.outbox, deleteBrowserCache: vi.fn(), readCliSessionMessagesCache: vi.fn(), writeCliSessionMessagesCache: vi.fn() }));
 import { TaskBoard } from '../webview-src/dashboard/taskBoard';
 let props: Parameters<typeof TaskBoard>[0];
-const sendAction = vi.fn(), feedback = vi.fn();
+const sendAction = vi.fn();
 const task = (id: string, stage: TaskStage) => ({ id, stage, title: id, prompt: '', revision: 1, createdAt: 1, updatedAt: 1 });
 const board: ProjectBoard = { projectPath: 'D:/project', tasks: [task('planned-task', 'planned'), task('running-task', 'running'), task('done-task', 'completed')], comments: [], sessions: [], updatedAt: 1, revision: 1 };
 function render(patch: Partial<typeof props> = {}) { props = { ...props, ...patch }; fixture.cursor = 0; const node = TaskBoard(props); fixture.effects.splice(0).forEach(effect => effect()); return node; }
@@ -33,11 +34,11 @@ beforeEach(() => {
   vi.useFakeTimers(); fixture.slots = []; fixture.cursor = 0; fixture.effects = [];
   fixture.readCache.mockReset().mockImplementation((key: string) => Promise.resolve(key.startsWith('board:') ? board : undefined));
   fixture.writeCache.mockReset().mockResolvedValue(true); fixture.outbox.mockReset().mockResolvedValue([]);
-  sendAction.mockReset().mockReturnValue('move-id'); feedback.mockReset();
+  sendAction.mockReset().mockReturnValue('move-id'); fixture.notify.mockReset();
   vi.stubGlobal('location', { protocol: 'http:', origin: 'http://127.0.0.1' });
   vi.stubGlobal('window', Object.assign(new EventTarget(), { localStorage: { getItem: () => null, setItem() {} } }));
   vi.stubGlobal('document', Object.assign(new EventTarget(), { hidden: true, body: {} }));
-  props = { sessions: [], projects: [{ id: 'project', path: board.projectPath, label: 'Project' }], connected: true, targetDeviceId: 'pc', sendAction, onOpenSession() {}, onActionFeedback: feedback };
+  props = { sessions: [], projects: [{ id: 'project', path: board.projectPath, label: 'Project' }], connected: true, targetDeviceId: 'pc', sendAction, onOpenSession() {} };
 });
 afterEach(() => { fixture.slots.forEach(slot => slot.cleanup?.()); vi.useRealTimers(); vi.unstubAllGlobals(); });
 it('uses shared columns and stageFilter instead of local preferences and all stages', () => {
@@ -60,25 +61,17 @@ it('passes the shared stage filter to alternate views', () => {
   const alternate = nodes(render()).find(node => typeof node.type === 'function' && node.type.name === 'TaskAlternateView');
   expect(alternate?.props.tasks.map((task: { id: string }) => task.id)).toEqual(['running-task']);
 });
-it('shows confirmed task success locally even when global feedback is configured, then dismisses it', async () => {
+it('sends confirmed task success to the shared toast once', async () => {
   render(); await settle();
   columns()[0]!.props.onMove(board.tasks[0], 'completed');
-  expect(notices()).toHaveLength(0);
+  expect(fixture.notify).not.toHaveBeenCalled();
   emit('completed'); await settle();
-  expect(notices()).toHaveLength(1);
-  expect(notices()[0]!.props.class).toBe('dashboard-notice is-info');
-  expect(nodes(notices()[0]).find(node => node.type === 'span')?.props.children).toBe('Moved to Completed.');
-  expect(feedback).not.toHaveBeenCalled();
-  vi.advanceTimersByTime(3000); expect(notices()).toHaveLength(0);
+  expect(fixture.notify).toHaveBeenCalledExactlyOnceWith({ level: 'info', message: 'Moved to Completed.' }, true);
+  expect(notices()).toHaveLength(0);
 });
 it('keeps task failures on the existing global path without duplicating a local toast', async () => {
   render(); await settle(); columns()[0]!.props.onMove(board.tasks[0], 'completed');
   emit('failed', undefined, 'Owner disconnected'); await settle();
-  expect(feedback).toHaveBeenCalledWith({ level: 'warning', message: 'Owner disconnected' });
+  expect(fixture.notify).toHaveBeenCalledExactlyOnceWith({ level: 'warning', message: 'Owner disconnected' }, true);
   expect(notices()).toHaveLength(0);
-});
-it('retains local warning feedback when there is no global callback', async () => {
-  props.onActionFeedback = undefined; render(); await settle();
-  columns()[0]!.props.onMove(board.tasks[0], 'completed'); emit('failed', undefined, 'Owner disconnected'); await settle();
-  expect(notices()[0]!.props.class).toBe('dashboard-notice is-warning');
 });

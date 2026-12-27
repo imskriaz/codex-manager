@@ -46,6 +46,32 @@ describe("sortDashboardAccounts", () => {
 });
 
 describe("buildDashboardState token recovery", () => {
+  it("builds peer accounts while a token refresh is still running", async () => {
+    needsTokenRefreshMock.mockReturnValue(true);
+    let finish!: (tokens: { idToken: string; accessToken: string; refreshToken: string }) => void;
+    const pending = new Promise<{ idToken: string; accessToken: string; refreshToken: string }>(resolve => { finish = resolve; });
+    const account = { id: "peer-slow-refresh", email: "peer@example.com", createdAt: 1, updatedAt: 1 };
+    const repo = {
+      getIndexHealthSummary: vi.fn().mockResolvedValue({ status: "healthy", availableBackups: 0 }),
+      listAccounts: vi.fn().mockResolvedValue([account]),
+      getTokens: vi.fn().mockResolvedValue({ idToken: "id", accessToken: "expired", refreshToken: "refresh" }),
+      refreshAccountTokens: vi.fn().mockReturnValue(pending),
+      getAccount: vi.fn().mockResolvedValue(account)
+    };
+    const settings = { resolveLanguage: () => "en", getDashboardSettings: () => ({ dashboardTheme: "dark" }) };
+    vi.useFakeTimers();
+    try {
+      const snapshot = buildDashboardState(repo as never, settings as never, "logo", undefined, { waitForTokenRefresh: false });
+      await vi.advanceTimersByTimeAsync(0);
+      await expect(snapshot).resolves.toMatchObject({ accounts: [{ id: account.id, healthKind: "expiring" }] });
+      expect(repo.refreshAccountTokens).toHaveBeenCalledOnce();
+    } finally {
+      finish({ idToken: "id-new", accessToken: "access-new", refreshToken: "refresh-new" });
+      await vi.advanceTimersByTimeAsync(0);
+      vi.useRealTimers();
+    }
+  });
+
   it("does not hold the first dashboard snapshot on a slow token refresh", async () => {
     needsTokenRefreshMock.mockReturnValue(true);
     let finish!: (value: { idToken: string; accessToken: string; refreshToken: string }) => void;

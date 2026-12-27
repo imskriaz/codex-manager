@@ -326,6 +326,8 @@ describe("Codex session integration", () => {
   it("falls back to local CLI stdio when the preferred app-server transport fails", () => {
     expect(shouldFallbackToLocalCodexCli(new Error("The official Codex app-server daemon is unavailable."), "proxy")).toBe(true);
     expect(shouldFallbackToLocalCodexCli(new Error("The official Codex app-server WebSocket did not start."), "websocket")).toBe(true);
+    const unconfirmed = Object.assign(new Error("Could not confirm the private app-server process stopped"), { name: "CodexAppServerShutdownUnconfirmedError" });
+    expect(shouldFallbackToLocalCodexCli(unconfirmed, "websocket")).toBe(false);
     expect(shouldFallbackToLocalCodexCli(new Error("The request was cancelled."), "proxy")).toBe(false);
     expect(shouldFallbackToLocalCodexCli(new Error("The request was cancelled."), "stdio")).toBe(false);
   });

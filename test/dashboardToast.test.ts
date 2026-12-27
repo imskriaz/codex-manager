@@ -11,8 +11,9 @@ import {
 describe("dashboard toast", () => {
   it('keeps explicit action feedback visible without a connection banner competing for the notification stack', () => {
     const main = readFileSync('webview-src/dashboard/main.tsx', 'utf8');
-    expect(main).not.toContain('<WorkspaceConnectionBanner');
-    expect(main).toContain('role={notice.level === "error" ? "alert" : "status"}');
+    const view = readFileSync('webview-src/dashboard/toastView.tsx', 'utf8');
+    expect(main).toContain('notice={notice ?? requestNotice ?? connectionNotice}');
+    expect(view).toContain("role={notice.level === 'error' ? 'alert' : 'status'}");
   });
   it('keeps generic disconnected-action notices out of toasts without hiding other failures or action prompts', () => {
     const changed = vi.fn(), controller = createDashboardToastController(changed);
@@ -81,8 +82,8 @@ describe("dashboard toast", () => {
 
   it("shares the short info timeout with public conversation feedback", () => {
     const source=readFileSync('webview-src/dashboard/publicMessages.tsx','utf8');
-    expect(source).toContain('scheduleDashboardToastDismiss(() => setNotice(undefined)');
-    expect(source).toContain("notice.level === 'info' ? DASHBOARD_INFO_TOAST_DURATION_MS : DASHBOARD_TOAST_DURATION_MS");
+    expect(source).toContain('useDashboardToast()');
+    expect(source).toContain('<DashboardToastView');
   });
 
   it("shows explicitly requested informational feedback for the short timeout", () => {
@@ -176,10 +177,10 @@ describe("dashboard toast", () => {
   });
 
   it("portals the current notice above dashboard dialogs", () => {
-    const main = readFileSync("webview-src/dashboard/main.tsx", "utf8");
+    const view = readFileSync("webview-src/dashboard/toastView.tsx", "utf8");
     const css = readFileSync("media/webview/quotaSummary.css", "utf8");
 
-    expect(main).toMatch(/createPortal\([\s\S]*?dashboard-notice-stack[\s\S]*?document\.body/);
+    expect(view).toMatch(/createPortal\([\s\S]*?dashboard-notice-stack[\s\S]*?document\.body/);
     expect(css).toMatch(/--dashboard-z-overlay:\s*30000/);
     expect(css).toMatch(/--dashboard-z-toast:\s*40000/);
     expect(css).toMatch(/\.dashboard-notice-stack\s*\{[\s\S]*?z-index:\s*var\(--dashboard-z-toast\)/);
@@ -190,18 +191,18 @@ describe("dashboard toast", () => {
     const css = readFileSync("media/webview/quotaSummary.css", "utf8");
     expect(css).toContain(".dashboard-notice-stack { right: 8px; width: min(300px");
     expect(css).toContain("-webkit-line-clamp: 2");
-    expect(css).toContain(".dashboard-connection-banner { right: 8px; left: auto;");
+    expect(css).not.toContain(".dashboard-connection-banner");
     expect(css).toContain(".cli-workspace .cli-composer-unavailable { width: calc(100% - 16px);");
   });
 
   it("keeps only the original close button for visible notices", () => {
-    const main = readFileSync("webview-src/dashboard/main.tsx", "utf8");
+    const view = readFileSync("webview-src/dashboard/toastView.tsx", "utf8");
     const css = readFileSync("media/webview/quotaSummary.css", "utf8");
-    expect(main).toContain('aria-label="Dismiss notification"');
+    expect(view).toContain('aria-label="Dismiss notification"');
     for (const label of ['Cancel queued message', 'Copy notification', 'Clear notification']) {
-      expect(main).not.toContain('aria-label="' + label + '"');
+      expect(view).not.toContain('aria-label="' + label + '"');
     }
-    expect(main).not.toContain('dashboard-notice-icon-action');
+    expect(view).not.toContain('dashboard-notice-icon-action');
     expect(css).not.toContain(".dashboard-notice-actions");
     expect(css).toContain('grid-template-columns: 8px minmax(0, 1fr) 28px');
     expect(css).toContain('grid-template-columns: 6px minmax(0, 1fr) 24px');

@@ -97,6 +97,7 @@ function isPlainSessionMessage(message: Pick<DashboardCliSessionMessage, 'kind'>
 import { acknowledgeCliComposerDraft, canRestoreCliComposerDraft, cliComposerDraftKey, cliContextUsage, cliDraftChangesActiveTurnSettings, isCliSubmissionEcho, sameCliComposerDraft, resolveCliComposerSettings, restoreFailedCliComposerDraft, type CliComposerDraft, type CliSubmissionResult } from "./cliSessionComposerState";
 
 import type { DashboardLocalNotice } from './toast';
+import { useDashboardNotice } from './toastView';
 export type CliSessionFeedback = DashboardLocalNotice & { key: number };
 
 export function sessionQuotaWaitingMessage(session: DashboardCliSessionSummary | undefined, messages: DashboardCliSessionMessage[], live: DashboardCodexSessionLiveState | undefined, _accounts: DashboardAccountViewModel[], automatic: boolean, connected: boolean, running: boolean): string | undefined {
@@ -262,7 +263,7 @@ export type CliSessionsPageProps = {
   onGoalStatus?: (status: "active" | "paused" | "clear") => void;
   error?: string;
   messagesError?: string;
-  onActionFeedback: (notice: DashboardNotice) => void;
+  onActionFeedback: (notice: DashboardLocalNotice) => void;
   onOpenExternalLink?: (url: string, targetDeviceId?: string) => void;
   environment?: DashboardWorkspaceEnvironment;
   terminalResults: DashboardWorkspaceTerminalResult[];
@@ -555,13 +556,12 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     for (const field of fields) dirty.add(field);
     dirtyDraftFields.current.set(draftKey, dirty);
   };
-  const standaloneLocal = props.standalone && (!selectedDevice || selectedDevice === 'local' || props.peers?.some(peer => peer.local && peer.id === selectedDevice));
   const resolvedSettings = resolveCliComposerSettings(composerDrafts[draftKey], props.composerConfig, props.selectedSession, props.browser ? "danger-full-access" : undefined);
   const automaticModels=!!props.officeUser&&props.composerConfig?.modelMode==='auto';
   const savedModel=composerDrafts[draftKey]?.model;
   const manualModel=savedModel&&(!['auto',...OFFICE_PROFILES].includes(savedModel)||props.composerConfig?.models.some(item=>item.id===savedModel))?savedModel:undefined;
   const userModel=automaticModels?(props.composerConfig?.profilePicker===false?'auto':savedModel&&['auto',...OFFICE_PROFILES].includes(savedModel)?savedModel:props.selectedSession?.modelSelection??'auto'):manualModel||props.selectedSession?.model||props.composerConfig?.defaultModel||'';
-  const settings = props.officeUser ? {...resolvedSettings, model:userModel, reasoningEffort:automaticModels&&userModel==='auto'?undefined:resolvedSettings.reasoningEffort||props.composerConfig?.models.find(item=>item.id===userModel)?.defaultReasoningEffort||'medium', sandboxMode:'workspace-write' as const} : standaloneLocal && !props.selectedSession ? {...resolvedSettings,sandboxMode:'danger-full-access' as const}:resolvedSettings;
+  const settings = props.officeUser ? {...resolvedSettings, model:userModel, reasoningEffort:automaticModels&&userModel==='auto'?undefined:resolvedSettings.reasoningEffort||props.composerConfig?.models.find(item=>item.id===userModel)?.defaultReasoningEffort||'medium', sandboxMode:'workspace-write' as const} : resolvedSettings;
   const { model, reasoningEffort, sandboxMode } = settings;
   const followUpMode = settings.followUpMode ?? 'steer';
   const access = useSessionAccess({ session: props.selectedSession, connected: props.connected !== false,
@@ -632,7 +632,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
   const [layout, setLayout] = useState(()=>loadWorkspaceLayout(props.officeUser?.id));
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [deleteTarget, setDeleteTarget] = useState<DashboardCliSessionSummary>();
-  const [composerFeedback, setComposerFeedback] = useState<DashboardNotice>();
+  const notify = useDashboardNotice();
   const toastedSessionErrors = useRef(new Set<string>());
   useEffect(() => {
     const failure = props.messages.filter(message => message.kind === 'error' || message.role === 'user' || message.role === 'assistant').at(-1);
@@ -680,17 +680,24 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
       props.onActionFeedback({ level: 'warning', message: 'Browser storage could not save session starts. Prompts are kept in this tab; copy them before closing or reloading.' });
     }
   }, [pendingMessages, startsStorageReady]);
-  useEffect(() => { if (props.connected !== false) setComposerFeedback(value => value && /reconnect|offline|connection lost/i.test(value.message) ? undefined : value); }, [props.connected]);
-  const reportLocalFeedback = (notice: DashboardLocalNotice, sourceKey = draftKey): void => { if(props.officeUser)notice={...notice,message:userWorkspaceNotice(notice.message)};if (currentDraftKey.current === sourceKey) setComposerFeedback(notice.level === 'error' ? undefined : notice); props.onActionFeedback(notice); };
+  const reportLocalFeedback = (notice: DashboardLocalNotice): void => {
+    props.onActionFeedback(props.officeUser ? { ...notice, message: userWorkspaceNotice(notice.message) } : notice);
+  };
   const [workWindowButtonTarget, setWorkWindowButtonTarget] = useState<HTMLElement | null>(null);
-  useEffect(() => setComposerFeedback(undefined), [props.selectedSession?.id, props.selectedSession?.deviceId]);
+  const unavailableCli = /CLI is not available/i.test(props.messagesError ?? '');
+  const sessionReadError = props.selectedSession?.status === 'unknown' && !isCodexSessionInspectionNotice(props.selectedSession.statusError ?? '') ? props.selectedSession.statusError : undefined;
+  const historyFeedback = !unavailableCli ? props.messagesError : undefined;
+  const readFeedback = historyFeedback ?? (props.connected === false ? undefined : sessionReadError);
+  const retryMessages = useRef(props.onRefreshMessages);
+  retryMessages.current = props.onRefreshMessages;
   useEffect(() => {
-    if (composerFeedback?.level !== 'info') return;
-    const timer = setTimeout(() => setComposerFeedback(undefined), 4000);
-    return () => clearTimeout(timer);
-  }, [composerFeedback]);
-  const sessionReadError = props.selectedSession?.status === "unknown" && !isCodexSessionInspectionNotice(props.selectedSession.statusError ?? "") ? props.selectedSession.statusError : undefined;
-  useEffect(() => { if (sessionReadError) props.onActionFeedback({ level: 'warning', message: sessionReadError }); }, [sessionReadError]);
+    if (!readFeedback) return;
+    props.onActionFeedback({
+      level: historyFeedback ? 'error' : 'warning',
+      message: readFeedback,
+      toastAction: { label: 'Refresh conversation', run: () => { if (currentDraftKey.current === draftKey) retryMessages.current(); } }
+    });
+  }, [readFeedback, historyFeedback, draftKey]);
   const [shareOpen, setShareOpen] = useState(false);
   const messageViewportRef = useRef<HTMLElement>(null);
   const messagesContentRef = useRef<HTMLDivElement>(null);
@@ -1134,7 +1141,6 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
   const startNewChat = (nextProject?: string): void => {
     setUserView('chats');
     selectNewRequest();
-    setComposerFeedback(undefined);
     if (mobileLayout) setRailCollapsed(true);
     if (props.selectedSession) props.onPeerChange?.(props.selectedSession.deviceId ?? localPeerId ?? "local");
     if (!props.officeUser || props.selectedSession) props.onBackToList();
@@ -1147,7 +1153,6 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     if(!pendingSchedulePrompt||userView!=='chats'||newChatProject===undefined||!draftReadyKeys.has(draftKey))return;
     setDraft(current=>current?`${current}\n\n${pendingSchedulePrompt}`:pendingSchedulePrompt);
     setPendingSchedulePrompt(undefined);
-    setComposerFeedback(undefined);
   },[pendingSchedulePrompt,userView,newChatProject,draftReadyKeys,draftKey]);
   const pcGroups = useMemo(() => {
     const localPeer = props.peers?.find((peer) => peer.local);
@@ -1412,7 +1417,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     document.body.append(link);
     link.click();
     link.remove();
-    reportLocalFeedback({ level: "info", message: "Download started." });
+    notify({ level: 'info', message: 'Download started.' }, true);
   };
   const saveSessionFile = (blob: Blob, name: string): void => {
     const url = URL.createObjectURL(blob);
@@ -1420,13 +1425,9 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     link.href = url; link.download = name; link.hidden = true;
     document.body.append(link); link.click(); link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    reportLocalFeedback({ level: "info", message: "Download started." });
+    notify({ level: 'info', message: 'Download started.' }, true);
   };
-  const [downloadsPreparing, setDownloadsPreparing] = useState(0);
-  const beginDownload = () => {
-    setDownloadsPreparing(count => count + 1);
-    return () => setDownloadsPreparing(count => Math.max(0, count - 1));
-  };
+  const beginDownload = () => notify({ level: 'info', message: 'Preparing download… Keep this tab open.' }, true);
   const downloadWorkspacePath = (filePath: string, onProgress?: (received: number, total: number) => void): Promise<boolean> => downloadWorkspaceFile(filePath, payload => workspaceDownloadRequest("readWorkspaceFile", payload), saveSessionFile, onProgress)
     .then(() => true).catch(error => { reportLocalFeedback({ level: "error", message: error instanceof Error ? error.message : "File download failed." }); return false; });
   const cancelLinkedFile = (): void => {
@@ -1440,7 +1441,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     activeLinkedFile.current?.abort();
     activeLinkedFile.current = download;
     setOutsideDownload({ ...linkedFile, busy: true, error: undefined });
-    const finishDownload = beginDownload();
+    beginDownload();
     try {
       await downloadWorkspaceFile(linkedFile.name, payload => {
         download.signal.throwIfAborted();
@@ -1449,7 +1450,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
       setOutsideDownload(undefined);
     } catch (error) {
       if (!download.signal.aborted) setOutsideDownload({ ...linkedFile, error: error instanceof Error ? error.message : 'File download failed.' });
-    } finally { finishDownload(); }
+    }
   };
   const loadSessionImage = useCallback((src: string, signal: AbortSignal) =>
     readWorkspaceFileBlob(src, payload => workspaceDownloadRequest('readWorkspaceFile', payload), undefined, signal), [workspaceDownloadRequest]);
@@ -1565,7 +1566,6 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
       }
       const id = messageQueue.enqueue(value, followUpMode === 'steer' && currentTurnRunning);
       if (id) {
-        setComposerFeedback(undefined);
         markDraftFields(['text', 'attachments']);
         composerDraftsRef.current = { ...composerDraftsRef.current, [draftKey]: acknowledgeCliComposerDraft(previous, value) };
         setComposerDrafts(composerDraftsRef.current);
@@ -1900,7 +1900,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                   : props.selectedSession?.quotaRecovery?.status === 'waiting' || props.selectedSession?.quotaRecovery?.status === 'switching' || props.selectedSession?.quotaRecovery?.status === 'starting'
                     ? sessionNotice('Standalone is checking quota or starting the continuation.') : null}
                 {props.messagesLoading && props.messages.length === 0 ? <MessageSkeleton /> : null}
-                {props.messagesError ? <InlineError text={props.messagesError} retry={props.onRefreshMessages} /> : null}
+                {unavailableCli && props.messagesError ? <InlineError text={props.messagesError} retry={props.onRefreshMessages} /> : null}
                 {!selectedArchived && (props.onLoadOlderMessages || props.historyWarnings?.length) ? <div class="cli-history-tools">
                   {props.onLoadOlderMessages ? <div class="cli-history-pagination">
                     <button type="button" class="cli-history-button" aria-busy={props.olderMessagesLoading || undefined}
@@ -1925,7 +1925,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                   {showWorking ? <WorkingMessage startedAt={props.selectedSession?.runningSince} retry={responseRetry}
                     lastActivityAt={Math.max(Date.parse(props.selectedSession?.updatedAt ?? "") || 0,
                       isCliLiveStateCurrent(props.selectedSession, props.liveState) ? props.liveState?.updatedAt ?? 0 : 0)} /> : null}
-                  {quotaWaiting ? sessionNotice(quotaWaiting, quotaError ? sessionErrorDiagnostics(quotaError) : undefined) : null}
+                  {quotaWaiting && !connectionInterrupted && props.connected !== false ? sessionNotice(quotaWaiting, quotaError ? sessionErrorDiagnostics(quotaError) : undefined) : null}
                   <div />
                 </div>
               </section>
@@ -1986,9 +1986,8 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                   autoApprove={access.autoApprove} onAutoApprove={enabled => access.change(undefined, enabled)}
                   followUpMode={followUpMode} onFollowUpMode={mode => updateDraftSettings({ followUpMode: mode })}
                   sessionSettings={!props.officeUser && props.selectedSession?.provider !== 'claude' && props.selectedSession?.provider !== 'antigravity' ? <ComposerSessionSettings session={props.selectedSession} autoResume={props.autoResumeEnabled ? props.selectedSession.autoResumeEnabled !== false : props.selectedSession.autoResumeEnabled === true} disabled={props.connected === false || (props.isSessionPending?.(props.selectedSession) ?? props.mutating)} running={currentTurnRunning} onAutoResume={props.onAutoResume} onQueue={props.onQueue} /> : undefined}
-                  fullAccessOnly={standaloneLocal}
                   accessDisabled={props.connected === false || access.pending || props.selectedSession.status === "unknown"}
-                  accessStatus={access.status ?? (standaloneLocal ? 'Standalone uses Full access. Auto approve applies to the next turn.' : undefined)}
+                  accessStatus={access.pending ? access.status : undefined}
                   projectPath={props.selectedSession.projectPath ?? projectPath}
                   projectLocked
                   projects={composerProjects}
@@ -1997,8 +1996,8 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                   sending={currentTurnRunning}
                   onResume={resume.available ? resume.resume : undefined}
                   resuming={resume.pending}
-                  feedback={composerFeedback ?? (messageQueue.error ? { level: "warning", message: messageQueue.error } : undefined) ?? (draftStorageError?.key === draftKey ? draftStorageError.notice : undefined) ?? (sessionReadError ? { level: "warning", message: sessionReadError } : undefined)}
-                  onRetryFeedback={messageQueue.error ? messageQueue.retryLoad : sessionReadError ? props.onRefreshMessages : undefined}
+                  feedback={(messageQueue.error ? { level: "warning", message: messageQueue.error } : undefined) ?? (draftStorageError?.key === draftKey ? draftStorageError.notice : undefined)}
+                  onRetryFeedback={messageQueue.error ? messageQueue.retryLoad : undefined}
                   retryFeedbackDisabled={props.messagesLoading}
                   resumeDisabled={props.connected === false || props.mutating || access.pending || !messageQueue.ready || messageQueue.items.length > 0}
                   tokenUsage={props.liveState?.tokenUsage ?? props.selectedSession?.tokenUsage}
@@ -2007,7 +2006,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                   stopDisabled={props.connected === false}
                   unavailableReason={props.connected === false ? "Reconnecting…" : props.selectedSession.writerLocked || composerBlockedByOwner && props.selectedSession.locked && props.selectedSession.runningBy ? `Locked by ${props.selectedSession.sessionSurface === 'desktop' ? 'ChatGPT desktop' : props.selectedSession.runningBy ?? 'another Codex process'}` : props.selectedSession.status === "unknown" || composerBlockedByOwner ? "Running state will be checked when sending" : undefined}
                   stopping={props.stopping}
-                  onDraft={value => { setComposerFeedback(undefined); setDraft(value); }}
+                  onDraft={setDraft}
                   onModel={setModel}
                   onReasoning={setReasoningEffort}
                   onSandbox={access.change}
@@ -2026,7 +2025,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
               <section class="cli-message-viewport cli-new-chat-viewport"><div class="cli-new-chat-copy"><span class="cli-empty-mark">{props.officeUser?<AssistantMark/>:props.logoUri?<img src={props.logoUri} alt="" aria-hidden="true"/>:<CodexSessionIcon/>}</span><h2>{props.officeUser?presentation.welcomeTitle:<>What should we build in {composerProjects.find(project=>project.path===(newChatProject ?? projectPath))?.label??'your workspace'}?</>}</h2>{!props.officeUser||presentation.welcomeSubtitle?<p>{props.officeUser?presentation.welcomeSubtitle:'Describe the task and Codex will work directly in this project.'}</p>:null}{props.officeUser && officeOffline ? <p class="team-request-state user-welcome-availability" role="status">{quotaOfflineMessage(props.officeUser.availability!)}</p> : null}{props.officeUser?<CorporateHome cards={presentation.catalog} skills={recommendedSkills} onChoose={text=>{setDraft(text);requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>('.cli-composer textarea')?.focus());}}/>:null}</div></section>
 
               {legacyDraftWarning}
-              <Composer dictationScope={draftKey} presentation={presentation} automaticModels={automaticModels} autoLocked={automaticModels&&props.composerConfig?.profilePicker===false}  simple={!!props.officeUser} onFeedback={props.onActionFeedback} feedback={composerFeedback ?? (messageQueue.error ? { level: "warning", message: messageQueue.error } : undefined) ?? (draftStorageError?.key === draftKey ? draftStorageError.notice : undefined)} attachments={attachments} attachmentReading={attachmentReading} onAttach={(files) => void addAttachments(files)} onRemoveAttachment={(id) => setAttachments((current) => current.filter((file) => file.id !== id))} deviceId={props.selectedPeerId === "local" || props.selectedPeerId === localPeerId ? undefined : props.selectedPeerId} draft={draft} model={model} reasoningEffort={reasoningEffort} sandboxMode={sandboxMode} autoApprove={autoApprove} onAutoApprove={enabled => updateDraftSettings({ autoApprove: enabled })} followUpMode={followUpMode} onFollowUpMode={mode => updateDraftSettings({ followUpMode: mode })} projectPath={newChatProject ?? projectPath} projects={composerProjects} models={props.composerConfig?.models ?? []} reasoningOptions={reasoningOptions} sending={false} stopping={false} fullAccessOnly={standaloneLocal} accessStatus={standaloneLocal ? "Standalone uses Full access. Auto approve defaults to On." : undefined} submitDisabled={props.connected === false || folderChecking || newChatSubmitPending || !draftReadyKeys.has(draftKey)} dictationDisabled={waitingForDictationProject} onDraft={value => { setComposerFeedback(undefined); setDraft(value); }} onModel={setModel} onReasoning={setReasoningEffort} onSandbox={setSandboxMode} onProject={(next) => { setProjectPath(next); setNewChatProject(next); }} onSubmit={submitWithFolderAccess} composerHeight={layout.composerHeight} onResize={beginComposerResize} onResizeKeyDown={(event) => adjustComposerWithKeyboard(event.key, event.shiftKey)} onStop={() => undefined} />
+              <Composer dictationScope={draftKey} presentation={presentation} automaticModels={automaticModels} autoLocked={automaticModels&&props.composerConfig?.profilePicker===false}  simple={!!props.officeUser} onFeedback={props.onActionFeedback} feedback={(messageQueue.error ? { level: "warning", message: messageQueue.error } : undefined) ?? (draftStorageError?.key === draftKey ? draftStorageError.notice : undefined)} attachments={attachments} attachmentReading={attachmentReading} onAttach={(files) => void addAttachments(files)} onRemoveAttachment={(id) => setAttachments((current) => current.filter((file) => file.id !== id))} deviceId={props.selectedPeerId === "local" || props.selectedPeerId === localPeerId ? undefined : props.selectedPeerId} draft={draft} model={model} reasoningEffort={reasoningEffort} sandboxMode={sandboxMode} autoApprove={autoApprove} onAutoApprove={enabled => updateDraftSettings({ autoApprove: enabled })} followUpMode={followUpMode} onFollowUpMode={mode => updateDraftSettings({ followUpMode: mode })} projectPath={newChatProject ?? projectPath} projects={composerProjects} models={props.composerConfig?.models ?? []} reasoningOptions={reasoningOptions} sending={false} stopping={false} submitDisabled={props.connected === false || folderChecking || newChatSubmitPending || !draftReadyKeys.has(draftKey)} dictationDisabled={waitingForDictationProject} onDraft={setDraft} onModel={setModel} onReasoning={setReasoningEffort} onSandbox={setSandboxMode} onProject={(next) => { setProjectPath(next); setNewChatProject(next); }} onSubmit={submitWithFolderAccess} composerHeight={layout.composerHeight} onResize={beginComposerResize} onResizeKeyDown={(event) => adjustComposerWithKeyboard(event.key, event.shiftKey)} onStop={() => undefined} />
             </>
           )}
         </main>
@@ -2186,7 +2185,6 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
       ) : null}
       {shareOpen && props.selectedSession ? <SessionShareModal onFeedback={props.onActionFeedback} connected={props.connected !== false} key={cliSessionTargetKey(props.selectedSession)} title={props.selectedSession.title} sessionKey={cliSessionTargetKey(props.selectedSession)} messages={props.messages} onClose={() => setShareOpen(false)} /> : null}
       {props.browser && !props.nativeWorkspace && window.self === window.top ? <BrowserWorkWindow simple={!!props.officeUser} buttonTarget={workWindowButtonTarget} path={props.selectedSession ? buildCliSessionPath(props.selectedSession) : '/workspace'} onFeedback={reportLocalFeedback} /> : null}
-      {downloadsPreparing > 0 ? createPortal(<div class="action-feedback-toast" role="status">Preparing download… Keep this tab open.</div>, document.body) : null}
     </fieldset></PrivateWorkspaceContext.Provider>
   );
 }
@@ -2280,7 +2278,7 @@ export function Composer(props: {
   autoApprove?: boolean; onAutoApprove?: (enabled: boolean) => void;
   followUpMode?: 'queue' | 'steer'; onFollowUpMode?: (mode: 'queue' | 'steer') => void;
   sessionSettings?: JSX.Element;
-  permissionProfile?: string; fullAccessOnly?: boolean; accessDisabled?: boolean; accessStatus?: string;
+  permissionProfile?: string; accessDisabled?: boolean; accessStatus?: string;
   modelDisabled?: boolean;
   projectPath?: string; projectLocked?: boolean; projects: DashboardCliProject[];
   models: DashboardCliComposerConfig["models"]; reasoningOptions: string[]; sending: boolean; stopping: boolean;
@@ -2406,13 +2404,13 @@ export function Composer(props: {
             <label title={props.sending ? "Changes apply to the next turn" : undefined}><span>{props.simple?'Thinking':'Reasoning'}</span><select name="reasoning-effort" value={props.automaticModels&&props.model==='auto'?'auto':selectedReasoning??''} aria-label={props.simple?'Thinking':'Reasoning'} disabled={props.automaticModels&&props.model==='auto'||selectedModel?.provider==='claude'&&!selectedModel.reasoningEfforts.length} title={props.sending ? "Changes apply to the next turn" : undefined} onChange={event=>props.onReasoning(event.currentTarget.value)}>{props.automaticModels&&props.model==='auto'?<option value="auto">{presentation.thinkingLabels['auto']}</option>:reasoningChoices.map(effort=><option value={effort} key={effort}>{props.simple?presentation.thinkingLabels[effort]??effort:effort==='xhigh'?'Extra high':capitalize(effort)}{!supportedReasoningChoices.includes(effort) ? ' (not supported)' : ''}</option>)}</select></label>
             {props.simple && props.projects.some(project=>project.localFolder && project.path===props.projectPath) ? <LocalFolderPermissionControl key={props.projectPath} project={props.projectPath!} onPermission={setFolderPermission} onFeedback={props.onFeedback}/> : null}
             {!props.simple?<>
-        <label><span>Access</span><select name="sandbox-mode" value={props.permissionProfile && !props.permissionProfile.startsWith(":") ? "" : props.sandboxMode ?? ""} aria-label="Access mode" disabled={props.accessDisabled || props.fullAccessOnly} onChange={(event) => props.onSandbox(event.currentTarget.value as DashboardCliSandboxMode)}>{!props.sandboxMode || props.permissionProfile && !props.permissionProfile.startsWith(":") ? <option value="" disabled>{accessLabel}</option> : null}<option value="read-only">Read only</option><option value="workspace-write">Workspace write</option><option value="danger-full-access">Full access</option></select></label>
+        <label><span>Access</span><select name="sandbox-mode" value={props.permissionProfile && !props.permissionProfile.startsWith(":") ? "" : props.sandboxMode ?? ""} aria-label="Access mode" disabled={props.accessDisabled} onChange={(event) => props.onSandbox(event.currentTarget.value as DashboardCliSandboxMode)}>{!props.sandboxMode || props.permissionProfile && !props.permissionProfile.startsWith(":") ? <option value="" disabled>{accessLabel}</option> : null}<option value="read-only">Read only</option><option value="workspace-write">Workspace write</option><option value="danger-full-access">Full access</option></select></label>
           <label class="cli-approval-control" title={runtimeName === 'Codex' ? "Auto approve also saves trust for verified Codex hooks in private sessions." : undefined}><span>Auto approve</span><span><input type="checkbox" aria-label="Auto approve" checked={props.autoApprove === true} disabled={props.accessDisabled || !props.onAutoApprove} onChange={event => props.onAutoApprove?.(event.currentTarget.checked)} />{props.autoApprove ? 'On' : 'Off'}</span></label>
           {props.sending && props.onFollowUpMode ? <label><span>Follow-up</span><select name="follow-up-mode" aria-label="Follow-up mode" value={props.followUpMode ?? 'steer'} onChange={event => props.onFollowUpMode?.(event.currentTarget.value as 'queue' | 'steer')}><option value="steer">Steer now</option><option value="queue">Queue until turn completes</option></select></label> : null}
           {props.sessionSettings}</>:null}
           </div>
           {props.feedback && props.feedback.level !== 'info' && props.onRetryFeedback ? <button type="button" disabled={props.retryFeedbackDisabled} onClick={props.onRetryFeedback}>Retry</button> : null}
-          {props.projectLocked&&!props.simple ? <small class="cli-access-status">{props.sandboxMode || props.permissionProfile ? `Synced with ${runtimeName}. Changes apply to the next turn.` : props.simple ? "Assistant access is not available yet. Refresh to check." : `${runtimeName} permissions are not reported yet. Refresh to check.`}</small> : null}
+          {props.projectLocked&&!props.simple ? <small class="cli-access-status">{props.accessStatus ?? (props.sandboxMode || props.permissionProfile ? `Synced with ${runtimeName}. Changes apply to the next turn.` : `${runtimeName} permissions are not reported yet. Refresh to check.`)}</small> : null}
         </div> : null}
       </div>}
       {props.sending && !hasMessage ? <button type="button" class="cli-stop-button" disabled={props.stopping || props.stopDisabled} aria-busy={props.stopping} aria-label={props.stopping ? "Stopping" : "Stop"} title={props.stopping ? "Stopping" : "Stop"} onClick={props.onStop}>{props.stopping ? <span class="cli-live-spinner" aria-hidden="true" /> : <StopIcon />}<span class="cli-stop-label">{props.stopping ? "Stopping" : "Stop"}</span></button> : null}{showResume ? <button type="button" class="cli-send-button cli-resume-button" aria-label={props.resuming ? "Resuming session" : "Resume session"} title="Resume this interrupted session" aria-busy={props.resuming} disabled={props.resuming || props.resumeDisabled || props.attachmentReading} onClick={props.onResume}>{props.resuming ? <span class="cli-live-spinner" aria-hidden="true" /> : <PlayIcon />}</button> : !props.sending || (props.draft.trim().length > 0 || props.attachments.length > 0) ? <button type="submit" class="cli-send-button" disabled={props.submitDisabled || props.simple && !props.model || props.attachmentReading || (!props.draft.trim() && !props.attachments.length)} aria-label={props.canSteer ? "Send follow-up" : "Send message"} title={props.canSteer ? "Send follow-up to the running turn" : "Send message"}><SendIcon /></button> : null}</div></div>
@@ -2482,7 +2480,7 @@ const SessionQuotaRecoveryContext = createContext<string | undefined>(undefined)
 const SessionFeedbackContext = createContext<((notice: DashboardNotice) => void) | undefined>(undefined);
 const SessionAgentContext = createContext<{ open: (id?: string) => void; names: Record<string, string> } | undefined>(undefined);
 const SessionImagesContext = createContext<SessionImage[]>([]);
-const SessionLinkContext = createContext<{ privateWorkspace?:boolean; connected?:boolean; browserNeeded?: (url: string) => boolean; openInternal: (url: string) => void; download: (url: string) => void; downloadFile: (path: string, onProgress?: (received: number, total: number) => void) => Promise<boolean>; loadSessionImage?: (src: string, signal: AbortSignal) => Promise<Blob>; onDownloadStart?: () => () => void; confirmOutsideFile?: (path: string) => boolean; external: (url: string) => void }>({ openInternal: () => undefined, download: () => undefined, downloadFile: () => Promise.resolve(false), external: () => undefined });
+const SessionLinkContext = createContext<{ privateWorkspace?:boolean; connected?:boolean; browserNeeded?: (url: string) => boolean; openInternal: (url: string) => void; download: (url: string) => void; downloadFile: (path: string, onProgress?: (received: number, total: number) => void) => Promise<boolean>; loadSessionImage?: (src: string, signal: AbortSignal) => Promise<Blob>; onDownloadStart?: () => void; confirmOutsideFile?: (path: string) => boolean; external: (url: string) => void }>({ openInternal: () => undefined, download: () => undefined, downloadFile: () => Promise.resolve(false), external: () => undefined });
 
 function uniqueMessageImages(message: DashboardCliSessionMessage): SessionImage[] {
   const seen = new Set<string>();
@@ -2732,7 +2730,7 @@ function MarkdownMessage({ text, onOpenFile, onFeedback, fileLinks }: { text: st
         downloadPending.current = true;
         const name = path.split('/').at(-1) || 'file';
         setDownloadStatus(`Preparing ${name} for download…`);
-        const finishDownload = links.onDownloadStart?.();
+        links.onDownloadStart?.();
         try {
           const saved = await links.downloadFile(path, (received, total) => {
             const percent = total ? Math.floor(received / total * 100) : 100;
@@ -2743,7 +2741,7 @@ function MarkdownMessage({ text, onOpenFile, onFeedback, fileLinks }: { text: st
           const status = `Download failed · ${error instanceof Error ? error.message : String(error)}`;
           setDownloadStatus(status);
           feedback?.({ level: 'error', message: status });
-        } finally { downloadPending.current = false; finishDownload?.(); }
+        } finally { downloadPending.current = false; }
       }
       else if (onOpenFile) onOpenFile(path);
       else feedback?.({ level: 'warning', message: 'Open this conversation in its workspace to view this file.' });
@@ -2890,7 +2888,7 @@ function ActivityMessage({ message, onOpenFile, onOpenReviews }: { message: Dash
     onToggle={message.kind === 'image' ? event => setImageExpanded(event.currentTarget.open) : undefined}>
     <summary class={agentLink ? 'cli-agent-activity-link' : undefined} title={[agentLink ? `Open ${agentLabel}` : message.command ?? message.title, message.cwd, formatTime(message.timestamp)].filter(Boolean).join(" · ")} onClick={event => { if (agentLink) { event.preventDefault(); openAgent!.open(agentIds.length === 1 ? agentIds[0] : undefined); } }}>
       <span class="cli-activity-icon"><ActivityGlyph kind={message.kind} /></span>
-      <span class="cli-activity-heading"><strong>{agentActivityLabel(message, openAgent?.names ?? {}) ?? activityLabel(privateWorkspace && message.kind === 'command' ? {...message, command:userCommandSummary(message.command ?? message.text)} : message)}</strong><small>{activityMeta(message)}</small></span>
+      <span class="cli-activity-heading"><strong>{agentActivityLabel(message, openAgent?.names ?? {}) ?? activityLabel(privateWorkspace && message.kind === 'command' ? {...message, command:userCommandSummary(message.command ?? message.text)} : message)}</strong>{running && message.toolProgress ? <span class="cli-tool-progress" role="status" title={message.toolProgress}>{message.toolProgress}</span> : <small>{activityMeta(message)}</small>}</span>
       <span class={`cli-activity-status is-${message.status ?? "completed"}`}>{running ? <i /> : capacity ? "Capacity" : failed ? "Failed" : message.status === "declined" ? "Declined" : message.status === "interrupted" ? "Interrupted" : message.status === "unknown" ? "Unknown" : <CheckIcon />}</span>
       {agentLink ? <button type="button" class="cli-agent-detail-toggle" aria-label={`${message.title || 'Agent activity'} details`} title="Expand activity details" onClick={event => { event.preventDefault(); event.stopPropagation(); const details = event.currentTarget.closest('details'); if (details) details.open = !details.open; }}><ChevronIcon /></button> : <ChevronIcon />}
     </summary>

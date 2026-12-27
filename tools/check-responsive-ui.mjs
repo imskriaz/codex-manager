@@ -104,7 +104,7 @@ if (process.argv.includes('--images')) {
   messages.splice(1,0,{id:'earlier-gallery-image',kind:'image',text:'Earlier session image',images:[{src:'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="90"><rect width="120" height="90" fill="tomato"/></svg>'),alt:'Earlier session image'}]});
 }
 if(process.argv.includes('--docs'))prepareDocsSnapshot(snapshot,sessions,messages);
-const config = { models: [{ id: "gpt-5", label: "GPT-5", reasoningEfforts: ["medium", "high"] }], projects: [{ id: "demo", path: "D:/demo", label: "demo" }, { id: "empty", path: "D:/empty-project-with-a-long-name", label: "empty-project-with-a-long-name" }], defaultModel: "gpt-5", defaultReasoningEffort: "medium", defaultSandboxMode: "danger-full-access" };
+const config = { models: [{ id: "gpt-5", label: "GPT-5", reasoningEfforts: ["medium", "high"] }], projects: [{ id: "demo", path: "D:/demo", label: "demo" }, { id: "empty", path: "D:/empty-project-with-a-long-name", label: "empty-project-with-a-long-name" }], defaultModel: "gpt-5", defaultReasoningEffort: "medium", defaultSandboxMode: "danger-full-access", standalone: process.argv.includes('--connection-banner') || process.argv.includes('--composer-access') };
 const mockHost = `(() => {
   const state = ${JSON.stringify(snapshot)};
   if(window.__startupFixture) Object.assign(state.settings,{alwaysActive:false,alwaysActiveStartWithSystem:false});
@@ -277,6 +277,11 @@ const mockHost = `(() => {
         else if(message.action==='revokeProjectShares') { if(window.__failProjectRevoke) error='Revocation was not confirmed.'; else payload={notice:{level:'info',message:'All project links revoked.'}}; }
         else if(message.action==='listApiTokens') payload={apiTokens,apiProjects:[{id:'host',path:'C:/host-project',label:'Host project'}]};
         else if(message.action==='generateApiToken') {apiTokens.push({id:'new-api-token-'+apiTokens.length,name:message.payload.tokenName,projectPath:message.payload.projectPath,permissions:message.payload.tokenPermissions,createdAt:Date.now()});payload={apiTokens,apiToken:'cm_'+'c'.repeat(64),apiTokenId:apiTokens.at(-1).id};}
+        else if(message.action==='copyApiToken') {
+          const token=apiTokens.find(token=>token.id===message.payload.tokenId);
+          if(token?.id.startsWith('new-api-token-')) payload={apiTokens,apiToken:'cm_'+'c'.repeat(64),apiTokenId:token.id};
+          else error='API key secret is unavailable.';
+        }
         else if(message.action==='revokeApiToken') {const index=apiTokens.findIndex(token=>token.id===message.payload.tokenId);if(index>=0)apiTokens.splice(index,1);payload={apiTokens};}
         else if(message.action==='setAutoSwitchLock') {if(window.__failUnlock)error='Lock storage unavailable';else{const account=state.accounts.find(account=>account.id===message.accountId);account.autoSwitchLockedUntil=message.payload.lockMinutes?Date.now()+message.payload.lockMinutes*60000:undefined;dispatch({type:'dashboard:snapshot',state:structuredClone(state)});payload={notice:{level:'info',message:'Auto-switch lock removed.'}};}}
         else if(message.action==='setCodexSessionAutoResume'||message.action==='setCodexSessionQueue') {const session=sessions.find(item=>item.id===message.payload.sessionId);if(window.__failQueue && message.action==='setCodexSessionQueue')error='The session queue is full. Remove an entry before adding another.';else if(session){if(message.action==='setCodexSessionAutoResume'){if(window.__failResume){error='Session preference storage is unavailable. The change was not saved.';}else Object.assign(session,{autoResumeEnabled:message.payload.autoResumeEnabled,queueEnabled:false,queuePriority:undefined});}else Object.assign(session,{...(message.payload.queueEnabled?{autoResumeEnabled:false}:{}),queueEnabled:message.payload.queueEnabled,queuePriority:message.payload.queueEnabled?message.payload.sessionQueuePriority:undefined,queueError:undefined});payload={cliSession:session};}}
@@ -2643,9 +2648,9 @@ try {
     assert.ok(overflow <= 2, `Chat overflows by ${overflow}px at ${width}px`);
     await page.screenshot({ path: path.join(output, `chat-${width}x${height}.png`) });
     await page.evaluate(() => window.dispatchEvent(new MessageEvent("message", { data: { type: "dashboard:host-status", stage: "unreachable" } })));
-    const connectionRecovery = page.locator('.dashboard-connection-recovery');
+    const connectionRecovery = page.locator('.dashboard-notice').filter({ hasText: 'Host unreachable' });
     await connectionRecovery.waitFor();
-    await connectionRecovery.getByText('Host unreachable', { exact: true }).waitFor();
+    await connectionRecovery.getByText(/Host unreachable/).waitFor();
     assert.equal(await connectionRecovery.getByRole('button', { name: 'Reload dashboard', exact: true }).isEnabled(), true, 'Workspace names its interrupted connection and provides a reload');
     await page.evaluate(() => window.dispatchEvent(new MessageEvent("message", { data: { type: "dashboard:host-status", stage: "live" } })));
     console.log(`Checking ${width}x${height}: dashboard and settings`);

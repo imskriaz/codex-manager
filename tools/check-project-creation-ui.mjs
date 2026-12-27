@@ -46,7 +46,7 @@ export async function checkProjectCreationUi(page, { origin, width, output }) {
   const toastViewport = page.viewportSize();
   assert.ok(toastBounds && toastBounds.x >= 0 && toastBounds.y >= 0 && toastBounds.x + toastBounds.width <= toastViewport.width + 1 && toastBounds.y + toastBounds.height <= toastViewport.height + 1, 'Toast stays in the viewport');
   await page.screenshot({ path: path.join(output, `project-removal-toast-${width}.png`) });
-  await page.getByRole('button', { name: 'Dismiss project notification', exact: true }).click();
+  await page.getByRole('button', { name: 'Dismiss notification', exact: true }).click();
   await removalToast.waitFor({ state: 'detached' });
   await picker.click();
   assert.equal(await page.locator('.project-picker-popover').getByRole('option').filter({ hasText: 'empty-project-with-a-long-name' }).count(), 0);

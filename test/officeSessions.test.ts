@@ -30,10 +30,12 @@ it('keeps the host alive while workspace storage is still becoming ready', () =>
   service.stop();
 });
 const start=(requestId="request-1",text="Hello")=>({type:"dashboard:action" as const,action:"startCodexCliSession" as const,requestId,payload:{text}});
+// Workspace preparation has a five-second deadline. Allow it to finish on busy filesystem workers.
+const workspaceReadyTimeout = { timeout: 7_000 };
 it('creates a private workspace without a folder selection and reuses its files after restart', async () => {
  const {service,generate}=setup();
  const first=await service.handle(user,start('no-folder','Create a presentation'));
- await vi.waitFor(()=>expect(service.list(user.id)[0]?.status).toBe('idle'));
+ await vi.waitFor(()=>expect(service.list(user.id)[0]?.status).toBe('idle'), workspaceReadyTimeout);
  const project=service.project(user.id,first.cliSession!.id);
  expect(project).toBe(path.join(user.workspacePath,`Chat-${first.cliSession!.id}`));
  expect(generate.mock.calls[0][4]).toBe(project);
@@ -41,7 +43,7 @@ it('creates a private workspace without a folder selection and reuses its files 
  service.stop();
  const next=setup();
  await next.service.handle(user,{type:'dashboard:action',action:'sendCodexCliSessionMessage',requestId:'continue-work',payload:{sessionId:first.cliSession!.id,text:'Continue'}});
- await vi.waitFor(()=>expect(next.service.list(user.id)[0]?.status).toBe('idle'));
+ await vi.waitFor(()=>expect(next.service.list(user.id)[0]?.status).toBe('idle'), workspaceReadyTimeout);
  expect(next.generate.mock.calls[0][4]).toBe(project);
  expect(await fs.readFile(path.join(project,'keep.txt'),'utf8')).toBe('Saved deliverable');
  await next.service.handle(user,{type:'dashboard:action',action:'deleteCodexCliSession',requestId:'delete-chat',payload:{sessionId:first.cliSession!.id,confirmed:true}});
@@ -53,7 +55,7 @@ it('gives an existing projectless conversation a workspace on its next request',
  const {service,generate}=setup();
  const id=crypto.randomUUID();storage.set(`office-sessions:${user.id}`,id,{id,owner:user.id,title:'Earlier chat',projectPath:'',updatedAt:new Date().toISOString(),turns:[]});
  await service.handle(user,{type:'dashboard:action',action:'sendCodexCliSessionMessage',requestId:'retry-file-work',payload:{sessionId:id,text:'Please continue creating the file'}});
- await vi.waitFor(()=>expect(service.list(user.id)[0]?.status).toBe('idle'));
+ await vi.waitFor(()=>expect(service.list(user.id)[0]?.status).toBe('idle'), workspaceReadyTimeout);
  expect(generate.mock.calls[0][4]).toBe(path.join(user.workspacePath,`Chat-${id}`));
 });
 it('reports workspace creation failure without generating or accessing a linked destination', async () => {

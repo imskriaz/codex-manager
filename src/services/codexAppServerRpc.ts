@@ -37,6 +37,12 @@ export class CodexAppServerTurnInterruptedError extends Error {
 export class CodexAppServerDisconnectedError extends Error {
   constructor(message: string) { super(message); this.name = "CodexAppServerDisconnectedError"; }
 }
+export class CodexAppServerShutdownUnconfirmedError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "CodexAppServerShutdownUnconfirmedError";
+  }
+}
 export class CodexAccountQuotaRejectedError extends Error {
   constructor(message: string, readonly turnId?: string) { super(message); this.name = "CodexAccountQuotaRejectedError"; }
 }
@@ -544,6 +550,8 @@ export class CodexAppServerRpc {
       let treeStopped = !verifyWindowsTree;
       let failure: Error | undefined;
       let verification: NodeJS.Timeout | undefined;
+      let cleanupExitCode: number | null | undefined;
+      let cleanupSpawnFailed = false;
       const finish = () => {
         if (!this.childExited || !treeStopped) return;
         clearTimeout(timer); clearTimeout(verification); child.off("exit", finish);
@@ -554,9 +562,10 @@ export class CodexAppServerRpc {
       const timer = setTimeout(() => {
         recordPersistentEvent("warning", "codex-runtime", "Private app-server shutdown unconfirmed", {
           transport: this.transport, wrapperExited: this.childExited, treeConfirmed: treeStopped,
+          cleanupExitCode, cleanupSpawnFailed,
           durationMs: Math.round(performance.now() - startedAt)
         });
-        failure ??= new Error("Codex Manager could not confirm its private app-server process stopped. Refresh before starting another writer.");
+        failure ??= new CodexAppServerShutdownUnconfirmedError("Codex Manager could not confirm its private app-server process stopped. Refresh before starting another writer.");
         treeStopped = true; kill(); this.childExited = true; finish();
       }, verifyWindowsTree ? 6_000 : 3_000);
       child.once("exit", finish);
@@ -579,7 +588,7 @@ export class CodexAppServerRpc {
         };
         const failed = (error?: unknown) => {
           // A wrapper exit alone cannot confirm that its descendants released the writer.
-          failure = new Error("Codex Manager could not stop its private app-server process tree. Refresh before starting another writer.", { cause: { error, output: cleanupOutput, outputTruncated } });
+          failure = new CodexAppServerShutdownUnconfirmedError("Codex Manager could not stop its private app-server process tree. Refresh before starting another writer.", { cause: { error, output: cleanupOutput, outputTruncated } });
           const verify = () => {
             if (confirmedGone()) {
               failure = undefined; treeStopped = true; finish();
@@ -593,10 +602,10 @@ export class CodexAppServerRpc {
           const killer = spawn(path.join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "taskkill.exe"), ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
           killer.stdout?.on('data', capture);
           killer.stderr?.on('data', capture);
-          killer.once("error", failed);
-          killer.once("exit", code => { if (code !== 0) failed(new Error(`Windows process cleanup exited with code ${code}.`)); else { treeStopped = true; kill(); finish(); } });
+          killer.once("error", error => { cleanupSpawnFailed = true; failed(error); });
+          killer.once("exit", code => { cleanupExitCode = code; if (code !== 0) failed(new Error(`Windows process cleanup exited with code ${code}.`)); else { treeStopped = true; kill(); finish(); } });
           killer.unref();
-        } catch { failed(); }
+        } catch (error) { cleanupSpawnFailed = true; failed(error); }
       } else {
         if (child.pid) { try { process.kill(-child.pid, "SIGKILL"); } catch { /* Direct child fallback. */ } }
         kill();

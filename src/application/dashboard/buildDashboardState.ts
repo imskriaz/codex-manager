@@ -64,7 +64,8 @@ export async function buildDashboardState(
   repo: AccountsRepository,
   settingsStore: ExtensionSettingsStore,
   logoUri: string,
-  connectedPeers?: DashboardPeerView[]
+  connectedPeers?: DashboardPeerView[],
+  options?: { waitForTokenRefresh?: boolean }
 ): Promise<DashboardState> {
   const lang = settingsStore.resolveLanguage();
   const baseSettings = settingsStore.getDashboardSettings();
@@ -121,11 +122,11 @@ export async function buildDashboardState(
           dashboardRefreshAttempts.set(account.id, attempt);
           const refreshTask = refreshDashboardAccountToken(repo, account, tokens.accountId).finally(() => { attempt.pending = false; });
           void refreshTask.catch(() => undefined);
-          try {
-            // Keep the first render responsive. The refresh promise continues
-            // in the background and invalidates the repository cache on success.
-            tokens = await waitWithin(refreshTask, DASHBOARD_TOKEN_REFRESH_WAIT_MS, "Token refresh is still loading");
-          } catch { /* The refresh records actual failures; a render timeout is not a failure. */ }
+          if (options?.waitForTokenRefresh !== false) {
+            try {
+              tokens = await waitWithin(refreshTask, DASHBOARD_TOKEN_REFRESH_WAIT_MS, "Token refresh is still loading");
+            } catch { /* The refresh records actual failures; a render timeout is not a failure. */ }
+          }
         }
         if (dashboardRefreshAttempts.get(account.id)?.pending) credentialReadHealth.set(account.id, {
           kind: "expiring", issueKey: "token-refresh-pending", message: "Token refresh is still loading"

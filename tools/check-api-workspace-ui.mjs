@@ -14,9 +14,11 @@ const compiled = await build({ stdin: { contents: `
   import { render } from 'preact';
   import { useState } from 'preact/hooks';
   import { ApiWorkspace } from './webview-src/dashboard/apiWorkspace';
+  import { DashboardToastContext, DashboardToastView, useDashboardToast } from './webview-src/dashboard/toastView';
   const now=Date.now();
   const requests=Array.from({length:10},(_,index)=>({id:'request-'+index,startedAt:now-index*1000,method:'POST',path:'/v1/responses',model:'fixture-model',apiKeyId:index===0?'fixture-key':'key-'+index%3,apiKeyName:['Build pipeline','Claude Code','Team tools'][index%3],accountId:'account-'+index%2,accountEmail:['primary@example.test','secondary@example.test'][index%2],status:['completed','failed','cancelled','incomplete','running'][index%5],httpStatus:index===1?502:200,durationMs:123,inputTokens:index===0?1876578:56511,outputTokens:6500,error:index===1?'Backend unavailable <script>unsafe</script>':undefined}));
   function App(){
+    const { notice: toast, controller } = useDashboardToast();
     const [snapshot,setSnapshot]=useState({capturedAt:now,requests,usageByKey:{'fixture-key':{requests:1,input:1876578,output:6500,errors:0,lastUsed:now}}});
     const [error,setError]=useState();
     const [loading,setLoading]=useState(false);
@@ -35,12 +37,12 @@ const compiled = await build({ stdin: { contents: `
     window.toggleRetainedLogs=visible=>setSnapshot(current=>({...current,requests:visible?requests:[]}));
     window.localEstimate=()=>setSnapshot(current=>({...current,requests:[{id:'local-count',startedAt:now,method:'POST',path:'/v1/messages/count_tokens',model:'fixture-model',apiKeyId:'key-0',apiKeyName:'Build pipeline',status:'completed',httpStatus:200,estimatedInputTokens:123},...current.requests]}));
     window.removeEstimate=()=>setSnapshot(current=>({...current,requests:current.requests.filter(row=>row.id!=='local-count')}));
-    return <ApiWorkspace open token={token} tokenId={tokenId} tokens={tokens} proxy={snapshot} privacyMode={privacyMode} enabled connected={connected} pending={pending} uncertain={uncertain} loading={loading} error={error} notice={notice}
+    return <DashboardToastContext.Provider value={controller.show}><ApiWorkspace open token={token} tokenId={tokenId} tokens={tokens} proxy={snapshot} privacyMode={privacyMode} enabled connected={connected} pending={pending} uncertain={uncertain} loading={loading} error={error} notice={notice}
       onGenerate={(name,projects,permissions)=>{window.generated={name,projects,permissions};setPending(true);setTimeout(()=>{setPending(false);if(window.failCreate){window.failCreate=false;setError('Creation outcome unknown. Refresh keys before retrying.');setUncertain(true);return;}setToken('cm_fixture_only');setTokenId('fixture-key');setTokens(current=>[...current,{id:'fixture-key',name,createdAt:now,permissions,projectPaths:[]}]);setNotice('API key created. Copy it now.')},50)}}
       onEdit={(original,name,projects,permissions)=>{setTokens(current=>current.map(item=>item.id===original.id?{...item,name,projectPaths:projects??[],permissions}:item));setNotice('API key updated.');}}
       onCopy={id=>{setToken(undefined);setTokenId(undefined);setTimeout(()=>{setToken('cm_fixture_only');setTokenId(id)},20)}}
       onRevoke={()=>{setTokens([]);setToken(undefined);setTokenId(undefined);setNotice('API key revoked.')}}
-      onRefresh={()=>{setLoading(true);setTimeout(()=>{setLoading(false);setSnapshot(current=>current?{...current,capturedAt:Date.now()}:current);setError(undefined);setUncertain(false)},50)}}/>;
+      onRefresh={()=>{setLoading(true);setTimeout(()=>{setLoading(false);setSnapshot(current=>current?{...current,capturedAt:Date.now()}:current);setError(undefined);setUncertain(false)},50)}}/><DashboardToastView notice={toast} onDismiss={() => toast && controller.dismiss(toast.id)} /></DashboardToastContext.Provider>;
   }
   render(<App/>,document.getElementById('app'));
 `, loader: 'tsx', resolveDir: process.cwd() }, bundle: true, write: false, format: 'esm', jsx: 'automatic', jsxImportSource: 'preact' });
@@ -119,19 +121,19 @@ try {
     const form = page.getByRole('region', {name:'Create API key',exact:true});
     assert.equal(await page.getByRole('dialog', {name:'Create API key',exact:true}).count(), 1, 'API key creation opens a modal');
     await page.getByRole('dialog', {name:'Create API key',exact:true}).press('Escape');
-    await page.locator('.api-workspace-toast').getByRole('status').filter({hasText:'Key creation cancelled.'}).waitFor();
+    await page.locator('.dashboard-notice-stack').getByRole('status').filter({hasText:'Key creation cancelled.'}).waitFor();
     await page.waitForFunction(()=>document.activeElement?.textContent==='Create API key');
-    await page.getByRole('button',{name:'Dismiss API notification',exact:true}).click();
+    await page.getByRole('button',{name:'Dismiss notification',exact:true}).click();
     await screen.getByRole('button', {name:'Create API key',exact:true}).click();
     await form.getByLabel('Token name',{exact:true}).fill('Fixture key');
     await page.screenshot({path:path.join(output,`api-create-${theme}-${width}.png`)});
     await page.evaluate(()=>{window.failCreate=true;});
     await form.getByRole('button',{name:'Create token',exact:true}).click();
-    await form.getByRole('alert').filter({hasText:'Creation outcome unknown'}).waitFor();
+    await page.locator('.dashboard-notice').filter({hasText:'Creation outcome unknown'}).waitFor();
     assert.equal(await form.getByLabel('Token name',{exact:true}).inputValue(),'Fixture key','An unconfirmed creation retains the draft in the modal');
     assert.equal(await form.getByRole('button',{name:'Create token',exact:true}).isDisabled(),true,'Unconfirmed creation cannot be replayed');
     await form.getByRole('button',{name:'Refresh keys',exact:true}).click();
-    await form.getByRole('alert').waitFor({state:'detached'});
+    await page.locator('.dashboard-notice').filter({hasText:'Creation outcome unknown'}).waitFor({state:'detached'});
     await form.getByRole('button',{name:'Create token',exact:true}).click();
     await form.getByRole('textbox',{name:'New API token',exact:true}).waitFor();
     assert.equal(await form.locator('button[type=submit]').isDisabled(), true);
@@ -141,7 +143,7 @@ try {
     await form.getByRole('status').filter({hasText:'Copy blocked'}).waitFor();
     await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.copiedFixture=value;}}}));
     await form.getByRole('button',{name:'Copy token',exact:true}).click();
-    await page.locator('.api-workspace-toast').getByRole('status').filter({hasText:'Token copied.'}).waitFor();
+    await page.locator('.dashboard-notice-stack').getByRole('status').filter({hasText:'Token copied.'}).waitFor();
     assert.equal(await page.evaluate(()=>window.copiedFixture),'cm_fixture_only');
     await page.screenshot({path:path.join(output,`api-keys-${theme}-${width}.png`)});
     const createDialog = page.getByRole('dialog',{name:'Create API key',exact:true});
@@ -183,7 +185,7 @@ try {
     await page.getByRole('status').filter({hasText:'API key revoked'}).waitFor();
     await selectSection(screen,'API view','API Explorer');
     assert.equal(await page.getByRole('status').filter({hasText:'API key revoked'}).count(),1,'API key feedback is presented as a toast');
-    await page.locator('.api-workspace-toast').waitFor({state:'detached'});
+    await page.locator('.dashboard-notice-stack').waitFor({state:'detached'});
     const editor=screen.getByRole('region',{name:'Request editor',exact:true});
     assert.equal(await screen.locator('.api-endpoints').count(),0,'No endpoint strip outside the request editor');
     const endpointPicker=editor.getByRole('button',{name:'Endpoint',exact:true});
@@ -194,7 +196,7 @@ try {
     await screen.locator('.api-inline-feedback').filter({hasText:'Copy blocked'}).waitFor();
     await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.copiedFixture=value;}}}));
     await editor.getByRole('button',{name:'Copy endpoint',exact:true}).click();
-    await page.locator('.api-workspace-toast').getByRole('status').filter({hasText:'Copied.'}).waitFor();
+    await page.locator('.dashboard-notice-stack').getByRole('status').filter({hasText:'Copied.'}).waitFor();
     assert.equal(await screen.locator('.api-inline-feedback').count(),0,'Successful retry clears stale clipboard recovery feedback');
     assert.equal(await editor.locator('.api-section-heading').getByRole('button',{name:'Request details',exact:true}).count(),1,'Details stays beside Send');
     await editor.getByRole('button',{name:'Request details',exact:true}).click();
@@ -292,10 +294,10 @@ try {
     assert.equal(await connection.getByRole('combobox',{name:'Proxy API key',exact:true}).count(),0,'Project-scoped and reader keys cannot be picked for proxy calls');
     await page.evaluate(()=>{window.failCreate=true;});
     await connection.getByRole('button',{name:'Create proxy key',exact:true}).click();
-    await connection.getByRole('alert').filter({hasText:'Creation outcome unknown'}).waitFor();
+    await page.locator('.dashboard-notice').filter({hasText:'Creation outcome unknown'}).waitFor();
     assert.equal(await connection.getByRole('button',{name:'Create proxy key',exact:true}).isDisabled(),true);
     await connection.getByRole('button',{name:'Refresh keys',exact:true}).click();
-    await connection.getByRole('alert').waitFor({state:'detached'});
+    await page.locator('.dashboard-notice').filter({hasText:'Creation outcome unknown'}).waitFor({state:'detached'});
     await connection.getByRole('button',{name:'Create proxy key',exact:true}).click();
     const keyPicker=connection.getByRole('combobox',{name:'Proxy API key',exact:true});
     await keyPicker.waitFor();
@@ -340,13 +342,13 @@ try {
     assert.ok(await screen.evaluate(element=>element.scrollWidth<=element.clientWidth+2));
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
     await page.evaluate(()=>window.failRefresh());
-    await screen.getByRole('alert').filter({hasText:'Proxy refresh failed'}).waitFor();
+    await page.locator('.dashboard-notice').filter({hasText:'Proxy refresh failed'}).waitFor();
     await page.clock.install();
     await page.clock.runFor(3100);
-    await screen.getByRole('alert').filter({hasText:'Proxy refresh failed'}).waitFor();
+    await page.locator('.dashboard-notice').filter({hasText:'Proxy refresh failed'}).waitFor();
     await page.clock.resume();
     await screen.getByRole('button',{name:'Refresh proxy',exact:true}).click();
-    await screen.getByRole('alert').waitFor({state:'detached'});
+    await page.locator('.dashboard-notice').filter({hasText:'Proxy refresh failed'}).waitFor({state:'detached'});
     await page.evaluate(()=>window.missing());
     await screen.getByRole('status').filter({hasText:'Proxy activity unavailable'}).waitFor();
     await page.evaluate(()=>window.empty());

@@ -38,7 +38,7 @@ describe("dashboard action timeouts", () => {
   });
   it("does not show a banner for optional live-channel reconnects", () => {
     const source = fs.readFileSync(path.resolve(__dirname, "../webview-src/dashboard/main.tsx"), "utf8");
-    expect(source).toContain('(browserHostStage === "unreachable" || browserHostStage === "offline")');
+    expect(source).toContain("browserHostStage === 'unreachable' ? 'unreachable'");
     expect(source).not.toContain("Live updates paused");
     expect(source).not.toContain("Checking the live channel");
   });

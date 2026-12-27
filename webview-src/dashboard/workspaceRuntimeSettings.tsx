@@ -162,6 +162,7 @@ function RuntimeDetails(props: { provider: WorkspaceSessionProvider; enabled: bo
       <div><dt>Installed version</dt><dd>{runtime?.version ?? (busy ? 'Checking…' : runtime?.available === false ? 'Not installed' : 'Not verified')}</dd></div>
       <div><dt>Latest version</dt><dd>{runtime?.latestVersion ?? 'Not checked'}</dd></div>
       <div><dt>Update</dt><dd>{runtime?.updateAvailable === true ? 'Available' : runtime?.updateAvailable === false ? 'Up to date' : 'Not checked'}</dd></div>
+      {props.provider === 'codex' ? <div><dt>Release notes</dt><dd><a href="https://learn.chatgpt.com/docs/changelog" target="_blank" rel="noreferrer">Official Codex changelog</a></dd></div> : null}
       <div><dt>Manager default CLI</dt><dd>{runtime?.executable ?? 'Not verified'}</dd></div>
       {props.provider === 'codex' ? <><div><dt>Native executable</dt><dd>{runtime?.executable ?? 'Not verified'}</dd></div><div><dt>App server</dt><dd>{runtime?.executable ? `${runtime.executable} app-server` : 'Uses the selected Codex CLI'}</dd></div></> : null}
       {runtime?.loginCommand ? <div><dt>Sign in</dt><dd>{runtime.loginCommand}</dd></div> : null}

@@ -145,19 +145,22 @@ describe("native App Server new sessions", () => {
       expect(connections.every(rpc => !rpc.close.mock.calls.length)).toBe(true);
     } finally { acceptFirst(); finish(); await first; await vi.waitFor(() => expect(connections.every(rpc => rpc.close.mock.calls.length === 1)).toBe(true)); }
   });
-  it('reports a conflicting standalone access change instead of silently accepting a restricted mode', async () => {
+  it('rejects a standalone access change for an unavailable session', async () => {
     Object.defineProperty(vscode.env, 'appHost', { configurable: true, value: 'node' });
-    await expect(setCodexSessionAccess(id, 'workspace-write', false)).rejects.toThrow('Standalone sessions use Full access');
+    await expect(setCodexSessionAccess(id, 'workspace-write', false)).rejects.toThrow('This session is unavailable or archived');
     expect(mocks.open).not.toHaveBeenCalled();
   });
-  it.each([['read-only', 'readOnly'], ['workspace-write', 'workspaceWrite']] as const)('keeps an explicit %s sandbox on standalone from start through later turns and approval changes', async (sandboxMode, type) => {
+  it.each([['read-only', 'readOnly'], ['workspace-write', 'workspaceWrite']] as const)('preserves and changes the %s sandbox for later standalone turns', async (sandboxMode, type) => {
     Object.defineProperty(vscode.env, 'appHost', { configurable: true, value: 'node' });
     const listeners = new Set<(method: string, raw: unknown) => void>();
     let approvalPolicy = 'never';
-    const settings = () => ({ sandbox: { type }, sandboxPolicy: { type }, approvalPolicy });
+    let sandboxType: string = type;
+    const settings = () => ({ sandboxPolicy: { type: sandboxType }, approvalPolicy, ...(sandboxType === 'dangerFullAccess' ? { permissions: ':danger-full-access' } : {}) });
     const rpc = { request: vi.fn(async (method: string, params: Record<string, unknown>) => {
       if (method === 'thread/settings/update') {
         approvalPolicy = String(params['approvalPolicy'] ?? approvalPolicy);
+        if (params['permissions'] === ':danger-full-access') sandboxType = 'dangerFullAccess';
+        else if (params['sandboxPolicy']) sandboxType = (params['sandboxPolicy'] as { type: string }).type;
         for (const listener of listeners) listener('thread/settings/updated', { threadId: id, threadSettings: settings() });
       }
       return { thread: { id }, ...settings() };
@@ -173,6 +176,13 @@ describe("native App Server new sessions", () => {
     expect(rpc.startAndWaitForTurn).toHaveBeenCalledTimes(3);
     for (const call of rpc.startAndWaitForTurn.mock.calls) expect(call[1]).toMatchObject({ sandboxPolicy: { type } });
     expect(JSON.stringify([...rpc.request.mock.calls, ...rpc.startAndWaitForTurn.mock.calls])).not.toMatch(/danger/i);
+    await expect(setCodexSessionAccess(id, 'danger-full-access')).resolves.toMatchObject({ mode: 'danger-full-access', approvalPolicy: 'on-request' });
+    await sendCodexCliSessionMessage({ sessionId: id, text: 'Use the new access', projectPath: root });
+    expect(rpc.startAndWaitForTurn.mock.lastCall?.[1]).toMatchObject({ permissions: ':danger-full-access', approvalPolicy: 'on-request' });
+    await expect(setCodexSessionAccess(id, sandboxMode)).resolves.toMatchObject({ mode: sandboxMode, approvalPolicy: 'on-request' });
+    await sendCodexCliSessionMessage({ sessionId: id, text: 'Use restricted access again', projectPath: root });
+    expect(rpc.startAndWaitForTurn.mock.lastCall?.[1]).toMatchObject({ sandboxPolicy: { type }, approvalPolicy: 'on-request' });
+    expect(rpc.startAndWaitForTurn.mock.lastCall?.[1]).not.toHaveProperty('permissions');
   });
   it('saves an explicit Auto approve Off change for subsequent standalone continuations', async () => {
     Object.defineProperty(vscode.env, 'appHost', { configurable: true, value: 'node' });

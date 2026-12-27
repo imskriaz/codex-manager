@@ -980,6 +980,8 @@ export interface DashboardCliSessionMessage {
   durationMs?: number;
   arguments?: string;
   result?: string;
+  /** Most recent progress text from a running tool. */
+  toolProgress?: string;
   /** Raw provider payload retained behind the optional Debug details disclosure. */
   debug?: string;
   changes?: Array<{

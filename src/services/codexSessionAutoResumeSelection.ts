@@ -137,7 +137,8 @@ export async function readAutoResumeCodexSessionIds(
   goalOnly = isAutoResumeGoalOnlyEnabled(),
   runningSessionIds?: string[],
   candidateSessionIds?: string[],
-  previouslyRunningSessionIds: string[] = []
+  previouslyRunningSessionIds: string[] = [],
+  retainUnverified?: (id: string, error: Error) => void
 ): Promise<string[]> {
   signal?.throwIfAborted();
   let running = openSessionIds;
@@ -240,9 +241,16 @@ export async function readAutoResumeCodexSessionIds(
         continue;
       }
       if (typeof metadata?.["source"] !== "string" || !metadata["source"].trim()) {
-        throw new Error(
+        recordPersistentEvent("debug", "auto-resume", "Session source could not be verified", {
+          sessionRef: toLogRef(id), selection, hasMetadata: Boolean(metadata), hasTranscript: Boolean(transcript),
+          sourceType: typeof metadata?.["source"], hasWorkingDirectory: typeof metadata?.["cwd"] === "string"
+        });
+        const error = new Error(
           "Running Codex session metadata is missing or incomplete. Retry Reload after Codex finishes writing it."
         );
+        if (!retainUnverified) throw error;
+        retainUnverified(id, error);
+        continue;
       }
       const cwd = metadata?.["cwd"];
       if (
