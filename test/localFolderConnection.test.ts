@@ -43,8 +43,8 @@ it('keeps passive permission checks silent and requires access only when sending
     await Promise.resolve();expect(opening).not.toHaveBeenCalled();expect(notice).not.toHaveBeenCalled();
     selectLocalFolderProject('/other');await vi.waitFor(()=>expect(get).toHaveBeenCalledWith('["alex","/other"]'));expect(permission).not.toHaveBeenCalled();
     selectLocalFolderProject('/outlook');await vi.waitFor(()=>expect(permission).toHaveBeenCalledOnce());expect(notice).not.toHaveBeenCalled();
-    await expect(ensureLocalFolderConnection('/outlook')).rejects.toThrow('Folder access is needed');expect(notice).not.toHaveBeenCalled();
-    await forgetLocalFolder('/outlook');await expect(ensureLocalFolderConnection('/outlook')).rejects.toThrow('draft has been kept');expect(notice).not.toHaveBeenCalled();expect(permission).toHaveBeenCalledTimes(2);
+    await expect(ensureLocalFolderConnection('/outlook')).rejects.toThrow('Draft kept. Reconnect the original folder to send.');expect(notice).not.toHaveBeenCalled();
+    await forgetLocalFolder('/outlook');await expect(ensureLocalFolderConnection('/outlook')).rejects.toThrow('Draft kept. Reconnect the original folder to send.');expect(notice).not.toHaveBeenCalled();expect(permission).toHaveBeenCalledTimes(2);
     records.set('["alex","/outlook"]',{owner:'alex',project:'/outlook',handle:root.handle});permission.mockResolvedValue('granted');vi.stubGlobal('window',{dispatchEvent:vi.fn()});
     vi.mocked(request).mockImplementation(async(_url,_method,body)=>{
       const operation=(body as {operation:string}).operation;
