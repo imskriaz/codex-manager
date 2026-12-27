@@ -41,10 +41,19 @@ a:hover { text-decoration: underline; }
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
-.sidebar-toolbar img { width: 22px; height: 22px; }
+.sidebar-spacer { flex: 1; }
 .sidebar-toolbar strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidebar-toolbar :is(button, a) { width: 32px; min-height: 32px; padding: 0; display: grid; place-items: center; font-size: 16px; }
 .connection { padding: 16px 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 9px; align-self: start; }
+.setup { display: grid; gap: 14px; padding: 18px 14px; align-self: start; }
+.setup-heading { display: flex; gap: 10px; align-items: center; }
+.setup-mark { display: grid; width: 38px; height: 38px; place-items: center; border-radius: 11px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 800; }
+.setup-heading h1 { margin: 0; font-size: 16px; }
+.setup-heading p { margin: 2px 0 0; color: var(--muted); }
+.setup form { display: grid; gap: 7px; }
+.setup label { font-weight: 650; }
+.setup input { width: 100%; min-height: 38px; padding: 8px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--field); }
+.update-row { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; }
 iframe { display: block; width: 100%; height: 100%; border: 0; }
 .options { width: min(100%, 590px); margin-inline: auto; padding: clamp(20px, 4vw, 42px) clamp(14px, 4vw, 26px); }
 .options-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }

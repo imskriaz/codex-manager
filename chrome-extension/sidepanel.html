@@ -6,16 +6,16 @@
 </head>
 <body class="sidebar">
   <header class="sidebar-toolbar">
-    <img src="icons/icon-128.png" alt=""><strong>Codex Manager</strong>
+    <span class="sidebar-spacer" aria-hidden="true"></span>
     <button type="button" id="reload" title="Reload Workspace" aria-label="Reload Workspace">↻</button>
-    <a id="open-tab" target="_blank" rel="noreferrer" title="Open in tab" aria-label="Open in tab">↗</a>
     <button type="button" id="settings" title="Sidebar settings" aria-label="Sidebar settings">⚙</button>
   </header>
-  <div class="connection" id="connection">
-    <p id="status" role="status">Connecting…</p>
-    <button type="button" id="connect" class="primary" hidden>Connect</button>
-    <button type="button" id="retry" hidden>Retry</button>
-  </div>
+  <section class="setup" id="setup">
+    <div class="setup-heading"><span class="setup-mark">CM</span><div><h1>Connect Codex Manager</h1><p>Keep the full Workspace in this sidebar.</p></div></div>
+    <form id="settings-form"><label for="origin">Dashboard address</label><input id="origin" type="url" required placeholder="https://codex.madebydevs.com"><button class="primary" type="submit">Save and connect</button><p id="status" role="status">Connecting…</p></form>
+    <div class="update-row"><span id="version"></span><span id="update-status">Checking updates…</span></div><a id="download-update" hidden target="_blank" rel="noreferrer">Download update ↗</a>
+    <button type="button" id="retry" hidden>Retry connection</button>
+  </section>
   <iframe id="workspace" title="Codex Manager Workspace" hidden
     sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"
     allow="clipboard-write 'src'; microphone 'src'"></iframe>
