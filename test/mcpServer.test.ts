@@ -372,6 +372,24 @@ it("waits for the result of the latest turn, and stops waiting when an answer is
   });
 });
 
+it("returns the answer when the saved and live copies of the same turn carry different IDs", async () => {
+  const prompt = { role: "user", kind: "message", text: "Read it", turnId: "turn" };
+  const answer = { id: "answer", role: "assistant", kind: "message", text: "4.1.1", turnId: "turn" };
+  let status = "completed", saved: unknown[] = [];
+  await withHost(() => ({ cliSession: { id: "child", status: "idle" }, cliSessionMessages: saved,
+    cliSessionLive: { status, updatedAt: 0, messages: [{ ...prompt, id: "live-1" }, { id: "live-2", kind: "command", text: "type file", output: "blocked", turnId: "turn" }, answer] } }), async call => {
+    const older = [{ id: "0", role: "user", kind: "message", text: "Read it", turnId: "older" }, { id: "1", role: "assistant", kind: "message", text: "Old answer", turnId: "older" }];
+    saved = [...older, { ...prompt, id: "saved-1" }, { id: "saved-2", kind: "command", text: "type file", result: "blocked", turnId: "turn" }, answer];
+    const read = (await call("manager_session", { operation: "read", sessionId: "child", messages: 10 })).value;
+    expect(read).toMatchObject({ finished: true, result: "4.1.1" });
+    expect(read.messages).toHaveLength(5);
+    expect(read.messages[3]).toMatchObject({ kind: "command", output: "blocked" });
+    // The answer has not been saved yet, so it can only come from the live copy.
+    saved = [...older, { ...prompt, id: "saved-1" }];
+    expect((await call("manager_session", { operation: "read", sessionId: "child" })).value).toMatchObject({ result: "4.1.1" });
+  });
+});
+
 it("steers the turn it just verified, answers requests, and explains mistakes before sending anything", async () => {
   let turn: string | undefined = "turn-2";
   await withHost(value => value.action === "getCodexCliSessionMessages"

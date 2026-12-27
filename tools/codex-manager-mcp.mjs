@@ -407,9 +407,13 @@ async function readSession(sessionId, count, signal) {
   if (payload.cliSessionDeleted) throw new Error('This session was deleted.');
   const live = payload.cliSessionLive;
   const messages = [...(payload.cliSessionMessages ?? [])];
+  // The saved and live copies of a prompt or command carry different IDs. Match prompts by turn and text, and
+  // once the live answer is saved, the saved turn is complete and its order is kept.
+  const last = live?.messages?.findLast(message => message.role === 'assistant');
+  const complete = live?.status === 'completed' && Boolean(last) && messages.some(saved => saved.id === last.id);
   for (const message of live?.messages ?? []) {
-    const index = messages.findIndex(saved => saved.id === message.id);
-    if (index < 0) messages.push(message); else messages[index] = message;
+    const index = messages.findIndex(saved => saved.id === message.id || (message.role === 'user' && saved.role === 'user' && Boolean(message.turnId) && saved.turnId === message.turnId && saved.text === message.text));
+    if (index >= 0) messages[index] = message; else if (!complete) messages.push(message);
   }
   // The result belongs to the latest request; an older answer is never presented as the new one.
   const turn = messages.slice(messages.findLastIndex(message => message.role === 'user') + 1);
@@ -419,7 +423,7 @@ async function readSession(sessionId, count, signal) {
   // Live progress can start a moment before the saved status changes.
   const active = ['starting', 'running'].includes(live?.status) && Date.now() - live.updatedAt < 120_000;
   return { session: compactSession(payload.cliSession), finished: payload.cliSession.status === 'idle' && !active, ...(result ? { result } : {}), ...(error ? { error } : {}), ...(requests.length ? { requests } : {}),
-    ...(count ? { messages: messages.slice(-count).map(({ role, kind, text, title, command, status, exitCode, output }) => ({ role, kind, text: text?.slice(0, 8000), title, command, status, exitCode, output: output?.slice(0, 2000) })) } : {}) };
+    ...(count ? { messages: messages.slice(-count).map(({ role, kind, text, title, command, status, exitCode, output, result: saved }) => ({ role, kind, text: text?.slice(0, 8000), title, command, status, exitCode, output: (output ?? saved)?.slice(0, 2000) })) } : {}) };
 }
 async function waitForSession(sessionId, seconds, count, signal) {
   const deadline = Date.now() + seconds * 1000;

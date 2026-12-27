@@ -81,17 +81,10 @@ try {
       assert.ok(Math.abs(row.textX - row.icon.right - 10) <= 1, 'Icons and labels have consistent spacing');
     }
     const card = await trigger.boundingBox();
-    assert.ok(Math.abs(bounds.width - card.width) <= 1, 'Expanded menu matches the card width');
-    assert.ok(Math.abs(bounds.x - card.x) <= 1, `Expanded menu aligns with the card: ${JSON.stringify({ bounds, card })}`);
-    assert.ok(Math.abs(bounds.y + bounds.height - card.y) <= 1, 'Expanded menu joins the top of the card');
-    await trigger.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
-    const surfaces = await menu.evaluate(element => {
-      const card = element.previousElementSibling, menuStyle = getComputedStyle(element), cardStyle = getComputedStyle(card);
-      return { menuBackground: menuStyle.backgroundColor, cardBackground: cardStyle.backgroundColor, menuCorner: menuStyle.borderBottomLeftRadius, cardCorner: cardStyle.borderTopLeftRadius };
-    });
-    assert.equal(surfaces.menuBackground, surfaces.cardBackground, 'Menu and card share one surface');
-    assert.equal(surfaces.menuCorner, '0px');
-    assert.equal(surfaces.cardCorner, '0px');
+    // The menu is the shared floating popover: above its card, lined up with the card's right edge, without covering it.
+    assert.ok(Math.abs(bounds.x + bounds.width - card.x - card.width) <= 1, `Menu lines up with the card: ${JSON.stringify({ bounds, card })}`);
+    assert.ok(bounds.width <= card.width + 1, 'Menu is not wider than its card');
+    assert.ok(bounds.y + bounds.height <= card.y + 1 && card.y - bounds.y - bounds.height <= 16, 'Menu sits directly above the card');
     assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width + 1 && bounds.y >= 0 && bounds.y + bounds.height <= 901, JSON.stringify(bounds));
     assert.ok(bounds.height < 48 * await menu.getByRole('menuitem').count() + 20, 'Menu stays compact');
     await menu.getByRole('menuitem', { name: 'Dashboard', exact: true }).focus();
@@ -140,7 +133,7 @@ try {
         await checkOverview(accountCenter, `Account center/${size}px panel`, false);
       }
     }
-    await page.getByRole('button', { name: 'Close Dashboard', exact: true }).click();
+    await page.getByRole('button', { name: width === 1440 ? 'Close Accounts' : 'Close selected workspace tab', exact: true }).click();
     if (await showSidebar.isVisible()) await showSidebar.click();
     await trigger.click();
     await menu.getByRole('menuitem', { name: 'Settings', exact: true }).click();

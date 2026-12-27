@@ -7,7 +7,7 @@ import { DownloadIcon, renderRefreshIcon } from './icons';
 
 function runtimeFailureMessage(error: unknown, fallback = 'Runtime setup could not be confirmed.'): string {
   const text = error instanceof Error ? error.message : typeof error === 'string' ? error : fallback;
-  if (/timed? ?out|aborted due to timeout|operation was aborted/i.test(text)) return 'Runtime download timed out. Check your connection and retry.';
+  if (!/unconfirmed/i.test(text) && /timed? ?out|aborted due to timeout|operation was aborted/i.test(text)) return 'Runtime download timed out. Check your connection and retry.';
   return text.length > 220 ? `${text.slice(0, 217)}...` : text;
 }
 

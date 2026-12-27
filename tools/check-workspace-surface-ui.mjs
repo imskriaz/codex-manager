@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
-import { acknowledgeWorkspaceSurface, removeWorkspaceSurface, updateWorkspaceSurface, workspaceSurface } from '../out/services/workspaceSurfaces.js';
+import { createRequire, Module } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+// The compiled service needs the same vscode stand-in the standalone host uses.
+process.env.NODE_PATH = [fileURLToPath(new URL('./node-vscode-shim', import.meta.url)), process.env.NODE_PATH].filter(Boolean).join(path.delimiter);
+Module._initPaths();
+const { acknowledgeWorkspaceSurface, removeWorkspaceSurface, updateWorkspaceSurface, workspaceSurface } = createRequire(import.meta.url)('../out/services/workspaceSurfaces.js');
 
 // All commands target disposable fixture dashboards, using a real WebSocket for surface state and acknowledgements.
 export async function checkWorkspaceSurfaceUi(page, { origin, width, output }) {
