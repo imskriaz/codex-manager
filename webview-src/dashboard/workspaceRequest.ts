@@ -69,7 +69,7 @@ export function useWorkspaceRequest(
             finish();
             reject(
               new Error(
-                "The system did not confirm this action. Refresh and check its outcome before retrying; it was not replayed."
+                "Action unconfirmed. Refresh and check the result before retrying."
               )
             );
           },

@@ -18142,6 +18142,13 @@ body:has(.session-question-modal) .dashboard-notice[data-kind="session-request"]
   .cli-workspace .cli-composer-unavailable { width: calc(100% - 16px); max-height: 38px; margin-bottom: 4px; padding: 5px 7px; font-size: calc(10px * var(--dashboard-text-scale, 1)); line-height: 1.2; overflow: hidden; }
 }
 
+.dashboard-notice-stack .dashboard-notice[data-kind="connection"] > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @media (max-width: 760px) {
   body:has(.cli-workspace:not(.is-rail-collapsed)) .dashboard-notice[data-kind="session-request"] { visibility: hidden; }
 }
@@ -19658,13 +19665,6 @@ html[data-theme="light"] .workspace-browser-inspector { --devtools-bg: #fff; --d
 .email-settings-heading { display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; }
 .email-smtp-grid { display:grid; grid-template-columns:minmax(0,1fr) 90px; gap:10px; }
 .email-settings [role=alert] { color:var(--danger); }
-.session-email-watch { position:relative; display:inline-flex; flex:none; }
-.cli-workspace .cli-conversation-actions > .session-email-watch { display:inline-flex; }
-.cli-workspace .cli-conversation-header .session-email-watch > .cli-icon-button { box-sizing:border-box; flex:none; width:28px; min-width:28px; height:28px; min-height:28px; padding:5px; border-radius:50%; }
-.cli-workspace .cli-conversation-header .session-email-watch > .cli-icon-button svg { width:16px; height:16px; }
-.session-email-feedback { position:absolute; z-index:100; top:calc(100% + 6px); right:0; display:flex; align-items:start; gap:8px; width:min(300px,70vw); white-space:normal; padding:10px; border:1px solid var(--border-default); border-radius:8px; background:var(--bg-elevated); color:var(--text-primary); font-size:calc(12px * var(--dashboard-text-scale,1)); line-height:1.5; box-shadow:0 4px 16px #0002; }
-.session-email-feedback[role=alert] { color:var(--danger); }
-.session-email-feedback > button { flex:none; border:0; padding:0 4px; background:transparent; color:inherit; cursor:pointer; }
 .office-user-settings [hidden] { display:none!important; }
 .user-settings-nav { display:flex; flex-direction:column; gap:4px; padding:12px 8px; border-right:1px solid var(--border-default); background:var(--bg-base); }
 .office-user-settings .user-settings-nav > button { width:100%; text-align:left; border:0; background:transparent; border-radius:6px; font-size:calc(13px * var(--dashboard-text-scale,1)); padding:8px 10px; }

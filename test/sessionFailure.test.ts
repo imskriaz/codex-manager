@@ -3,9 +3,9 @@ import { isSessionConnectionFailure, sessionFailureMessage } from '../src/domain
 
 it('describes a connection problem with the initiating page and recovery action', () => {
   expect(sessionFailureMessage('Codex app-server connection closed.', 'Task management')).toContain('Connection Interrupted in Task management');
-  expect(sessionFailureMessage('Codex Manager could not stop its private app-server process tree.')).toBe('Stop could not be confirmed. In Workspace, refresh the conversation and check whether it is still running before sending again.');
+  expect(sessionFailureMessage('Codex Manager could not stop its private app-server process tree.')).toBe('Stop unconfirmed. Refresh in Workspace before sending again.');
   expect(isSessionConnectionFailure('The turn status could not be verified')).toBe(true);
-  expect(sessionFailureMessage('Connection closed.', 'Shared conversation')).toContain('Open the original conversation in Workspace');
+  expect(sessionFailureMessage('Connection closed.', 'Shared conversation')).toContain('Open the original in Workspace');
   expect(sessionFailureMessage('Quota exhausted. Choose another account.')).toBe('Quota exhausted. Choose another account.');
 });
 
@@ -13,7 +13,7 @@ it.each(['', 'The first response failed: '])('shows the provider reason and mode
   const reason = "The 'gpt-6.2-sol' model is not supported when using Codex with a ChatGPT account.";
   const raw = JSON.stringify({ type: 'error', status: 400, error: { type: 'invalid_request_error', message: reason, code: 'model_not_found', subreason: 'model_not_in_accessible_catalog' } });
   const message = prefix + raw + (prefix ? '. Retry your message.' : '');
-  expect(sessionFailureMessage(message)).toBe(reason + ' This Codex route rejected the model catalog entry; access through another route may differ. Update the official Codex CLI and retry.');
+  expect(sessionFailureMessage(message)).toBe(reason + ' Update the official Codex CLI, then retry.');
 });
 
 it('preserves structured provider reasons without misclassifying all HTTP 400 errors as model failures', () => {

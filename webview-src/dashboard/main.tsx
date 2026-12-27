@@ -96,6 +96,7 @@ import { createInitialState, reducer, visibleDashboardSnapshot } from "./state";
 import { resolveDashboardThemeFromMedia } from "./theme";
 import { createDashboardToastController, scheduleDashboardToastDismiss, type DashboardToast, type DashboardLocalNotice } from "./toast";
 import { DashboardToastContext, DashboardToastView } from './toastView';
+import { shortenNotificationText } from '../../src/domain/dashboard/notificationText';
 import { BrowserNotifications } from './browserNotifications';
 import { useSessionQuestionNotifications } from './sessionQuestionNotifications';
 import { BrowserActionModal, type BrowserActionRequest } from "./browserActionModal";
@@ -140,7 +141,7 @@ const TaskBoard=deferredPanel<Parameters<typeof import('./taskBoard').TaskBoard>
 import { scheduleDashboardReopen } from "./reopenView";
 import { initializePublicMessages } from './publicMessages';
 import { isAccountTagResult, isAccountTagUpdate } from '../../src/domain/accountTags';
-import { connectionCopy, receiveReload, reconcileReloads, reloadStage, type Reloads, type ConnectionStage } from './connectionRecovery';
+import { CONNECTION_NOTICE_GRACE_MS, connectionCopy, receiveReload, reconcileReloads, reloadStage, type Reloads, type ConnectionStage } from './connectionRecovery';
 
 const ACCOUNT_SORT_STORAGE_KEY = "codexManager.dashboardAccountSort.v3";
 type AccountSort =
@@ -455,8 +456,8 @@ function App() {
         if (browserPushGenerationRef.current !== generation || Notification.permission !== "granted") return;
         try {
           const systemName = notice.systemName?.trim() || state.snapshot?.connectedPeers?.find(peer => peer.id === selectedPeerId || selectedPeerId === "local" && peer.local)?.name || (selectedPeerId === "local" ? "This system" : "Remote system");
-          const notification = new Notification(`${systemName} · Codex Manager`, {
-            body: notice.message,
+          const notification = new Notification(shortenNotificationText(`${systemName} · Codex Manager`, 120), {
+            body: shortenNotificationText(notice.message),
             tag: `codex-manager-${notificationKey}`
           });
           recentBrowserPushes.current.set(notificationKey, now + (notice.notificationId ? 24 * 60 * 60_000 : 5 * 60_000));
@@ -500,14 +501,7 @@ function App() {
   const [connectionClock, setConnectionClock] = useState(Date.now());
   const connectionStartedAt = useRef(Date.now());
   const offlineNoticeMode = useRef(false);
-  const [connectionIssue, setConnectionIssue] = useState<"offline" | "unreachable">();
   const connectionUnavailable = ["offline", "unreachable", "degraded", "reconnecting"].includes(browserHostStage);
-  const browserOffline = browserHostStage === "offline";
-  useEffect(() => {
-    if (!isBrowserDashboard || realtimeConnected || browserHostStage === "degraded" || browserHostStage === "live") { setConnectionIssue(undefined); return; }
-    const timer = window.setTimeout(() => setConnectionIssue(browserOffline ? "offline" : "unreachable"), 3_000);
-    return () => window.clearTimeout(timer);
-  }, [isBrowserDashboard, realtimeConnected, browserHostStage, browserOffline]);
   useEffect(() => {
     const timer = window.setInterval(() => setConnectionClock(Date.now()), 5_000);
     return () => window.clearInterval(timer);
@@ -595,7 +589,7 @@ function App() {
           level: "warning",
           message: action === "startCodexCliSession"
             ? "Starting the Codex session timed out. Refresh sessions before trying again."
-            : "The request timed out and may still be running. Your draft is saved. Refresh this session before deciding whether to send it again."
+            : "Draft saved. The request may still be running. Refresh before resending."
         });
       }
       if (action === "getResetCredits") {
@@ -2064,7 +2058,21 @@ function App() {
     else postMessageToHost({ type: 'dashboard:retry-connection' });
   };
   const startupTimedOut = !snapshot && connectionClock - connectionStartedAt.current >= 10_000;
-  const connectionStage: ConnectionStage | undefined = reloadStatus ?? (selectedPeerOffline ? 'system-offline' : browserOffline ? 'offline' : browserHostStage === 'unreachable' ? 'unreachable' : connectionIssue ?? (startupTimedOut ? 'unreachable' : undefined));
+  const hostOutage = browserHostStage === 'offline' || browserHostStage === 'unreachable' ? browserHostStage
+    : (startupTimedOut && !realtimeConnected) || (isBrowserDashboard && !realtimeConnected && browserHostStage === 'reconnecting') ? 'unreachable' : undefined;
+  const outage = selectedPeerOffline ? 'system-offline' : hostOutage;
+  const outageKey = reloadStatus || !outage ? undefined : selectedPeerOffline ? `peer:${reloadKey}` : 'host';
+  const [confirmedOutage, setConfirmedOutage] = useState<string>();
+  useEffect(() => {
+    if (!outageKey) {
+      setConfirmedOutage(undefined);
+      return;
+    }
+    const timer = window.setTimeout(() => setConfirmedOutage(outageKey), CONNECTION_NOTICE_GRACE_MS);
+    return () => window.clearTimeout(timer);
+  }, [outageKey]);
+  const compactConnection = Boolean(outageKey && confirmedOutage === outageKey);
+  const connectionStage: ConnectionStage | undefined = reloadStatus ?? (compactConnection ? outage : undefined);
   const dashboardUnavailable = reloadInProgress || selectedPeerOffline || isBrowserDashboard && (browserHostStage === "offline" || browserHostStage === "unreachable");
   offlineNoticeMode.current = dashboardUnavailable;
   const connectionKey = connectionStage ? JSON.stringify([connectionStage, reloadKey, hostReload?.startedAt]) : undefined;
@@ -2073,7 +2081,7 @@ function App() {
   const connection = connectionStage && connectionCopy(connectionStage, getSensitiveDisplayValue(selectedPeer?.name, state.privacyMode, 'name', 'Selected system'), transition);
   const connectionNotice: DashboardLocalNotice | undefined = connection && connectionKey !== dismissedConnection ? {
     level: connectionStage === 'reload-failed' ? 'error' : 'warning',
-    message: `${connection.title}. ${(connectionStage === browserHostStatus.stage && browserHostStatus.detail) || connection.detail}`,
+    message: compactConnection ? connection.title : `${connection.title}. ${connection.detail}`,
     toastAction: { label: 'Reload dashboard', disabled: browserHostStatus.retrying, run: reloadDashboard }
   } : undefined;
   const dismissConnection = () => setDismissedConnection(connectionKey);
@@ -2095,7 +2103,7 @@ function App() {
         id="dashboard-main"
       >
         <section class="section loading-section">
-          <DashboardToastView notice={notice ?? connectionNotice} onDismiss={notice ? dismissNotice : dismissConnection} />
+          <DashboardToastView notice={notice ?? connectionNotice} kind={!notice && compactConnection ? 'connection' : undefined} onDismiss={notice ? dismissNotice : dismissConnection} />
           <div class="loading-screen" role="status" aria-live="polite" aria-label="Loading…">
             <div class="loading-logo-wrap" aria-hidden="true">
               {isBrowserDashboard ? (
@@ -2471,7 +2479,7 @@ function App() {
             ? "没有可切换的账号——所有账号配额都已用完。"
             : snapshot.lang === "zh-hant"
               ? "沒有可切換的帳號——所有帳號配額都已用完。"
-                : preferredAccountId ? "This account is already active or switching. Check its status in Dashboard." : "No other saved account is available. Add an account in Dashboard or wait for the current switch to finish."
+                : preferredAccountId ? "This account is already active or switching. Check its status in Dashboard." : "Add another account in Dashboard or wait for the current switch."
       });
       return;
     }
@@ -2588,8 +2596,8 @@ function App() {
       action: "configureEncryptedSync",
       title: configured ? "Change password" : "Set password",
       message: configured
-        ? "Enter the current password and a new shared password. Existing browser sessions will be signed out, and every PC must use the new password."
-        : "Create the one shared password used for cross-PC claim checks, optional full account sync, remote dashboard login, and protected controls.",
+        ? "Changing the shared password signs out browser sessions. Use the new password on every PC."
+        : "Set a shared password for cross-PC claims, account sync, remote sign-in and protected controls.",
       confirmPassword: true,
       requireCurrentPassword: configured
     });
@@ -3092,7 +3100,7 @@ function App() {
         Skip to main content
       </a>
       <DashboardToastView notice={notice ?? requestNotice ?? connectionNotice}
-        kind={!notice && requestNotice ? 'session-request' : undefined}
+        kind={notice ? undefined : requestNotice ? 'session-request' : compactConnection ? 'connection' : undefined}
         onDismiss={notice ? dismissNotice : requestNotice ? dismissRequest : dismissConnection} />
       {isBrowserDashboard && !state.settingsOpen ? <BrowserNotifications passive /> : null}
       <main

@@ -43,7 +43,7 @@ export function SystemStartupSetting(props: {
     const id = props.sendAction(action, undefined, { targetDeviceId: props.targetDeviceId });
     pending.current = { id, action, timer: setTimeout(() => {
       clear(); setBusy(false); setChecking(false);
-      setError(action === 'checkSystemStartup' ? 'System check timed out. No startup settings were changed. Retry the check.' : 'Verification timed out. Its outcome is unconfirmed. Refresh settings before retrying; no request was replayed.');
+      setError(action === 'checkSystemStartup' ? 'System check timed out. No startup settings were changed. Retry the check.' : 'Verification timed out. Refresh settings before retrying.');
     }, action === 'checkSystemStartup' ? 12_000 : 30_000) };
   };
   const cancel = () => { setOpen(false); if (!verified) setNotice('System startup setup cancelled.'); };
@@ -71,7 +71,7 @@ export function SystemStartupSetting(props: {
             <strong>Next steps for this system</strong>
             <ul>{check.checks.filter(item => item.instruction).map(item => <li key={item.label}>{item.instruction}</li>)}</ul>
           </div> : <p>Prerequisite checks passed. Choose Verify and enable to register startup.</p>}
-          {check.ready ? <p class="settings-note">{check.platform === 'darwin' ? 'Manager will start at your next sign-in. Allow it in macOS Login Items if prompted.' : check.checks.some(item => item.label === 'Windows account' && item.status === 'passed') ? 'Manager will register pre-login boot startup (ONSTART / SYSTEM).' : 'Current host is not elevated; Verify and enable registers sign-in startup only. Follow the steps above to enable pre-login boot startup.'} Startup stays off until registration is verified.</p> : null}
+          {check.ready ? <p class="settings-note">{check.platform === 'darwin' ? 'Manager will start at your next sign-in. Allow it in macOS Login Items if prompted.' : check.checks.some(item => item.label === 'Windows account' && item.status === 'passed') ? 'Manager will register pre-login boot startup (ONSTART / SYSTEM).' : 'Sign-in startup only. Use the steps above for startup before sign-in.'} Startup stays off until registration is verified.</p> : null}
         </> : null}
         {error ? <div class="settings-note settings-notice-warning" role="alert">{error}</div> : null}
         <div class="modal-actions"><button type="button" disabled={busy && !checking} onClick={() => { clear(); setBusy(false); setChecking(false); cancel(); }}>{verified ? 'Done' : 'Cancel'}</button>

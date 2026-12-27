@@ -5,6 +5,7 @@ import type * as vscode from "vscode";
 import { hostname } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import { compactNotificationMessage, type MirroredNotification } from "../utils/notificationMirror";
+import { NOTIFICATION_BODY_LIMIT } from "../domain/dashboard/notificationText";
 import { runCrossWindowExclusive } from "../utils/crossWindowOperations";
 import {getSqliteStateStore} from '../storage/sqliteState';
 
@@ -204,7 +205,7 @@ export class BrowserPushService {
         let retryable = false;
         const payload = JSON.stringify({
           title: compactNotificationMessage(`${notice.workspaceOwner?"User Workspace":notice.systemName?.trim() || hostname()} · ${notice.title ?? "Codex Manager"}`, 120),
-          body: compactNotificationMessage(notice.message, 180),
+          body: compactNotificationMessage(notice.message, NOTIFICATION_BODY_LIMIT),
           tag: `codex-manager-${key}`,
           eventId: key,
           dedupeUntil: expiresAt,

@@ -81,10 +81,10 @@ export async function startNodeHost(): Promise<void> {
         .catch(error => recordPersistentEvent("warning", "node-host", "Standalone shutdown could not confirm the final account save", undefined, error));
     }
     repo.dispose();
-    if (pidFile) {
+    if (pidFile) getSqliteStateStore()?.transaction(() => {
       try { if (readSqliteStateFile(pidFile) === String(process.pid)) deleteSqliteStateFile(pidFile); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-    }
+    });
     await waitWithin(recordHostLifecycle(context, 'closed'), 500, 'Standalone shutdown completion log was not confirmed.')
       .catch(error => console.warn('[codexManager] standalone shutdown completion could not be recorded', error));
     await disposePersistentLogging(true);
@@ -132,6 +132,8 @@ export async function startNodeHost(): Promise<void> {
         await new Promise(resolve => setTimeout(resolve, 150));
       }
     }
+    // Replace an old record in one write once this process owns the port.
+    if (pidFile) writeSqliteStateFile(pidFile, String(process.pid));
     if (!preflight) {
       let syncReady = false;
       void sync.start().then(() => { if (!closing) { syncReady = true; dashboard.publishLocalStateChange(); } })
@@ -141,7 +143,6 @@ export async function startNodeHost(): Promise<void> {
       try { observeSavedDesktopRecovery(getCodexHome()); }
       catch (error) { recordPersistentEvent("warning", "desktop-recovery", "Saved desktop monitoring could not restart", undefined, error); }
     }
-    if (pidFile) writeSqliteStateFile(pidFile, String(process.pid));
     recordPersistentEvent("info", "node-host", "Standalone ready", { pid: process.pid, url: dashboard.getUrl(), version: (context.extension.packageJSON as { version: string }).version });
     appendStartupTrace("Standalone host ready", { pid: process.pid, url: dashboard.getUrl() });
   } catch (error) {

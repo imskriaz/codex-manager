@@ -1,8 +1,9 @@
 # Changelog
+## 4.1.2
+- Shorten dashboard and push notifications, dialogs and settings. Remove the duplicate email popup, and show one-line connection notices after three seconds. Fix Always Active handoff and stale PID cleanup.
 ## 4.1.1
 - Use one dismissible top toast across the app, including connection and chat errors with retry controls. Let standalone conversations switch access modes for the next turn. Show live Codex MCP progress in collapsed activity, fix runtime update checks, and link to the [official Codex changelog](https://learn.chatgpt.com/docs/changelog) in runtime settings. Publish peer account updates without waiting for token refreshes, and block fallback startup after an unconfirmed app-server shutdown.
-- Resume verified conversations after a restart while retaining any individual sessions whose metadata is still incomplete.
-- Render project images inline in conversations and Markdown previews, including Windows file paths. Continue restarting the standalone host when the old process releases its port before sending a shutdown response.
+- Resume verified conversations after restart and keep sessions with incomplete metadata. Render project images inline in chats and Markdown previews, including Windows paths. Continue restarting when the old host releases its port before responding.
 ## 4.1.0
 - Automatically import existing Codex, Claude Code, and Antigravity sign-ins available on this PC and show the current account in Accounts.
 - Show each native Codex message once when it appears in both the live stream and saved history. Keep separate messages with identical text.
@@ -22,8 +23,7 @@
 - Accept this PC's own heartbeat through its public address. Remove browser notifications registered with replaced keys.
 - Hold a goal whose earlier start was not confirmed for your review instead of retrying it. Log unavailable daily usage as a warning.
 ## 4.0.2
-- Hide email preferences, conversation email notifications, and dependent dashboard settings until Web Dashboard is enabled. Wait for the local host to start before loading settings.
-- Update the Settings tabs and search results when their required modules are turned off.
+- Wait for the local host before loading settings. Hide email and dependent settings until Web Dashboard is enabled. Update Settings tabs and search when modules are turned off.
 ## 4.0.1
 - Add speech to the composer as you dictate and keep the session active through pauses until Stop is pressed. Use Android's built-in microphone capture and show a waveform that responds to speech where live mic levels are unavailable.
 - Keep account menu actions beside the filters, simplify mobile toolbar controls, and align Claude and Antigravity account cards with saved Codex cards.

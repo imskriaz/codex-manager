@@ -127,6 +127,14 @@ self.addEventListener("fetch", (event) => {
 
 const notificationCacheName = "codex-manager-notification-events-v1";
 const recentPushes = new Map();
+// Older hosts can send longer push bodies than the current dashboard.
+function compactPushBody(message) {
+  const characters = Array.from(message.trim().replace(/\s+/g, " "));
+  if (characters.length <= 112) return characters.join("");
+  const prefix = characters.slice(0, 111).join("");
+  const boundary = prefix.lastIndexOf(" ");
+  return `${boundary >= 84 ? prefix.slice(0, boundary) : prefix.trimEnd()}…`;
+}
 let pushDelivery = Promise.resolve();
 self.addEventListener("push", (event) => {
   pushDelivery = pushDelivery.catch(() => undefined).then(async () => {
@@ -145,7 +153,7 @@ self.addEventListener("push", (event) => {
       const previous = await caches.match(request, { cacheName: notificationCacheName }).catch(() => undefined);
       if (previous && Number(await previous.text().catch(() => "0")) > now) return;
     }
-    const body = payload.body.slice(0, 900);
+    const body = compactPushBody(payload.body);
     const actions = typeof payload?.notificationId === "string" && Array.isArray(payload?.actions)
       ? payload.actions.filter((action) => typeof action === "string").slice(0, 2).map((title) => ({ action: title, title, ...(payload.replyAction === title ? { type: "text", placeholder: "Type your answer…" } : {}) })) : [];
     const title = typeof payload?.title === "string" && payload.title.trim() ? payload.title.trim().slice(0, 120) : "Codex Manager";
@@ -182,7 +190,7 @@ self.addEventListener("notificationclick", (event) => {
         if (!response.ok) throw new Error(response.status === 401 ? "Sign in again to act on this notification." : "This action could not be confirmed. Open the dashboard to check its outcome before retrying.");
       } catch (error) { feedback = error.message || "The host is unavailable. Open the dashboard and retry when connected."; }
       finally { clearTimeout(timer); }
-      if (feedback) await self.registration.showNotification(typeof data.title === "string" && data.title.trim() ? data.title.slice(0, 120) : "Codex Manager", { body: feedback, tag: "codex-manager-action-result", data: { url: data.url } });
+      if (feedback) await self.registration.showNotification(typeof data.title === "string" && data.title.trim() ? data.title.slice(0, 120) : "Codex Manager", { body: compactPushBody(feedback), tag: "codex-manager-action-result", data: { url: data.url } });
     }
     let target = new URL("/", self.location.origin).href;
     try {

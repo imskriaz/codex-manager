@@ -328,6 +328,19 @@ describe("persistent browser push", () => {
     await service.sendTest();
     expect(JSON.parse(send.mock.calls[0]![1]).title).toBe(`${hostname()} · Codex Manager`);
   });
+
+  it("delivers short push text with its action and destination", async () => {
+    await service.subscribe(subscription(), "phone", "https://dashboard.example", password);
+    service.notify({
+      level: "warning", notificationId: "quota-warning", actions: ["Review"], url: "/workspace",
+      message: "Quota recovery paused. Check the conversation. " + "Detailed recovery diagnostics. ".repeat(12)
+    });
+    await settle();
+    const payload = JSON.parse(send.mock.calls[0]![1]);
+    expect(payload.body).toMatch(/^Quota recovery paused\..*…$/);
+    expect(Array.from(payload.body).length).toBeLessThanOrEqual(112);
+    expect(payload).toMatchObject({ actions: ["Review"], url: "/workspace" });
+  });
   it("rejects arbitrary endpoints, private hosts, credentials, and malformed keys", () => {
     const valid = subscription();
     for (const endpoint of [

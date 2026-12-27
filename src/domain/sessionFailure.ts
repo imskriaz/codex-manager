@@ -11,14 +11,14 @@ export function sessionFailureMessage(message: string, page = 'Workspace'): stri
         const error = envelope.error;
         if (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string' && error.message.trim()) {
           message = error.message.trim();
-          if ('subreason' in error && error.subreason === 'model_not_in_accessible_catalog') message += ' This Codex route rejected the model catalog entry; access through another route may differ. Update the official Codex CLI and retry.';
+          if ('subreason' in error && error.subreason === 'model_not_in_accessible_catalog') message += ' Update the official Codex CLI, then retry.';
           else if ('code' in error && error.code === 'model_not_found') message += ' Choose another model in the composer, then retry.';
         }
       }
     } catch {}
   }
-  if (page === 'Shared conversation' && isSessionConnectionFailure(message)) return 'Connection Interrupted in Shared conversation. Open the original conversation in Workspace to check its current status.';
-  if (/private app-server process/i.test(message)) return `Stop could not be confirmed. In ${page}, refresh the conversation and check whether it is still running before sending again.`;
-  if (isSessionConnectionFailure(message)) return `Connection Interrupted in ${page}. Checking the conversation automatically. If this continues, use Refresh conversation in ${page}.`;
+  if (page === 'Shared conversation' && isSessionConnectionFailure(message)) return 'Shared chat disconnected. Open the original in Workspace.';
+  if (/private app-server process/i.test(message)) return `Stop unconfirmed. Refresh in ${page} before sending again.`;
+  if (isSessionConnectionFailure(message)) return `Connection Interrupted in ${page}. If it persists, use Refresh conversation.`;
   return message;
 }

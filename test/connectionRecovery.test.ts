@@ -48,9 +48,9 @@ describe('connection recovery', () => {
   it('explains confirmed causes and states uncertainty without inventing a switch', () => {
     expect(connectionCopy('reloading').title).toBe('Reloading VS Code');
     expect(connectionCopy('reloading', 'PC', 'Switching from A to B.').detail).toContain('Switching from A to B.');
-    expect(connectionCopy('offline').detail).toContain('Retrying');
+    expect(connectionCopy('offline').title).toBe('Offline · Retrying');
     expect(connectionCopy('system-offline', 'Office PC').detail).toContain('Office PC');
     expect(connectionCopy('unreachable').title).toBe('Host unreachable');
-    expect(connectionCopy('reload-slow').detail).toContain('will not be repeated');
+    expect(connectionCopy('reload-slow').detail).toContain('Check VS Code');
   });
 });

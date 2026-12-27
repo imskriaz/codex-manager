@@ -68,7 +68,7 @@ export function EditProjectModal(props: {
       if (request.current?.id !== id) return;
       request.current = undefined;
       setPending(false);
-      feedback({ level: "warning", message: "The project change was not confirmed. Refresh the project list before retrying; the request was not replayed." });
+      feedback({ level: "warning", message: "Project change unconfirmed. Refresh the project list before retrying." });
     }, 25_000);
     request.current = { id, timer };
     setPending(true);
@@ -85,7 +85,7 @@ export function EditProjectModal(props: {
 
   return <><ModalShell open={!confirmDelete} title={props.reconnectOnly ? `Reconnect ${props.project.localFolder?.name ?? props.project.label}` : `Edit ${props.project.label}`} closeLabel="Close project editor" className="edit-project-modal dashboard-modal-compact" closeDisabled={pending} closeOnBackdrop={false} onClose={cancel}>
     <div class="workspace-dialog-fields">
-      {props.reconnectOnly ? null : <p class="workspace-dialog-description">Update the project label or remove this saved project from the list. The folder and conversations stay on the system.</p>}
+      {props.reconnectOnly ? null : <p class="workspace-dialog-description">Rename or remove this project entry. Its folder and chats stay on the system.</p>}
       {notice ? <p role="alert" class="edit-project-notice">{notice.message}</p> : null}
       {props.reconnectOnly ? null : <label>Project name<input autoFocus value={name} maxLength={120} disabled={pending || props.disabled} onInput={event => setName(event.currentTarget.value)} /></label>}
       {props.simple && props.project.localFolder ? <div class="create-project-local-folder"><span>Local folder <small>{props.project.localFolder.name}</small></span><button type="button" disabled={pending || props.disabled} onClick={() => {

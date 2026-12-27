@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from "async_hooks";
 import * as vscode from "vscode";
 import type { DashboardActionPrompt } from "../domain/dashboard/types";
 import { publishDashboardRealtime } from "../services/dashboardRealtime";
+import { shortenNotificationText } from "../domain/dashboard/notificationText";
 
 export type MirroredNotificationLevel = "info" | "warning" | "error";
 
@@ -32,15 +33,15 @@ export function compactNotificationMessage(message: string, maxLength = 180): st
     [/^Parallel window accounts could not initialize:.*$/i, "Multi-window mode is unavailable."],
     [/^Codex Manager proxy setup failed\..*$/i, "Proxy setup failed. The app will continue."],
     [/^The dashboard could not be reopened\..*$/i, "The dashboard could not reopen. Open it again from Codex Manager."],
-    [/^(.+) was not confirmed in time\..*$/i, "$1 is still running. Refresh to check before trying again."],
-    [/^Cross-PC claim sync did not complete\..*$/i, "Cross-PC sync has no authenticated connection. In VS Code, open Accounts > Turn on Settings Sync, or check the shared address and password in Manager > Settings > General."],
-    [/^Dashboard login expired\..*$/i, "Your session expired. Sign in again."],
-    [/^Notification setup was not confirmed in time\..*$/i, "Notifications took too long. Check your connection and try again."]
+    [/^Notification setup was not confirmed in time\..*$/i, "Notification setup timed out. Check your connection and retry."],
+    [/^(.+) was not confirmed in time\..*$/i, "$1 unconfirmed. Refresh before retrying."],
+    [/^Cross-PC claim sync did not complete\..*$/i, "Cross-PC sync disconnected. Check VS Code Accounts > Turn on Settings Sync or Manager > Settings > General."],
+    [/^Dashboard login expired\..*$/i, "Your session expired. Sign in again."]
   ];
   for (const [pattern, replacement] of replacements) {
     if (pattern.test(value)) { value = value.replace(pattern, replacement); break; }
   }
-  return value.length > maxLength ? `${value.slice(0, maxLength - 1).trimEnd()}…` : value;
+  return shortenNotificationText(value, maxLength);
 }
 
 type NotificationListener = (notification: MirroredNotification) => void;

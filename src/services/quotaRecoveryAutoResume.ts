@@ -197,7 +197,7 @@ export function registerQuotaRecoveryAutoResume(
         scheduleRetry("quota-rejection-selection-pending");
         if (await waitWithin(requestSelection(active.id), 30_000, 'Automatic quota selection is still pending. Saved recovery was retained.')) { selectionAccepted = true; dirty = true; }
         else if (!scheduledSelection && attempts >= MAX_RECOVERY_ATTEMPTS)
-          publishDashboardRealtime({ type: 'dashboard:notice', level: 'warning', message: 'Automatic quota switching paused after 3 attempts. Saved work was kept. Check account availability and resume manually.' });
+          publishDashboardRealtime({ type: 'dashboard:notice', level: 'warning', message: 'Quota switching paused after 3 tries. Check account quota, then resume.' });
         return;
       }
       if (!isAutoResumeAvailable()) return;
@@ -282,8 +282,13 @@ export function registerQuotaRecoveryAutoResume(
         retryAt = 0;
         reportBlocker("waiting-for-original-runtime-or-dedicated-recovery", active.id);
       }
-      const message = result.failed.some(failure => !failure.held) && attempts >= MAX_RECOVERY_ATTEMPTS
-        ? `Automatic quota recovery paused after ${attempts} attempts. Saved work was kept. Review the conversation before resuming. ${result.failed[0]!.message}`
+      const paused = result.failed.find(failure => !failure.held);
+      const hitRetryLimit = paused && attempts >= MAX_RECOVERY_ATTEMPTS;
+      if (hitRetryLimit) recordPersistentEvent('warning', 'auto-resume', 'Quota recovery paused at retry limit', {
+        attempts, sessionRef: toLogRef(paused.sessionId), reason: paused.message
+      });
+      const message = hitRetryLimit
+        ? `Quota recovery paused after ${attempts} tries. Check the chat before resuming.`
         : formatAutoResumeResult(result);
       if (vscode.env.appHost === 'node') {
         if (message) recordPersistentEvent(result.failed.length ? 'warning' : 'info', 'auto-resume', "Quota recovery outcome", {
@@ -293,8 +298,6 @@ export function registerQuotaRecoveryAutoResume(
           publishDashboardRealtime({ type: 'dashboard:notice', level: 'warning', message });
       } else if (message) {
         publishDashboardRealtime({ type: 'dashboard:notice', level: result.failed.length ? 'warning' : 'info', message });
-        if (result.failed.length) void vscode.window.showWarningMessage(message);
-        else void vscode.window.showInformationMessage(message);
       }
       if (!result.failed.length && !deferred) {
         await waitWithin(
@@ -380,7 +383,7 @@ export function registerQuotaRecoveryAutoResume(
     });
     if (attempts > 0 && attempts < MAX_RECOVERY_ATTEMPTS && !retryTimer) scheduleRetry("another-turn-rejected");
     if (attempts >= MAX_RECOVERY_ATTEMPTS && lastFailureAccountId === observedAccountId)
-      publishDashboardRealtime({ type: 'dashboard:notice', level: 'warning', message: `Automatic quota recovery paused after ${attempts} attempts. Saved work was kept. Review the conversation before resuming.` });
+      publishDashboardRealtime({ type: 'dashboard:notice', level: 'warning', message: `Quota recovery paused after ${attempts} tries. Check the chat before resuming.` });
     if (!quotaRefresh || quotaRefresh.accountId !== observedAccountId) {
       const rejectedAccountId = lastFailureAccountId;
       const refresh = { accountId: rejectedAccountId };

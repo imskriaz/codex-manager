@@ -24,7 +24,7 @@ export function supportsLocalFolders(): boolean {
   return typeof window !== 'undefined' && typeof (window as Window & { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function' && window.isSecureContext && document.documentElement.dataset['dashboardHost'] === 'browser';
 }
 export async function chooseLocalFolder(): Promise<LocalDirectory> {
-  if (!supportsLocalFolders()) throw new Error('Local folders need Chrome or Edge over HTTPS or localhost. You can still create a project without a local folder.');
+  if (!supportsLocalFolders()) throw new Error('Use Chrome or Edge over HTTPS or localhost to connect a folder. Projects can skip this step.');
   return (window as unknown as { showDirectoryPicker(options: { mode: 'readwrite' }): Promise<LocalDirectory> }).showDirectoryPicker({ mode: 'readwrite' });
 }
 async function revision(file: File): Promise<string> {
@@ -266,7 +266,7 @@ export async function connectLocalFolder(handle: LocalDirectory, name: string, p
   connections.set(value.project.path, connection);
   void serve(value.project.path, connection);
   window.dispatchEvent(new CustomEvent(localFolderConnectedEvent, { detail: value.project.path }));
-  void remember(value.project.path, handle).catch(() => { if (owner === sourceOwner) feedback({ level: 'warning', message: 'Folder connected for this visit. Its permission could not be remembered; choose it again after reloading.' }); });
+  void remember(value.project.path, handle).catch(() => { if (owner === sourceOwner) feedback({ level: 'warning', message: 'Folder connected for this visit. Choose it again after reloading.' }); });
   return value.project;
 }
 export async function forgetLocalFolder(project: string): Promise<void> {
@@ -295,7 +295,7 @@ export async function ensureLocalFolderConnection(project: string): Promise<void
     }).finally(() => db.close());
     if (record?.owner === sourceOwner && record.project === project) handle = record.handle;
   }
-  if (!handle || await handle.queryPermission({ mode: 'readwrite' }) !== 'granted') throw new Error('Folder access is needed before sending this message. Reconnect the original folder below. Your draft has been kept.');
+  if (!handle || await handle.queryPermission({ mode: 'readwrite' }) !== 'granted') throw new Error('Draft kept. Reconnect the original folder to send.');
   if (owner !== sourceOwner) throw new Error('The signed-in user changed. Your message has not been sent.');
   if (!connections.has(project)) {
     const key = JSON.stringify([sourceOwner, project]);

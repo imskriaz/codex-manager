@@ -76,7 +76,7 @@ describe("dashboard accessibility and interaction flow", () => {
     expect(source).toContain("const selectedPeerOffline = selectedPeer?.connected === false;");
     expect(source).toContain("if (!snapshot)");
     expect(source).not.toContain("if (!snapshot || selectedPeerOffline)");
-    expect(source).toContain("const connectionStage: ConnectionStage | undefined = reloadStatus ?? (selectedPeerOffline ? 'system-offline'");
+    expect(source).toContain("const outage = selectedPeerOffline ? 'system-offline'");
     expect(source).toContain('notice={notice ?? requestNotice ?? connectionNotice}');
     expect(source).toContain('connectionStatus={null}');
     expect(source).toContain('hostConnected={!connectionUnavailable && !reloadInProgress}');

@@ -671,7 +671,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
         }
         return next;
       });
-      if (saved.length) props.onActionFeedback({ level: 'warning', message: 'The previous session start was not confirmed. Your message is back in the composer. Check sessions before sending again.' });
+      if (saved.length) props.onActionFeedback({ level: 'warning', message: 'Start unconfirmed. Draft restored. Check sessions before sending again.' });
     } catch (error) {
       startsStorageValid.current = false;
       props.onActionFeedback({ level: 'warning', message: `Session start recovery is unavailable: ${(error as Error).message}` });
@@ -686,7 +686,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
         return draft ? [{ requestId: item.requestId, key: item.key, draft, projectPath: draft.projectPath }] : [];
       }),props.officeUser?.id);
     } catch {
-      props.onActionFeedback({ level: 'warning', message: 'Browser storage could not save session starts. Prompts are kept in this tab; copy them before closing or reloading.' });
+      props.onActionFeedback({ level: 'warning', message: 'Session starts couldn’t be saved. Copy your prompts before closing or reloading this tab.' });
     }
   }, [pendingMessages, startsStorageReady]);
   const reportLocalFeedback = (notice: DashboardLocalNotice): void => {
@@ -1584,7 +1584,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
       return id;
     }
     if (activeNewRequestRef.current || newChatSubmitPendingRef.current || attachmentReading || props.connected === false || !draftReadyKeys.has(draftKey)) return;
-    if (pendingMessages.filter(item => !item.sent).length >= 20) { reportLocalFeedback({ level: 'warning', message: 'Too many session starts are awaiting confirmation. Review them in the session list before starting another. Your draft is kept.' }); return; }
+    if (pendingMessages.filter(item => !item.sent).length >= 20) { reportLocalFeedback({ level: 'warning', message: 'Draft kept. Check pending starts in the session list before starting another.' }); return; }
     const existingDraft = composerDraftsRef.current[draftKey] ?? { text: '', attachments: EMPTY_CHAT_ATTACHMENTS };
     const current = existingDraft;
     const text = current.text.trim(), uploads = current.attachments;
@@ -1614,7 +1614,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
       newChatSubmitPendingRef.current = false;
       setNewChatSubmitPending(false);
       setComposerDrafts(previous => ({ ...previous, [draftKey]: restoreFailedCliComposerDraft(previous[draftKey] ?? current, submitted) }));
-      reportLocalFeedback({ level: "warning", message: "Your message was not sent. The draft is saved; reconnect or wait for the current request before trying again." }); return;
+      reportLocalFeedback({ level: "warning", message: "Draft saved. Reconnect or wait for the current request before sending." }); return;
     }
     newChatSubmitPendingRef.current = false;
     setNewChatSubmitPending(false);
@@ -2211,7 +2211,7 @@ export function ConversationHeader(props: {
   toolsAvailable?:boolean; terminalCollapsed?: boolean; onToggleTerminal?: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const emailWatch = useSessionEmailWatch(props.emailEnabled && !props.readOnly ? `${props.session.deviceId ?? 'local'}:${props.session.id}` : undefined, () => setMenuOpen(false));
+  const emailWatch = useSessionEmailWatch(props.emailEnabled && !props.readOnly && !props.archived ? `${props.session.deviceId ?? 'local'}:${props.session.id}` : undefined, menuOpen, () => setMenuOpen(false));
   const menuRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!menuOpen) return;
@@ -2232,7 +2232,6 @@ export function ConversationHeader(props: {
     {!props.readOnly ? <span id="session-sidebar-toggle-slot" class="content-sidebar-slot" /> : null}<div class="cli-conversation-title"><div class="cli-conversation-title-line"><h1>{props.session.title}</h1>{(!props.privateWorkspace || props.archived || props.session.status !== "idle") && (!props.readOnly || props.session.status !== 'unknown') ? <span title={statusLabel} aria-label={statusLabel} class={`cli-state-pill ${props.archived ? "is-archived" : props.capacityRetry ? "is-capacity" : props.session.status === "running" ? "is-running" : ""}`}>{statusLabel}</span> : null}</div>{props.session.projectPath ? <div class="cli-conversation-project" title={props.privateWorkspace ? props.projectLabel : props.session.projectPath}><EmptyFolderIcon /><strong>{props.privateWorkspace ? props.projectLabel || "My Workspace" : projectDisplayName(props.session.projectPath)}</strong>{!props.privateWorkspace ? <span>{props.session.projectPath}</span> : null}</div> : null}</div>
     <div class="cli-conversation-actions">
       {props.workWindow}
-      {emailWatch.feedback}
       {!props.readOnly && props.archived ? <button type="button" class="cli-secondary-button" disabled={props.busy} onClick={props.onRestore}><RestoreIcon /> Restore</button> : null}
       {!props.readOnly ? <>{props.toolsAvailable!==false?<button type="button" class="cli-icon-button cli-inspector-toggle" aria-label={props.terminalCollapsed ? "Show workspace tools" : "Hide workspace tools"} title={props.privateWorkspace ? "Workspace context" : "Workspace tools"} aria-expanded={!props.terminalCollapsed} onClick={() => props.onToggleTerminal?.()}><PanelIcon /></button>:null}
       <div class="cli-session-menu-wrap" ref={menuRef}>
@@ -2251,7 +2250,7 @@ export function ConversationHeader(props: {
             {!props.privateWorkspace ? <button type="button" role="menuitem" disabled={props.busy || props.sending} onClick={() => { setMenuOpen(false); props.onShare?.(); }}><ShareIcon /> Share</button> : null}
             <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); props.onCopyLink?.(); }}><LinkIcon /> Copy link</button>
             {props.onOpenInBrowser ? <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); props.onOpenInBrowser?.(); }}><LinkIcon /> Open in browser</button> : null}
-            {emailWatch.menuItem}
+            {emailWatch}
             <span />
           </> : null}
           <button type="button" role="menuitem" class="is-danger" disabled={props.busy || props.sending} onClick={() => { setMenuOpen(false); props.onDelete?.(); }}><TrashIcon /> Delete</button>
@@ -3839,7 +3838,7 @@ function SessionShareModal(props: { connected: boolean; title: string; sessionKe
       setFeedback({ level: 'info', message: action === "create" ? "Read-only link created. It expires in 30 days." : "Shared link revoked. It can no longer be opened." });
       return true;
     } catch (error) {
-      if (mounted.current) setFeedback({ level: 'error', message: error instanceof Error && error.name !== "AbortError" ? error.message : "Sharing was not confirmed. An earlier link may have changed. Reconnect, then create a new link or revoke access." });
+      if (mounted.current) setFeedback({ level: 'error', message: error instanceof Error && error.name !== "AbortError" ? error.message : "Sharing unconfirmed. Reconnect, then create a new link or revoke access." });
       return false;
     } finally { window.clearTimeout(timer); inflight.current = undefined; if (mounted.current) setPending(undefined); }
   };

@@ -6,7 +6,7 @@ export function noticeFromActionResult(
   automatic = false
 ): DashboardNotice | undefined {
   if (automatic) return undefined;
-  if (message.action === 'saveApiAccount') return undefined;
+  if (message.action === 'saveApiAccount' || message.action === 'teamSettingsRequest') return undefined;
   if (message.action === 'refresh' && message.accountId?.startsWith('api:')) return undefined;
   if (['refreshAll', 'batchRefresh'].includes(message.action) && message.payload?.batchResult?.failedCount &&
     message.payload.batchResult.failures.every(failure => failure.accountId?.startsWith('api:'))) return undefined;

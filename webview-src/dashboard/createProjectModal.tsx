@@ -77,11 +77,11 @@ export function CreateProjectModal(props: {
       browseRequest.current = undefined;
       if (folderRequest.current) {
         clearTimeout(folderRequest.current.timer); folderRequest.current = undefined;
-        current.current.onFeedback({ level: 'warning', message: 'The selected workspace changed before folder creation was confirmed. Check the original system before retrying.' });
+        current.current.onFeedback({ level: 'warning', message: 'Workspace changed. Check the original system for the folder before retrying.' });
       }
       if (request.current) {
         clearTimeout(request.current.timer); request.current = undefined;
-        current.current.onFeedback({ level: 'warning', message: 'The selected workspace changed before the project was confirmed. Check the original system’s project list before retrying.' });
+        current.current.onFeedback({ level: 'warning', message: 'Workspace changed. Check the original project list before retrying.' });
       }
     };
   }, [props.deviceId]);
@@ -147,7 +147,7 @@ export function CreateProjectModal(props: {
         const timer = setTimeout(() => {
           if (request.current?.id !== id) return;
           request.current = undefined; setPending(false);
-          current.current.onFeedback({ level: 'warning', message: 'Adding the project was not confirmed. Check the project list before retrying; this request was not replayed.' });
+          current.current.onFeedback({ level: 'warning', message: 'Project creation unconfirmed. Check the project list before retrying.' });
         }, 25_000);
         request.current = { id, timer };
         try { postMessageToHost({ type: 'dashboard:action', requestId: id, action: 'createWorkspaceProject', payload: { ...(props.simple ? {projectName:projectName.trim(),parentFolder:props.initialFolder} : {parentFolder:folder.trim()}), targetDeviceId: props.deviceId, automatic: true } }); }

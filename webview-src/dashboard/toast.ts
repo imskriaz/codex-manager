@@ -64,7 +64,7 @@ export function createDashboardToastController(onChange: (toast: DashboardToast 
         if (disposed || current?.id !== id) return false;
         current = undefined; onChange(undefined); return true;
       } catch {
-        if (!disposed && current?.id === id) { current = { ...current, pendingAction: undefined, actionError: 'Copy failed. The notification was kept; try again.' }; onChange(current); }
+        if (!disposed && current?.id === id) { current = { ...current, pendingAction: undefined, actionError: 'Couldn’t copy. Try again.' }; onChange(current); }
         return false;
       }
     },
@@ -78,7 +78,7 @@ export function createDashboardToastController(onChange: (toast: DashboardToast 
         if (disposed || current?.id !== id) return false;
         current = undefined; onChange(undefined); return true;
       } catch {
-        if (!disposed && current?.id === id) { current = { ...current, pendingAction: undefined, actionError: 'Cancellation was not confirmed. Check the queued message before retrying.' }; onChange(current); }
+        if (!disposed && current?.id === id) { current = { ...current, pendingAction: undefined, actionError: 'Cancel unconfirmed. Check the queue before retrying.' }; onChange(current); }
         return false;
       }
     },

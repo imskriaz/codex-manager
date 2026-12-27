@@ -112,7 +112,7 @@ describe("VS Code notification mirror", () => {
   });
   it('names where to repair a missing cross-PC sync connection', () => {
     const text = compactNotificationMessage('Cross-PC claim sync did not complete. Connect an authenticated peer WebSocket or sign in to VS Code Settings Sync, then try again.');
-    expect(text).toContain('no authenticated connection');
+    expect(text).toContain('Cross-PC sync disconnected');
     expect(text).toContain('Accounts > Turn on Settings Sync');
     expect(text).toContain('Settings > General');
     expect(text).not.toContain('WebSocket');

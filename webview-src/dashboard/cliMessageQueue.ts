@@ -140,7 +140,7 @@ export function useCliMessageQueue(props: { webview?: boolean; scope?: string; m
     const isForeground = () => document.visibilityState === 'visible';
     const hasNativeLocks = typeof navigator !== 'undefined' && typeof navigator.locks?.request === 'function';
     if (!hasNativeLocks && !props.webview) {
-      loadFailed('This browser cannot safely own a saved message queue. Use a browser with Web Locks support. Your draft is kept.');
+      loadFailed('Draft kept. Use a browser with Web Locks to send queued messages.');
       return;
     }
     // VS Code gives each webview an isolated storage origin; keep one owner in that document.
@@ -225,7 +225,7 @@ export function useCliMessageQueue(props: { webview?: boolean; scope?: string; m
     void save(pending).catch(() => false).then(saved => {
       if (epoch !== generation.current || !owned.current) return;
       if (!current.current.some(item => item.id === next.id && item.state === 'sending')) return;
-      if (!saved) throw new Error('Browser storage could not save the send state. Your message was kept and was not sent. Free storage before retrying.');
+      if (!saved) throw new Error('Message kept and unsent. Free browser storage, then retry.');
       const currentOptions = options.current;
       const steer = !next.waitForIdle && (next.steerRequested && (currentOptions.turnId || !answeredSessionQuestionIds([queuedMessageView(next)]).size) || currentOptions.turnId && answeredSessionQuestionIds([queuedMessageView(next)]).size > 0) && (currentOptions.canSteer ?? currentOptions.canDispatch) ? currentOptions.steer : undefined;
       if (next.waitForIdle && currentOptions.turnRunning || currentOptions.canDispatchDraft?.(next.draft) === false || currentOptions.connected === false || !currentOptions.canDispatch && !steer) { const paused = current.current.map(item => item.id === next.id ? { ...item, state: 'queued' as const } : item); update(paused); void save(paused); return; }
@@ -251,7 +251,7 @@ export function useCliMessageQueue(props: { webview?: boolean; scope?: string; m
     const pending = items.find(item => item.state === 'sending');
     if (!pending) return;
     const timer = setTimeout(() => {
-      const next = current.current.map(item => item.id === pending.id && item.state === 'sending' ? { ...item, state: 'uncertain' as const, error: 'Confirmation is taking longer than expected. Refresh before retrying; this message will not be sent again automatically.' } : item);
+      const next = current.current.map(item => item.id === pending.id && item.state === 'sending' ? { ...item, state: 'uncertain' as const, error: 'Delivery unconfirmed. Refresh before retrying. No automatic resend.' } : item);
       update(next); void save(next).finally(() => releaseInBackground.current());
     }, Math.max(65_000, chatUploadTimeoutMs(pending.draft.attachments)));
     return () => clearTimeout(timer);
@@ -396,7 +396,7 @@ export function useCliMessageQueue(props: { webview?: boolean; scope?: string; m
       update(next); setNotice('Saving message priority…');
       void save(next).catch(() => false).then(saved => {
         if (epoch !== generation.current || !current.current.some(item => item.id === id && item.state === 'queued')) return;
-        const failure = 'Message priority could not be saved. The message was kept and was not sent. Free storage before retrying.';
+        const failure = 'Priority not saved. Message kept and unsent. Free browser storage, then retry.';
         update(current.current.map(item => item.id === id ? { ...item, durable: saved, ...(!saved ? { state: 'failed' as const, error: failure } : {}) } : item));
         if (noticeVersion.current === noticeEpoch) setNotice(saved ? options.current.connected === false ? 'Message moved to the top. Waiting for connection.' : 'Message is first in line. It will send when this session can accept it.' : failure);
       });
@@ -418,7 +418,7 @@ export function useCliMessageQueue(props: { webview?: boolean; scope?: string; m
         props.feedback('This message is already queued or being sent. Review the conversation before retrying.');
         return duplicate.id;
       }
-      if (current.current.length >= CLI_MESSAGE_QUEUE_LIMIT || JSON.stringify([...current.current, draft]).length * 2 > MAX_CLI_MESSAGE_QUEUE_BYTES - 8192) { props.feedback('The local message queue is full. Send or remove queued messages before adding another. Your draft is kept.'); return; }
+      if (current.current.length >= CLI_MESSAGE_QUEUE_LIMIT || JSON.stringify([...current.current, draft]).length * 2 > MAX_CLI_MESSAGE_QUEUE_BYTES - 8192) { props.feedback('Queue full. Draft kept. Send or remove a queued message to make room.'); return; }
       const item: CliQueuedMessage = { id: crypto.randomUUID(), draft: structuredClone(normalized), state: 'queued', createdAt: Date.now(), seenIds: [], ...(steer || answers.size ? { steerRequested: true } : {}) };
       const next = [...current.current, item]; update(next);
       const epoch = generation.current;

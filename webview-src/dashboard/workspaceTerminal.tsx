@@ -277,7 +277,7 @@ export default function WorkspaceTerminal(props: {
             <strong>{current ? "Native terminal" : "Project terminal"}</strong>
             <p>
               {current
-                ? "VS Code’s public API cannot attach an existing terminal’s screen. Create a shared terminal to use the same interactive shell here and in VS Code."
+                ? "Create a shared terminal to use the same shell here and in VS Code."
                 : "Start a shell with prompts, colours, keyboard input and command history."}
             </p>
             <button
@@ -927,7 +927,7 @@ function TerminalScreen(props: {
           }
         >
           <p>
-            Input from this workspace will control the shared shell. Other workspaces can continue viewing its output.
+            This workspace will control the shell. Other workspaces can still view it.
           </p>
         </ModalShell>
       ) : null}

@@ -12,7 +12,7 @@ export function ClearLogsButton(props: { label: string; disabled?: boolean; onCl
       {renderRemoveIcon()}
     </button>
     <ModalShell open={confirming} title={`${props.label}?`} closeLabel="Cancel log clearing" className="dashboard-modal-compact" onClose={cancel}>
-      <p>Delete all recorded entries in this log? This cannot be undone. New activity will continue to be recorded.</p>
+      <p>Permanently delete current entries? Logging continues.</p>
       <footer class="dialog-actions">
         <button type="button" onClick={cancel}>Cancel</button>
         <button type="button" disabled={props.disabled} onClick={() => { setConfirming(false); props.onClear(); }}>Clear all</button>

@@ -227,9 +227,9 @@ export function BrowserNotifications(props: { passive?: boolean; workspace?:bool
     {feedbackView}{installFeedback}
     <button class="settings-action-btn browser-notification-help" type="button" aria-haspopup="dialog" onClick={() => setHelpOpen(true)}>Install &amp; offline help</button>
     <ModalShell open={helpOpen && props.settingsOpen === true} title="Install & offline help" closeLabel="Close install help" className="dashboard-modal-compact" onClose={() => setHelpOpen(false)}>
-      <p>Install Codex Manager to open the workspace from your apps or taskbar. On iPhone or iPad, use Safari Share → Add to Home Screen.</p>
-      <p>Live work needs a running host. Enable Always Active to keep it running after VS Code closes. Drafts stay saved while offline.</p>
-      <p>In the installed app, choose Keep on top in the conversation header to keep the workspace above other windows.</p>
+      <p>Open the installed app from your apps or taskbar. On iPhone or iPad, use Safari → Share → Add to Home Screen.</p>
+      <p>Enable Always Active to keep the host running after VS Code closes. Drafts stay saved offline.</p>
+      <p>Choose Keep on top in the conversation header.</p>
     </ModalShell>
   </div>;
 }

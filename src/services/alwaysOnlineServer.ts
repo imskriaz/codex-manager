@@ -367,14 +367,23 @@ export class AlwaysOnlineServer implements vscode.Disposable {
   private spawnPreparedRelay(prepared: PreparedRelay): void {
     const node = prepared.executable;
     this.childLaunchError = undefined;
+    // A VS Code window can itself have been launched from a standalone host,
+    // a test runner, or a shell with old Manager variables. Those values must
+    // not override the configuration prepared for this handoff.
+    const environment = { ...process.env };
+    for (const key of ["CODEX_MANAGER_BUILD_LAUNCH", "CODEX_MANAGER_BUILD_PREFLIGHT", "CODEX_MANAGER_HANDOFF", "CODEX_MANAGER_WORKSPACE_STORAGE"])
+      delete environment[key];
+    environment["CODEX_MANAGER_CONFIG_PATH"] = prepared.configPath;
+    environment["CODEX_MANAGER_STORAGE_ROOT"] = path.dirname(prepared.configPath);
+    environment["CODEX_MANAGER_PORT"] = String(prepared.port);
+    environment["CODEX_MANAGER_ADMIN_TOKEN"] = prepared.adminToken;
+    environment["CODEX_MANAGER_PID_FILE"] = prepared.pidPath;
+    if (prepared.mode === "node") environment["CODEX_MANAGER_HANDOFF"] = "1";
     this.child = spawn(node, [prepared.scriptTarget, ...(prepared.launchArgs ?? [])], {
       detached: true,
       stdio: "ignore",
       windowsHide: true,
-      env: {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: node === process.execPath ? "1" : process.env["ELECTRON_RUN_AS_NODE"]
-      }
+      env: { ...environment, ELECTRON_RUN_AS_NODE: node === process.execPath ? "1" : process.env["ELECTRON_RUN_AS_NODE"] }
     });
     recordPersistentEvent("info", "node-host", "Background host handoff requested", { mode: prepared.mode, pid: this.child.pid, executable: node });
     void recordHostLifecycle(this.context, 'handoff-requested').catch(error => console.warn('[codexManager] handoff close marker could not be saved', error));

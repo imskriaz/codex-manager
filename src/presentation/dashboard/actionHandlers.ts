@@ -17,7 +17,7 @@ import { readNativeCodexSessionRunning } from "../../services/codexNativeSession
 import { chatAttachmentPreviews, prepareChatInput } from '../../domain/chatAttachments';
 import { browseWorkspaceFolders, createWorkspaceFolder, createWorkspaceProject, readWorkspaceProjects, renameWorkspaceProject, removeWorkspaceProject } from '../../services/workspaceProjects';
 import { moveProjectTask, startProjectTaskSession } from '../../services/projectTaskMovement';
-import { clearPersistentLogs, exportPersistentLogs } from "../../utils/persistentLog";
+import { clearPersistentLogs, exportPersistentLogs, recordPersistentEvent } from "../../utils/persistentLog";
 import { dismissMaintenanceProject, getMaintenanceJob, readMaintenancePage, inspectMaintenanceStorage, previewMaintenance, runMaintenance } from "../../services/maintenance";
 import { reopenCodexUi } from "../../services/codexUiRecovery";
 import { resumeCodexSessionWork } from "../../services/codexSessionRecovery";
@@ -470,7 +470,7 @@ async function runDashboardAction(
       if (!payload?.apiAccount) throw new Error('Enter the API account details.');
       const saved = await saveValidatedApiAccount(payload.apiAccount, payload.apiAccountId, payload.apiAccountRevision);
       ctx.schedulePublishState();
-      return { apiAccountSaved: { id: saved.id }, notice: { level: 'info', message: `Key verified and saved ${saved.name}. The first account for this provider is selected automatically; use Select to switch accounts.` } };
+      return { apiAccountSaved: { id: saved.id }, notice: { level: 'info', message: `Verified and saved ${saved.name}. Use Select to switch accounts.` } };
     }
     case "teamSettingsRequest": {
       if (ctx.hostKind === "browser" || (payload?.targetDeviceId && payload.targetDeviceId !== "local")) throw new Error("Manage Team settings on this system in VS Code or its authenticated browser dashboard.");
@@ -636,7 +636,7 @@ async function runDashboardAction(
       const apiAccounts = await importCurrentApiAccounts(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath);
       if (apiAccounts.length) {
         ctx.schedulePublishState();
-        return { notice: { level: 'info', message: `Imported ${apiAccounts.length} API account${apiAccounts.length === 1 ? '' : 's'}: ${apiAccounts.map(account => account.name).join(', ')}. The first account for each provider is selected automatically; use Select to switch accounts. Refresh verifies the key.` } };
+        return { notice: { level: 'info', message: `Imported ${apiAccounts.length} API account${apiAccounts.length === 1 ? '' : 's'}: ${apiAccounts.map(account => account.name).join(', ')}. Use Select to switch and Refresh to verify keys.` } };
       }
       if (ctx.hostKind === "browser") {
         const imported = await ctx.repo.importCurrentAuth();
@@ -826,7 +826,7 @@ async function runDashboardAction(
           notice: {
             level: payload.enabled ? ("warning" as const) : ("info" as const),
             message: payload.enabled
-              ? "Rescue override enabled on this PC. Automation resumed for enabled accounts and quota refresh started; foreign-PC claims are warning-only."
+              ? "Rescue enabled. Automation resumed and quotas are refreshing. Foreign claims show warnings."
               : "Rescue override disabled. The synchronized registry is enforced again."
           }
         };
@@ -1027,7 +1027,7 @@ async function runDashboardAction(
             selectedAccountId: currentAccount.id,
             notice: {
               level: "info" as const,
-              message: `${currentAccount.email} is already active.${held ? " Auto Switch is locked for 15 minutes. Unlock it from More to resume earlier." : ""}${reloadNeeded ? reloadScheduled ? " Reloading Codex…" : " Reload VS Code to apply this account." : ""}`
+              message: `${currentAccount.email} is already active.${held ? " Auto Switch paused for 15 min. Unlock in More." : ""}${reloadNeeded ? reloadScheduled ? " Reloading Codex…" : " Reload VS Code to apply this account." : ""}`
             },
             reloadScheduled
           };
@@ -1056,7 +1056,7 @@ async function runDashboardAction(
           selectedAccountId: currentAccount.id,
           notice: {
             level: "info" as const,
-            message: `Switched to ${currentAccount.email}.${held ? " Auto Switch is locked for 15 minutes. Unlock it from More to resume earlier." : ""}${rescueEnabledForSwitch && !held ? " Rescue override is enabled on this PC; automation resumed for enabled accounts." : ""}${reloadRequired ? reloadScheduled ? " Reloading Codex…" : " Reload VS Code to apply this account." : ""}`
+            message: `Switched to ${currentAccount.email}.${held ? " Auto Switch paused for 15 min. Unlock in More." : ""}${rescueEnabledForSwitch && !held ? " Rescue enabled. Automation resumed." : ""}${reloadRequired ? reloadScheduled ? " Reloading Codex…" : " Reload VS Code to apply this account." : ""}`
           },
           reloadScheduled
         };
@@ -1081,7 +1081,7 @@ async function runDashboardAction(
           return {
             notice: {
               level: "info" as const,
-              message: `${result.status === "already-active" ? `${result.account.email} is already active.` : `Switched to ${result.account.email}.`}${held ? " Auto Switch is locked for 15 minutes. Unlock it from More to resume earlier." : ""}${rescueEnabledForSwitch && !held ? " Rescue override is enabled; automation resumed for enabled accounts." : ""}${reloadRequired ? reloadScheduled ? " Reloading Codex…" : " Reload VS Code to apply this account." : ""}`
+              message: `${result.status === "already-active" ? `${result.account.email} is already active.` : `Switched to ${result.account.email}.`}${held ? " Auto Switch paused for 15 min. Unlock in More." : ""}${rescueEnabledForSwitch && !held ? " Rescue enabled. Automation resumed." : ""}${reloadRequired ? reloadScheduled ? " Reloading Codex…" : " Reload VS Code to apply this account." : ""}`
             },
             reloadScheduled
           };
@@ -2364,7 +2364,7 @@ async function handleGetCodexCliSessionMessages(sessionId: string | undefined, r
   if (!cliSession) {
     const store = getSqliteStateStore();
     if (store && isConfirmedSessionDeleted(store, home, sessionId)) return { cliSessionDeleted: true as const };
-    throw new Error("Conversation history is temporarily unavailable. Saved messages were kept. Retry when the original storage is available.");
+    throw new Error("Saved messages are safe. Retry when the original storage is available.");
   }
   if (
     requestedProjectPath?.trim() &&
@@ -2400,7 +2400,7 @@ async function handleSendCodexCliSessionMessage(payload: DashboardActionPayload 
     if (payload.model && currentSession.model && payload.model !== currentSession.model)
       throw new Error('Stop the active turn before changing model or provider. Your message was not sent.');
     if (!currentSession.steerTurnId && currentSession.sessionSurface === 'desktop')
-      throw new Error('The active ChatGPT desktop turn could not be reached. Your follow-up was not sent. Refresh the conversation, or finish the turn in ChatGPT and reopen it using Codex Manager: Open Connected ChatGPT Desktop on Windows.');
+      throw new Error('Follow-up unsent. Refresh the chat or finish the turn in ChatGPT, then use Open Connected ChatGPT Desktop.');
     if (!currentSession.steerTurnId)
       throw new Error(`This session has an active writer${currentSession.runningBy ? ` in ${currentSession.runningBy}` : ""}. The active turn cannot accept a follow-up yet.`);
     return handleSteerCodexCliSessionTurn({ ...payload, expectedTurnId: currentSession.steerTurnId });
@@ -2433,7 +2433,8 @@ async function handleSendCodexCliSessionMessage(payload: DashboardActionPayload 
   try {
     cliSessionMessages = await waitWithin(readCodexCliSessionMessages(payload.sessionId), 500, "Conversation history is still loading");
   } catch (error) {
-    notice = { level: "warning", message: `Codex completed the turn, but conversation history could not refresh: ${toFailureMessage(error)}. Refresh the chat; do not resend the message.` };
+    recordPersistentEvent("warning", "dashboard", "Conversation history refresh failed after turn completion", undefined, error);
+    notice = { level: "warning", message: "Turn complete. Refresh the chat to see the reply." };
   }
   const visibleSession = {
     ...currentSession,
@@ -2689,7 +2690,8 @@ async function refreshSessionListAfterMutation() {
   try {
     return { cliSessions: await waitWithin(readCodexCliSessions(undefined, undefined, true), 500, "Session discovery is still pending") };
   } catch (error) {
-    return { notice: { level: "warning" as const, message: `The session action completed, but the session list could not refresh: ${toFailureMessage(error)}. Refresh the list before retrying the action.` } };
+    recordPersistentEvent("warning", "dashboard", "Session list refresh failed after a completed action", undefined, error);
+    return { notice: { level: "warning" as const, message: "Action complete. Refresh the session list to see it." } };
   }
 }
 

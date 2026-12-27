@@ -5,6 +5,7 @@ export type ReloadProgress = DashboardHostReload & { disconnected?: boolean; rec
 export type Reloads = Record<string, ReloadProgress>;
 export type HostStatus = Extract<DashboardHostMessage, { type: 'dashboard:host-status' }>;
 export type ConnectionStage = HostStatus['stage'] | 'system-offline' | 'reloading' | 'reload-slow' | 'reload-failed' | 'reload-cancelled';
+export const CONNECTION_NOTICE_GRACE_MS = 3_000;
 
 export function receiveReload(current: Reloads, message: DashboardHostReload, now = Date.now()): Reloads {
   if (!isDashboardHostReload(message, now)) return current;
@@ -38,12 +39,12 @@ export function reloadStage(reload: ReloadProgress, now: number): ConnectionStag
 
 export function connectionCopy(stage: ConnectionStage, system = 'Selected system', transition?: string) {
   switch (stage) {
-    case 'offline': return { title: 'Offline', detail: 'Retrying automatically' };
+    case 'offline': return { title: 'Offline · Retrying', detail: '' };
     case 'system-offline': return { title: 'System offline', detail: `Open Codex Manager on ${system}.` };
-    case 'reloading': return { title: transition ? 'Switching accounts · reloading' : 'Reloading VS Code', detail: `${transition ? `${transition} ` : ''}A brief disconnect is expected. We’ll reconnect automatically.` };
-    case 'reload-slow': return { title: 'Reload is taking longer than expected', detail: `${transition ? `${transition} ` : ''}The system has not reconnected after 90 seconds. Check VS Code there, then check the connection again. The account switch will not be repeated.` };
-    case 'reload-failed': return { title: 'VS Code could not reload', detail: `${transition ? `${transition} ` : ''}Run Developer: Reload Window on that system to finish applying the change. Check the current account before switching again.` };
-    case 'reload-cancelled': return { title: 'Automatic reload was cancelled', detail: 'Automatic reload is disabled. Reload VS Code on that system to apply the pending account change.' };
+    case 'reloading': return { title: transition ? 'Switching accounts · reloading' : 'Reloading VS Code', detail: `${transition ? `${transition} ` : ''}Reconnecting automatically.` };
+    case 'reload-slow': return { title: 'Reload still pending', detail: `${transition ? `${transition} ` : ''}Still offline after 90 seconds. Check VS Code on that system, then check the connection again.` };
+    case 'reload-failed': return { title: 'VS Code could not reload', detail: `${transition ? `${transition} ` : ''}Run Developer: Reload Window on that system. Check the active account before switching again.` };
+    case 'reload-cancelled': return { title: 'Automatic reload was cancelled', detail: 'Reload VS Code on that system to apply the account change.' };
     case 'degraded': return { title: 'Connection degraded', detail: 'Saved data may be stale. Retrying live updates.' };
     case 'connecting': return { title: 'Connecting', detail: 'Waiting for the dashboard host.' };
     case 'reconnecting': return { title: 'Reconnecting', detail: 'Restoring live updates.' };

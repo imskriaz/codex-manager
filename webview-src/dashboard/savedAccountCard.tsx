@@ -687,7 +687,7 @@ export function SavedAccountCard(props: {
                         )}
                         <span>{tokenRefreshLabel}</span>
                       </button>}
-                      {nativeProvider ? null : <button type="button" role="menuitemcheckbox" aria-checked={account.autoResetAllowed === true} title="Allow automatic resets for this account. Global Auto Reset never resets accounts without this permission. Requires Auto Switch." onClick={() => { setActionsOpen(false); onAction('setAccountAutoResetAllowed', account.id, { autoResetAllowed: !account.autoResetAllowed }); }}><span class={`saved-menu-check ${account.autoResetAllowed ? 'is-checked' : ''}`} aria-hidden="true">{account.autoResetAllowed ? '✓' : '○'}</span><span>Allow auto reset</span></button>}
+                      {nativeProvider ? null : <button type="button" role="menuitemcheckbox" aria-checked={account.autoResetAllowed === true} title="Allow Auto Reset for this account. Requires Auto Switch." onClick={() => { setActionsOpen(false); onAction('setAccountAutoResetAllowed', account.id, { autoResetAllowed: !account.autoResetAllowed }); }}><span class={`saved-menu-check ${account.autoResetAllowed ? 'is-checked' : ''}`} aria-hidden="true">{account.autoResetAllowed ? '✓' : '○'}</span><span>Allow auto reset</span></button>}
                       <button
                         type="button"
                         disabled={props.detailsPending || firstSignIn}
@@ -961,7 +961,7 @@ export function SavedAccountCard(props: {
                             )}
                             <span>{tokenRefreshLabel}</span>
                           </button>}
-                          {nativeProvider ? null : <button type="button" role="menuitemcheckbox" aria-checked={account.autoResetAllowed === true} title="Allow automatic resets for this account. Global Auto Reset never resets accounts without this permission. Requires Auto Switch." onClick={() => { setActionsOpen(false); onAction('setAccountAutoResetAllowed', account.id, { autoResetAllowed: !account.autoResetAllowed }); }}><span class={`saved-menu-check ${account.autoResetAllowed ? 'is-checked' : ''}`} aria-hidden="true">{account.autoResetAllowed ? '✓' : '○'}</span><span>Allow auto reset</span></button>}
+                          {nativeProvider ? null : <button type="button" role="menuitemcheckbox" aria-checked={account.autoResetAllowed === true} title="Allow Auto Reset for this account. Requires Auto Switch." onClick={() => { setActionsOpen(false); onAction('setAccountAutoResetAllowed', account.id, { autoResetAllowed: !account.autoResetAllowed }); }}><span class={`saved-menu-check ${account.autoResetAllowed ? 'is-checked' : ''}`} aria-hidden="true">{account.autoResetAllowed ? '✓' : '○'}</span><span>Allow auto reset</span></button>}
                           <button
                             type="button"
                             disabled={props.detailsPending || firstSignIn}

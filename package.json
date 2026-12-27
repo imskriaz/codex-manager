@@ -2,7 +2,7 @@
   "name": "codex-manager",
   "displayName": "Codex Manager",
   "description": "Run standalone or in VS Code. Manage Codex, Claude, and Antigravity sessions, accounts, quota, Auto Resume, tasks, files, Git, terminals, browser tools, and connected PCs.",
-  "version": "4.1.1",
+  "version": "4.1.2",
   "publisher": "imskriaz",
   "preview": false,
   "icon": "media/product-icons/codex-openai.png",
@@ -86,7 +86,7 @@
           "maximum": 90,
           "multipleOf": 1,
           "default": 30,
-          "markdownDescription": "Legacy setting retained for compatibility. Verified VS Code usage is kept in SQLite across account removal; chart queries load only the selected date window."
+          "markdownDescription": "Legacy setting. Verified VS Code usage stays in SQLite after account removal. Charts load the selected dates."
         },
         "codexManager.dailyTokenUsageIntervalMinutes": {
           "type": "number",
@@ -121,19 +121,19 @@
           "type": "boolean",
           "default": false,
           "scope": "machine",
-          "markdownDescription": "Enable the optional Codex session module. Use Settings > Workspace > Session modules > Codex to verify an existing runtime or download it separately before enabling."
+          "markdownDescription": "Verify or download Codex in Settings > Workspace > Session modules before enabling."
         },
         "codexManager.claudeModuleEnabled": {
           "type": "boolean",
           "default": false,
           "scope": "machine",
-          "markdownDescription": "Enable the optional Claude session module. Use Settings > Workspace > Session modules > Claude to verify an existing runtime or download it separately before enabling."
+          "markdownDescription": "Verify or download Claude in Settings > Workspace > Session modules before enabling."
         },
         "codexManager.antigravityModuleEnabled": {
           "type": "boolean",
           "default": false,
           "scope": "application",
-          "markdownDescription": "Enable the optional Google Antigravity session module. Use Settings > Workspace > Session modules > Antigravity to verify an installed `agy` CLI before enabling."
+          "markdownDescription": "Verify the installed `agy` CLI in Settings > Workspace > Session modules before enabling."
         },
         "codexManager.cliIntegrationEnabled": {
           "type": "boolean",
@@ -151,7 +151,7 @@
           "type": "boolean",
           "default": false,
           "scope": "machine",
-          "markdownDescription": "Register Codex Manager MCP for local Codex sessions in ChatGPT and the IDE, and for Claude Code and Antigravity when they are installed. Existing user-managed and disabled entries are preserved."
+          "markdownDescription": "Register Manager MCP for local Codex, Claude Code and Antigravity. Keep user-managed and disabled entries."
         },
         "codexManager.workspaceTextFileLimitMb": {
           "type": "number",
@@ -168,7 +168,7 @@
           "multipleOf": 1,
           "default": 100,
           "scope": "machine",
-          "markdownDescription": "Maximum size in MB for connected-folder files, saved workspace files, and Office documents. Chat uploads remain capped at 100 MB per message."
+          "markdownDescription": "Maximum MB for workspace files and Office documents. Chat uploads stay capped at 100 MB per message."
         },
         "codexManager.autoSwitchEnabled": {
           "type": "boolean",
@@ -181,7 +181,7 @@
           "maximum": 60,
           "default": 0,
           "scope": "machine",
-          "markdownDescription": "Minutes to wait after Auto Switch triggers before changing accounts. Zero switches without an added delay. Manual switching is immediate."
+          "markdownDescription": "Minutes to delay Auto Switch. Use 0 for no delay. Manual switches are immediate."
         },
         "codexManager.modelCapacityTagsEnabled": {
           "type": "boolean",
@@ -192,7 +192,7 @@
         "codexManager.modelCapacityAutoSwitchEnabled": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Switch to another verified account after consecutive terminal model-capacity failures. Respects Wait for running sessions. Standalone retries verified capacity interruptions with bounded backoff when Auto Resume permits. Requires Auto Switch."
+          "markdownDescription": "With Auto Switch on, switch accounts after repeated capacity failures. Respects Wait for running sessions. Auto Resume permits standalone retries."
         },
         "codexManager.modelCapacityFailureCount": {
           "type": "number",
@@ -233,7 +233,7 @@
             "standalone"
           ],
           "default": "original-first",
-          "markdownDescription": "Resume in the original runtime first. Use standalone after 5 seconds when the session is confirmed idle and unlocked, or choose standalone directly."
+          "markdownDescription": "Try the original runtime first. After 5 seconds, use standalone if the session is idle and unlocked. Or start in standalone."
         },
         "codexManager.standaloneQuotaFastResume": {
           "type": "boolean",
@@ -246,7 +246,7 @@
           "type": "boolean",
           "scope": "machine",
           "default": true,
-          "markdownDescription": "With Auto Switch on, continue eligible active goals while the host is running and recover unfinished parent chats after restart, using official Codex tabs in VS Code or private turns in standalone. Also permits bounded standalone capacity retries. Per-session overrides apply; paused goals stay paused."
+          "markdownDescription": "With Auto Switch on, continue active goals and recover unfinished parent chats after restart. Allows bounded standalone capacity retries. Respects session overrides and paused goals."
         },
         "codexManager.crossWindowAccountModeEnabled": {
           "type": "boolean",
@@ -476,7 +476,7 @@
           "minimum": 1,
           "maximum": 365,
           "scope": "machine",
-          "markdownDescription": "Number of days to retain deleted User Workspace conversations and session files for support before permanent cleanup."
+          "markdownDescription": "Days to keep deleted User Workspace chats and files for support before cleanup."
         },
         "codexManager.officeDefaultModel": {
           "type": "string",
@@ -536,13 +536,13 @@
             "searchDomains": []
           },
           "scope": "machine",
-          "markdownDescription": "Optional User Workspace renderer, isolated execution service and web-search credentials. Configure in master workspace settings. Keys stay on this host."
+          "markdownDescription": "Optional User Workspace rendering, script runtime and search credentials. Configure in Master workspace settings. Keys stay on this host."
         },
         "codexManager.codexFallbackModelIds": {
           "type": "string",
           "default": "gpt-6.2-sol\ngpt-6.2-astra\ngpt-6.1-terra\ngpt-6.1-sol\ngpt-6-astra\ngpt-6-sol\ngpt-6-luna",
           "scope": "machine",
-          "markdownDescription": "Editable Codex fallback model IDs, one per line, used when live discovery is unavailable. Successful live discovery replaces this list with the models actually returned. Save an empty list to clear every fallback; Load models rebuilds it. Fallback entries do not confirm account access."
+          "markdownDescription": "One fallback model ID per line. Live discovery replaces this list. Save blank to clear, or use Load models to rebuild. Test to verify account access."
         }
       }
     },

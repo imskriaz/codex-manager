@@ -2,6 +2,7 @@ import { createContext } from 'preact';
 import { createPortal } from 'preact/compat';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { createDashboardToastController, type DashboardToast, type DashboardLocalNotice } from './toast';
+import { shortenNotificationText } from '../../src/domain/dashboard/notificationText';
 
 export const DashboardToastContext = createContext<(notice: DashboardLocalNotice, showInfo?: boolean) => void>(() => {});
 
@@ -20,14 +21,15 @@ export function useDashboardToast() {
 export function DashboardToastView({ notice, onDismiss, kind }: {
   notice?: DashboardLocalNotice & { id?: number | string; actionError?: string };
   onDismiss: () => void;
-  kind?: 'session-request';
+  kind?: 'session-request' | 'connection';
 }) {
   if (!notice) return null;
   const action = notice.toastAction;
+  const message = shortenNotificationText(notice.message);
   return createPortal(
     <div class="dashboard-notice-stack" aria-label="Notifications" aria-live="polite">
       <div key={notice.id} class={`dashboard-notice is-${notice.level}${action ? ' has-action' : ''}`} data-kind={kind} role={notice.level === 'error' ? 'alert' : 'status'}>
-        <span>{notice.message}{notice.actionError ? <small class="dashboard-notice-action-error" role="alert">{notice.actionError}</small> : null}</span>
+        <span title={message !== notice.message ? notice.message : undefined}>{message}{notice.actionError ? <small class="dashboard-notice-action-error" role="alert">{notice.actionError}</small> : null}</span>
         {action ? <button type="button" class="dashboard-toast-action" disabled={action.disabled} onClick={action.run}>{action.label}</button> : null}
         <button type="button" aria-label="Dismiss notification" onClick={onDismiss}>×</button>
       </div>

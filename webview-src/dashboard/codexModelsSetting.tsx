@@ -67,8 +67,8 @@ export function CodexModelsSetting(props: { saved?: string; connected: boolean; 
     } finally { if (!active.signal.aborted) setBusy(false); }
   };
   return <section class="settings-block settings-block-wide codex-models-setting" aria-label="Codex fallback models">
-    <div class="settings-block-head"><h3 class="settings-block-title">Codex fallback models</h3><p class="settings-block-sub">Load models adds discovered and current bundled models while preserving saved entries and unsaved edits. Background discovery never rewrites this list. Current bundled models and this saved list supplement discovery. Added models have unverified account access; test them before use. Clear and save to remove saved entries, or load models to rebuild the saved list.</p></div>
-    <p class="settings-note">Fallback entries do not confirm account access. The test button sends a small request using the selected host’s account and consumes a small amount of usage.</p>
+    <div class="settings-block-head"><h3 class="settings-block-title">Codex fallback models</h3><p class="settings-block-sub">Load models adds discovered and bundled models while keeping your edits. Clear and save to remove saved entries.</p></div>
+    <p class="settings-note">Use Test to check access. It consumes a small amount of usage on the selected host’s account.</p>
     <fieldset disabled={busy}>
       {ids.map((id, index) => <div class="codex-model-entry" key={index}>
         <div class="codex-model-row"><input class="settings-text-input" aria-label={`Fallback model ${index + 1}`} value={id} maxLength={128} spellcheck={false} onInput={event => change(ids.map((value, i) => i === index ? event.currentTarget.value : value))} />

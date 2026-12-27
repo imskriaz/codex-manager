@@ -6,21 +6,37 @@ export async function checkConnectionBannerUi(page, { origin, parentId, width, o
   await page.goto(origin);
   await page.locator('.hero').waitFor();
   const notice = page.locator('.dashboard-notice');
-  for (const [stage, title, detail, expectedDetail] of [
-    ['unreachable', 'Host unreachable', 'The dashboard returned HTTP 530.', 'HTTP 530'],
-    ['offline', 'Offline', undefined, 'Retrying automatically']
+  const hostStatus = (stage, detail) => page.evaluate(({ stage, detail }) => window.dispatchEvent(new MessageEvent('message', {
+    data: { type: 'dashboard:host-status', stage, detail }
+  })), { stage, detail });
+  await page.clock.install();
+  for (const [stage, title, detail] of [
+    ['unreachable', 'Host unreachable', 'The dashboard returned HTTP 530.'],
+    ['offline', 'Offline · Retrying', undefined]
   ]) {
-    await page.evaluate(({ stage, detail }) => window.dispatchEvent(new MessageEvent('message', {
-      data: { type: 'dashboard:host-status', stage, detail }
-    })), { stage, detail });
-    await notice.getByText(new RegExp(`${title}.*${expectedDetail}`)).waitFor();
+    await hostStatus(stage, detail);
+    await page.clock.runFor(1_500);
+    assert.equal(await notice.count(), 0, 'A brief outage does not show a notice');
+    await hostStatus('live');
+    await page.clock.runFor(2_000);
+    assert.equal(await notice.count(), 0, 'Recovery cancels the pending notice');
+    await hostStatus(stage, detail);
+    await page.clock.runFor(3_050);
+    await notice.getByText(title, { exact: true }).waitFor();
     assert.ok(await notice.getByRole('button', { name: 'Reload dashboard' }).isEnabled());
+    assert.ok(await notice.locator('span').evaluate(text => {
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      return range.getClientRects().length === 1 && text.scrollWidth <= text.clientWidth;
+    }), 'The full connection message fits on one line');
     const bounds = await notice.boundingBox();
     assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width, 'Notice fits the viewport');
     assert.ok(bounds.y <= 20, 'Connection feedback uses the top toast');
     assert.equal(await notice.count(), 1);
     assert.equal(await page.locator('.dashboard-connection-recovery, .dashboard-connection-banner, .browser-notification-offer').count(), 0);
     await notice.screenshot({ path: path.join(output, `account-connection-${stage}-${width}.png`) });
+    await hostStatus('live');
+    await notice.waitFor({ state: 'hidden' });
   }
   await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', {
     data: { type: 'dashboard:host-status', stage: 'live' }
@@ -52,6 +68,37 @@ export async function checkConnectionBannerUi(page, { origin, parentId, width, o
   await page.keyboard.press('Escape');
   const menu = page.getByRole('button', { name: 'Session actions', exact: true });
   const reload = page.getByRole('menuitem', { name: 'Reload conversation', exact: true });
+  let failEmailRead = true;
+  const emailRoute = '**/api/email/preferences';
+  const emailResponse = route => route.request().method() === 'POST' || failEmailRead
+    ? route.fulfill({ status: 502, body: 'Bad gateway' })
+    : route.fulfill({ json: { preferences: { address: '', revision: 'fixture', enabled: false, ready: true, needsAnswer: false, failed: false, includeResult: false }, watches: [], available: true } });
+  await page.route(emailRoute, emailResponse);
+  const emailRead = page.waitForResponse(response => response.url().endsWith('/api/email/preferences') && response.status() === 502);
+  await menu.click();
+  await emailRead;
+  await page.clock.runFor(100);
+  const email = page.getByRole('menuitemcheckbox', { name: 'Email me when ready', exact: true });
+  assert.equal(await email.isDisabled(), true);
+  assert.equal(await page.getByText(/HTTP 502/).count(), 0, 'A background email check never shows a duplicate notice');
+  await menu.click();
+  failEmailRead = false;
+  await menu.click();
+  await page.waitForFunction(() => !document.querySelector('[role="menuitemcheckbox"]:disabled') && !!document.querySelector('[role="menuitemcheckbox"]'));
+  await email.click();
+  await notice.getByText(/HTTP 502/).waitFor();
+  assert.equal(await page.getByRole('alert').filter({ hasText: 'HTTP 502' }).count(), 1, 'An explicit change gets one shared error');
+  await notice.getByRole('button', { name: 'Dismiss notification' }).click();
+  await page.unroute(emailRoute, emailResponse);
+  const longWarning = 'Quota recovery paused after 3 tries. Check the chat before resuming. ' + 'Extra diagnostics remain in System Log. '.repeat(8);
+  await page.evaluate(message => window.dispatchEvent(new MessageEvent('message', {
+    data: { type: 'dashboard:notice', level: 'warning', message }
+  })), longWarning);
+  const compactText = notice.locator('span');
+  await compactText.getByText(/Quota recovery paused/).waitFor();
+  assert.ok(Array.from(await compactText.innerText()).length <= 112);
+  assert.equal(await compactText.getAttribute('title'), longWarning);
+  await notice.getByRole('button', { name: 'Dismiss notification' }).click();
   for (const stage of ['unreachable', 'offline']) {
     await page.evaluate(stage => window.dispatchEvent(new MessageEvent('message', {
       data: { type: 'dashboard:host-status', stage }
@@ -59,10 +106,10 @@ export async function checkConnectionBannerUi(page, { origin, parentId, width, o
     await notice.getByText(stage === 'offline' ? /Offline/ : /Host unreachable/).waitFor();
     assert.equal(await notice.count(), 1, 'Workspace shows one connection notice');
     assert.equal(await page.locator('.cli-conversation-actions > button[aria-label="Reload conversation"]').count(), 0);
-    await menu.click();
+    await menu.press('Enter');
     assert.equal(await reload.count(), 0, 'Session actions has no conversation reload');
     assert.ok(await page.getByRole('menuitem', { name: 'Copy link', exact: true }).isVisible(), 'Other session actions remain available');
-    await menu.click();
+    await menu.press('Enter');
     await page.screenshot({ path: path.join(output, `connection-${stage}-${width}.png`) });
   }
   await notice.getByRole('button', { name: 'Dismiss notification' }).click();

@@ -29,17 +29,24 @@ try {
       await page.waitForFunction(() => window.__toastSockets.some(socket => socket.readyState === WebSocket.OPEN));
       const rail = page.getByRole('button', { name: 'Show sessions sidebar', exact: true });
       if (await rail.isVisible()) await rail.click();
-      await page.getByRole('button', { name: 'Open account center', exact: true }).click();
-      await page.locator('.workspace-accounts').waitFor();
+      await page.getByRole('button', { name: 'Account menu', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Open account center', exact: true }).click();
+      await page.locator('.workspace-dashboard').waitFor();
       await context.setOffline(true);
       await page.evaluate(() => window.__toastSockets.forEach(socket => socket.close()));
-      const banner = page.locator('.dashboard-notice-stack > .dashboard-connection-banner');
+      const banner = page.locator('.dashboard-notice[data-kind="connection"]');
+      assert.equal(await banner.count(), 0, 'A new disconnect stays hidden during the grace period');
       await banner.waitFor({ timeout: 45000 });
+      assert.ok(await banner.locator('span').evaluate(text => {
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        return range.getClientRects().length === 1 && text.scrollWidth <= text.clientWidth;
+      }), 'The full connection message fits on one line');
       await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', {
         data: { type: 'dashboard:notice', level: 'error', message: 'Dashboard action failed (502): a longer message that must fit within two compact lines.' }
       })));
       await page.locator('.dashboard-notice-stack .dashboard-notice').waitFor();
-      const toast = page.locator('.dashboard-notice-stack .dashboard-notice');
+      const toast = page.locator('.dashboard-notice.is-error');
       assert.equal(await banner.count(), 0, 'An action error replaces the connection banner');
       assert.equal(await page.locator('.dashboard-notice-stack > *').count(), 1, 'Only one notification is visible');
       const bounds = await toast.evaluate(element => {

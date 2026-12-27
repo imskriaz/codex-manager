@@ -2,6 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import type { EmailPreferences, PublicSmtpConfig } from '../../src/services/emailNotifications';
 import { request } from './teamSettingsRequest';
 import { ModalShell } from './primitives';
+import { useDashboardNotice } from './toastView';
 
 type EmailState = { preferences: EmailPreferences; watches: string[]; available: boolean; status?: { state: string; at: number; error?: string } };
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'Email settings could not be confirmed. Refresh and retry.';
@@ -104,24 +105,33 @@ export function EmailSettings({ master = false }: { master?: boolean }) {
   </section>;
 }
 
-export function useSessionEmailWatch(sessionKey?: string, onToggle?: () => void) {
-  const [enabled, setEnabled] = useState(false), [ready, setReady] = useState(false), [busy, setBusy] = useState(false), [feedback, setFeedback] = useState(''), [failed, setFailed] = useState(false);
+export function useSessionEmailWatch(sessionKey: string | undefined, menuOpen: boolean, onToggle: () => void) {
+  const notify = useDashboardNotice();
+  const [enabled, setEnabled] = useState(false), [ready, setReady] = useState(false), [busy, setBusy] = useState(false);
   useEffect(() => {
-    let active = true; setReady(false); setFeedback(''); setEnabled(false);
-    if (!sessionKey) return;
-    void requestEmailPreferences().then(value => { if (active) { setEnabled(value.watches.includes(sessionKey)); setReady(true); } }).catch(error => { if (active) { setReady(true); setFailed(true); setFeedback(errorText(error)); } });
+    if (!sessionKey || !menuOpen || busy) return;
+    let active = true;
+    setReady(false);
+    void requestEmailPreferences().then(value => {
+      if (active) { setEnabled(value.watches.includes(sessionKey)); setReady(true); }
+    }, () => { if (active) setReady(false); });
     return () => { active = false; };
-  }, [sessionKey]);
+  }, [sessionKey, menuOpen, busy]);
   const toggle = async () => {
-    if (!sessionKey || busy) return;
-    onToggle?.();
-    setBusy(true); setFailed(false); setFeedback('Saving email preference…');
-    try { const value = await requestEmailPreferences('POST', { sessionKey, enabled: !enabled }); setEnabled(value.watches.includes(sessionKey)); setFeedback(value.available ? enabled ? 'Session email turned off.' : 'You’ll receive an email when this session is ready.' : 'Preference saved. Email delivery is off; ask the administrator to enable SMTP.'); }
-    catch (error) { setFailed(true); setFeedback(errorText(error)); }
+    if (!sessionKey || !ready || busy) return;
+    onToggle();
+    setBusy(true);
+    try {
+      const value = await requestEmailPreferences('POST', { sessionKey, enabled: !enabled });
+      const watching = value.watches.includes(sessionKey);
+      setEnabled(watching);
+      notify(watching && !value.available
+        ? { level: 'warning', message: 'Preference saved. Ask your administrator to enable email.' }
+        : { level: 'info', message: watching ? 'Session email on.' : 'Session email off.' }, true);
+    } catch (error) {
+      notify({ level: 'error', message: errorText(error) });
+    }
     finally { setBusy(false); }
   };
-  return {
-    menuItem: sessionKey ? <button type="button" role="menuitemcheckbox" aria-checked={enabled} aria-busy={busy} disabled={!ready || busy} onClick={() => void toggle()}><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m4 7 8 6 8-6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Email me when ready{enabled ? ' (on)' : ''}</button> : null,
-    feedback: sessionKey && feedback ? <span class="session-email-watch"><span class="session-email-feedback" role={failed ? 'alert' : 'status'}>{feedback}<button type="button" aria-label="Dismiss email notice" onClick={() => setFeedback('')}>×</button></span></span> : null
-  };
+  return sessionKey ? <button type="button" role="menuitemcheckbox" aria-checked={ready && enabled} aria-busy={busy} disabled={!ready || busy} onClick={() => void toggle()}><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m4 7 8 6 8-6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Email me when ready{ready && enabled ? ' (on)' : ''}</button> : null;
 }

@@ -174,7 +174,7 @@ it('bounds deferred quota selection without replaying the rejected turn', async 
   expect(select).toHaveBeenCalledTimes(4);
   expect(mocks.resume).not.toHaveBeenCalled();
   expect(saved.get('codexManager.quotaRecovery:test-home')).toBe(true);
-  expect(mocks.notice).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('switching paused after 3 attempts') }));
+  expect(mocks.notice).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('switching paused after 3 tries') }));
 });
 
 it('retries deferred account selection with Auto Resume off without continuing the session', async () => {
@@ -605,7 +605,7 @@ it('backs off repeated rejection, stops after three attempts, and retries with a
   expect(mocks.resume).toHaveBeenCalledTimes(2);
   await vi.advanceTimersByTimeAsync(10_000);
   expect(mocks.resume).toHaveBeenCalledTimes(3);
-  expect(mocks.notice).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('paused after 3 attempts') }));
+  expect(mocks.notice).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('paused after 3 tries') }));
   expect(saved.get('codexManager.quotaRecovery:test-home')).toBe(true);
   await vi.advanceTimersByTimeAsync(120_000);
   expect(mocks.resume).toHaveBeenCalledTimes(3);
@@ -637,7 +637,7 @@ it('bounds quota failures arriving after accepted recovery and resets after conf
     expect(mocks.resume).toHaveBeenCalledTimes(Math.min(attempt + 1, 3));
   }
   expect(saved.get('codexManager.quotaRecovery:test-home')).toBe(true);
-  expect(mocks.notice).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('paused after 3 attempts') }));
+  expect(mocks.notice).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('paused after 3 tries') }));
   await vi.advanceTimersByTimeAsync(120_000);
   expect(mocks.resume).toHaveBeenCalledTimes(3);
   vi.mocked(readRecordedSessionAccount).mockReturnValue('older-account');

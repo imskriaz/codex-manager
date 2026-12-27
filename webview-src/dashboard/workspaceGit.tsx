@@ -369,7 +369,7 @@ export function WorkspaceGit(props: {
                 confirm({
                   title: "Abort merge?",
                   description:
-                    "Git will attempt to restore the state before the active merge. Save any work made during conflict resolution first.",
+                    "Save your conflict edits first. Git will try to restore the pre-merge state.",
                   request: { operation: "abortMerge" }
                 })
               }
@@ -415,7 +415,7 @@ export function WorkspaceGit(props: {
             <div class="workspace-tool-empty">
               <ToolIcon kind="branch" />
               <strong>{busy ? "Reading repository…" : setupRequired ? "No Git repository" : ownershipBlocked ? "Git blocked this repository" : "Repository unavailable"}</strong>
-              <p>{setupRequired ? "Initialize Git in this project to use source control." : ownershipBlocked ? "Git sees a different owner for this checkout. Run Codex Manager under the account that owns the project, then refresh." : "Select a Git project, or refresh when its folder is available."}</p>
+              <p>{setupRequired ? "Initialize Git in this project to use source control." : ownershipBlocked ? "Run Codex Manager as the checkout owner, then refresh." : "Select a Git project, or refresh when its folder is available."}</p>
               {readError && !busy ? <pre class="workspace-tool-output" role="alert">{ownershipBlocked ? readError.split(/\r?\n/)[0] : readError}</pre> : null}
               {setupRequired ? (
                 <button type="button" disabled={busy || !props.connected} onClick={() => void initializeRepository()}>

@@ -50,7 +50,7 @@ function RuntimeModule(props: { provider: WorkspaceSessionProvider; enabled: boo
     controller.current?.abort();
     setUpdateAvailable(false);
     setBusy(false);
-    if (busy) setNotice({ error: true, message: 'Connection lost. The runtime action outcome is unconfirmed; reconnect and check its status before retrying.' });
+    if (busy) setNotice({ error: true, message: 'Runtime action unconfirmed. Reconnect and check status before retrying.' });
   }, [props.connected]);
   const label = props.provider === 'codex' ? 'Codex' : props.provider === 'claude' ? 'Claude' : 'Antigravity';
   const enable = async () => {
@@ -102,13 +102,13 @@ function RuntimeModule(props: { provider: WorkspaceSessionProvider; enabled: boo
     if (!runtime?.enabled && !updating) setNotice({ error: false, message: `${label} setup closed. Check the switch before retrying.` });
   };
   return <>
-    <SettingsToggleBlock className="settings-runtime-module" title={label} sub={`Optional ${label} sessions. Uses an existing runtime or downloads one separately. Requires Node.js, npm, internet and disk space.`} enabled={props.enabled} disabled={busy || !props.connected}
+    <SettingsToggleBlock className="settings-runtime-module" title={label} sub="Requires Node.js, npm, internet and disk space." enabled={props.enabled} disabled={busy || !props.connected}
       action={<button type="button" class={`settings-runtime-update${updateAvailable ? ' is-available' : ''}`} title={updateLabel} aria-label={updateLabel} aria-busy={busy} disabled={busy || !props.connected} onClick={() => void (updateAvailable ? update() : checkUpdate())}>{updateAvailable ? <DownloadIcon /> : renderRefreshIcon()}</button>}
       onToggle={enabled => { if (enabled) void enable(); else props.onDisable(); }} />
     {!open && notice ? <p class="settings-note" role={notice.error ? 'alert' : 'status'}>{notice.message}</p> : null}
     <ModalShell open={props.parentOpen && open} title={`Set up ${label} module`} closeLabel={`Close ${label} setup`} className="dashboard-modal-compact dashboard-confirm-modal" closeDisabled={busy} onClose={close}>
-      <p>Manager uses {label} on the host PC. Existing installations are reused; missing runtimes are downloaded into Manager's data folder. The module stays off until verification succeeds.</p>
-      <p>Authentication is separate from installation. Use the host PC, even when viewing this dashboard from another device.</p>
+      <p>Verify an existing {label} runtime or download it on the host PC.</p>
+      <p>Sign in separately on the host PC.</p>
       <a href={props.provider === 'codex' ? 'https://developers.openai.com/codex/cli/' : props.provider === 'claude' ? 'https://code.claude.com/docs/en/setup' : 'https://antigravity.google/docs/getting-started/?tab=cli'} target="_blank" rel="noopener noreferrer">Official {label} installation instructions</a>
       {notice ? <p class={`settings-note ${notice.error ? 'settings-notice-warning' : ''}`} role={notice.error ? 'alert' : 'status'}>{notice.message}</p> : null}
       {runtime?.loginCommand ? <p class="settings-note">Sign in on this host (PowerShell on Windows, a terminal on macOS/Linux): <code style={{ overflowWrap: 'anywhere' }}>{runtime.loginCommand}</code>. Then refresh the model list. Existing API-key accounts can also authenticate new turns.</p> : null}
@@ -174,7 +174,7 @@ function RuntimeDetails(props: { provider: WorkspaceSessionProvider; enabled: bo
 export function WorkspaceRuntimeDetails(props: { connected: boolean; targetDeviceId?: string; settings: DashboardSettings; sendAction: SendAction }) {
   const remote = !!props.targetDeviceId && props.targetDeviceId !== 'local';
   return <section class="settings-block settings-block-wide" aria-label="Runtime details"><h3 class="settings-block-title">Runtime</h3>
-    <p class="settings-note">Manager's default CLI, native executable, and Codex app-server update together. New Manager processes use the selected version; existing processes keep their current version. System PATH installations and editor-owned processes are managed separately.</p>
+    <p class="settings-note">Manager updates its CLI, executable and app-server together. New processes use the selected version. System and editor installs update separately.</p>
     {remote ? <p class="settings-note" role="status">Open this system's own dashboard to inspect its runtime details.</p> : (['codex', 'claude', 'antigravity'] as const).map(provider => <RuntimeDetails key={provider} provider={provider} enabled={props.settings[`${provider}ModuleEnabled`] === true} connected={props.connected} sendAction={props.sendAction} />)}
   </section>;
 }

@@ -45,6 +45,7 @@ import { isWorkspaceSurfaceState } from '../domain/workspaceSurface';
 import { isCodexSessionAccess } from '../domain/codexSessionAccess';
 import { chatUploadTimeoutMs, MAX_CHAT_WIRE_BYTES, validateChatAttachments } from "../domain/chatAttachments";
 import { notificationTargetUrl } from '../domain/notificationTarget';
+import { NOTIFICATION_BODY_LIMIT } from '../domain/dashboard/notificationText';
 import { syncAsyncCodexQuestions } from './codexSessionQuestions';
 import { runCrossWindowExclusive } from "../utils/crossWindowOperations";
 import { getSqliteStateStore } from "../storage/sqliteState";
@@ -968,7 +969,7 @@ export class WebDashboardServer implements vscode.Disposable {
     this.remoteSessionLive.clear();
     this.remoteCodexPrompts.clear();
     for (const [requestId, waiter] of this.peerActionWaiters) {
-      waiter({ type: "peer:action-result", requestId, status: "failed", error: "The cross-PC connection settings changed before this action was confirmed. Its outcome is unknown; verify before retrying." });
+      waiter({ type: "peer:action-result", requestId, status: "failed", error: "Connection settings changed. The outcome is unknown. Check before retrying." });
     }
     this.peerActionWaiters.clear();
     for (const waiter of this.peerVaultWaiters.values()) waiter(false);
@@ -3044,7 +3045,7 @@ export class WebDashboardServer implements vscode.Disposable {
             requestId: message.requestId,
             status: "failed",
             error:
-              "The selected PC did not respond in time. The operation outcome is unknown; check the target PC before retrying."
+              "PC timed out. The outcome is unknown. Check that PC before retrying."
           });
         }, Math.max(getPeerActionTimeoutMs(message.action, message.payload?.accountIds?.length ?? this.peerSessions.get(targetDeviceId)?.accounts?.length ?? 1), chatUploadTimeoutMs(message.payload?.attachments ?? message.payload?.task?.uploads ?? message.payload?.comment?.uploads)));
         this.peerActionWaiters.set(message.requestId, (result) => {
@@ -3090,7 +3091,7 @@ export class WebDashboardServer implements vscode.Disposable {
           requestId: message.requestId,
           status: "failed",
           error:
-            "The selected PC did not respond in time. The operation outcome is unknown; check the target PC before retrying."
+            "PC timed out. The outcome is unknown. Check that PC before retrying."
         });
       }, Math.max(getPeerActionTimeoutMs(message.action, message.payload?.accountIds?.length ?? this.peerSessions.get(targetDeviceId)?.accounts?.length ?? 1), chatUploadTimeoutMs(message.payload?.attachments ?? message.payload?.task?.uploads ?? message.payload?.comment?.uploads)));
       const onMessage = (data: Buffer): void => {
@@ -3114,7 +3115,7 @@ export class WebDashboardServer implements vscode.Disposable {
           type: "peer:action-result",
           requestId: message.requestId,
           status: "failed",
-          error: "The selected PC disconnected before the action completed. Its outcome is unknown; verify before retrying."
+          error: "PC disconnected. The outcome is unknown. Check before retrying."
         });
       this.peerActionWaiters.set(message.requestId, finish);
       socket.on("message", onMessage);
@@ -3418,7 +3419,7 @@ export class WebDashboardServer implements vscode.Disposable {
     const singleQuestion = question && request.questions?.length === 1 ? request.questions[0] : undefined;
     const options = singleQuestion && !singleQuestion.isSecret ? singleQuestion.options : undefined;
     const labels = options?.map(option => option.label);
-    const directChoices = labels && labels.length > 0 && labels.length <= 2 && labels.every(label => label.trim() && label.length <= 48 && !["Answer", "Review", "Reply"].includes(label)) && new Set(labels).size === labels.length && `${singleQuestion?.question ?? ""} Choices: ${labels.join(" / ")}`.length <= 180;
+    const directChoices = labels && labels.length > 0 && labels.length <= 2 && labels.every(label => label.trim() && label.length <= 48 && !["Answer", "Review", "Reply"].includes(label)) && new Set(labels).size === labels.length && `${singleQuestion?.question ?? ""} Choices: ${labels.join(" / ")}`.length <= NOTIFICATION_BODY_LIMIT;
     const answers = directChoices && singleQuestion ? Object.fromEntries(labels.map(label => [label, { [singleQuestion.id]: label }])) : undefined;
     const replyQuestionId = singleQuestion && !singleQuestion.isSecret && !answers ? singleQuestion.id : undefined;
     this.codexPushActions.set(notificationId, { replyQuestionId, requestId: request.id, ...(targetDeviceId ? { targetDeviceId } : {}), question, answers });
@@ -3432,7 +3433,7 @@ export class WebDashboardServer implements vscode.Disposable {
       message: question ? request.questions?.some(item => item.isSecret) ? `${detail} Open the dashboard to answer privately.` : request.questions?.map(item => `${item.question}${item.options?.length ? " Choices: " + item.options.map(option => option.label).join(" / ") : ""}`).join(" · ") || detail : request.detail || detail,
       url: `/workspace/${encodeURIComponent(request.threadId)}${targetDeviceId ? `?device=${encodeURIComponent(targetDeviceId)}` : ""}`,
       replyAction: replyQuestionId ? "Reply" : undefined,
-      actions: question ? answers ? Object.keys(answers) : replyQuestionId ? ["Reply", "Answer"] : ["Answer"] : request.kind === "mcp" ? ["Review", "Decline"] : request.kind === "permissions" ? ["Approve", "Reject"] : (request.detail?.length ?? 0) > 180 ? ["Review", "Decline"] : ["Approve", "Decline"]
+      actions: question ? answers ? Object.keys(answers) : replyQuestionId ? ["Reply", "Answer"] : ["Answer"] : request.kind === "mcp" || (request.detail?.length ?? 0) > NOTIFICATION_BODY_LIMIT ? ["Review", "Decline"] : request.kind === "permissions" ? ["Approve", "Reject"] : ["Approve", "Decline"]
     });
   }
 

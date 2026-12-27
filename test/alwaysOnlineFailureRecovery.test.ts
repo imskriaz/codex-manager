@@ -8,7 +8,7 @@ vi.mock("fs/promises", async () => ({ ...await vi.importActual<typeof import("fs
 vi.mock("../src/utils/storageRoot", () => ({ getCodexManagerStorageRoot: () => "relay-test-storage" }));
 import { AlwaysOnlineServer } from "../src/services/alwaysOnlineServer";
 
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.resetAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.resetAllMocks(); vi.unstubAllEnvs(); });
 
 function unhealthyPort() {
   mocks.get.mockImplementation((_options, callback) => {
@@ -132,6 +132,24 @@ describe("detached relay terminal outcomes", () => {
     const start = server().start("key");
     const checked = expect(start).rejects.toThrow("port is occupied");
     await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce());
+    await vi.advanceTimersByTimeAsync(9000);
+    await checked;
+  });
+
+  it("passes the prepared host identity to the detached process", async () => {
+    vi.useFakeTimers(); unhealthyPort();
+    vi.stubEnv("CODEX_MANAGER_PORT", "1234");
+    vi.stubEnv("CODEX_MANAGER_STORAGE_ROOT", "old-storage");
+    vi.stubEnv("CODEX_MANAGER_BUILD_PREFLIGHT", "1");
+    mocks.readFile.mockRejectedValue(new Error("missing"));
+    mocks.spawn.mockReturnValue(Object.assign(new EventEmitter(), { unref: vi.fn() }));
+    const checked = expect(server().start("key")).rejects.toThrow("port is occupied");
+    await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce());
+    const environment = mocks.spawn.mock.calls[0]![2].env;
+    expect(environment).toMatchObject({
+      CODEX_MANAGER_PORT: "39875", CODEX_MANAGER_STORAGE_ROOT: ".", CODEX_MANAGER_PID_FILE: "missing-relay.pid"
+    });
+    expect(environment.CODEX_MANAGER_BUILD_PREFLIGHT).toBeUndefined();
     await vi.advanceTimersByTimeAsync(9000);
     await checked;
   });

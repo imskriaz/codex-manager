@@ -16,7 +16,7 @@ vi.mock("../src/services/encryptedSync", () => ({ EncryptedSyncManager: class { 
 vi.mock("../src/infrastructure/config/proxyEnvironment", () => ({ initializeCodexProxyEnvironment: async () => undefined, disposeCodexProxyEnvironment: vi.fn() }));
 vi.mock("../src/services/webDashboardServer", () => ({ WebDashboardServer: class { start = host.start; isListening = host.listening; stop = host.stop; dispose = host.dispose; prepareForShutdown() {} publishLocalStateChange() {} getUrl() { return "http://127.0.0.1:39875"; } } }));
 vi.mock("../src/storage/sqliteState", () => ({
-  getSqliteStateStore: () => ({ close: host.close }), readSqliteStateFile: host.readPid,
+  getSqliteStateStore: () => ({ close: host.close, transaction: (work: () => unknown) => work() }), readSqliteStateFile: host.readPid,
   writeSqliteStateFile: host.writePid, deleteSqliteStateFile: host.deletePid,
   isSqliteBusy: (error: { errcode?: number }) => error.errcode === 5
 }));
@@ -119,6 +119,15 @@ it("refuses a competing direct launch and leaves the active owner's PID intact",
   expect(host.deletePid).not.toHaveBeenCalled();
   expect(host.repoDispose).toHaveBeenCalledOnce();
   expect(host.close).toHaveBeenCalledOnce();
+});
+
+it("replaces a stale PID only after the new host owns the port", async () => {
+  vi.stubEnv("CODEX_MANAGER_HANDOFF", "");
+  host.readPid.mockReturnValue("999999999");
+  await startNodeHost();
+  expect(host.deletePid).not.toHaveBeenCalled();
+  expect(host.listening.mock.invocationCallOrder[0]).toBeLessThan(host.writePid.mock.invocationCallOrder[0]!);
+  expect(host.writePid).toHaveBeenCalledWith("always-online-relay.pid", String(process.pid));
 });
 
 it('retries a locked startup database before exposing readiness or running recovery', async () => {

@@ -683,7 +683,7 @@ describe("executeDashboardActionMessage", () => {
     readCodexCliSessionMessagesMock.mockRejectedValueOnce(new Error("history unavailable"));
     readCodexCliSessionsMock.mockClear().mockReturnValue(new Promise(() => undefined));
     const result = await executeDashboardActionMessage(createContext(), { type: "dashboard:action", action: "sendCodexCliSessionMessage", requestId: "turn-history-failure", payload: { sessionId: session.id, text: "Continue" } });
-    expect(result).toMatchObject({ status: "completed", payload: { cliSession: { id: session.id }, notice: { level: "warning", message: expect.stringContaining("history unavailable") } } });
+    expect(result).toMatchObject({ status: "completed", payload: { cliSession: { id: session.id }, notice: { level: "warning", message: "Turn complete. Refresh the chat to see the reply." } } });
     expect(readCodexCliSessionsMock).not.toHaveBeenCalled();
     expect(result.payload?.cliSessionMessages).toBeUndefined();
     readCodexCliSessionsMock.mockReset();
@@ -1447,8 +1447,7 @@ describe("executeDashboardActionMessage", () => {
     expect(result.status).toBe("completed");
     expect(setEncryptedSyncRegistryOverride).toHaveBeenCalledWith(true, "shared-password");
     expect(repo.switchAccount).toHaveBeenCalledWith(account.id, { forceTokenRefresh: false });
-    expect(result.payload?.notice?.message).toMatch(/Rescue override is enabled/i);
-    expect(result.payload?.notice?.message).toMatch(/automation resumed for enabled accounts/i);
+    expect(result.payload?.notice?.message).toContain("Rescue enabled. Automation resumed.");
     setCurrentWindowRuntimeAccountId(undefined);
   });
 
