@@ -2,7 +2,7 @@
   "name": "codex-manager",
   "displayName": "Codex Manager",
   "description": "Run standalone or in VS Code. Manage Codex, Claude, and Antigravity sessions, accounts, quota, Auto Resume, tasks, files, Git, terminals, browser tools, and connected PCs.",
-  "version": "4.1.2",
+  "version": "5.0.0",
   "publisher": "imskriaz",
   "preview": false,
   "icon": "media/product-icons/codex-openai.png",
@@ -659,7 +659,8 @@
     "test:node:handoff": "npm run compile && node tools/check-node-handoff.mjs",
     "test:node:update": "node tools/check-standalone-update.mjs",
     "test:ui:live": "node tools/check-live-ui.mjs",
-    "test:ui:actions": "node tools/check-live-actions.mjs --mutate"
+    "test:ui:actions": "node tools/check-live-actions.mjs --mutate",
+    "package:chrome-extension": "node tools/package-chrome-extension.mjs"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.330",

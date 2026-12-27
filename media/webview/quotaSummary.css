@@ -18166,6 +18166,12 @@ body:has(.session-question-modal) .dashboard-notice[data-kind="session-request"]
   white-space: nowrap;
 }
 
+.browser-extension-offer { position: fixed; z-index: var(--dashboard-z-toast); left: 16px; bottom: 16px; display: flex; align-items: center; gap: 10px; max-width: min(360px, calc(100vw - 32px)); padding: 9px 10px 9px 12px; border: 1px solid color-mix(in srgb, var(--accent-blue) 34%, var(--border-default)); border-radius: 9px; background: var(--bg-elevated); box-shadow: 0 6px 20px #0003; color: var(--text-primary); }
+.browser-extension-offer span { display: grid; min-width: 0; gap: 1px; }
+.browser-extension-offer small { color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.browser-extension-offer a { color: var(--accent-blue); white-space: nowrap; }
+.browser-extension-offer button { width: 24px; height: 24px; padding: 0; border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: 18px; }
+
 @media (max-width: 760px) {
   body:has(.cli-workspace:not(.is-rail-collapsed)) .dashboard-notice[data-kind="session-request"] { visibility: hidden; }
 }

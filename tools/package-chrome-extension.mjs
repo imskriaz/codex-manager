@@ -1,0 +1,19 @@
+import { readFile, readdir, stat, mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import JSZip from 'jszip';
+import packageJson from '../package.json' with { type: 'json' };
+
+const root = path.resolve('chrome-extension');
+const zip = new JSZip();
+async function add(directory, relative = '') {
+  for (const entry of await readdir(path.join(directory, relative), { withFileTypes: true })) {
+    const name = path.join(relative, entry.name);
+    if (entry.isDirectory()) await add(directory, name);
+    else zip.file(name.replaceAll('\\', '/'), await readFile(path.join(directory, name)));
+  }
+}
+await add(root);
+await mkdir('dist', { recursive: true });
+const output = path.join('dist', `codex-manager-chrome-${packageJson.version}.zip`);
+await writeFile(output, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
+console.log(`Chrome extension packaged: ${output}`);

@@ -99,6 +99,7 @@ import { createDashboardToastController, scheduleDashboardToastDismiss, type Das
 import { DashboardToastContext, DashboardToastView } from './toastView';
 import { NOTIFICATION_TITLE_LIMIT, notificationSummary, shortenNotificationText } from '../../src/domain/dashboard/notificationText';
 import { BrowserNotifications } from './browserNotifications';
+import { BrowserExtensionOffer } from './browserExtensionOffer';
 import { useSessionQuestionNotifications } from './sessionQuestionNotifications';
 import { BrowserActionModal, type BrowserActionRequest } from "./browserActionModal";
 import { OnboardingModal } from "./onboardingModal";
@@ -3105,6 +3106,7 @@ function App() {
         kind={notice ? undefined : requestNotice ? 'session-request' : compactConnection ? 'connection' : undefined}
         onDismiss={notice ? dismissNotice : requestNotice ? dismissRequest : dismissConnection} />
       {isBrowserDashboard && !state.settingsOpen ? <BrowserNotifications passive /> : null}
+      {isBrowserDashboard && !state.settingsOpen ? <BrowserExtensionOffer /> : null}
       <main
         id="dashboard-main"
         class={`panel dashboard-density-compact dashboard-view-${uiPreferences.view} ${state.privacyMode ? "privacy-hidden" : ""} ${isWorkspaceHost && isCliSessionsPath(browserPath) ? "workspace-route-dashboard-hidden" : ""}`}
