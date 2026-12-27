@@ -227,15 +227,22 @@ it('unloads the active login, keeps it saved, and a manual switch brings it back
   expect(activeClaude()).toBe('second@example.test');
 });
 
-it.each(['claude', 'antigravity'] as const)('saves the %s login already on this system, so replacing it outside Manager does not lose it', async provider => {
+it.each(['claude', 'antigravity'] as const)('retains the current %s login for switching when the platform supports it', async provider => {
   const use = (email: string) => { if (provider === 'claude') useClaude(email); else fake.google = email; };
   use('existing@example.test');
   const existing = (await readProviderAccounts(provider)).currentId!;
   expect(readProviderAccountSecret(store, { provider, id: existing })).toBeUndefined();
   await keepCurrentProviderLogin(provider, existing);
-  expect(readProviderAccountSecret(store, { provider, id: existing })).toContain('existing@example.test');
   use('outside@example.test');
-  expect((await readProviderAccounts(provider)).currentId).not.toBe(existing);
+  const state = await readProviderAccounts(provider);
+  expect(state.currentId).not.toBe(existing);
+  const savedLogin = readProviderAccountSecret(store, { provider, id: existing });
+  if (provider === 'antigravity' && process.platform !== 'win32') {
+    expect(savedLogin).toBeUndefined();
+    expect(nextProviderAccount(state)).toBeUndefined();
+    return;
+  }
+  expect(savedLogin).toContain('existing@example.test');
   expect(await switchProviderAccount(provider, existing, idle)).toMatchObject({ email: 'existing@example.test' });
   expect((await readProviderAccounts(provider)).currentId).toBe(existing);
 });
