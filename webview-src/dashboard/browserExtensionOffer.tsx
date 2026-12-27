@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 
 const dismissedKey = 'codexManager.chromeExtensionOfferDismissedUntil';
-const extensionReleaseUrl = 'https://github.com/imskriaz/codex-manager-chrome-extension/releases/tag/v5.0.0';
+const extensionReleaseUrl = 'https://github.com/imskriaz/codex-manager-chrome-extension/releases/tag/v1.0.0';
 
 export function BrowserExtensionOffer() {
   const [visible, setVisible] = useState(false);
