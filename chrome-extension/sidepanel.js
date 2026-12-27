@@ -6,6 +6,7 @@ const status = document.querySelector('#status');
 const retry = document.querySelector('#retry');
 const reload = document.querySelector('#reload');
 const settings = document.querySelector('#settings');
+const toolbar = settings.closest('header');
 const back = document.querySelector('#back');
 const form = document.querySelector('#settings-form');
 const input = document.querySelector('#origin');
@@ -18,12 +19,14 @@ const version = chrome.runtime.getManifest().version;
 let origin;
 let ready = false;
 let settingsOpen = false;
+let workspaceToolbar = false;
 let updateChecked = false;
 let timer;
 let revision = 0;
 
 function render() {
   setup.hidden = ready && !settingsOpen;
+  toolbar.hidden = !setup.hidden || workspaceToolbar;
   frame.hidden = !origin;
   frame.inert = !setup.hidden;
   back.hidden = !ready;
@@ -36,13 +39,14 @@ function toggleSettings(open) {
   settingsOpen = open;
   render();
   if (open) input.focus();
-  else settings.focus();
+  else (toolbar.hidden ? frame : settings).focus();
 }
 
 async function loadWorkspace(address) {
   const attempt = ++revision;
   clearTimeout(timer);
   ready = false;
+  workspaceToolbar = false;
   origin = undefined;
   if (frame.hasAttribute('src')) {
     const next = frame.cloneNode(false);
@@ -79,11 +83,18 @@ async function loadWorkspace(address) {
 
 window.addEventListener('message', event => {
   if (event.source !== frame.contentWindow || event.origin !== origin) return;
+  if (event.data?.type === 'codex-manager:sidebar-toolbar') {
+    workspaceToolbar = event.data.available === true;
+    if (workspaceToolbar) frame.contentWindow.postMessage({ type: 'codex-manager:sidebar-toolbar-available' }, origin);
+    render();
+    return;
+  }
   if (event.data?.type === 'codex-manager:open-sidebar-settings') {
     if (ready) toggleSettings(true);
     return;
   }
   if (!['codex-manager:sidebar-ready', 'codex-manager:sidebar-login'].includes(event.data?.type)) return;
+  if (event.data.type === 'codex-manager:sidebar-login') workspaceToolbar = false;
   clearTimeout(timer);
   status.textContent = '';
   retry.hidden = true;

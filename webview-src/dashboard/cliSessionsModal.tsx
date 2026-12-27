@@ -81,6 +81,7 @@ import type { DashboardAccountViewModel } from "../../src/domain/dashboard/types
 import { chatAttachmentPreviews, validateChatAttachments, prepareChatInput, type ChatAttachment } from "../../src/domain/chatAttachments";
 import { presentAgentName, readSubAgentMetadata } from "../../src/domain/sessionSource";
 import { BrowserWorkWindow } from './browserWorkWindow';
+import { openChromeSidebarSettings, useChromeSidebarToolbar } from './browserExtensionOffer';
 import { buildCliSessionPath, cliSessionTargetKey, sameCliSessionTarget } from "./cliSessionRoute";
 import { isCliTurnActive, isCliLiveStateCurrent, isCliTranscriptRunning, reconcileCliSessionStatuses } from "./cliSessionLiveState";
 import { handleTabKeyDown, ModalShell, useModalAccessibility } from "./primitives";
@@ -1777,6 +1778,8 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     };
   }, [toolsCollapsed, layout.railWidth, layout.terminalWidth, railCollapsed]);
 
+  const chromeSidebarToolbar = useChromeSidebarToolbar(Boolean(props.browser && !props.dashboardMode && !props.nativeWorkspace));
+  const chromeSidebarSettings = chromeSidebarToolbar ? <IconButton label="Sidebar settings" className="cli-chrome-sidebar-settings" onClick={openChromeSidebarSettings}><MoreIcon /></IconButton> : null;
   const sidebarToggle = <button ref={sidebarToggleRef} type="button" class="cli-rail-toggle" aria-expanded={!railCollapsed} aria-controls="cli-session-sidebar" aria-label={railCollapsed ? "Show sessions sidebar" : "Hide sessions sidebar"} title={railCollapsed ? "Show sessions sidebar" : "Hide sessions sidebar"} onClick={() => setRailCollapsed((collapsed) => !collapsed)}><SidebarIcon /></button>;
   return (
     <PrivateWorkspaceContext.Provider value={props.officeUser ? composerProjects.map(project=>project.path) : undefined}><fieldset aria-label={props.officeUser ? "Your workspace" : "Codex workspace"}
@@ -1877,7 +1880,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
           aria-hidden={props.dashboardMode || undefined}
           inert={props.dashboardMode || (mobileLayout && !railCollapsed) || undefined}
         >
-          {(!props.selectedSession && !pendingNewChat) ? <header class="cli-content-toolbar"><span id="session-sidebar-toggle-slot" class="content-sidebar-slot" /></header> : null}
+          {(!props.selectedSession && !pendingNewChat) ? <header class="cli-content-toolbar"><span id="session-sidebar-toggle-slot" class="content-sidebar-slot" />{chromeSidebarSettings}</header> : null}
           {props.connectionStatus ? <div class="workspace-connection-status">{props.connectionStatus}</div> : null}
           {props.selectedSession || pendingNewChat ? (
             <>
@@ -1899,10 +1902,11 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                 onRestore={() => props.onUnarchive(props.selectedSession!)}
                 onDelete={() => setDeleteTarget(props.selectedSession)}
                 onRenameCancelled={() => reportLocalFeedback({ level: "info", message: "Rename cancelled." })}
+                onSidebarSettings={chromeSidebarToolbar ? openChromeSidebarSettings : undefined}
                 toolsAvailable={props.browser && !props.nativeWorkspace && (!props.officeUser || hasUserProjectContext && contextTabs.length>0)}
                 terminalCollapsed={toolsCollapsed}
                 onToggleTerminal={() => { if (props.nativeWorkspace) props.onNativeTool?.("files", toolProjectPath); else setContextCollapsed(current => !current); setContextAddOpen(false); }}
-              /> : <header class="cli-conversation-header"><span id="session-sidebar-toggle-slot" class="content-sidebar-slot" /><strong>{visiblePendingMessages[0]?.message.text.slice(0, 80) || 'New session'}</strong></header>}
+              /> : <header class="cli-conversation-header"><span id="session-sidebar-toggle-slot" class="content-sidebar-slot" /><strong>{visiblePendingMessages[0]?.message.text.slice(0, 80) || 'New session'}</strong>{chromeSidebarSettings}</header>}
               {deleteTarget && !deleteTarget.archived ? <DeleteConfirmation title={deleteTarget.title} onCancel={() => { setDeleteTarget(undefined); reportLocalFeedback({ level: "info", message: "Session deletion cancelled." }); }} onDelete={() => { const target = deleteTarget; setDeleteTarget(undefined); props.onDelete(target); }} /> : null}
               <div class="cli-message-region"><section ref={messageViewportRef} class="cli-message-viewport" aria-live="polite" aria-busy={props.messagesLoading} onScroll={updateMessageScrollState}>
                 {props.selectedSession?.quotaRecovery?.status === 'held'
@@ -2208,6 +2212,7 @@ export function ConversationHeader(props: {
   onBack?: () => void;
   onRename?: (name: string) => void; onFork?: () => void; onCopyLink?: () => void; onShare?: () => void; onOpenInBrowser?: () => void;
   onArchive?: () => void; onRestore?: () => void; onDelete?: () => void; onRenameCancelled?: () => void; onOpenInCodex?: () => void;
+  onSidebarSettings?: () => void;
   toolsAvailable?:boolean; terminalCollapsed?: boolean; onToggleTerminal?: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -2253,6 +2258,7 @@ export function ConversationHeader(props: {
             {emailWatch}
             <span />
           </> : null}
+          {props.onSidebarSettings ? <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); props.onSidebarSettings?.(); }}>Sidebar settings</button> : null}
           <button type="button" role="menuitem" class="is-danger" disabled={props.busy || props.sending} onClick={() => { setMenuOpen(false); props.onDelete?.(); }}><TrashIcon /> Delete</button>
         </div> : null}
       </div>

@@ -170,16 +170,28 @@ async function checkChromeSidebar() {
     await workspace.locator('#dashboard-main').waitFor({ state: 'attached', timeout: 15_000 });
     const frame = sidebar.frames().find(frame => frame.url().startsWith(testOrigin + '/workspace'));
     assert.ok(frame);
+    const toolbar = workspace.locator('.cli-content-toolbar');
+    const workspaceMenu = toolbar.getByRole('button', { name: 'Sidebar settings', exact: true });
+    const workspaceToggle = toolbar.getByRole('button', { name: 'Show sessions sidebar' });
+    await workspaceMenu.waitFor();
+    await sidebar.locator('.sidebar-toolbar').waitFor({ state: 'hidden' });
+    const [menuBox, toggleBox, frameBox] = await Promise.all([
+      workspaceMenu.boundingBox(), workspaceToggle.boundingBox(), sidebar.locator('#workspace').boundingBox()
+    ]);
+    assert.ok(menuBox && toggleBox && frameBox);
+    assert.ok(Math.abs(menuBox.y + menuBox.height / 2 - toggleBox.y - toggleBox.height / 2) <= 1);
+    assert.ok(menuBox.x > frameBox.x + frameBox.width / 2);
+    assert.equal(frameBox.y, 0, 'the extension adds no row above the Workspace toolbar');
+    await workspaceMenu.click();
+    await sidebar.getByRole('heading', { name: 'Connection settings' }).waitFor();
+    await sidebar.getByRole('button', { name: 'Back to Workspace' }).click();
     await workspace.getByRole('button', { name: 'Show sessions sidebar' }).click();
     await workspace.locator('.cli-settings-shortcut').click();
     await workspace.getByRole('button', { name: 'Sidebar connection settings' }).click();
     await sidebar.getByRole('heading', { name: 'Connection settings' }).waitFor();
-    await sidebar.getByRole('button', { name: 'Back to Workspace' }).click();
-    await workspace.locator('#dashboard-main').waitFor({ state: 'attached' });
     assert.equal(await frame.evaluate(() => fetch('/api/state', { cache: 'no-store' }).then(result => result.status)), 200);
     assert.equal((await context.cookies(testOrigin)).find(cookie => cookie.name === 'codex_dashboard_session')?.sameSite, 'Strict');
     workspaceOffline = true;
-    await sidebar.getByRole('button', { name: 'Sidebar settings' }).click();
     await sidebar.getByRole('button', { name: 'Reload Workspace' }).click();
     await sidebar.getByRole('button', { name: 'Retry', exact: true }).waitFor({ timeout: 15_000 });
     assert.equal(await sidebar.locator('#status').textContent(), 'Workspace unavailable.');
@@ -192,7 +204,7 @@ async function checkChromeSidebar() {
         await sidebar.locator('#workspace').evaluate(node => ({ src: node.src, hidden: node.hidden, width: node.offsetWidth })));
       throw error;
     }
-    console.log('Chrome sidebar sign-in, Workspace settings, offline retry, and GitHub update passed.');
+    console.log('Chrome sidebar toolbar placement, sign-in, settings, offline retry, and GitHub update passed.');
   } finally {
     await context?.close();
     proxy.closeAllConnections();

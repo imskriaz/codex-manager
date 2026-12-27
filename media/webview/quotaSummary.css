@@ -16726,6 +16726,8 @@ html[data-theme] body .settings-modal .modal-primary-btn { background:var(--acce
 .cli-workspace .cli-rail-header,.cli-workspace.is-dashboard-mode .cli-rail-header { padding-left:0; padding-right:0; gap:5px; }
 .cli-workspace .cli-conversation-header,.cli-workspace.is-rail-collapsed .cli-conversation-header { padding-left:6px; }
 .cli-content-toolbar { display:flex; align-items:center; min-height:38px; padding:4px 6px; border-bottom:1px solid var(--border-muted); }
+.cli-content-toolbar > .cli-chrome-sidebar-settings { margin-inline-start:auto; }
+.cli-chrome-sidebar-settings svg { transform:rotate(90deg); }
 .cli-workspace.is-dashboard-mode .cli-content-toolbar { display:none; }
 body:has(.cli-workspace.is-dashboard-mode.is-rail-collapsed) .task-board-section .task-board-header { padding-left:6px; }
 @media(max-width:760px) {
