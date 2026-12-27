@@ -2,7 +2,7 @@
   "name": "codex-manager",
   "displayName": "Codex Manager",
   "description": "Run standalone or in VS Code. Manage Codex, Claude, and Antigravity sessions, accounts, quota, Auto Resume, tasks, files, Git, terminals, browser tools, and connected PCs.",
-  "version": "4.0.2",
+  "version": "4.1.0",
   "publisher": "imskriaz",
   "preview": false,
   "icon": "media/product-icons/codex-openai.png",
@@ -151,7 +151,7 @@
           "type": "boolean",
           "default": false,
           "scope": "machine",
-          "markdownDescription": "Register Codex Manager MCP for local Codex sessions in ChatGPT and the IDE. Existing user-managed and disabled entries are preserved."
+          "markdownDescription": "Register Codex Manager MCP for local Codex sessions in ChatGPT and the IDE, and for Claude Code and Antigravity when they are installed. Existing user-managed and disabled entries are preserved."
         },
         "codexManager.workspaceTextFileLimitMb": {
           "type": "number",
@@ -640,6 +640,7 @@
   "scripts": {
     "vscode:uninstall": "node ./tools/uninstall.js",
     "start": "node ./tools/start-node.cjs",
+    "mcp:setup": "node ./tools/mcp-setup.cjs",
     "standalone:update": "node ./tools/update-standalone.cjs",
     "standalone:restart": "node ./tools/update-standalone.cjs --restart-only",
     "build:webview": "vite build --config vite.webview.config.mts && node tools/verify-dashboard-modules.mjs",

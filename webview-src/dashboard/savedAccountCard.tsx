@@ -481,6 +481,8 @@ export function SavedAccountCard(props: {
       <>
         <span class="pill plan saved-plan-badge" title={providerLabel}>{providerLabel}</span>
         {subscriptionDetail ? <span class="saved-credits-line" title={account.subscriptionTitle}>{subscriptionDetail}</span> : null}
+        {account.healthKind !== 'healthy' ? <span class="saved-credits-line" title={account.healthMessage ?? account.healthLabel}>{account.healthLabel}</span> : null}
+        <AccountTagChips tags={account.tags} onEdit={props.onEditTags} />
       </>
     );
     const sortedMetrics = visibleMetrics.slice(0, 2);
@@ -489,30 +491,53 @@ export function SavedAccountCard(props: {
       : props.compactRow
         ? <span role="status">Quota not reported by {providerLabel}</span>
         : <div class="quota-empty-placeholder">Quota not reported by {providerLabel}</div>;
+    const offline = props.connected === false;
+    const signedOut = account.healthKind === 'reauthorize';
+    const inUse = account.isActive;
+    const starLabel = account.queuePriority ? `Unstar ${providerLabel} account` : `Star ${providerLabel} account`;
+    const enableLabel = account.enabled ? `Disable ${providerLabel} account` : `Enable ${providerLabel} account`;
+    const switchLabel = inUse ? `Active ${providerLabel} account` : `Switch ${providerLabel} to this account`;
+    const switchDisabled = offline || props.switchPending || inUse || signedOut || !account.enabled;
     const nativePrimaryControls = (
       <>
         <button
-          class="saved-control saved-queue-priority-toggle"
+          class={`saved-control saved-queue-priority-toggle ${account.queuePriority ? "is-prioritized" : ""}`}
           type="button"
-          title={`${providerLabel} native login is not part of the Codex auto queue`}
-          aria-label={`Queue priority unavailable for ${providerLabel} native login`}
-          aria-pressed={false}
-          disabled
+          title={starLabel}
+          aria-label={starLabel}
+          aria-pressed={account.queuePriority}
+          aria-busy={props.queuePriorityPending}
+          disabled={offline || props.queuePriorityPending}
+          onClick={() => onAction('setAccountQueuePriority', account.id, { queuePriority: !account.queuePriority })}
         >
-          <span aria-hidden="true">☆</span>
+          <span aria-hidden="true">{account.queuePriority ? "★" : "☆"}</span>
         </button>
-        <div class="saved-enabled-control-wrap">
-          <button
-            class={`saved-control saved-enabled-toggle ${account.enabled ? "is-checked" : ""}`}
-            type="button"
-            title={`Managed by ${managedBy}`}
-            aria-label={`${providerLabel} native login is managed by ${managedBy}`}
-            aria-pressed={account.enabled}
-            disabled
-          >
-            <span class="saved-enabled-toggle-indicator" aria-hidden="true"><span></span></span>
-          </button>
-        </div>
+        {signedOut ? (
+          <ActionButton
+            class="saved-control saved-reauthorize-control"
+            icon={renderReauthorizeIcon()}
+            iconOnly
+            label={`Sign in to this ${providerLabel} account again`}
+            pending={false}
+            disabled={offline}
+            onClick={() => onAction('reauthorize', account.id)}
+          />
+        ) : (
+          <div class="saved-enabled-control-wrap">
+            <button
+              class={`saved-control saved-enabled-toggle ${account.enabled ? "is-checked" : ""}`}
+              type="button"
+              title={enableLabel}
+              aria-label={enableLabel}
+              aria-pressed={account.enabled}
+              aria-busy={props.enabledPending}
+              disabled={offline || props.enabledPending}
+              onClick={() => onAction('toggleAccountEnabled', account.id, { enabled: !account.enabled })}
+            >
+              {props.enabledPending ? <span class="saved-toggle-spinner" aria-hidden="true"></span> : <span class="saved-enabled-toggle-indicator" aria-hidden="true"><span></span></span>}
+            </button>
+          </div>
+        )}
       </>
     );
     const nativeSecondaryControls = (
@@ -520,17 +545,17 @@ export function SavedAccountCard(props: {
         <ActionButton
           icon={renderSwitchIcon()}
           iconOnly
-          label={`Use ${providerLabel} login`}
+          label={switchLabel}
           pending={props.switchPending}
-          disabled={props.connected === false || props.switchPending}
+          disabled={switchDisabled}
           onClick={() => onAction('switch', account.id)}
         />
         <ActionButton
           icon={renderRefreshIcon()}
           iconOnly
-          label={`Refresh ${providerLabel} connection`}
+          label={`Refresh ${providerLabel} quota`}
           pending={props.refreshPending}
-          disabled={props.connected === false || props.refreshPending}
+          disabled={offline || props.refreshPending || signedOut}
           onClick={() => onAction('refresh', account.id)}
         />
         <div class="saved-overflow-wrap" ref={actionsMenuRef}>
@@ -556,31 +581,55 @@ export function SavedAccountCard(props: {
                   onClick={stopFlip}
                 >
                   <div class="saved-api-details">
-                    {providerLabel} · Native CLI login<br />
+                    {providerLabel} · {account.healthLabel}<br />
                     {emailDisplay}<br />
-                    Managed by {managedBy}
+                    Used by {managedBy}
                   </div>
                   <button
                     type="button"
                     role="menuitem"
-                    disabled={props.connected === false || props.switchPending}
+                    disabled={switchDisabled}
                     onClick={() => {
                       setActionsOpen(false);
                       onAction('switch', account.id);
                     }}
                   >
-                    {renderSwitchIcon()} <span>Use {providerLabel} login</span>
+                    {renderSwitchIcon()} <span>{switchLabel}</span>
                   </button>
                   <button
                     type="button"
                     role="menuitem"
-                    disabled={props.connected === false || props.refreshPending}
+                    disabled={offline || props.refreshPending || signedOut}
                     onClick={() => {
                       setActionsOpen(false);
                       onAction('refresh', account.id);
                     }}
                   >
-                    {renderRefreshIcon()} <span>Refresh {providerLabel} connection</span>
+                    {renderRefreshIcon()} <span>Refresh quota</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={offline}
+                    onClick={() => {
+                      setActionsOpen(false);
+                      onAction('reauthorize', account.id);
+                    }}
+                  >
+                    {renderReauthorizeIcon()} <span>Sign in again</span>
+                  </button>
+                  <button type="button" role="menuitem" disabled={offline || !props.onEditTags} onClick={editTags}><EditTagsIcon /><span>Tags</span></button>
+                  <button
+                    class="danger"
+                    type="button"
+                    role="menuitem"
+                    disabled={offline || props.removePending}
+                    onClick={() => {
+                      setActionsOpen(false);
+                      onAction('remove', account.id);
+                    }}
+                  >
+                    {renderRemoveIcon()} <span>{copy.removeBtn}</span>
                   </button>
                 </div>,
                 document.body

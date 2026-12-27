@@ -20,6 +20,7 @@ import { subscribeDashboardRealtime } from "../src/services/dashboardRealtime";
 import * as diagnostics from "../src/utils/persistentLog";
 import { readCodexSessionPreferences, readCodexSessionTitleOverrides, writeCodexSessionPreference } from '../src/services/codexSessionPreferences';
 import { configureSqliteStateStore, SqliteStateStore } from '../src/storage/sqliteState';
+import { saveAccountIndex } from '../src/storage/sqliteAccounts';
 import { loadCodexModels, testCodexModel, readCodexSkills, setCodexSessionAutoResume, setCodexSessionQueue } from '../src/services/codexSessionResume';
 import { CodexSessionWriterConflictError, moveCodexCliSession, resolveRecordedSessionProject } from '../src/services/codexSessionResume';
 import { sessionQuestionReply } from '../src/domain/sessionQuestions';
@@ -148,6 +149,30 @@ describe("native App Server new sessions", () => {
     Object.defineProperty(vscode.env, 'appHost', { configurable: true, value: 'node' });
     await expect(setCodexSessionAccess(id, 'workspace-write', false)).rejects.toThrow('Standalone sessions use Full access');
     expect(mocks.open).not.toHaveBeenCalled();
+  });
+  it.each([['read-only', 'readOnly'], ['workspace-write', 'workspaceWrite']] as const)('keeps an explicit %s sandbox on standalone from start through later turns and approval changes', async (sandboxMode, type) => {
+    Object.defineProperty(vscode.env, 'appHost', { configurable: true, value: 'node' });
+    const listeners = new Set<(method: string, raw: unknown) => void>();
+    let approvalPolicy = 'never';
+    const settings = () => ({ sandbox: { type }, sandboxPolicy: { type }, approvalPolicy });
+    const rpc = { request: vi.fn(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'thread/settings/update') {
+        approvalPolicy = String(params['approvalPolicy'] ?? approvalPolicy);
+        for (const listener of listeners) listener('thread/settings/updated', { threadId: id, threadSettings: settings() });
+      }
+      return { thread: { id }, ...settings() };
+    }), onNotification: (listener: (method: string, raw: unknown) => void) => { listeners.add(listener); return () => listeners.delete(listener); }, onServerRequest: () => () => undefined, close: vi.fn(), startAndWaitForTurn: vi.fn(async (_id: string, _params: unknown, _timeout: number, started?: (id: string) => void) => { started?.('restricted-turn'); }) };
+    mocks.open.mockResolvedValue(rpc);
+    await expect(startCodexCliSession({ text: 'Inspect', projectPath: root, sandboxMode })).resolves.toBe(id);
+    expect(rpc.request).toHaveBeenCalledWith('thread/start', expect.objectContaining({ sandbox: sandboxMode }));
+    expect(readNewCodexCliSessionSummary(id)?.access).toMatchObject({ mode: sandboxMode });
+    await vi.waitFor(() => expect(rpc.close).toHaveBeenCalled());
+    await sendCodexCliSessionMessage({ sessionId: id, text: 'Continue', projectPath: root });
+    expect(await setCodexSessionAccess(id, undefined, false)).toMatchObject({ mode: sandboxMode });
+    await sendCodexCliSessionMessage({ sessionId: id, text: 'Continue again', projectPath: root });
+    expect(rpc.startAndWaitForTurn).toHaveBeenCalledTimes(3);
+    for (const call of rpc.startAndWaitForTurn.mock.calls) expect(call[1]).toMatchObject({ sandboxPolicy: { type } });
+    expect(JSON.stringify([...rpc.request.mock.calls, ...rpc.startAndWaitForTurn.mock.calls])).not.toMatch(/danger/i);
   });
   it('saves an explicit Auto approve Off change for subsequent standalone continuations', async () => {
     Object.defineProperty(vscode.env, 'appHost', { configurable: true, value: 'node' });
@@ -1473,6 +1498,19 @@ it('preserves custom fallbacks while loading fresh models and keeps native failu
   expect(ids.split('\n')).toEqual(expect.arrayContaining(['custom-model', 'new-model', 'gpt-6.2-sol', 'gpt-6.2-astra']));
 });
 
+
+it('hides Codex models only when every saved account is disabled', async () => {
+  await writeFile(path.join(root, 'models_cache.json'), JSON.stringify({ models: [{ slug: 'saved-model', visibility: 'list' }] }));
+  const account = (id: string, enabled: boolean) => ({ id, email: `${id}@example.test`, accountId: id, enabled, isActive: false, createdAt: 1, updatedAt: 1 });
+  const listed = async (accounts: ReturnType<typeof account>[]) => {
+    saveAccountIndex(preferenceStore, { accounts } as never);
+    return (await readCodexCliComposerConfig()).models.some(model => model.id === 'saved-model');
+  };
+  expect(await listed([account('one', false), account('two', true)])).toBe(true);
+  expect(await listed([account('one', false), account('two', false)])).toBe(false);
+  expect((await readCodexCliComposerConfig(undefined, false)).models.some(model => model.id === 'saved-model')).toBe(true);
+  expect(await listed([])).toBe(true);
+});
 
 it('keeps API model catalogues available when session modules are disabled', async () => {
   await writeFile(path.join(root, 'models_cache.json'), JSON.stringify({ models: [{ slug: 'api-only-model', display_name: 'API model', visibility: 'list' }] }));

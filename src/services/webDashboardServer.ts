@@ -193,7 +193,8 @@ function sendDashboardSocketMessage(socket: WebSocket | UndiciWebSocket, message
 }
 
 export function getPeerActionTimeoutMs(action: DashboardActionName, accountCount = 1): number {
-  if (action === 'manageWorkspaceRuntime') return 120_000;
+  if (action === 'manageWorkspaceRuntime') return 600_000;
+  if (action === 'manageProviderAccount') return 60_000;
   if (action === 'manageCodexModels') return 35_000;
   if (action === "batchSetAccountAutoResetAllowed") return 30_000 * Math.max(1, accountCount);
   if (action === "refreshAll" || action === "batchRefresh") return 240_000 * Math.max(1, accountCount);
@@ -4082,11 +4083,11 @@ export class WebDashboardServer implements vscode.Disposable {
     return true;
   }
 
-  private async validatePeerSession(message: Partial<PeerSessionMessage>, minimumSentAt = 0): Promise<PeerSessionMessage | undefined> {
+  private async validatePeerSession(message: Partial<PeerSessionMessage>, minimumSentAt = 0, own = false): Promise<PeerSessionMessage | undefined> {
     if (
       message.type !== "peer:sessions" ||
       typeof message.deviceId !== "string" ||
-      message.deviceId === this.deviceId ||
+      (message.deviceId === this.deviceId) !== own ||
       typeof message.deviceName !== "string" ||
       !Array.isArray(message.sessions) ||
       typeof message.sentAt !== "number" ||
@@ -4259,6 +4260,16 @@ export class WebDashboardServer implements vscode.Disposable {
     return true;
   }
 
+  private lastOwnHeartbeatAt = 0;
+  /** The public address can route back to this PC. Its own signed heartbeat proves the route, but adds no remote system. */
+  private async acceptOwnHeartbeat(message: Partial<PeerSessionMessage>): Promise<boolean> {
+    if (message?.deviceId !== this.deviceId) return false;
+    const own = await this.validatePeerSession(message, this.lastOwnHeartbeatAt, true);
+    if (!own || own.sentAt <= this.lastOwnHeartbeatAt) return false;
+    this.lastOwnHeartbeatAt = own.sentAt;
+    return true;
+  }
+
   private async handlePeerHeartbeatHttp(request: http.IncomingMessage, response: http.ServerResponse): Promise<void> {
     let parsed: Partial<PeerSessionMessage>;
     try {
@@ -4270,13 +4281,15 @@ export class WebDashboardServer implements vscode.Disposable {
       response.end("Invalid heartbeat");
       return;
     }
-    if (!(await this.acceptPeerSession(parsed))) {
+    if (await this.acceptOwnHeartbeat(parsed)) { /* No remote state changed. */ }
+    else if (await this.acceptPeerSession(parsed)) {
+      await this.broadcastPeerAggregate();
+      this.publishRealtimeState();
+    } else {
       response.statusCode = 400;
       response.end("Invalid heartbeat");
       return;
     }
-    await this.broadcastPeerAggregate();
-    this.publishRealtimeState();
     this.sendJson(response, {
       type: "peer:aggregate",
       peers: [await this.readLocalPeerSessions(), ...this.peerSessions.values()]

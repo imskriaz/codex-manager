@@ -5,7 +5,8 @@ import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import type * as SDK from '@anthropic-ai/claude-agent-sdk';
 import { createClaudeModelOptions } from '../domain/dashboard/claudeModels';
-import type { DashboardCliModelOption } from '../domain/dashboard/types';
+import type { DashboardCliModelOption, DashboardCliSessionSummary } from '../domain/dashboard/types';
+import { claudeUsageQuota } from './claudeProtocol';
 import { waitWithin } from '../utils/concurrency';
 import { apiAccountEnvironment } from './apiAccounts';
 import { managedClaudeCli } from './codexCliRuntime';
@@ -48,7 +49,7 @@ export function claudeEnvironment(): NodeJS.ProcessEnv {
   return apiAccountEnvironment('anthropic', env);
 }
 
-type ClaudeConnection = { models: DashboardCliModelOption[]; warning?: string; account?: Pick<SDK.AccountInfo, 'email' | 'organization' | 'subscriptionType' | 'apiProvider'> };
+type ClaudeConnection = { models: DashboardCliModelOption[]; warning?: string; /** The CLI answered but has no login, key or token to run a turn with. */ signedOut?: boolean; account?: Pick<SDK.AccountInfo, 'email' | 'organization' | 'subscriptionType' | 'apiProvider'> };
 const infrastructureKeys = ['ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CODE_USE_MANTLE', 'CLAUDE_CODE_USE_ANTHROPIC_AWS', 'CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD'];
 const customInfrastructureWarning = 'Custom Claude infrastructure is excluded from native Claude models. Add it as an API account instead.';
 export function isCustomClaudeInfrastructure(env: Record<string, unknown>, provider?: string): boolean {
@@ -81,7 +82,10 @@ async function claudeInfrastructure(): Promise<{custom: boolean; signature: stri
   return {custom: markers.some(env => isCustomClaudeInfrastructure(env)), signature: createHash('sha256').update(JSON.stringify(markers)).digest('hex')};
 }
 const connectionKey = () => JSON.stringify([claudeConfigHome(), process.cwd(), process.env['CLAUDE_CLI_PATH'], process.env['PATH'], ...infrastructureKeys.map(key => process.env[key]), managedClaudeCli(), isRuntimeModuleEnabled('claude')]);
-let cached: ClaudeConnection & { key: string; baseKey: string } | undefined;
+// A busy PC can miss one deadline; a timeout is retried instead of hiding Claude models until a manual refresh.
+const DISCOVERY_TIMEOUT_MS = 15_000, DISCOVERY_RETRY_MS = 60_000;
+class ClaudeDiscoveryTimeoutError extends Error {}
+let cached: ClaudeConnection & { key: string; baseKey: string; retryAt?: number } | undefined;
 let discovery: { key: string; pending: Promise<ClaudeConnection> } | undefined;
 export async function verifyClaudeHaiku(connection: AsyncIterable<SDK.SDKMessage>): Promise<void> {
   await waitWithin((async () => {
@@ -92,6 +96,14 @@ export async function verifyClaudeHaiku(connection: AsyncIterable<SDK.SDKMessage
     }
     throw new Error('Claude Haiku verification ended without a confirmed response.');
   })(), 15_000, 'Claude Haiku verification timed out. Refresh to retry.');
+}
+async function withDiscoveryDeadline<T>(work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([work, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new ClaudeDiscoveryTimeoutError('Claude model discovery timed out. It will be retried in a minute.')), DISCOVERY_TIMEOUT_MS);
+    })]);
+  } finally { if (timer) clearTimeout(timer); }
 }
 export function cachedClaudeConnection(): ClaudeConnection | undefined { return cached?.baseKey === connectionKey() ? cached : undefined; }
 export async function discoverClaudeModels(refresh = false): Promise<ClaudeConnection> {
@@ -106,8 +118,9 @@ export async function discoverClaudeModels(refresh = false): Promise<ClaudeConne
     return cached;
   }
   if (refresh) cached = undefined;
-  if (cached?.key === key) return cached;
+  if (cached?.key === key && !(cached.retryAt && Date.now() >= cached.retryAt)) return cached;
   if (discovery?.key === key) return discovery.pending;
+  let retryAt: number | undefined;
   const pending = (async () => {
     const controller = new AbortController();
     let connection: SDK.Query | undefined;
@@ -119,15 +132,34 @@ export async function discoverClaudeModels(refresh = false): Promise<ClaudeConne
       delete env['CLAUDECODE'];
       connection = native.query({ prompt: 'Reply with OK only.', options: { pathToClaudeCodeExecutable: executable, cwd: process.cwd(), model: 'haiku', maxTurns: 1, tools: [],
         env, abortController: controller, persistSession: false, settingSources: ['user','project','local'] } });
-      const info = await waitWithin(connection.initializationResult(), 5_000, 'Claude model discovery timed out. Refresh to retry.');
+      const info = await withDiscoveryDeadline(connection.initializationResult());
       if (isCustomClaudeInfrastructure({}, info.account?.apiProvider)) return {models: [], warning: customInfrastructureWarning};
       // Model discovery only needs the initialization catalogue. A failed probe
       // turn must not hide models that the native runtime already reported.
-      return { models: createClaudeModelOptions(info.models), account: { email: info.account?.email, organization: info.account?.organization, subscriptionType: info.account?.subscriptionType, apiProvider: info.account?.apiProvider } };
-    } catch (error) { return { models: [], warning: `Claude models unavailable: ${error instanceof Error ? error.message : String(error)}` }; }
+      const none = (source?: string) => !source || source === 'none';
+      const signedOut = info.account?.tokenSource === 'none' && none(info.account.apiKeySource) && !info.account.email;
+      return { models: createClaudeModelOptions(info.models), ...(signedOut ? { signedOut } : {}), account: { email: info.account?.email, organization: info.account?.organization, subscriptionType: info.account?.subscriptionType, apiProvider: info.account?.apiProvider } };
+    } catch (error) { if (error instanceof ClaudeDiscoveryTimeoutError) retryAt = Date.now() + DISCOVERY_RETRY_MS; return { models: [], warning: `Claude models unavailable: ${error instanceof Error ? error.message : String(error)}` }; }
     finally { controller.abort(); connection?.close(); }
   })();
   discovery = { key, pending };
-  try { const result = await pending; cached = { ...result, key, baseKey }; return result; }
+  try { const result = await pending; cached = { ...result, key, baseKey, ...(retryAt ? { retryAt } : {}) }; return result; }
   finally { if (discovery?.key === key) discovery = undefined; }
+}
+
+/** Reads the plan's usage windows from an idle connection. No message is sent, so it uses no quota. */
+export async function readClaudeUsage(env?: NodeJS.ProcessEnv): Promise<{ quota?: { checkedAt: number; limits: NonNullable<DashboardCliSessionSummary['nativeQuota']>['limits'] }; subscriptionType?: string }> {
+  const executable = await resolveClaudeCliExecutable();
+  if (!executable) throw new Error('Claude Code was not found. Install and sign in to Claude Code, then refresh.');
+  const sdk = await claudeSdk(), controller = new AbortController();
+  if (!env) { env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; delete env['CLAUDECODE']; }
+  // eslint-disable-next-line require-yield -- The connection stays open without a message until it is closed.
+  async function* idle(): AsyncGenerator<SDK.SDKUserMessage> { await new Promise<void>(resolve => controller.signal.addEventListener('abort', () => resolve(), { once: true })); }
+  const connection = sdk.query({ prompt: idle(), options: { pathToClaudeCodeExecutable: executable, cwd: os.homedir(), maxTurns: 1, tools: [], env, abortController: controller, persistSession: false, settingSources: [] } });
+  try {
+    const { account } = await waitWithin(connection.initializationResult(), DISCOVERY_TIMEOUT_MS, 'Claude did not answer in time. Refresh to retry.');
+    if (!account?.email) throw new Error('This Claude login has expired. Sign in to the account again.');
+    const usage = await waitWithin(connection.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET(), DISCOVERY_TIMEOUT_MS, 'Claude usage could not be read in time. Refresh to retry.');
+    return { quota: claudeUsageQuota(usage), subscriptionType: usage.subscription_type ?? account.subscriptionType };
+  } finally { controller.abort(); connection.close(); }
 }

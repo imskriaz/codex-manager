@@ -110,3 +110,23 @@ it.each([false, true])('does not repeat successful or failed discovery on dashbo
   await discoverClaudeModels();
   expect(native.query).toHaveBeenCalledTimes(3);
 });
+
+it('retries a timed-out discovery after a minute without a manual refresh', async () => {
+  vi.useFakeTimers();
+  native.stat.mockResolvedValue({ isFile: () => true });
+  let slow = true;
+  native.query.mockImplementation(() => ({
+    initializationResult: () => slow ? new Promise(() => {}) : Promise.resolve({ models: [{ value: 'sonnet', displayName: 'Sonnet' }], account: { apiProvider: 'firstParty' } }),
+    close: vi.fn()
+  }));
+  const { discoverClaudeModels } = await import('../src/services/claudeCliRuntime');
+  const pending = discoverClaudeModels();
+  await vi.advanceTimersByTimeAsync(16_000);
+  expect(await pending).toMatchObject({ models: [], warning: expect.stringContaining('timed out') });
+  slow = false;
+  await discoverClaudeModels();
+  expect(native.query).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(61_000);
+  expect((await discoverClaudeModels()).models).toHaveLength(1);
+  expect(native.query).toHaveBeenCalledTimes(2);
+});

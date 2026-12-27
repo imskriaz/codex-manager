@@ -1,6 +1,7 @@
 import type * as vscode from "vscode";
 import type { CodexDailyUsageBreakdown } from "../core/types";
 import { APIError } from "../core/errors";
+import { DailyUsageUnavailableError } from "../domain/dailyUsage";
 import type { DashboardDailyUsageCacheEntry } from "../domain/dashboard/types";
 import { getSqliteStateStore } from "../storage/sqliteState";
 import { CrossWindowOperationBusyError, runCrossWindowExclusive } from "../utils/crossWindowOperations";
@@ -54,9 +55,9 @@ export function loadDailyTokenUsage(
     const lastCheckedAt = legacy && !check?.verifiedTokens && !check?.error ? 0 : savedAt;
     if (options.manual && at < (check?.retryAt ?? 0)) throw new Error("The usage provider requested a retry delay. Saved history was kept; retry after the server cooldown.");
     if (!options.manual && at < Math.max(lastCheckedAt + gapMs, check?.retryAt ?? 0)) {
-      if (check?.error) throw new Error(`${check.error} Automatic usage checks wait at least ${gapMinutes} minutes and respect server retry delays.`);
+      if (check?.error) throw new DailyUsageUnavailableError(`${check.error} Automatic usage checks wait at least ${gapMinutes} minutes and respect server retry delays.`);
       if (previous) return previous;
-      throw new Error(`A recent usage check did not produce saved data. The next automatic check is available after ${gapMinutes} minutes.`);
+      throw new DailyUsageUnavailableError(`A recent usage check did not produce saved data. The next automatic check is available after ${gapMinutes} minutes.`);
     }
     await saveCheck(context, accountId, { at, error: "The previous daily usage check did not complete." });
     try {
@@ -64,7 +65,7 @@ export function loadDailyTokenUsage(
       const usage = await (options.manual ? fetchUsage(signal) : runWithBulkProviderRequests(() => fetchUsage(signal)));
       signal.throwIfAborted();
       if (!isDailyUsageBreakdown(usage))
-        throw new Error(previous ? "The usage endpoint returned no readable daily data. Showing the last saved history." :
+        throw new DailyUsageUnavailableError(previous ? "The usage endpoint returned no readable daily data. Showing the last saved history." :
           "Daily usage is unavailable. The usage endpoint returned no readable daily data.");
       const entries = await upsertDashboardDailyUsageCache(context, accountId, usage, at, options.accountLabel);
       const entry = entries.find(entry => entry.accountId === accountId);

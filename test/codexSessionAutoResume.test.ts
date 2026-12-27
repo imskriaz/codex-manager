@@ -1495,3 +1495,17 @@ it('retains remaining sessions when standalone quota becomes unavailable between
   expect(await resumePersistedCodexSessions(state.context, open)).toMatchObject({ opened: 1, failed: [] });
   expect(state.read()).toBeUndefined();
 });
+
+it("holds a goal with an unconfirmed start for review instead of retrying it", async () => {
+  const id = "01a04882-d037-7a42-ad24-9afb61901181", state = createContext([id]);
+  vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({ get: () => true } as never);
+  const { CodexGoalStartUnconfirmedError } = await import("../src/domain/codexGoalStart");
+  const resume = vi.spyOn(await import("../src/services/codexSessionRecovery"), "resumeCodexSessionWork").mockRejectedValue(new CodexGoalStartUnconfirmedError());
+  const open = vi.spyOn(sessionEditor, "openCodexSessionInVsCode").mockResolvedValue(undefined);
+  try {
+    const result = await resumePersistedCodexSessions(state.context);
+    expect(result).toMatchObject({ opened: 0, failed: [{ sessionId: id, held: "goal-review-required" }] });
+    expect(state.read()).toEqual([id]);
+    expect(formatAutoResumeResult(result)).toContain("choose Resume goal");
+  } finally { resume.mockRestore(); open.mockRestore(); }
+});

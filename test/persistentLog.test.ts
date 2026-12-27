@@ -245,6 +245,17 @@ describe("SQLite persistent diagnostics", () => {
     expect(failed?.error).toMatchObject({ message: "network unavailable" });
   });
 
+  it("logs a known unavailable state as a warning and a real failure as an error", async () => {
+    const directory = await root();
+    await enable(directory, "info");
+    await register(directory);
+    for (const expected of [true, false])
+      await runWithPersistentOperation(`dashboard:usage-${expected}`, async () => "result", undefined, () => ({ status: "failed", errorMessage: "No counts", expected }));
+    await disposePersistentLogging();
+    const levels = Object.fromEntries((await records(directory)).filter(record => /failed$/.test(record.message)).map(record => [record.message, record.level]));
+    expect(levels).toEqual({ "dashboard:usage-true failed": "warning", "dashboard:usage-false failed": "error" });
+  });
+
   it.each(["debug", "info"] as const)("records correlated automation decisions at %s level", async level => {
     const directory = await root();
     await enable(directory, level);

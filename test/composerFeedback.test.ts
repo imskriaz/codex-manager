@@ -28,22 +28,22 @@ it('keeps the entered local project name when session discovery supplies its int
   expect(picker.props.title).toBe('My project');
 });
 
-it('appends browser speech to the current textarea without losing edits or dropping successive segments', () => {
+it('gives dictation the current textarea text and writes its result back without losing edits', () => {
   const onDraft = vi.fn(), onFeedback = vi.fn();
   const config: Parameters<typeof Composer>[0] = { attachments: [], attachmentReading: false, draft: 'Saved draft', projects: [], models: [], reasoningOptions: [], sending: false, stopping: false, composerHeight: 160,
     onFeedback, onAttach() {}, onRemoveAttachment() {}, onDraft, onModel() {}, onReasoning() {}, onSandbox() {}, onProject() {}, onSubmit() {}, onStop() {}, onResize() {}, onResizeKeyDown() {} };
   const tree = nodes(Composer(config));
   const input = tree.find(node => node.type === 'textarea')!;
-  const textarea = { value: 'Edited draft', focus: vi.fn() };
+  const textarea = { value: 'Edited draft', scrollTop: 0, scrollHeight: 40, focus: vi.fn() };
   (input.ref as { current: unknown }).current = textarea;
   const voice = tree.find(node => node.type === VoiceDictation)!;
-  expect(voice.props.onText('বাংলা')).toBe(true);
-  expect(voice.props.onText('日本語')).toBe(true);
-  expect(onDraft).toHaveBeenLastCalledWith("Edited draft\n\u09ac\u09be\u0982\u09b2\u09be\n\u65e5\u672c\u8a9e");
-  textarea.value = 'x'.repeat(64_000);
-  expect(voice.props.onText('More')).toBe(false);
-  expect(onFeedback).toHaveBeenCalledWith(expect.objectContaining({ level: 'warning' }));
-  expect(textarea.value).toHaveLength(64_000);
+  expect(voice.props.getDraft()).toBe('Edited draft');
+  voice.props.setDraft(`${voice.props.getDraft()}\nবাংলা`);
+  voice.props.setDraft(`${voice.props.getDraft()}\n日本語`);
+  expect(textarea.value).toBe('Edited draft\nবাংলা\n日本語');
+  expect(textarea.scrollTop).toBe(40);
+  expect(onDraft).toHaveBeenLastCalledWith(textarea.value);
+  expect(voice.props.onFeedback).toBe(onFeedback);
 });
 
 it('keeps queue rows collapsed with error details on the warning icon', () => {

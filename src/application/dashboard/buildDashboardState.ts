@@ -48,8 +48,7 @@ import {
   isEncryptedSyncRegistryOverrideEnabled
 } from "../../services/encryptedSync";
 import { waitWithin } from "../../utils/concurrency";
-import { claudeDashboardAccount } from './claudeAccount';
-import { antigravityDashboardAccount } from './antigravityAccount';
+import { providerDashboardAccounts } from './providerAccounts';
 import { apiDashboardAccounts } from './apiAccounts';
 import { getSqliteStateStore } from '../../storage/sqliteState';
 import { readCapacityHistory } from '../../storage/sqliteCapacityHistory';
@@ -69,11 +68,11 @@ export async function buildDashboardState(
 ): Promise<DashboardState> {
   const lang = settingsStore.resolveLanguage();
   const baseSettings = settingsStore.getDashboardSettings();
-  const [resolvedCodexAppPath, indexHealth, accounts, antigravityAccount] = await Promise.all([
+  const [resolvedCodexAppPath, indexHealth, accounts, providers] = await Promise.all([
     waitWithin(resolveCodexAppLaunchPath(baseSettings.codexAppPath), 500, "Desktop app discovery is still loading").catch(() => undefined),
     waitWithin(repo.getIndexHealthSummary(), 4_000, "Account storage did not respond within 4 seconds. Saved accounts were preserved; retry shortly."),
     waitWithin(repo.listAccounts(), 4_000, "Account storage did not respond within 4 seconds. Saved accounts were preserved; retry shortly."),
-    antigravityDashboardAccount()
+    providerDashboardAccounts()
   ]);
   const settings = {
     ...baseSettings,
@@ -156,7 +155,6 @@ export async function buildDashboardState(
   );
   const sortedAccounts = sortDashboardAccounts(accounts, currentWindowAccountId, accountViewStateById);
   const extraSelectedCount = sortedAccounts.filter((account) => !account.isActive && account.showInStatusBar).length;
-  const claudeAccount = claudeDashboardAccount();
   const apiAccounts = apiDashboardAccounts();
   const capacityAccountId = apiAccounts.find(account => account.provider === 'codex' && account.isActive)?.id ??
     queuedSwitch?.fromAccountId ?? activeAccount?.id ?? currentWindowAccountId;
@@ -206,7 +204,8 @@ export async function buildDashboardState(
         queuedSwitch,
         pendingEnablementAccountIds.has(account.id)
       )
-    ).map(account => apiAccounts.some(api => api.provider === 'codex' && api.isActive) ? { ...account, isActive: false, isCurrentWindowAccount: false } : account), ...(claudeAccount ? [claudeAccount] : []), ...(antigravityAccount ? [antigravityAccount] : []), ...apiAccounts],
+    ).map(account => apiAccounts.some(api => api.provider === 'codex' && api.isActive) ? { ...account, isActive: false, isCurrentWindowAccount: false } : account), ...providers.accounts, ...apiAccounts],
+    providersNeedingSignIn: providers.needsSignIn,
     connectedPeers
   };
 }

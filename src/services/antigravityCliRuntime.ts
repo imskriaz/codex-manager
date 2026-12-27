@@ -202,3 +202,13 @@ export async function discoverAntigravityModels(refresh = false): Promise<Discov
     return { models: [], warning: error instanceof Error ? error.message : 'Antigravity CLI could not be found.' };
   }
 }
+
+/** A shared CLI server keeps the login it started with. Restart a running one after the login changes. */
+export async function restartAntigravityServer(): Promise<void> {
+  const executable = await resolveAntigravityCli();
+  if (!executable) return;
+  const status = await runFile(executable, ['server', 'status'], { timeout: 8_000, windowsHide: true }).then(({ stdout }) => stdout, () => 'inactive');
+  if (/status:\s*inactive/i.test(status) || !/status:/i.test(status)) return;
+  await runFile(executable, ['server', 'restart'], { timeout: 20_000, windowsHide: true })
+    .catch(() => console.warn('[codexManager] the shared Antigravity server did not restart; restart it to use the new login'));
+}

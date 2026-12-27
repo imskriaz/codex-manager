@@ -530,12 +530,10 @@ export async function saveWorkspaceFile(
   expectedRevision: string | undefined
 ): Promise<DashboardWorkspaceFile> {
   if (typeof content !== "string") throw new Error("The editor content is missing. Reload the file and try again.");
-  if (!expectedRevision) {
-    throw new Error("The file version is missing. Reload the file before saving.");
-  }
   const textLimitMb = normalizeWorkspaceTextFileLimitMb(getCodexManagerConfiguration().get<number>('workspaceTextFileLimitMb', 10));
   const maxFileBytes = textLimitMb * 1024 * 1024;
   if (Buffer.byteLength(content, "utf8") > maxFileBytes) throw new Error(`Keep edited files within the ${textLimitMb} MB editor limit, or increase Text file limit in Settings.`);
+  if (!expectedRevision) return createWorkspaceFile(projectPath, filePath, content);
   const { relative, absolute } = await resolveReadableWorkspaceFile(projectPath, filePath);
   return runCrossWindowExclusive(sharedPathKey("workspace-file", absolute), "Workspace file change", async () => {
   const stat = await fs.stat(absolute);
@@ -574,6 +572,33 @@ export async function saveWorkspaceFile(
   }
   const contentBuffer = Buffer.from(content, "utf8");
   return { path: relative, content, language: languageForFile(relative), kind: "text", mimeType: textMimeTypeForFile(relative), size: contentBuffer.byteLength, revision: workspaceFileRevision(contentBuffer) };
+  });
+}
+
+/** Saving without a revision only ever creates: an existing file is never replaced unread. */
+async function createWorkspaceFile(projectPath: string | undefined, filePath: string | undefined, content: string): Promise<DashboardWorkspaceFile> {
+  const root = await resolveWorkspaceProjectPathAsync(projectPath);
+  const requested = normalizeNativePath(filePath?.trim() ?? "").replace(/\\/g, "/");
+  if (!requested || requested.endsWith("/") || /[\0\r\n]/.test(requested)) throw new Error("Choose a valid project file.");
+  const absolute = path.resolve(root, requested);
+  if (!isPathInside(root, absolute)) throw new Error("The selected file is outside the project.");
+  const relative = path.relative(root, absolute).replace(/\\/g, "/");
+  if (relative.split("/").some(part => part.toLowerCase() === ".git")) throw new Error("Files inside .git are managed by Git.");
+  const realRoot = await fs.realpath(root);
+  // A linked folder must not lead a new file, or a folder made for it, out of the project.
+  let existing = path.dirname(absolute);
+  while (existing !== root && !await fs.stat(existing).then(() => true, () => false)) existing = path.dirname(existing);
+  const realParent = await fs.realpath(existing);
+  if (path.relative(realRoot, realParent) !== "" && !isPathInside(realRoot, realParent)) throw new Error("The selected file resolves outside the project.");
+  return runCrossWindowExclusive(sharedPathKey("workspace-file", absolute), "Workspace file change", async () => {
+    await fs.mkdir(path.dirname(absolute), { recursive: true });
+    try { await fs.writeFile(absolute, content, { encoding: "utf8", flag: "wx" }); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error("This file already exists. Read it first, then save with its revision.");
+      throw error;
+    }
+    const buffer = Buffer.from(content, "utf8");
+    return { path: relative, content, language: languageForFile(relative), kind: "text", mimeType: textMimeTypeForFile(relative), size: buffer.byteLength, revision: workspaceFileRevision(buffer) };
   });
 }
 

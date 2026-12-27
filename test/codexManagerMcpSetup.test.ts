@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as vscode from 'vscode';
-const mocks = vi.hoisted(() => ({ cli: vi.fn(), discover: vi.fn(), node: vi.fn(), access: vi.fn(), mkdir: vi.fn(), config: { get: vi.fn(), update: vi.fn() } }));
+const mocks = vi.hoisted(() => ({ claude: vi.fn(), antigravity: vi.fn(), setup: vi.fn(), cli: vi.fn(), discover: vi.fn(), node: vi.fn(), access: vi.fn(), mkdir: vi.fn(), config: { get: vi.fn(), update: vi.fn() } }));
 vi.mock('child_process', () => ({ execFile: (...args: any[]) => mocks.cli(...args) }));
 vi.mock('fs/promises', () => ({ access: (...args: any[]) => mocks.access(...args), mkdir: (...args: any[]) => mocks.mkdir(...args) }));
 vi.mock('../src/codex/authFile', () => ({ getCodexHome: () => 'D:/fixture', getCodexHomeStateKey: () => 'fixture' }));
@@ -8,7 +8,10 @@ vi.mock('../src/services/codexCliRuntime', () => ({ discoverBundledCodexCli: () 
 vi.mock('../src/utils/relayStartup', () => ({ resolveNodeExecutable: () => mocks.node() }));
 vi.mock('../src/utils/crossWindowOperations', () => ({ runCrossWindowExclusive: (_key: string, _name: string, run: () => unknown) => run() }));
 vi.mock('../src/infrastructure/config/extensionSettings', () => ({ isRuntimeModuleEnabled: () => true, assertRuntimeModuleEnabled: () => undefined, getCodexManagerConfiguration: () => mocks.config }));
-import { registerCodexManagerMcpSetup, setupCodexManagerMcp } from '../src/services/codexManagerMcpSetup';
+vi.mock('../src/services/claudeCliRuntime', () => ({ resolveClaudeCliExecutable: async () => mocks.claude() }));
+vi.mock('../src/services/antigravityCliRuntime', () => ({ resolveAntigravityCli: async () => mocks.antigravity() }));
+vi.mock('../tools/mcp-setup.cjs', () => ({ MCP_OWNER: 'codex-manager-setup', setupMcpClient: (name: string, options: unknown) => mocks.setup(name, options) }));
+import { registerCodexManagerMcpSetup, setupCodexManagerMcp, setupManagerMcp } from '../src/services/codexManagerMcpSetup';
 
 const key = 'codexManager.mcp.fixture';
 let context: vscode.ExtensionContext, entries: unknown[], state: Map<string, any>;
@@ -57,6 +60,23 @@ describe('local Codex Manager MCP setup', () => {
     entries = [{ name: 'codex-manager', enabled: !disabled, transport: { command: 'custom-node', args: ['custom-server'] } }];
     expect(await setupCodexManagerMcp(context)).toMatch(/preserved|disabled/);
     expect(mocks.cli).toHaveBeenCalledOnce(); expect(state.size).toBe(0);
+  });
+  it('registers every installed client, and the others when one is missing', async () => {
+    mocks.claude.mockReturnValue('claude.exe'); mocks.antigravity.mockReturnValue('agy.exe');
+    mocks.setup.mockImplementation(async (name: string) => ({ status: 'added', message: `Registered ${name}.` }));
+    expect(await setupManagerMcp(context)).toMatch(/Codex sessions.*Registered claude\. Registered antigravity\./);
+    expect(mocks.setup).toHaveBeenCalledWith('claude', expect.objectContaining({ executable: 'claude.exe', node: 'node.exe', script: expect.stringContaining('codex-manager-mcp.mjs') }));
+    mocks.discover.mockResolvedValue([]);
+    await expect(setupManagerMcp(context)).rejects.toThrow(/Install or update.*Registered claude\. Registered antigravity\./);
+    mocks.discover.mockResolvedValue(['codex.exe']); mocks.claude.mockReturnValue(undefined); mocks.antigravity.mockReturnValue(undefined); mocks.setup.mockClear();
+    expect(await setupManagerMcp(context)).toContain('Codex sessions');
+    expect(mocks.setup).not.toHaveBeenCalled();
+    expect(await setupManagerMcp(context, true)).toBe('Automatic MCP setup is disabled.');
+  });
+  it('refreshes an entry the setup command created without an earlier saved registration', async () => {
+    entries = [{ name: 'codex-manager', transport: { command: 'node.exe', args: ['D:/checkout/tools/codex-manager-mcp.mjs'], env: { CODEX_MANAGER_TRANSPORT: 'local', CODEX_MANAGER_REGISTERED_BY: 'codex-manager-setup' } } }];
+    expect(await setupCodexManagerMcp(context)).toContain('No API token');
+    expect(mocks.cli.mock.calls[1][1]).toContain('CODEX_MANAGER_REGISTERED_BY=codex-manager-setup');
   });
   it('respects auto setup being disabled', async () => {
     mocks.config.get.mockReturnValue(false); expect(await setupCodexManagerMcp(context, true)).toContain('disabled'); expect(mocks.cli).not.toHaveBeenCalled();

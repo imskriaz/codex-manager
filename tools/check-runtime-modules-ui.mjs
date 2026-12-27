@@ -102,7 +102,7 @@ try {
     await page.evaluate(()=>window.__connect(true));
     await details.getByText('Runtime checked.',{exact:true}).waitFor();
     assert.equal(await details.getByText('Not checked',{exact:true}).count(),2,'Reconnect invalidates old registry information');
-    await page.evaluate(()=>window.__mode='hold');await page.clock.install();await claude.click();await page.clock.fastForward(120_100);await claudeDialog.getByRole('alert').filter({hasText:'outcome is unconfirmed'}).waitFor();
+    await page.evaluate(()=>window.__mode='hold');await page.clock.install();await claude.click();await page.clock.fastForward(600_100);await claudeDialog.getByRole('alert').filter({hasText:'outcome is unconfirmed'}).waitFor();
     assert.equal(await claude.getAttribute('aria-pressed'),'false');assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));assert.deepEqual(errors,[]);
     await page.screenshot({path:path.join(output,`timeout-${host}-${width}.png`)});console.log(JSON.stringify({host,width,checks:'detect then enable, isolated providers, install success, failure, safe retry, disable, timeout, update icons, runtime details and reconnect feedback'}));await context.close();
   }

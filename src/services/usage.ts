@@ -3,6 +3,7 @@ import type { AccountsRepository } from "../storage/accounts";
 import { needsTokenRefresh } from "../auth/oauth";
 import { waitWithin } from "../utils/concurrency";
 import { APIError } from "../core/errors";
+import { DailyUsageUnavailableError } from "../domain/dailyUsage";
 import { DAILY_USAGE_BREAKDOWN_URL, CODEX_MANAGER_CLIENT_NAME } from "../infrastructure/config/apiEndpoints";
 import { extractClaims } from "../utils/jwt";
 import { logNetworkEvent } from "../utils/debug";
@@ -45,7 +46,7 @@ export async function fetchAccountDailyUsage(
   // Usage already read belongs in the log even if its saved account was removed meanwhile.
   if (!usage) return usage;
   const projected = toVSCodeDailyUsage(usage);
-  if (usage.points.length && !projected.points.length) throw new Error("The provider returned no verified VS Code token counts. Saved history was kept; retry when client usage is available.");
+  if (usage.points.length && !projected.points.length) throw new DailyUsageUnavailableError("The provider returned no verified VS Code token counts. Saved history was kept; retry when client usage is available.");
   return projected;
 }
 

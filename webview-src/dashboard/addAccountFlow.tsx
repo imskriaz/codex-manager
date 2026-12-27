@@ -5,9 +5,11 @@ import type { DashboardCopy, DashboardNotice, DashboardOAuthSessionDescriptor } 
 import { ApiAccountForm } from './apiAccountForm';
 import { ImportResultPanel, ModalShell } from './components';
 import type { SendAction } from './hookTypes';
+import { ProviderSignInForm, signInProviderLabels, type SignInProvider } from './providerSignInForm';
 import { CopyIcon, GlobeIcon, ImportIcon, SuccessIcon } from './icons';
 
-type Method = 'sign-in' | 'api' | 'file' | 'current';
+type Method = 'sign-in' | SignInProvider | 'api' | 'file' | 'current';
+const signInProviderOf = (method?: Method): SignInProvider | undefined => method === 'claude' || method === 'antigravity' ? method : undefined;
 
 export function AccountKeyIcon() {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="9" r="4"/><path d="m11 12 8 8m-3-3 2-2m0 4 2-2"/></svg>;
@@ -26,6 +28,7 @@ export function AddAccountModal(props: {
   open: boolean;
   inline?: boolean;
   connected: boolean;
+  targetDeviceId?: string;
   title: string;
   reauthorizeIdentity?: string;
   tab: 'oauth' | 'import';
@@ -69,7 +72,9 @@ export function AddAccountModal(props: {
   const link = props.oauthSession?.authUrl;
   const mutationPending = props.importCurrentPending || props.importSharedPending || props.saveApiPending;
   const busy = props.prepareOAuthPending || props.completeOAuthPending || mutationPending;
+  const signInProvider = signInProviderOf(method);
   const headingText = method === 'sign-in' ? (link ? 'Authorize in your browser' : reconnect ? 'Sign in again' : 'Sign in with ChatGPT')
+    : signInProvider ? `Sign in with ${signInProviderLabels[signInProvider]}`
     : method === 'api' ? (apiSaved ? 'API account saved' : 'Add an API key')
     : method === 'current' ? 'Import current sign-in'
     : method === 'file' ? (props.importResult ? 'Import results' : props.recoveryImport ? 'Recover accounts from JSON' : 'Import a JSON file')
@@ -90,12 +95,14 @@ export function AddAccountModal(props: {
     {reconnect && props.reauthorizeIdentity ? <p class="account-flow-identity">{props.reauthorizeIdentity}</p> : null}
     {method ? <div class="account-flow-stage" aria-label="Connection progress">
       <span>{method === 'sign-in' ? (link ? '2 of 2' : '1 of 2') : 'Selected method'}</span>
-      <span>{method === 'sign-in' ? (link ? 'Authorize' : 'Create link') : method === 'api' ? 'API key' : method === 'file' ? 'JSON import' : 'Current sign-in'}</span>
+      <span>{method === 'sign-in' ? (link ? 'Authorize' : 'Create link') : signInProvider ? 'Provider sign-in' : method === 'api' ? 'API key' : method === 'file' ? 'JSON import' : 'Current sign-in'}</span>
     </div> : null}
     <h2 ref={heading} tabIndex={-1}>{headingText}</h2>
     {!props.connected ? feedback({ level: 'warning', message: 'Offline. Reconnect to continue. Your details are kept while this panel is open.' }) : null}
     {!method ? <div ref={options} class="account-flow-methods">
       <MethodButton title="Sign in with ChatGPT" detail="Connect your ChatGPT subscription" icon={<GlobeIcon />} primary onClick={() => { choose('sign-in'); if (props.connected && !link && !props.prepareOAuthPending) props.onCreateOauthLink(); }} />
+      <MethodButton title="Sign in with Claude" detail="Connect a Claude subscription" icon={<GlobeIcon />} onClick={() => choose('claude')} />
+      <MethodButton title="Sign in with Antigravity" detail="Connect a Google account" icon={<GlobeIcon />} onClick={() => choose('antigravity')} />
       <MethodButton title="Add an API key" detail="OpenAI or Anthropic" icon={<AccountKeyIcon />} onClick={() => choose('api')} />
       <MethodButton title="Import a JSON file" detail="Restore from an account export" icon={<ImportIcon />} onClick={() => choose('file')} />
       <MethodButton title="Import current sign-in" detail="Use the credentials on this system" icon={<ImportIcon />} onClick={() => choose('current')} />
@@ -124,6 +131,7 @@ export function AddAccountModal(props: {
         {link ? <button type="button" class="account-flow-back" disabled={busy || !props.connected} onClick={() => { setManual(false); props.onResetOAuth(); }}>Start over</button> : null}
       </div>
     </> : null}
+    {signInProvider ? <ProviderSignInForm key={signInProvider} provider={signInProvider} connected={props.connected} targetDeviceId={props.targetDeviceId} sendAction={props.sendAction} onBack={back} onDone={props.inline ? back : props.onClose} /> : null}
     {method === 'api' ? apiSaved ? <>
       {feedback({ level: 'info', message: 'The provider verified your key and the account was saved.' })}
       <div class="account-flow-actions"><button type="button" class="modal-primary-btn" onClick={props.inline ? back : props.onClose}>Done</button></div>

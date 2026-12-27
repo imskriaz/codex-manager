@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { Readable } from "node:stream";
 import {MAX_CHAT_WIRE_BYTES} from '../src/domain/chatAttachments';
 import { createServer as createHttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -602,4 +603,28 @@ it('refreshes local account changes after a bounded session check and closes unv
     expect(close).toHaveBeenCalledOnce(); expect(publish).toHaveBeenCalledOnce();
     expect(close.mock.invocationCallOrder[0]).toBeLessThan(publish.mock.invocationCallOrder[0]!);
   } finally { await server.stop(); server.dispose(); vi.useRealTimers(); }
+});
+
+it('confirms its own heartbeat through the public address without listing itself as a remote system', async () => {
+  const { server } = createServer();
+  const internal = server as any;
+  internal.encryptedSync = { verifyRealtimePeerPayload: async (_payload: string, signature: string) => signature === 'valid', isCrossPcEnabled: () => true };
+  vi.spyOn(internal, 'readLocalPeerSessions').mockResolvedValue({ type: 'peer:sessions', deviceId: internal.deviceId });
+  const publish = vi.spyOn(internal, 'publishRealtimeState').mockImplementation(() => undefined);
+  const post = async (sentAt: number, signature = 'valid') => {
+    const body = JSON.stringify({ type: 'peer:sessions', deviceId: internal.deviceId, deviceName: 'This PC', sessions: [], sentAt, signature });
+    const response = { statusCode: 200, setHeader: vi.fn(), end: vi.fn() };
+    await internal.handlePeerHeartbeatHttp(Readable.from([body]), response);
+    return response;
+  };
+  try {
+    const now = Date.now();
+    expect((await post(now, 'forged')).statusCode).toBe(400);
+    const accepted = await post(now);
+    expect(accepted.statusCode).toBe(200);
+    expect(JSON.parse(accepted.end.mock.calls[0]![0])).toMatchObject({ type: 'peer:aggregate' });
+    expect((await post(now)).statusCode).toBe(400);
+    expect(internal.peerSessions.size).toBe(0);
+    expect(publish).not.toHaveBeenCalled();
+  } finally { internal.encryptedSync = undefined; await server.stop(); server.dispose(); }
 });

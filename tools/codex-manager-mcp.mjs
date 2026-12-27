@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { request as httpRequest } from 'node:http';
 import { localMcpEndpoint } from './local-mcp.cjs';
+import { describeAction, groups, settings, summarize, unknownFields } from './mcp-catalog.mjs';
 
 const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const base = new URL(process.env.CODEX_MANAGER_URL || "http://127.0.0.1:39875");
@@ -67,14 +68,16 @@ async function api(path, signal, body) {
   let response;
   try {
     response = localTransport ? await new Promise((resolve, reject) => {
-      const request = httpRequest({ socketPath: localMcpEndpoint(), path, method: body ? 'POST' : 'GET', signal: combined,
+      const request = httpRequest({ socketPath: localMcpEndpoint(), path, method: body ? 'POST' : 'GET', signal: combined, agent: false,
         headers: body ? { 'Content-Type': 'application/json' } : {} }, incoming => {
-        clearTimeout(connectTimer);
         resolve({ ok: incoming.statusCode >= 200 && incoming.statusCode < 300, status: incoming.statusCode, body: incoming });
       });
-      const connectTimer = setTimeout(() => request.destroy(new Error('Local MCP connection timed out.')), 3000);
-      request.once('socket', socket => socket.once('connect', () => clearTimeout(connectTimer)));
-      request.once('error', error => { clearTimeout(connectTimer); reject(new Error(`Local Manager MCP is unavailable (${error.code || error.message}). Start or update the VS Code or standalone host; no token is required.`)); });
+      // A busy host can take several seconds to accept; a stopped host fails at once.
+      const connectTimer = setTimeout(() => request.destroy(new Error('the host did not accept a connection within 20 seconds')), 20_000);
+      let connected = false;
+      const accepted = () => { connected = true; clearTimeout(connectTimer); };
+      request.once('socket', socket => socket.connecting ? socket.once('connect', accepted) : accepted());
+      request.once('error', error => { clearTimeout(connectTimer); reject(Object.assign(new Error(`Local Manager MCP is unavailable (${error.code || error.message}). Start or update the VS Code or standalone host; no token is required.`), { notSent: !connected })); });
       request.end(body ? JSON.stringify(body) : undefined);
     }) : await fetch(new URL(path, base), {
       method: body ? "POST" : "GET",
@@ -93,13 +96,13 @@ async function api(path, signal, body) {
     }
     const data = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     if (!response.ok)
-      throw new Error(
+      throw Object.assign(new Error(
         `Manager HTTP ${response.status}: ${typeof data.error === "string" ? data.error : "Request rejected."}`
-      );
+      ), { notSent: response.status >= 400 && response.status < 500 });
     return data;
   } catch (error) {
     throw new Error(
-      `${error.message}${body ? " The outcome may be unknown. Inspect current state before retrying; no automatic retry was attempted." : ""}`
+      `${error.message}${body && error.notSent ? " Nothing was started or changed." : body ? " The outcome may be unknown. Inspect current state before retrying; no automatic retry was attempted." : ""}`
     );
   }
 }
@@ -107,6 +110,8 @@ async function api(path, signal, body) {
 async function action(args, signal) {
   if (!object(args) || typeof args.action !== "string" || (args.payload !== undefined && !object(args.payload)))
     throw new Error("Supply action and an optional payload object.");
+  const unread = unknownFields(args.action, args.payload || {});
+  if (unread.length) throw new Error(`${args.action} does not use ${unread.join(', ')}. Nothing was sent. Expected: ${JSON.stringify(describeAction(args.action), null, 2)}`);
   const requestId = args.requestId || randomUUID();
   if (args.action === 'workspaceBrowser' && object(args.payload?.browserRequest)) args = { ...args, payload: { ...args.payload, browserRequest: { ...args.payload.browserRequest, openedBy: 'ai' } } };
   if (typeof requestId !== "string" || requestId.length > 100)
@@ -185,6 +190,7 @@ const browserSchema = {
     }
   }
 };
+const sandboxModes = ['read-only', 'workspace-write', 'danger-full-access'];
 const tools = [
   {
     name: 'manager_coordination',
@@ -235,18 +241,25 @@ const tools = [
   },
   {
     name: "manager_schema",
-    description: "Discover permitted Manager actions and their request envelopes.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false }
+    description: "Look up what Manager can do. Without arguments: every permitted action with its purpose and payload fields, by group. With action: the exact payload of one action. With group: one group in full, or settings for the keys manager_setting accepts.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", description: "One action, for example workspaceGit." },
+        group: { type: "string", enum: [...Object.keys(groups), "settings"] }
+      },
+      additionalProperties: false
+    }
   },
   {
     name: "manager_state",
-    description: "Read Manager state or one granted project.",
+    description: "Read Manager state: accounts, quota, settings, connected PCs and projects. With projectPath, read one project.",
     inputSchema: { type: "object", properties: { projectPath: { type: "string" } }, additionalProperties: false }
   },
   {
     name: "manager_action",
     description:
-      "Run a permitted Manager action: sessions, accounts, workspace files, terminal, Git, tasks, maintenance. Read manager_schema first; preserve previews, revision checks and confirmations.",
+      "Run any permitted Manager action: sessions, accounts, usage, projects, files, Git, GitHub, terminal, tasks, sync, backup, maintenance and host. Look up the payload with manager_schema {action} first; preserve previews, revision checks and confirmations. A field the action does not use is rejected before anything is sent.",
     inputSchema: {
       type: "object",
       required: ["action"],
@@ -261,18 +274,64 @@ const tools = [
   },
   {
     name: "delegate_to_codex",
-    description: "Start a Codex child session for a focused subtask and return its session identity. Use manager_action with getCodexCliSessionMessages to read the result. This is a Manager-owned child session, so it follows the selected Codex account and normal permissions.",
+    description: "Start a Codex child session for a focused subtask and return its session identity in payload.cliSession.id. It returns once the turn starts, not when it finishes. Then use manager_session with that sessionId: wait returns the result, steer guides the running turn, send continues an idle session and stop ends the turn. The child uses the selected Codex account. Set sandboxMode: without it the child has full access to this PC.",
     inputSchema: {
       type: "object",
       required: ["projectPath", "prompt"],
       properties: {
         projectPath: { type: "string" },
         prompt: { type: "string", minLength: 1, maxLength: 64000 },
-        model: { type: "string" },
-        reasoningEffort: { type: "string" },
-        parentSessionId: { type: "string", description: "Optional parent session identity for display and coordination." }
+        model: { type: "string", description: "Codex model ID, for example gpt-6.2-sol. Defaults to the Codex configuration." },
+        reasoningEffort: { type: "string", description: "For example low, medium, high or xhigh, as the model supports." },
+        sandboxMode: { type: "string", enum: sandboxModes, description: "Codex sandbox, kept for every later turn. Defaults to danger-full-access." },
+        parentSessionId: { type: "string", description: "Accepted for compatibility. The child is an independent session and is not linked to a parent." }
       },
       additionalProperties: false
+    }
+  },
+  {
+    name: "delegate_to_claude",
+    description: "Start a Claude Code child session for a focused subtask and return its session identity in payload.cliSession.id. Follow it with manager_session. Set sandboxMode: without it the child has full access to this PC.",
+    inputSchema: {
+      type: "object",
+      required: ["projectPath", "prompt"],
+      properties: {
+        projectPath: { type: "string" },
+        prompt: { type: "string", minLength: 1, maxLength: 64000 },
+        model: { type: "string", description: "Claude model, for example claude-code/sonnet or sonnet. Defaults to claude-code/sonnet; manager_session models lists what this PC offers." },
+        reasoningEffort: { type: "string" },
+        sandboxMode: { type: "string", enum: sandboxModes, description: "Access, kept for every later turn. Defaults to danger-full-access." }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: "manager_session",
+    description: "Follow and control one Codex, Claude or Antigravity session. list and models discover; read returns a compact status, the latest result, any error and requests waiting for an answer; wait returns the same as soon as the turn ends or needs an answer, and says finished:false when time runs out, so call it again. start, send, steer, stop and respond act on turns; send also waits. The rest manage the session. Delete needs confirmed:true after the user approved it.",
+    inputSchema: {
+      type: "object",
+      required: ["operation"],
+      additionalProperties: false,
+      properties: {
+        operation: { type: "string", enum: ["list", "models", "read", "wait", "start", "send", "steer", "stop", "respond", "access", "goal", "autoResume", "queue", "rename", "fork", "archive", "unarchive", "delete"] },
+        sessionId: { type: "string", description: "Required except for list, models, start and respond." },
+        projectPath: { type: "string", description: "Required for start. Filters list." },
+        text: { type: "string", maxLength: 64000, description: "The message for start, send and steer, or the new name for rename." },
+        model: { type: "string", description: "start and send. claude-code/… and antigravity/… choose those providers." },
+        reasoningEffort: { type: "string" },
+        sandboxMode: { type: "string", enum: sandboxModes },
+        autoApprove: { type: "boolean", description: "start and access. false asks before each action; answer with respond." },
+        waitSeconds: { type: "integer", minimum: 0, maximum: 600, description: "wait, start and send. Defaults to 45, or 0 for start." },
+        messages: { type: "integer", minimum: 0, maximum: 100, description: "read and wait: also return this many recent messages." },
+        status: { type: "string", enum: ["running", "idle", "unknown"], description: "Filters list." },
+        limit: { type: "integer", minimum: 1, maximum: 500, description: "list. Defaults to 50." },
+        requestId: { type: "string", description: "respond: ID from requests." },
+        decision: { type: "string", enum: ["approve", "decline"] },
+        answers: { type: "object", additionalProperties: { type: "string" }, description: "respond: question ID to answer." },
+        goalStatus: { type: "string", enum: ["active", "paused", "clear"] },
+        enabled: { type: "boolean", description: "autoResume and queue." },
+        confirmed: { type: "boolean" }
+      }
     }
   },
   {
@@ -286,7 +345,8 @@ const tools = [
         prompt: { type: "string", minLength: 1, maxLength: 64000 },
         model: { type: "string" },
         reasoningEffort: { type: "string" },
-        parentSessionId: { type: "string" }
+        sandboxMode: { type: "string", enum: sandboxModes },
+        parentSessionId: { type: "string", description: "Accepted for compatibility. The child is an independent session and is not linked to a parent." }
       },
       additionalProperties: false
     }
@@ -326,33 +386,155 @@ const tools = [
     inputSchema: browserSchema
   }
 ];
+const delay = (ms, signal) => new Promise((resolve, reject) => {
+  const abort = () => { clearTimeout(timer); reject(new Error('The wait was cancelled. The session was not changed.')); };
+  const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, ms);
+  if (signal.aborted) abort(); else signal.addEventListener('abort', abort, { once: true });
+});
+async function run(name, payload, signal) {
+  const response = await action({ action: name, payload: Object.fromEntries(Object.entries(payload).filter(([, value]) => value !== undefined)) }, signal);
+  const result = JSON.parse(response.content[0].text);
+  if (response.isError) throw new Error(result.error || result.payload?.notice?.message || `The session action ${result.status}.`);
+  return result.payload ?? {};
+}
+function compactSession(session) {
+  const { id, title, provider, model, reasoningEffort, status, projectPath, updatedAt, steerTurnId, access, sandboxMode, archived, deviceId, statusError, interrupted, goal } = session;
+  return { id, title, provider: provider ?? 'codex', model, reasoningEffort, status, projectPath, updatedAt, sandboxMode: access?.mode ?? sandboxMode, approvalPolicy: access?.approvalPolicy,
+    ...(steerTurnId ? { steerTurnId } : {}), ...(archived ? { archived } : {}), ...(deviceId ? { deviceId } : {}), ...(statusError ? { statusError } : {}), ...(interrupted ? { interrupted } : {}), ...(goal ? { goalStatus: goal.status } : {}) };
+}
+async function readSession(sessionId, count, signal) {
+  const payload = await run('getCodexCliSessionMessages', { sessionId }, signal);
+  if (payload.cliSessionDeleted) throw new Error('This session was deleted.');
+  const live = payload.cliSessionLive;
+  const messages = [...(payload.cliSessionMessages ?? [])];
+  for (const message of live?.messages ?? []) {
+    const index = messages.findIndex(saved => saved.id === message.id);
+    if (index < 0) messages.push(message); else messages[index] = message;
+  }
+  // The result belongs to the latest request; an older answer is never presented as the new one.
+  const turn = messages.slice(messages.findLastIndex(message => message.role === 'user') + 1);
+  const result = turn.findLast(message => message.role === 'assistant' && (message.kind ?? 'message') === 'message' && message.text)?.text;
+  const error = live?.error ?? turn.findLast(message => message.kind === 'error')?.text;
+  const requests = payload.codexRequests ?? [];
+  // Live progress can start a moment before the saved status changes.
+  const active = ['starting', 'running'].includes(live?.status) && Date.now() - live.updatedAt < 120_000;
+  return { session: compactSession(payload.cliSession), finished: payload.cliSession.status === 'idle' && !active, ...(result ? { result } : {}), ...(error ? { error } : {}), ...(requests.length ? { requests } : {}),
+    ...(count ? { messages: messages.slice(-count).map(({ role, kind, text, title, command, status, exitCode, output }) => ({ role, kind, text: text?.slice(0, 8000), title, command, status, exitCode, output: output?.slice(0, 2000) })) } : {}) };
+}
+async function waitForSession(sessionId, seconds, count, signal) {
+  const deadline = Date.now() + seconds * 1000;
+  let idle = 0;
+  for (;;) {
+    const state = await readSession(sessionId, count, signal);
+    // Status can settle a moment before the final message is saved, so confirm an empty finish once.
+    if (state.requests || state.finished && (state.result || state.error || ++idle > 2)) return state;
+    if (Date.now() >= deadline) return { ...state, finished: false, next: 'Still working. Call manager_session wait again, or steer or stop it.' };
+    await delay(Math.min(1500, Math.max(50, deadline - Date.now())), signal);
+  }
+}
+/** Each operation accepts only its own options, so a misplaced one is reported instead of ignored. */
+const sessionOperations = {
+  list: 'projectPath status limit', models: '', read: 'sessionId! messages', wait: 'sessionId! waitSeconds messages',
+  start: 'projectPath! text! model reasoningEffort sandboxMode autoApprove waitSeconds', send: 'sessionId! text! model reasoningEffort sandboxMode waitSeconds',
+  steer: 'sessionId! text!', stop: 'sessionId!', respond: 'requestId! decision! answers', access: 'sessionId! sandboxMode autoApprove', goal: 'sessionId! goalStatus! confirmed',
+  autoResume: 'sessionId! enabled!', queue: 'sessionId! enabled!', rename: 'sessionId! text!', fork: 'sessionId!', archive: 'sessionId!', unarchive: 'sessionId!', delete: 'sessionId! confirmed!'
+};
+async function session(args, signal) {
+  const { operation, sessionId, projectPath, text, model, reasoningEffort, sandboxMode, autoApprove, waitSeconds, messages = 0, enabled, confirmed } = args;
+  if (!Object.hasOwn(sessionOperations, operation)) throw new Error(`Choose an operation: ${Object.keys(sessionOperations).join(', ')}.`);
+  const allowed = sessionOperations[operation].split(' ').filter(Boolean);
+  const names = allowed.map(name => name.replace('!', ''));
+  const extra = Object.keys(args).filter(name => name !== 'operation' && !names.includes(name));
+  if (extra.length) throw new Error(`${operation} does not use ${extra.join(', ')}. Nothing was sent. It accepts: ${names.join(', ') || 'no options'}.`);
+  const missing = allowed.filter(name => name.endsWith('!')).map(name => name.slice(0, -1)).filter(name => args[name] === undefined || args[name] === '');
+  if (missing.length) throw new Error(`${operation} needs ${missing.join(' and ')}. Nothing was sent.`);
+  if (sandboxMode !== undefined && !sandboxModes.includes(sandboxMode)) throw new Error(`sandboxMode must be ${sandboxModes.join(', ')}. Nothing was sent.`);
+  if (waitSeconds !== undefined && !(Number.isInteger(waitSeconds) && waitSeconds >= 0 && waitSeconds <= 600)) throw new Error('waitSeconds must be a whole number from 0 to 600. Nothing was sent.');
+  const simple = { access: 'setCodexSessionAccess', goal: 'setCodexSessionGoalStatus', autoResume: 'setCodexSessionAutoResume', queue: 'setCodexSessionQueue', rename: 'renameCodexCliSession',
+    fork: 'forkCodexCliSession', archive: 'archiveCodexCliSession', unarchive: 'unarchiveCodexCliSession', delete: 'deleteCodexCliSession', stop: 'cancelCodexCliSessionTurn' };
+  if (operation === 'list' || operation === 'models') {
+    const payload = await run('listCodexCliSessions', {}, signal);
+    if (operation === 'models') return content({ defaultModel: payload.cliComposerConfig?.defaultModel, models: (payload.cliComposerConfig?.models ?? []).map(({ id, label, provider, reasoningEfforts, defaultReasoningEffort }) => ({ id, label, provider: provider ?? 'codex', reasoningEfforts, defaultReasoningEffort })), warning: payload.cliComposerConfig?.modelDiscoveryWarning });
+    const folder = value => String(value ?? '').replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
+    const rows = (payload.cliSessions ?? []).filter(row => (!projectPath || folder(row.projectPath) === folder(projectPath)) && (!args.status || row.status === args.status));
+    return content({ total: rows.length, sessions: rows.slice(0, args.limit ?? 50).map(compactSession), notice: payload.notice?.message });
+  }
+  if (operation === 'read') return content(await readSession(sessionId, messages, signal));
+  if (operation === 'wait') return content(await waitForSession(sessionId, waitSeconds ?? 45, messages, signal));
+  if (operation === 'start') {
+    const payload = await run('startCodexCliSession', { projectPath, text, model, reasoningEffort, sandboxMode, autoApprove }, signal);
+    const started = payload.cliSession;
+    if (!started?.id) throw new Error('The session started without returning its ID. List sessions before retrying.');
+    return content(waitSeconds ? await waitForSession(started.id, waitSeconds, messages, signal) : { session: compactSession(started), finished: false, next: 'Call manager_session wait with this session ID.' });
+  }
+  if (operation === 'send') {
+    const work = run('sendCodexCliSessionMessage', { sessionId, text, model, reasoningEffort, sandboxMode }, signal);
+    // The host finishes the turn even when this call returns first.
+    const pending = Symbol('pending');
+    const first = await Promise.race([work, delay((waitSeconds ?? 45) * 1000, signal).then(() => pending)]);
+    if (first === pending) { work.catch(() => undefined); return content({ ...await readSession(sessionId, messages, signal), finished: false, next: 'Still working. Call manager_session wait.' }); }
+    return content(await readSession(sessionId, messages, signal));
+  }
+  if (operation === 'steer') {
+    const { session: current } = await readSession(sessionId, 0, signal);
+    if (!current.steerTurnId) throw new Error(current.status === 'running' ? 'The running turn cannot be reached for steering yet. Retry shortly, or stop it.' : 'No turn is running. Use send to continue this session.');
+    const payload = await run('steerCodexCliSessionTurn', { sessionId, expectedTurnId: current.steerTurnId, text }, signal);
+    return content({ sessionId, message: payload.notice?.message ?? 'Sent to the running turn.' });
+  }
+  if (operation === 'respond') {
+    const payload = await run('respondCodexServerRequest', { codexRequestId: args.requestId, codexDecision: args.decision, codexAnswers: args.answers }, signal);
+    return content({ message: payload.notice?.message ?? 'Answer sent.' });
+  }
+  const payload = await run(simple[operation], { sessionId, sandboxMode, autoApprove, text, confirmed, goalStatus: args.goalStatus,
+    ...(operation === 'autoResume' ? { autoResumeEnabled: enabled } : operation === 'queue' ? { queueEnabled: enabled } : {}) }, signal);
+  return content({ sessionId, message: payload.notice?.message ?? 'Done.', ...(payload.cliSession ? { session: compactSession(payload.cliSession) } : {}) });
+}
+async function schema(args, signal) {
+  if (args.group === 'settings') return { settings, note: 'Read current values in manager_state.settings. Change one with manager_setting {key, value}.' };
+  const permitted = await api("/api/schema", signal);
+  // A newer host may offer actions this client does not describe yet; they stay visible and usable.
+  if (args.action !== undefined) {
+    const known = permitted.actions.includes(args.action) || args.action === 'sessionArtifact';
+    if (!known) throw new Error(`${args.action} is not a permitted action. Call manager_schema without arguments for the list.`);
+    return describeAction(args.action) ?? { action: args.action, description: 'No description is available in this client version.' };
+  }
+  if (args.group !== undefined && !Object.hasOwn(groups, args.group)) throw new Error(`Choose a group: ${Object.keys(groups).join(', ')}, settings.`);
+  const described = new Set(Object.values(groups).flatMap(group => Object.keys(group)));
+  const catalog = Object.fromEntries(Object.entries(groups).filter(([group]) => args.group === undefined || group === args.group).map(([group, entries]) => [group,
+    Object.fromEntries(Object.entries(entries).filter(([name]) => permitted.actions.includes(name)).map(([name, entry]) => [name, args.group ? describeAction(name) : summarize(entry)]))]).filter(([, entries]) => Object.keys(entries).length));
+  if (args.group) return { group: args.group, actions: catalog[args.group] ?? {} };
+  const other = permitted.actions.filter(name => !described.has(name));
+  return { token: permitted.token, usage: 'manager_action {action, accountId?, payload}. Fields in brackets are optional. Every action also accepts targetDeviceId for a connected PC. manager_schema {action} gives exact fields.', actions: permitted.actions, groups: catalog, ...(other.length ? { other } : {}) };
+}
+/** A dropped or misspelled option could start a child with more access than the caller asked for. */
+function delegation(name, args) {
+  const properties = tools.find(tool => tool.name === name).inputSchema.properties;
+  const unknown = Object.keys(args).filter(key => !Object.hasOwn(properties, key));
+  if (unknown.length) throw new Error(`Unknown option: ${unknown.join(', ')}. Use ${Object.keys(properties).join(', ')}. No session was started.`);
+  for (const [key, value] of Object.entries(args)) if (typeof value !== 'string') throw new Error(`${key} must be text. No session was started.`);
+  if (!args.projectPath?.trim() || !args.prompt?.trim()) throw new Error('Provide projectPath and a non-empty prompt.');
+  if (args.sandboxMode !== undefined && !sandboxModes.includes(args.sandboxMode)) throw new Error(`sandboxMode must be ${sandboxModes.join(', ')}. No session was started.`);
+  const { prompt, projectPath, ...options } = args;
+  return { text: prompt, projectPath, ...Object.fromEntries(Object.entries(options).map(([key, value]) => [key, value.trim()]).filter(([, value]) => value)) };
+}
 async function tool(name, args, signal) {
   if (!object(args)) throw new Error("Tool arguments must be an object.");
-  if (name === "manager_schema") return content(await api("/api/schema", signal));
+  if (name === "manager_schema") return content(await schema(args, signal));
+  if (name === "manager_session") return session(args, signal);
   if (name === "manager_state")
     return content(
       await api("/api/state" + (args.projectPath ? "?projectPath=" + encodeURIComponent(args.projectPath) : ""), signal)
     );
   if (name === "manager_action") return action(args, signal);
-  if (name === "delegate_to_codex") {
-    if (typeof args.projectPath !== 'string' || typeof args.prompt !== 'string' || !args.prompt.trim()) throw new Error('Provide projectPath and a non-empty prompt.');
-    return action({ action: 'startCodexCliSession', payload: {
-      text: args.prompt,
-      projectPath: args.projectPath,
-      ...(typeof args.model === 'string' && args.model.trim() ? { model: args.model.trim() } : {}),
-      ...(typeof args.reasoningEffort === 'string' && args.reasoningEffort.trim() ? { reasoningEffort: args.reasoningEffort.trim() } : {}),
-      ...(typeof args.parentSessionId === 'string' && args.parentSessionId.trim() ? { parentSessionId: args.parentSessionId.trim() } : {})
-    } }, signal);
+  if (name === "delegate_to_codex") return action({ action: 'startCodexCliSession', payload: delegation(name, args) }, signal);
+  if (name === "delegate_to_claude") {
+    const payload = delegation(name, args);
+    const model = payload.model ?? 'sonnet';
+    return action({ action: 'startCodexCliSession', payload: { ...payload, model: model.startsWith('claude-code/') ? model : `claude-code/${model}` } }, signal);
   }
   if (name === "delegate_to_antigravity") {
-    if (typeof args.projectPath !== 'string' || typeof args.prompt !== 'string' || !args.prompt.trim()) throw new Error('Provide projectPath and a non-empty prompt.');
-    return action({ action: 'startCodexCliSession', payload: {
-      text: args.prompt,
-      projectPath: args.projectPath,
-      model: typeof args.model === 'string' && args.model.trim() ? args.model.trim() : 'antigravity/gemini-4-hydrogen-medium',
-      ...(typeof args.reasoningEffort === 'string' && args.reasoningEffort.trim() ? { reasoningEffort: args.reasoningEffort.trim() } : {}),
-      ...(typeof args.parentSessionId === 'string' && args.parentSessionId.trim() ? { parentSessionId: args.parentSessionId.trim() } : {})
-    } }, signal);
+    const payload = delegation(name, args);
+    return action({ action: 'startCodexCliSession', payload: { ...payload, model: payload.model ?? 'antigravity/gemini-4-hydrogen-medium' } }, signal);
   }
   if (name === "manager_session_artifact") {
     if (!localTransport) throw new Error("Session artifacts require local Codex Manager MCP.");
@@ -487,7 +669,8 @@ async function handle(message, signal) {
         ? message.params.protocolVersion
         : versions[0],
       capabilities: { tools: {} },
-      serverInfo: { name: "codex-manager", version: manifest.version }
+      serverInfo: { name: "codex-manager", version: manifest.version },
+      instructions: "Codex Manager controls coding sessions, accounts, projects, files, Git, terminals, tasks and browser tabs on this PC. To give work to another model, use delegate_to_codex, delegate_to_claude or delegate_to_antigravity, then manager_session wait to get its result. For anything else, look up the action with manager_schema and run it with manager_action. Ask the user before deleting, publishing, spending a reset credit or changing accounts."
     };
   }
   if (message.method === "ping") return {};

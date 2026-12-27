@@ -4,8 +4,9 @@ import { ClaudeTurnCancelledError } from '../../services/claudeSessions';
 import { saveCodexFallbackCatalog } from '../../services/codexFallbackCatalog';
 import { loadCodexModels, testCodexModel } from '../../services/codexSessionResume';
 import { apiAccountValidation, clearApiAccountSelection, importCurrentApiAccounts, isApiAccountId, listApiAccounts, removeApiAccount, selectApiAccount, setApiAccountEnabled, setApiAccountQueuePriority, refreshApiAccounts, saveValidatedApiAccount } from '../../services/apiAccounts';
-import { isClaudeAccount, refreshClaudeDashboardAccount } from '../../application/dashboard/claudeAccount';
-import { isAntigravityAccount, refreshAntigravityDashboardAccount } from '../../application/dashboard/antigravityAccount';
+import { nativeProviderLabels } from '../../services/nativeLogins';
+import { cancelProviderSignIn, nativeAccountProvider, nativeProviders, providerAccountHasLogin, providerSignIn, readProviderAccounts, refreshProviderAccount, removeProviderAccount, setProviderAccountEnabled, setProviderAccountPriority, setProviderAccountTags, startProviderSignIn, submitProviderSignInCode, switchProviderAccount, type NativeProvider } from '../../services/providerAccounts';
+import { isProviderBusy } from '../../services/providerActivity';
 import { readClaudeAdaptiveEffort, readClaudeProxyContextWindows, readClaudeProxyMapping, saveClaudeProxyMapping } from '../../services/aiProxyModelMapping';
 import { requestLocalTeamSettings } from '../../services/teamSettingsRequest';
 import { AlwaysOnlineServer } from '../../services/alwaysOnlineServer';
@@ -76,9 +77,9 @@ import {
   withCodexAppServerTransport,
   browserCodexAppServerTransport
 } from "../../services/codexSessionResume";
-import { getCodexManagerConfiguration } from "../../infrastructure/config/extensionSettings";
+import { getCodexManagerConfiguration, isRuntimeModuleEnabled } from "../../infrastructure/config/extensionSettings";
 import { isCodexSessionAutoResumeEnabled } from "../../services/codexSessionPreferences";
-import { respondCodexAppServerPrompt } from "../../services/codexAppServerPrompts";
+import { listPendingCodexAppServerPrompts, respondCodexAppServerPrompt } from "../../services/codexAppServerPrompts";
 import { getCodexSessionLiveState } from "../../services/codexSessionLive";
 import { unloadAuthFile, runCodexHomeOperation } from "../../codex";
 import { queryDashboardUsage, saveDashboardUsageHistory } from "../../services/dashboardUsageHistory";
@@ -154,6 +155,7 @@ import {
 } from "../../application/accounts/switchEffects";
 import { consumeDashboardActionNotice, shouldSuppressDashboardNotifications } from "../../utils/notificationPolicy";
 import { runWithPersistentOperation } from "../../utils/persistentLog";
+import { DailyUsageUnavailableError } from "../../domain/dailyUsage";
 import { markOnboardingCompleted } from "../../services/onboarding";
 import { cancelCodexSessionAutoResume, withCodexSessionRecovery } from "../../services/codexSessionAutoResume";
 import { filterCliSessionsBySection } from "../../domain/codexSessionState";
@@ -261,6 +263,7 @@ async function executeDashboardActionMessageInTransport(
   status: Extract<DashboardHostMessage, { type: "dashboard:action-result" }>["status"];
   payload?: Extract<DashboardHostMessage, { type: "dashboard:action-result" }>["payload"];
   errorMessage?: string;
+  expected?: boolean;
 }> {
   if (["startCodexCliSession", "sendCodexCliSessionMessage", "steerCodexCliSessionTurn", "cancelCodexCliSessionTurn",
     "openNewCodexWebview", "reopenCodexUi", "resumeCodexSessions", "setCodexSessionGoalStatus", "setCodexSessionAccess", "renameCodexCliSession",
@@ -282,7 +285,7 @@ async function executeDashboardActionMessageInTransport(
     `dashboard:${message.action}`,
     () => executeDashboardActionMessageCore(ctx, message),
     { hostKind: ctx.hostKind ?? "webview" },
-    (result) => ({ status: result.status, errorMessage: result.errorMessage })
+    (result) => ({ status: result.status, errorMessage: result.errorMessage, expected: result.expected })
   );
   if (!["sessionArtifact", "createWorkspaceProject", "startCodexCliSession", "sendCodexCliSessionMessage", "steerCodexCliSessionTurn", "resumeCodexSessions", "setCodexSessionGoalStatus", "respondCodexServerRequest", "setCodexSessionAccess"].includes(message.action)) return execute();
   if (typeof message.requestId !== "string" || !message.requestId.trim() || message.requestId.length > 256)
@@ -346,16 +349,18 @@ async function executeDashboardActionMessageCore(
   status: Extract<DashboardHostMessage, { type: "dashboard:action-result" }>["status"];
   payload?: Extract<DashboardHostMessage, { type: "dashboard:action-result" }>["payload"];
   errorMessage?: string;
+  expected?: boolean;
 }> {
   let status: Extract<DashboardHostMessage, { type: "dashboard:action-result" }>["status"] = "completed";
   let payload: Extract<DashboardHostMessage, { type: "dashboard:action-result" }>["payload"];
   let errorMessage: string | undefined;
+  let expected = false;
 
   try {
     if (ACCOUNT_REQUIRED_ACTIONS.has(message.action) && !message.accountId) {
       throw new Error("This action requires an account. Refresh the dashboard and try again.");
     }
-    const selectionGeneration = message.action === 'switch' && message.accountId && ctx.hostKind === 'browser' && !isClaudeAccount(message.accountId) && !isAntigravityAccount(message.accountId)
+    const selectionGeneration = message.action === 'switch' && message.accountId && ctx.hostKind === 'browser' && !nativeAccountProvider(message.accountId)
       ? await ctx.repo.beginManualAccountSelection?.() : undefined;
     if (message.accountId && isApiAccountId(message.accountId)) {
       const account = listApiAccounts().find(item => item.id === message.accountId);
@@ -388,25 +393,11 @@ async function executeDashboardActionMessageCore(
       ctx.schedulePublishState();
       return { status: 'completed', payload: { notice, ...(message.action === 'switch' ? { selectedAccountId: account.id } : {}) } };
     }
-    if (message.accountId && isClaudeAccount(message.accountId)) {
-      if (message.action === 'switch') {
-        clearApiAccountSelection('anthropic'); ctx.schedulePublishState();
-        return { status: 'completed', payload: { selectedAccountId: message.accountId, notice: { level: 'info', message: 'Claude Code native credentials selected for new turns.' } } };
-      }
-      if (message.action !== 'refresh') throw new Error('This login is managed by Claude Code. Choose a Claude model to use it.');
-      const notice = await refreshClaudeDashboardAccount();
+    const provider = nativeAccountProvider(message.accountId);
+    if (provider) {
+      const result = await runProviderAccountAction(provider, message.accountId!, message.action, message.payload);
       ctx.schedulePublishState();
-      return { status: 'completed', payload: { notice } };
-    }
-    if (message.accountId && isAntigravityAccount(message.accountId)) {
-      if (message.action === 'switch') {
-        ctx.schedulePublishState();
-        return { status: 'completed', payload: { selectedAccountId: message.accountId, notice: { level: 'info', message: 'Antigravity native credentials selected for new turns.' } } };
-      }
-      if (message.action !== 'refresh') throw new Error('This login is managed by Antigravity CLI. Run `agy login` on the host to change it.');
-      const notice = await refreshAntigravityDashboardAccount();
-      ctx.schedulePublishState();
-      return { status: 'completed', payload: { notice } };
+      return { status: 'completed', payload: result };
     }
     const account = message.accountId ? await ctx.repo.getAccount(message.accountId) : undefined;
     if (message.accountId && !account) {
@@ -421,8 +412,9 @@ async function executeDashboardActionMessageCore(
         : "failed";
     if (error instanceof WorkspaceTerminalCommandError) payload = { terminalResult: error.result };
     errorMessage = toFailureMessage(error);
+    expected = error instanceof DailyUsageUnavailableError;
     if (!["viewLogs", "downloadLogs", "clearLogs"].includes(message.action))
-      console.error(`[codexManager] dashboard action failed: ${message.action}`, error);
+      console[expected ? 'warn' : 'error'](`[codexManager] dashboard action failed: ${message.action}`, error);
     if (!shouldSuppressDashboardNotifications() && (message.action === "switch" || message.action === "refreshToken")) {
       void vscode.window.showErrorMessage(
         `Unable to ${message.action === "switch" ? "switch account" : "refresh token"}: ${errorMessage}`
@@ -432,7 +424,7 @@ async function executeDashboardActionMessageCore(
 
   const notice = consumeDashboardActionNotice();
   if (notice && !payload?.notice && !payload?.batchResult?.failedCount) payload = { ...payload, notice };
-  return { status, payload, errorMessage };
+  return { status, payload, errorMessage, ...(expected ? { expected } : {}) };
 }
 
 async function runDashboardAction(
@@ -714,7 +706,9 @@ async function runDashboardAction(
       };
     }
     case "refreshAll":
-      return { batchResult: await vscode.commands.executeCommand<DashboardBatchResult>("codexManager.refreshAllQuotas") };
+      return { batchResult: await addProviderBatch(
+        await vscode.commands.executeCommand<DashboardBatchResult>("codexManager.refreshAllQuotas") ?? { kind: "batch_refresh", successCount: 0, failedCount: 0, failures: [] },
+        await providerAccountIds((account, currentId) => account.enabled && (account.id === currentId || nativeAccountProvider(account.id) === "claude" && providerAccountHasLogin(account))), refreshProviderAccount) };
     case "shareTokens":
       return handleShareTokens(ctx.repo, payload, translate);
     case "viewLogs": {
@@ -1284,12 +1278,27 @@ async function runDashboardAction(
     case "deleteCodexCliSession":
       return handleDeleteCodexCliSession(payload);
     case 'manageWorkspaceRuntime': {
-      if (ctx.hostKind === 'browser' && ctx.localMasterAccess !== true && ctx.authenticatedMasterAccess !== true) throw new Error('Runtime setup requires the local dashboard or a signed-in master account.');
+      if (ctx.hostKind === 'browser' && ctx.localMasterAccess !== true && ctx.authenticatedMasterAccess !== true && !(ctx.actor?.id === 'local-mcp' && ['check', 'checkUpdate'].includes(payload?.runtimeRequest?.operation ?? ''))) throw new Error('Runtime setup requires the local dashboard or a signed-in master account.');
       const request = payload?.runtimeRequest;
       if (!request || !['codex', 'claude', 'antigravity'].includes(request.provider) || !['check', 'checkUpdate', 'enable', 'update'].includes(request.operation)) throw new Error('Choose Codex, Claude, or Antigravity and check, enable, or update its runtime.');
       const workspaceRuntime = await manageWorkspaceRuntime(request.provider, request.operation);
       ctx.schedulePublishState();
       return { workspaceRuntime };
+    }
+    case 'manageProviderAccount': {
+      if (ctx.hostKind === 'browser' && ctx.localMasterAccess !== true && ctx.authenticatedMasterAccess !== true && !(ctx.actor?.id === 'local-mcp' && payload?.providerAccountRequest?.operation === 'status')) throw new Error('Signing in to a provider requires the local dashboard or a signed-in master account.');
+      const request = payload?.providerAccountRequest, provider = request?.provider;
+      if (!request || !provider || !nativeProviders.includes(provider)) throw new Error('Choose Claude or Antigravity.');
+      let providerSignInState;
+      switch (request.operation) {
+        case 'signIn': providerSignInState = await startProviderSignIn(provider, () => isProviderBusy(provider)); break;
+        case 'submitCode': providerSignInState = submitProviderSignInCode(provider, request.code); break;
+        case 'cancel': providerSignInState = cancelProviderSignIn(provider); break;
+        case 'status': providerSignInState = providerSignIn(provider); break;
+        default: throw new Error('Choose signIn, status, submitCode or cancel.');
+      }
+      if (providerSignInState?.status === 'completed') ctx.schedulePublishState();
+      return { providerSignIn: providerSignInState };
     }
     case 'manageCodexModels': {
       ensureCliIntegrationEnabled();
@@ -1898,7 +1907,7 @@ async function handleBatchRefresh(
 ) {
   const apiIds = payload?.accountIds?.filter(isApiAccountId) ?? [];
   await refreshApiAccounts(apiIds);
-  const batchResult = await runAccountBatch(repo, payload?.accountIds?.filter(id => !isApiAccountId(id)) ?? [], async id => {
+  const batchResult = await runAccountBatch(repo, payload?.accountIds?.filter(id => !isApiAccountId(id) && !nativeAccountProvider(id)) ?? [], async id => {
         const result = await refreshSingleQuota(repo, { refresh() {} }, id, {
           announce: false, forceRefresh: true, refreshView: false, warnQuota: false
         });
@@ -1910,6 +1919,7 @@ async function handleBatchRefresh(
     if (error) { batchResult.failedCount++; batchResult.failures.push({ accountId: id, message: error }); }
     else batchResult.successCount++;
   }
+  await addProviderBatch(batchResult, payload?.accountIds?.filter(id => nativeAccountProvider(id)) ?? [], refreshProviderAccount);
   const success = batchResult.successCount;
   const failed = batchResult.failedCount;
   schedulePublishState();
@@ -1993,7 +2003,10 @@ async function handleBatchRemove(
   const failures: DashboardBatchResultFailure[] = [];
   for (const id of targetIds) {
     try {
-      await repo.removeAccount(id);
+      const provider = nativeAccountProvider(id);
+      if (provider) await removeProviderAccount(provider, id);
+      else if (isApiAccountId(id)) removeApiAccount(id);
+      else await repo.removeAccount(id);
       removed += 1;
     } catch (error) {
       failed += 1;
@@ -2049,6 +2062,10 @@ async function handleDisableAll(repo: AccountsRepository, schedulePublishState: 
     }
   }
 
+  const providerResult = await addProviderBatch({ kind: "disable_all", successCount: 0, failedCount: 0, failures },
+    await providerAccountIds(() => true), (provider, id) => setProviderAccountEnabled(provider, id, false));
+  success += providerResult.successCount;
+  failed += providerResult.failedCount;
   schedulePublishState();
   return {
     batchResult: {
@@ -2066,6 +2083,52 @@ async function handleDisableAll(repo: AccountsRepository, schedulePublishState: 
         }
       : {})
   };
+}
+
+/** The same account actions ChatGPT accounts have, for logins kept by another provider's CLI. */
+async function runProviderAccountAction(provider: NativeProvider, id: string, action: DashboardActionName, payload: DashboardActionPayload | undefined) {
+  const label = nativeProviderLabels[provider], done = (message: string) => ({ notice: { level: 'info' as const, message } });
+  switch (action) {
+    case 'switch': {
+      const account = await switchProviderAccount(provider, id, () => isProviderBusy(provider));
+      if (provider === 'claude') clearApiAccountSelection('anthropic');
+      return { selectedAccountId: id, ...done(`${label} now uses ${account.email} for new turns.`) };
+    }
+    case 'refresh': return done(`${(await refreshProviderAccount(provider, id)).email} was refreshed.`);
+    case 'toggleAccountEnabled': {
+      const { accounts } = await readProviderAccounts(provider);
+      const enabled = typeof payload?.enabled === 'boolean' ? payload.enabled : accounts.find(account => account.id === id)?.enabled === false;
+      const account = setProviderAccountEnabled(provider, id, enabled);
+      const others = accounts.some(item => item.id !== id && item.enabled);
+      return done(`${account.email} was ${enabled ? 'enabled' : 'disabled'}.${enabled || others ? '' : ` ${label} models are hidden until you enable an account.`}`);
+    }
+    case 'setAccountQueuePriority': {
+      const account = setProviderAccountPriority(provider, id, payload?.queuePriority === true);
+      return done(`${account.email} was ${account.queuePriority ? 'starred' : 'unstarred'}.`);
+    }
+    case 'setAccountTags': {
+      const tags = [...new Map((Array.isArray(payload?.tags) ? payload.tags : []).map(tag => String(tag).trim()).filter(tag => tag && tag.length <= 64).map(tag => [tag.toLowerCase(), tag])).values()].slice(0, 20);
+      return done(`Tags saved for ${setProviderAccountTags(provider, id, tags).email}.`);
+    }
+    case 'remove':
+      if (payload?.confirmed !== true) throw new Error('Confirm removal in the account list before retrying.');
+      return done(`Removed ${(await removeProviderAccount(provider, id)).email}.`);
+    default: throw new Error(`${label} accounts support switch, refresh, enable, star, tags and remove.`);
+  }
+}
+
+/** Applies a bulk action to accounts outside the ChatGPT repository and adds the outcome to its result. */
+async function addProviderBatch(result: DashboardBatchResult, ids: string[], work: (provider: NativeProvider, id: string) => unknown): Promise<DashboardBatchResult> {
+  for (const id of ids) {
+    try { await work(nativeAccountProvider(id)!, id); result.successCount++; }
+    catch (error) { result.failedCount++; result.failures.push({ accountId: id, message: toFailureMessage(error) }); }
+  }
+  return result;
+}
+async function providerAccountIds(filter: (account: Awaited<ReturnType<typeof readProviderAccounts>>['accounts'][number], currentId?: string) => boolean): Promise<string[]> {
+  if (!getSqliteStateStore()) return [];
+  const states = await Promise.all(nativeProviders.filter(isRuntimeModuleEnabled).map(provider => readProviderAccounts(provider)));
+  return states.flatMap(state => state.accounts.filter(account => filter(account, state.currentId)).map(account => account.id));
 }
 
 async function handleEnableAllValid(repo: AccountsRepository, schedulePublishState: () => void) {
@@ -2100,6 +2163,10 @@ async function handleEnableAllValid(repo: AccountsRepository, schedulePublishSta
     }
   }
 
+  const providerResult = await addProviderBatch({ kind: "enable_all_valid", successCount: 0, failedCount: 0, failures },
+    await providerAccountIds((account, currentId) => providerAccountHasLogin(account, currentId)), (provider, id) => setProviderAccountEnabled(provider, id, true));
+  success += providerResult.successCount;
+  failed += providerResult.failedCount;
   schedulePublishState();
   const summary = `Enabled ${success} valid account${success === 1 ? "" : "s"}; skipped ${skipped} invalid account${skipped === 1 ? "" : "s"}.`;
   const firstFailure = failures[0]?.message;
@@ -2289,7 +2356,9 @@ async function handleGetCodexCliSessionMessages(sessionId: string | undefined, r
   const page = paged && history ? await readCodexCliSessionMessagePage(sessionId, history.before, home, { imageReferences, stableCursor: true }) : undefined;
   const cliSessionMessages = page?.messages ?? await readCodexCliSessionMessages(sessionId, home, false, imageReferences);
   if (resolveCodexHome() !== home) throw new Error("Conversation storage changed. Saved messages were kept. Refresh to retry.");
-  return { cliSession, cliSessionMessages, cliSessionLive: getCodexSessionLiveState(sessionId), notice: getCodexSessionReadNotice([cliSession]), ...(page ? { cliSessionHistory: { olderThan: page.olderThan, warnings: page.warnings } } : {}) };
+  // Lets a client without the live channel see and answer what is blocking the turn.
+  const codexRequests = listPendingCodexAppServerPrompts().filter(request => request.threadId === sessionId);
+  return { cliSession, cliSessionMessages, cliSessionLive: getCodexSessionLiveState(sessionId), ...(codexRequests.length ? { codexRequests } : {}), notice: getCodexSessionReadNotice([cliSession]), ...(page ? { cliSessionHistory: { olderThan: page.olderThan, warnings: page.warnings } } : {}) };
 }
 
 async function canonicalProjectPath(projectPath: string): Promise<string> {

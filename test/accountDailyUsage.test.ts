@@ -1,3 +1,4 @@
+import { DailyUsageUnavailableError } from '../src/domain/dailyUsage';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fetchAccountDailyUsage } from '../src/services/usage';
 import type { AccountsRepository } from '../src/storage/accounts';
@@ -28,7 +29,7 @@ describe('account usage credentials and recovery', () => {
     ] }] })));
     await expect(load()).resolves.toEqual({ days: 30, points: [{ date: '2026-10-15', unit: 'tokens', totalTokens: 42, extensionTokens: 42 }] });
     fetch.mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ date: '2026-10-15', total_tokens: 100 }] })));
-    await expect(load()).rejects.toThrow('no verified VS Code');
+    await expect(load()).rejects.toThrow(DailyUsageUnavailableError);
   });
   it('renews expired credentials through the repository before requesting usage', async () => {
     const { repo, fetch, load } = setup();

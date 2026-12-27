@@ -504,3 +504,20 @@ it('delivers subscriber notices only to that subscriber, independently of an adm
  const alex=subscription('alex'),sam=subscription('sam');await service.subscribe(alex,'alex','https://dashboard.example');await service.subscribe(sam,'sam','https://dashboard.example');
  service.notify({workspaceOwner:'alex',level:'info',title:'Response ready',message:'Your response is ready.',notificationId:'alex-turn',url:'/workspace/11111111-1111-4111-8111-111111111111'});await settle();expect(send).toHaveBeenCalledTimes(1);expect(send.mock.calls[0]?.[0].endpoint).toBe(alex.endpoint);expect(JSON.parse(send.mock.calls[0]?.[1])).not.toHaveProperty('workspaceOwner');
 });
+
+it('drops a registration bound to other push keys but keeps one the service refuses for another reason', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  let sent = 0;
+  const deliver = async () => { service.notify({ level: 'error', message: `Failed ${++sent}` } as never); await settle(); };
+  await service.subscribe(subscription('kept'), 'session', 'https://dashboard.example');
+  send.mockRejectedValue({ statusCode: 403, body: 'quota policy' });
+  await deliver(); await deliver();
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(warn.mock.calls.flat().join(' ')).toContain('fcm.googleapis.com');
+  expect(warn.mock.calls.flat().join(' ')).not.toContain('/fcm/send/');
+  send.mockRejectedValue({ statusCode: 403, body: 'the VAPID credentials in the authorization header do not correspond to the credentials used to create the subscriptions.' });
+  await deliver();
+  send.mockClear();
+  await deliver();
+  expect(send).not.toHaveBeenCalled();
+});

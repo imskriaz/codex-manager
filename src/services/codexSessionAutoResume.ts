@@ -17,6 +17,7 @@ import { CodexRecoveryHeldError, ORIGINAL_RUNTIME_GRACE_MS, resumeCodexSessionWo
 import { getNativeCodexSessionRunning, readNativeCodexSessionRunning } from "./codexNativeSessionStatus";
 import { createAutoResumeKeepAwake } from './autoResumeKeepAwake';
 import { waitWithin } from '../utils/concurrency';
+import { CodexGoalStartUnconfirmedError } from '../domain/codexGoalStart';
 
 export const AUTO_RESUME_SESSION_IDS_KEY = "codexManager.autoResumeSessionIds";
 export const AUTO_RESUME_OPEN_SESSION_IDS_KEY = "codexManager.autoResumeOpenSessionIds";
@@ -466,7 +467,7 @@ export async function prepareCodexSessionsForExtensionHostRestart(
 export type AutoResumeResult = {
   attempted: number;
   opened: number;
-  failed: Array<{ sessionId: string; message: string; held?: CodexRecoveryHeldError["reason"] }>;
+  failed: Array<{ sessionId: string; message: string; held?: CodexRecoveryHeldError["reason"] | "goal-review-required" }>;
 };
 
 /** Seal recovery before tab-close events can replace the open-tab snapshot. */
@@ -908,7 +909,7 @@ export function resumePersistedCodexSessions(
           // before activation can dispatch it, and retain uncertain IDs for replay.
           // A single slow editor must not cancel the restore of other sessions.
           // Keep the ID durable so the failed window is retried next activation.
-          const held = error instanceof CodexRecoveryHeldError ? error.reason : undefined;
+          const held = error instanceof CodexRecoveryHeldError ? error.reason : error instanceof CodexGoalStartUnconfirmedError ? "goal-review-required" : undefined;
           recordPersistentEvent(held ? "debug" : "warning", "auto-resume", held ? "Conversation recovery held" : "Conversation open failed; recovery retained", {
             sessionRef: toSessionLogRef(id), reason: held
           }, error);
@@ -964,8 +965,12 @@ export function formatAutoResumeResult(result: AutoResumeResult): string | undef
   const failures = result.failed.slice(0, 3).map(failure => titles.find(entry => entry.sessionId === failure.sessionId)?.title)
     .filter((title): title is string => Boolean(title)).map(title => `“${title}”`).join(", ");
   const extra = result.failed.length > 3 ? `; and ${result.failed.length - 3} more` : "";
-  const held = result.failed.filter(failure => failure.held).length;
-  const next = held ? `${held} waiting for the original runtime or dedicated quota recovery.` :
+  const review = result.failed.filter(failure => failure.held === "goal-review-required").length;
+  const held = result.failed.filter(failure => failure.held).length - review;
+  const next = held || review ? [
+    review ? `${review} need${review === 1 ? "s" : ""} your review: open the conversation and choose Resume goal.` : "",
+    held ? `${held} waiting for the original runtime or dedicated quota recovery.` : ""
+  ].filter(Boolean).join(" ") :
     standalone ? "Recovery will retry automatically." : "Open Codex to review.";
   return `Auto resume resumed ${result.opened} of ${result.attempted} conversations ${standalone ? "in the background" : "in VS Code"}.${failures ? ` Pending: ${failures}${extra}.` : ` ${result.failed.length} still need recovery.`} Saved work was kept. ${next}`;
 }

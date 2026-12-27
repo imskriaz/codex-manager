@@ -59,7 +59,7 @@ describe("mobile dashboard header", () => {
   });
 });
 
-it('keeps Account Center selectors beside search and More after the filters', () => {
+it('keeps Account Center selectors beside search without repeating the Overview More menu', () => {
   const source = readFileSync('webview-src/dashboard/main.tsx', 'utf8');
   expect(source).not.toContain('class="account-center-add"');
   const header = source.slice(source.indexOf('<div class="header accounts-section-header">'), source.indexOf('<div class="dashboard-account-toolbar">'));
@@ -67,8 +67,7 @@ it('keeps Account Center selectors beside search and More after the filters', ()
   const toolbar = source.slice(source.indexOf('<div class="dashboard-account-toolbar">'), source.indexOf('<div class="accounts-grid">', source.indexOf('<div class="dashboard-account-toolbar">')));
   expect(toolbar.includes('{displayFilters}')).toBe(true);
   expect(toolbar.includes('{viewToggle}')).toBe(true);
-  expect(toolbar.includes('<WorkspaceMenu label="More account actions"')).toBe(true);
-  expect(toolbar.indexOf('<WorkspaceMenu label="More account actions"')).toBeGreaterThan(toolbar.indexOf('{viewToggle}'));
+  expect(source).not.toContain('More account actions');
 });
 
 it('sizes menu popover icons and matches native provider cards to the saved card controls', () => {

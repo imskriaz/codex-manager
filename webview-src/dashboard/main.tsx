@@ -17,7 +17,7 @@ import { SessionQueueControl } from './sessionQueueControl';
 import { SystemLogConsole } from "./systemLogConsole";
 import { ClearLogsButton } from "./clearLogsButton";
 import { useTokenHistoryRefresh } from "./tokenHistoryRefresh";
-import { WorkspaceMenu } from "./workspaceMenu";
+import { ProviderSignInForm, signInProviderLabels, type SignInProvider } from "./providerSignInForm";
 import { render } from "preact";
 import { BrowserNotifications } from "./browserNotifications";
 import { createPortal } from "preact/compat";
@@ -392,6 +392,7 @@ function App() {
   const [cliSessionsError, setCliSessionsError] = useState<string>();
   const [cliSessionMessagesError, setCliSessionMessagesError] = useState<string>();
   const [cliComposerConfig, setCliComposerConfig] = useState<DashboardCliComposerConfig>();
+  const [providerSignIn, setProviderSignIn] = useState<{ provider: SignInProvider; email?: string; targetDeviceId?: string }>();
   const codexPromptTimeoutRef = useRef<(requestId: string) => void>();
   const [workspaceEnvironment, setWorkspaceEnvironment] = useState<DashboardWorkspaceEnvironment>();
   const [terminalActivity, dispatchTerminalActivity] = useReducer(reduceWorkspaceTerminalActivity, emptyWorkspaceTerminalActivity);
@@ -842,6 +843,15 @@ function App() {
     },
     [sendAction, selectedPeer?.id, selectedPeer?.local, localCacheSystemId]
   );
+  // Enabling, disabling, adding or switching an account changes which models can run.
+  const accountModelsKey = JSON.stringify((selectedPeer && !selectedPeer.local ? snapshot?.peerAccounts?.[selectedPeer.id] : snapshot?.accounts)?.map(account => [account.id, account.enabled, account.healthKind === 'reauthorize', account.authMode === 'apiKey' && account.isActive]) ?? null);
+  const previousAccountModels = useRef<{ target?: string; key: string }>();
+  useEffect(() => {
+    const previous = previousAccountModels.current, target = selectedPeer?.id;
+    if (accountModelsKey === 'null') return;
+    previousAccountModels.current = { target, key: accountModelsKey };
+    if (previous && previous.target === target && previous.key !== accountModelsKey) requestCliSessions(true);
+  }, [accountModelsKey, selectedPeer?.id, requestCliSessions]);
   const requestCliSessionMessages = useCallback(
     (sessionId: string, targetDeviceId?: string, force = false, automatic = true, page?: DashboardActionPayload['sessionHistory']): void => {
       const target = { id: sessionId, deviceId: targetDeviceId };
@@ -2326,6 +2336,10 @@ function App() {
     }
     if (action === "reauthorize" && accountId) {
       const account = accountsForAction.find((candidate) => candidate.id === accountId);
+      if (account?.authMode !== 'apiKey' && (account?.provider === 'claude' || account?.provider === 'antigravity')) {
+        setProviderSignIn({ provider: account.provider, email: account.email, targetDeviceId });
+        return;
+      }
       modals.openReauthorizeModal(accountId, account?.email ?? "");
       return;
     }
@@ -2427,6 +2441,7 @@ function App() {
       .filter(
         (account) =>
           (!preferredAccountId || account.id === preferredAccountId) &&
+          (Boolean(preferredAccountId) || account.authMode === 'apiKey' || account.provider !== 'claude' && account.provider !== 'antigravity') &&
           !account.isActive &&
           !account.switchQueued &&
           canRunAccountOnThisPc(account, isActionPending("switch", account.id), snapshot.settings.encryptedSyncRegistryOverrideEnabled)
@@ -2635,6 +2650,14 @@ function App() {
     });
   };
 
+  const providerSignInModal = providerSignIn ? (
+    <ModalShell open title={`Sign in with ${signInProviderLabels[providerSignIn.provider]}`} closeLabel={snapshot.copy.closeModal} className="dashboard-modal-compact account-flow-dialog" closeOnBackdrop={false} onClose={() => setProviderSignIn(undefined)}>
+      <div class="account-flow">
+        {providerSignIn.email ? <p class="account-flow-identity">{getSensitiveDisplayValue(providerSignIn.email, state.privacyMode, 'email', '')}</p> : null}
+        <ProviderSignInForm provider={providerSignIn.provider} connected={!connectionUnavailable && !selectedPeerOffline} targetDeviceId={providerSignIn.targetDeviceId} sendAction={sendAction} onDone={() => setProviderSignIn(undefined)} />
+      </div>
+    </ModalShell>
+  ) : null;
   const renderAddAccount = (inline: boolean, open: boolean) => (
     <AddAccountModal
       key={`${inline}:${modals.addAccountTab}:${modals.importRecoveryMode}:${modals.reauthorizeEmail ?? 'add'}`}
@@ -2642,6 +2665,7 @@ function App() {
       open={open}
       inline={inline}
       connected={!connectionUnavailable && !selectedPeerOffline}
+      targetDeviceId={selectedPeer?.local ? undefined : selectedPeer?.id}
       title={modals.reauthorizeEmail !== undefined ? 'Reconnect account' : !inline && modals.addAccountTab === 'import' ? 'Import accounts' : 'Add account'}
       reauthorizeIdentity={modals.reauthorizeEmail !== undefined ? getSensitiveDisplayValue(modals.reauthorizeEmail, state.privacyMode, 'email', '') : undefined}
       tab={inline ? 'oauth' : modals.addAccountTab}
@@ -2834,15 +2858,15 @@ function App() {
                 {displayFilters}
                 <div class="dashboard-view-controls">
                   {viewToggle}
-                  <WorkspaceMenu label="More account actions" icon={<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8" fill="currentColor" /><circle cx="12" cy="12" r="1.8" fill="currentColor" /><circle cx="19" cy="12" r="1.8" fill="currentColor" /></svg>}>
-                    <button type="button" role="menuitem" disabled={isActionPending('refreshAll')} onClick={() => sendAction('refreshAll')}>{renderRefreshIcon()}<span>Refresh all quotas</span></button>
-                    <button type="button" role="menuitem" disabled={syncPending} onClick={handleSyncNow}>Sync now</button>
-                    <button type="button" role="menuitem" onClick={() => setTagManager({ deviceId: selectedPeer?.local ? undefined : selectedPeer?.id })}>Manage tags</button>
-                    <button type="button" role="menuitem" onClick={modals.openImportModal}>Import accounts</button>
-                  </WorkspaceMenu>
                 </div>
               </>}
             </div>
+            {(!selectedPeer || selectedPeer.local ? snapshot.providersNeedingSignIn ?? [] : []).map(provider => (
+              <div key={provider} class="account-flow-feedback is-warning provider-sign-in-prompt" role="status">
+                <span><strong>{signInProviderLabels[provider]} is enabled but not signed in.</strong> Sign in to add its account and use its models.</span>
+                <button type="button" class="modal-primary-btn" disabled={connectionUnavailable} onClick={() => setProviderSignIn({ provider })}>Sign in</button>
+              </div>
+            ))}
             <div class="accounts-grid">
               {sortedAccounts.map((account) => (
                 renderSavedAccount(account, view === "list")
@@ -3518,6 +3542,7 @@ function App() {
           )
         : null}
 
+      {providerSignInModal}
       {modals.addAccountModalOpen ? renderAddAccount(false, true) : null}
 
       <ConfirmCancelOauthModal

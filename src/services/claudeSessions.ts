@@ -19,6 +19,9 @@ import { materializeChatAttachments } from './codexChatAttachments';
 import { prepareChatInput } from '../domain/chatAttachments';
 import { assertRuntimeModuleEnabled } from '../infrastructure/config/extensionSettings';
 import { getCodexManagerStorageRoot } from '../utils/storageRoot';
+import { activeApiAccount } from './apiAccounts';
+import { isCodexQuotaInterruption } from '../domain/codexSessionState';
+import { markProviderQuotaRejected, prepareProviderTurn, recordProviderQuota } from './providerAccounts';
 
 type SavedClaudeSession = { summary: DashboardCliSessionSummary; firstPrompt: string; ownerPid?: number; failure?: string; recentMessages?: DashboardCliSessionMessage[] };
 export class ClaudeTurnCancelledError extends Error { constructor() { super('Claude turn was cancelled.'); } }
@@ -105,6 +108,7 @@ async function runTurn(id: string, options: ClaudeTurnOptions, resume: boolean, 
     if (!executable) throw new Error('Claude Code was not found. Install and sign in to Claude Code, then retry.');
     const sdk = await claudeSdk(), cwd = entry.summary.projectPath!;
     if (!(await fs.stat(cwd)).isDirectory()) throw new Error('The Claude project folder is unavailable.');
+    const loginId = activeApiAccount('anthropic') ? undefined : await prepareProviderTurn('claude', () => listClaudeSessions().some(session => session.id !== id && session.status === 'running'));
     const controller = new AbortController();
     options.signal?.throwIfAborted();
     const signal = AbortSignal.any([controller.signal, leaseSignal]);
@@ -215,6 +219,7 @@ async function runTurn(id: string, options: ClaudeTurnOptions, resume: boolean, 
           entry.summary.nativeQuota = reported ? { ...reported, accountKey } : undefined;
           entry.summary.access = requireSession(id).summary.access;
           write(id, entry);
+          recordProviderQuota('claude', loginId, entry.summary.nativeQuota);
           const limits = entry.summary.nativeQuota?.limits ?? [];
           const window = (kind: string) => { const limit = limits.find(row => row.kind === kind); return limit?.usedPercent !== undefined ? { usedPercent: limit.usedPercent, resetsAt: limit.resetsAt, windowDurationMins: kind === 'five_hour' ? 300 : 10080 } : undefined; };
           emit('account/rateLimits/updated', { rateLimits: { primary: window('five_hour'), secondary: window('seven_day') } });
@@ -241,6 +246,7 @@ async function runTurn(id: string, options: ClaudeTurnOptions, resume: boolean, 
       const failure = signal.aborted && signal.reason instanceof Error ? signal.reason : error;
       const message = failure instanceof Error ? failure.message : String(failure);
       entry.failure = stopped ? undefined : message;
+      if (!stopped && isCodexQuotaInterruption(message)) markProviderQuotaRejected('claude', loginId);
       entry.summary.interrupted = true;
       if (!stopped) throw failure;
     } finally {

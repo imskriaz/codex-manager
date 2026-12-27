@@ -20,7 +20,8 @@ const MAX_PENDING_LOG_BYTES = 2 * 1024 * 1024;
 
 export type PersistentLogLevel = "debug" | "info" | "warning" | "error";
 type OperationStatus = "completed" | "cancelled" | "failed";
-type OperationResult = { status: OperationStatus; errorMessage?: string };
+/** `expected` marks a known unavailable state, which is worth a warning but is not a fault. */
+type OperationResult = { status: OperationStatus; errorMessage?: string; expected?: boolean };
 
 type OperationContext = {
   operationId: string;
@@ -600,7 +601,7 @@ export async function runWithPersistentOperation<T>(
       const result = await action();
       const outcome = classifyResult?.(result) ?? { status: "completed" as const };
       persistentLogger?.write(
-        outcome.status === "completed" ? "info" : outcome.status === "cancelled" ? "warning" : "error",
+        outcome.status === "completed" ? "info" : outcome.status === "cancelled" || outcome.expected ? "warning" : "error",
         "operation",
         `${name} ${outcome.status}`,
         outcome.errorMessage ? { ...details, errorMessage: outcome.errorMessage } : details,

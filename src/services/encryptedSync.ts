@@ -2735,7 +2735,25 @@ function decodeBase64(value: string, expectedLength: number | undefined, label: 
   return decoded;
 }
 
+// Each derivation needs 128 MB. Run one at a time and retry briefly, so a PC that is short of memory recovers by itself.
+const DERIVE_RETRY_DELAYS_MS = [250, 1_000];
+let derivationQueue: Promise<unknown> = Promise.resolve();
 function deriveKey(passphrase: string, salt: Buffer): Promise<Buffer> {
+  const result = derivationQueue.then(async () => {
+    for (let attempt = 0; ; attempt++) {
+      try { return await deriveKeyOnce(passphrase, salt); }
+      catch (error) {
+        const delay = DERIVE_RETRY_DELAYS_MS[attempt];
+        if (delay === undefined) throw new Error("This PC does not have enough free memory to open the encrypted vault. Close other programs; synchronization will retry.", { cause: error });
+        await new Promise(resolve => setTimeout(resolve, delay));
+      }
+    }
+  });
+  derivationQueue = result.catch(() => undefined);
+  return result;
+}
+
+function deriveKeyOnce(passphrase: string, salt: Buffer): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     crypto.scrypt(passphrase, salt, 32, { N: SCRYPT_COST, r: 8, p: 1, maxmem: 256 * 1024 * 1024 }, (error, key) => {
       if (error) {

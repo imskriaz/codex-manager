@@ -1,8 +1,21 @@
 # Changelog
+## 4.1.0
+- Save several Claude and Antigravity accounts and manage them like ChatGPT accounts: sign in from Add account, switch, star, tag, disable, refresh, remove and use bulk actions. Switching replaces the login the provider's CLI uses and restores the previous one if the new login is not accepted.
+- Switch a new Claude or Antigravity turn to another saved account when the active one is disabled or out of quota and Auto Switch is on. Quota recovery tries the provider's other accounts before the next provider.
+- Hide a provider's models while all its accounts are disabled or it is signed out. Show a sign-in prompt for an enabled provider with no account.
+- Choose your own master username in Settings. Remove the duplicate menu from the accounts toolbar.
+- Create project files through the file action and MCP. Read runtime and sign-in status over local MCP.
+- Register Manager MCP for Claude Code, Codex and Antigravity with `npm run mcp:setup`, Set Up MCP, or automatic setup. Refresh entries Manager created, including Antigravity entries left on an older build, and keep entries you manage or disabled.
+- Add `manager_session` to list, read, wait for, message, steer, stop and manage sessions, and `delegate_to_claude`. Return pending approvals and questions with a session so an MCP client can answer them.
+- Describe every permitted action, its payload and each setting key in `manager_schema`. Reject payload fields an action would ignore before sending anything.
+- Choose the sandbox when delegating. Keep a read-only or workspace-write session restricted on standalone hosts through later turns and approval changes.
+- Let MCP wait for a busy host to connect, and say when nothing was started instead of reporting an unknown outcome.
+- Scan Windows writer locks directly, retry a timed-out Claude model check after a minute, and derive vault keys one at a time with a short retry when memory is low.
+- Accept this PC's own heartbeat through its public address. Remove browser notifications registered with replaced keys.
+- Hold a goal whose earlier start was not confirmed for your review instead of retrying it. Log unavailable daily usage as a warning.
 ## 4.0.2
 - Hide email preferences, conversation email notifications, and dependent dashboard settings until Web Dashboard is enabled. Wait for the local host to start before loading settings.
 - Update the Settings tabs and search results when their required modules are turned off.
-
 ## 4.0.1
 - Add speech to the composer as you dictate and keep the session active through pauses until Stop is pressed. Use Android's built-in microphone capture and show a waveform that responds to speech where live mic levels are unavailable.
 - Keep account menu actions beside the filters, simplify mobile toolbar controls, and align Claude and Antigravity account cards with saved Codex cards.
@@ -72,29 +85,13 @@
 - Remember Env section expansion across projects, sessions, and reloads. Simplify Queue, keep agent activity visible, retain Stop, and move conversation reload into the session menu.
 - Support the Windows ChatGPT desktop app and prefer verified native session owners, with app-server and CLI fallbacks. Improve Windows startup, standalone switching, queue feedback, and background notification recovery.
 - Align capacity retries with settings, protect manual tags, clear automatic tags on recovery or expiry, and skip capacity-tagged replacement accounts. Restore mobile pull-to-refresh and add immediate download feedback, clickable file links, and clear remote-host errors.
-## 3.0.4
-- Add native model-capacity recovery, usage-credit reset feedback, and confirmed session-file downloads.
-## 3.0.3
-- Improve Claude gateway configuration, Codex recovery, proxy setup, encrypted peer sync, queues, workspace terminals, and dashboard reconnect behavior.
-## 3.0.2
-- Preserve proxy usage and API-key metrics, improve maintenance cleanup, compact settings and metrics, add Claude model mappings, and harden account and session storage.
-## 3.0.1
-- Improve account switching, queues, session recovery, quota handling, workspace tools, browser controls, and action feedback.
+## 3.0.4-3.0.1
+- Add native model-capacity recovery, usage-credit reset feedback, and confirmed session-file downloads. Improve Claude gateway configuration, Codex recovery, proxy setup, encrypted peer sync, queues, workspace terminals, and dashboard reconnect behavior. Preserve proxy usage and API-key metrics, improve maintenance cleanup, compact settings and metrics, add Claude model mappings, and harden account and session storage. Improve account switching, queues, session recovery, quota handling, workspace tools, browser controls, and action feedback.
 ## 3.0.0
 - Introduce the unified browser workspace, live Codex sessions, project boards, files, terminals, Git tools, account management, quota controls, encrypted sync, API access, MCP tools, and standalone hosting.
 ## 2.0.7-2.0.0
 - Expand workspace collaboration, session controls, account ownership, recovery, synchronization, browser automation, API proxy features, and settings administration.
-## 1.7.9-1.7.0
-- Add richer session history, task and project workflows, account filters, quota automation, peer coordination, browser tools, and recovery safeguards.
-## 1.6.10-1.6.0
-- Improve dashboard layout, account cards, quota history, session rendering, settings, sync reliability, and mobile presentation.
-## 1.5.9-1.5.1
-- Add account import, OAuth recovery, subscription and usage details, project context, file actions, responsive layouts, and safer background refresh.
-## 1.4.3-1.4.1
-- Add encrypted cross-PC sync, workspace sessions, task boards, browser workspace improvements, and clearer account and quota workflows.
-## 1.3.5-1.2.0
-- Harden account storage, token refresh, quota checks, session persistence, dashboard navigation, and import/export flows.
-## 1.1.9-1.1.0
-- Add account switching, session browsing, quota summaries, browser dashboard access, setup recovery, and initial synchronization features.
+## 1.7.9-1.1.0
+- Add richer session history, task and project workflows, account filters, quota automation, peer coordination, browser tools, and recovery safeguards. Improve dashboard layout, account cards, quota history, session rendering, settings, sync reliability, and mobile presentation. Add account import, OAuth recovery, subscription and usage details, project context, file actions, responsive layouts, and safer background refresh. Add encrypted cross-PC sync, workspace sessions, task boards, browser workspace improvements, and clearer account and quota workflows. Harden account storage, token refresh, quota checks, session persistence, dashboard navigation, and import/export flows. Add account switching, session browsing, quota summaries, browser dashboard access, setup recovery, and initial synchronization features.
 ## 1.0.9-1.0.0
 - Launch Codex account management and the browser dashboard, then improve account cards, peer updates, terminal and file workflows, and startup reliability.

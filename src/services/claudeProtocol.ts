@@ -69,3 +69,15 @@ export function claudeUsage(raw: unknown, modelUsage: unknown, contextTokens?: n
   const contextWindow = models.map(model => model['contextWindow']).find(value => typeof value === 'number' && Number.isSafeInteger(value) && value > 0) as number | undefined;
   return { input, output, cachedInput, total: input + output, contextWindow, contextTokens };
 }
+
+/** Converts the CLI's usage report, whose percentages run 0-100, to the stored quota windows. */
+export function claudeUsageQuota(raw: unknown): { checkedAt: number; limits: NonNullable<DashboardCliSessionSummary['nativeQuota']>['limits'] } | undefined {
+  const windows = object(object(raw)['rate_limits']);
+  const limits = ['five_hour', 'seven_day', 'seven_day_opus', 'seven_day_sonnet'].flatMap(kind => {
+    const value = object(windows[kind]), used = value['utilization'], reset = typeof value['resets_at'] === 'string' ? Date.parse(value['resets_at']) : NaN;
+    if (typeof used !== 'number' || !Number.isFinite(used)) return [];
+    const usedPercent = Math.max(0, Math.min(100, used));
+    return [{ kind, status: usedPercent >= 100 ? 'rejected' : 'allowed', usedPercent, ...(Number.isFinite(reset) ? { resetsAt: Math.floor(reset / 1000) } : {}) }];
+  });
+  return limits.length ? { checkedAt: Date.now(), limits } : undefined;
+}

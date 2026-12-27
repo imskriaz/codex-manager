@@ -20498,6 +20498,9 @@ html[data-theme] body .dashboard-content .saved-card.active:not(.quota-exhausted
 .account-flow-stage { display: flex; align-items: center; gap: 8px; font-size: calc(12px * var(--dashboard-text-scale, 1)); color: var(--text-secondary); }
 .account-flow-stage > :first-child { padding: 3px 8px; border-radius: 20px; color: var(--text-primary); background: color-mix(in srgb, var(--accent-blue) 15%, var(--bg-surface)); font-weight: 700; }
 .account-flow-methods { display: grid; gap: 8px; min-width: 0; }
+.provider-sign-in-prompt { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 12px; }
+.provider-sign-in-prompt > span { flex: 1 1 220px; min-width: 0; }
+.account-flow-actions a.modal-primary-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; text-decoration: none; }
 .account-flow-method, .account-flow-file {
   position: relative; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 10px;
   min-height: 54px; padding: 8px 10px; border: 1px solid var(--border-default); border-radius: 10px;
@@ -20793,26 +20796,6 @@ html[data-theme] body .dashboard-content .saved-card.active:not(.quota-exhausted
   padding: 0;
   border: 0;
 }
-.dashboard-content .dashboard-account-toolbar .dashboard-view-controls .workspace-tool-menu { display: inline-flex; align-items: center; flex: none; }
-.dashboard-content .dashboard-account-toolbar .dashboard-view-controls .workspace-tool-menu > button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--account-control-size);
-  min-width: var(--account-control-size);
-  height: var(--account-control-size);
-  min-height: var(--account-control-size);
-  padding: 0;
-  border: 1px solid var(--border-default);
-  border-radius: var(--dashboard-radius-control, 7px);
-  background: var(--bg-elevated);
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-.dashboard-content .dashboard-account-toolbar .dashboard-view-controls .workspace-tool-menu > button:hover {
-  border-color: var(--accent-blue);
-  color: var(--text);
-}
 @container dashboard-surface (max-width: 600px) {
   .dashboard-content .dashboard-account-toolbar {
     grid-template-columns: minmax(0, 1fr) repeat(2, var(--account-control-size)) auto;
@@ -20836,4 +20819,8 @@ html[data-theme] body .dashboard-content .saved-card.active:not(.quota-exhausted
     height: var(--account-control-size);
     min-height: var(--account-control-size);
   }
+}
+@container dashboard-surface (max-width: 320px) {
+  .dashboard-content .dashboard-account-toolbar .account-search-control { padding-inline: 6px; }
+  .dashboard-content .dashboard-account-toolbar .account-search-control > svg { display: none; }
 }

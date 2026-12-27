@@ -69,7 +69,8 @@ try {
     const bounds = await menu.boundingBox();
     const rows = await menu.getByRole('menuitem').evaluateAll(items => items.map(item => {
       const icon = item.querySelector('svg')?.getBoundingClientRect(), row = item.getBoundingClientRect();
-      const text = [...item.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+      const walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT); let text;
+      while ((text = walker.nextNode()) && !text.textContent.trim());
       const range = document.createRange(); range.selectNodeContents(text);
       return { icon, textX: range.getBoundingClientRect().x, centerY: row.y + row.height / 2 };
     }));

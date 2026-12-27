@@ -586,6 +586,8 @@ export interface DashboardState {
   connectedPeers?: DashboardPeerView[];
   /** Account/card state published by connected PCs over the peer WebSocket. */
   peerAccounts?: Record<string, DashboardAccountViewModel[]>;
+  /** Enabled providers with no account yet. */
+  providersNeedingSignIn?: Array<'claude' | 'antigravity'>;
 }
 
 export interface DashboardPeerView {
@@ -599,6 +601,7 @@ export interface DashboardPeerView {
 
 export type DashboardActionName =
   | "manageWorkspaceRuntime"
+  | "manageProviderAccount"
   | "manageCodexModels"
   | "saveApiAccount"
   | "checkSystemStartup"
@@ -748,6 +751,8 @@ export interface DashboardOAuthSessionDescriptor {
 }
 
 export interface DashboardActionPayload {
+  /** Sign in to a Claude or Antigravity account. `code` is the one-time code the sign-in page shows. */
+  providerAccountRequest?: { provider: 'claude' | 'antigravity'; operation: 'signIn' | 'status' | 'submitCode' | 'cancel'; code?: string };
   runtimeRequest?: { provider: WorkspaceSessionProvider; operation: 'check' | 'checkUpdate' | 'enable' | 'update' };
   codexModelRequest?: { operation: 'save' | 'load' | 'test'; ids?: string; expected?: string; model?: string };
   apiAccount?: import('../apiAccounts').ApiAccountInput;
@@ -1286,6 +1291,7 @@ export interface DashboardWorkspaceTerminalInfo {
 }
 
 export type WorkspaceSessionProvider = 'codex' | 'claude' | 'antigravity';
+export type ProviderSignIn = { provider: 'claude' | 'antigravity'; id: string; status: 'waiting' | 'completed' | 'failed' | 'cancelled'; /** Official sign-in page to open on any device. */ url?: string; accountId?: string; message?: string };
 export type WorkspaceRuntime = { provider: WorkspaceSessionProvider; available: boolean; enabled?: boolean; executable?: string; version?: string; latestVersion?: string; updateAvailable?: boolean; loginCommand?: string; message: string };
 
 export interface DashboardActionResultPayload {
@@ -1293,6 +1299,7 @@ export interface DashboardActionResultPayload {
   selectedAccountId?: string;
   systemStartupCheck?: import('../systemStartup').SystemStartupCheck;
   workspaceRuntime?: WorkspaceRuntime;
+  providerSignIn?: ProviderSignIn;
   codexModels?: { ids?: string; message: string };
   apiAccountSaved?: { id: string };
   teamSettingsResponse?: unknown;
@@ -1354,6 +1361,8 @@ export interface DashboardActionResultPayload {
   cliSessionDeleted?: true;
   cliSessionHistory?: { olderThan?: string; warnings: string[] };
   cliSessionLive?: DashboardCodexSessionLiveState;
+  /** Approvals and questions blocking the session that was read. */
+  codexRequests?: DashboardCodexServerRequest[];
   cliSubAgentSession?: DashboardCliSessionSummary;
   cliSubAgentMessages?: DashboardCliSessionMessage[];
   cliSkills?: Array<{ name: string; description: string }>;

@@ -2,7 +2,9 @@ import { ModalShell } from './primitives';
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 import type { DashboardHostMessage } from "../../src/domain/dashboard/types";
 import type { SendAction } from "./hookTypes";
-import { CopyIcon, ToolIcon } from "./icons";
+import { CopyIcon, EditTagsIcon, ToolIcon } from "./icons";
+
+const MASTER_USERNAME = /^[a-z0-9][a-z0-9._-]{1,63}$/i;
 
 export function MasterUsernameField(props: { sendAction: SendAction; authenticatedMaster?: boolean }) {
   const id = useId();
@@ -12,19 +14,22 @@ export function MasterUsernameField(props: { sendAction: SendAction; authenticat
   const [status, setStatus] = useState("");
   const [pending, setPending] = useState(false);
   const [needsReload, setNeedsReload] = useState(false);
+  const [managed, setManaged] = useState(false);
   const [confirmRotation, setConfirmRotation] = useState(false);
+  const [draft, setDraft] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const request = useRef<{ id: string; action: "getMasterUsername" | "rotateMasterUsername"; timer: number }>();
   const send = useRef(props.sendAction); send.current = props.sendAction;
 
-  const run = (action: "getMasterUsername" | "rotateMasterUsername") => {
+  const chosen = draft.trim();
+  const run = (action: "getMasterUsername" | "rotateMasterUsername", next?: string) => {
     if (request.current) return;
     setPending(true); if(action==="getMasterUsername")setConfirmRotation(false);
-    setStatus(action === "getMasterUsername" ? "Loading username…" : "Rotating username…");
-    const id = send.current(action, undefined, { targetDeviceId: "local", ...(action === "rotateMasterUsername" ? { masterUsername: username, confirmed: true } : {}) });
+    setStatus(action === "getMasterUsername" ? "Loading username…" : next ? "Saving username…" : "Creating a random username…");
+    const id = send.current(action, undefined, { targetDeviceId: "local", ...(action === "rotateMasterUsername" ? { masterUsername: username, confirmed: true, ...(next ? { newMasterUsername: next } : {}) } : {}) });
     const timer = window.setTimeout(() => {
       request.current = undefined; setPending(false); setNeedsReload(true);
-      setStatus(action === "rotateMasterUsername" ? "Rotation was not confirmed. Reload the username before retrying." : "The username could not be loaded. Reconnect and retry.");
+      setStatus(action === "rotateMasterUsername" ? "The new username was not confirmed. Reload it before retrying." : "The username could not be loaded. Reconnect and retry.");
     }, 10_000);
     request.current = { id, action, timer };
   };
@@ -34,14 +39,14 @@ export function MasterUsernameField(props: { sendAction: SendAction; authenticat
     const receive = (event: MessageEvent<DashboardHostMessage>) => {
       const result = event.data, current = request.current;
       if (result?.type === "dashboard:action-result" && result.action === "rotateMasterUsername" && result.status === "completed" && result.payload?.masterUsername) {
-        setUsername(result.payload.masterUsername); setNeedsReload(false);setConfirmRotation(false);
-        setStatus("Username rotated. Use this username at your next sign-in.");
+        setUsername(result.payload.masterUsername); setManaged(result.payload.masterUsernameManaged === true); setNeedsReload(false);setConfirmRotation(false);
+        setStatus("Username saved. Use it at your next sign-in.");
       }
       if (result?.type !== "dashboard:action-result" || !current || result.requestId !== current.id) return;
       window.clearTimeout(current.timer); request.current = undefined; setPending(false);
       if (result.status === "completed" && result.payload?.masterUsername) {
-        setUsername(result.payload.masterUsername); setNeedsReload(false);setConfirmRotation(false);
-        setStatus(current.action === "rotateMasterUsername" ? "Username rotated. Use this username at your next sign-in." : "");
+        setUsername(result.payload.masterUsername); setManaged(result.payload.masterUsernameManaged === true); setNeedsReload(false);setConfirmRotation(false);
+        setStatus(current.action === "rotateMasterUsername" ? "Username saved. Use it at your next sign-in." : "");
       } else {
         setNeedsReload(true);
         setStatus(result.error || "The username was not confirmed. Reload it before retrying.");
@@ -75,10 +80,20 @@ export function MasterUsernameField(props: { sendAction: SendAction; authenticat
       <div class="master-username-input">
         <input id={id} ref={input} class="modal-input" readOnly value={username} autoComplete="off" spellcheck={false} placeholder={pending ? "Loading…" : "Username unavailable"} />
         <button type="button" title="Copy master username" aria-label="Copy master username" disabled={!username || pending || needsReload} onClick={() => void copy()}><CopyIcon /></button>
-        {local || needsReload ? <button type="button" title={needsReload ? "Reload master username" : "Rotate master username"} aria-label={needsReload ? "Reload master username" : "Rotate master username"} disabled={pending} onClick={() => {if(needsReload)run("getMasterUsername");else{setStatus("");setConfirmRotation(true);}}}><ToolIcon kind="key" /></button> : null}
+        {local && !managed || needsReload ? <button type="button" title={needsReload ? "Reload master username" : "Change master username"} aria-label={needsReload ? "Reload master username" : "Change master username"} disabled={pending} onClick={() => {if(needsReload)run("getMasterUsername");else{setStatus("");setDraft(username);setConfirmRotation(true);}}}>{needsReload?<ToolIcon kind="key" />:<EditTagsIcon />}</button> : null}
       </div>
-    <small>Generated once. Required with your password for master sign-in.</small>
-    <ModalShell open={confirmRotation} title="Replace master username?" closeLabel="Cancel username rotation" className="dashboard-modal-compact dashboard-confirm-modal" closeDisabled={pending} onClose={()=>{setConfirmRotation(false);setStatus('Username rotation cancelled.');}}><p>The current username will stop working for new sign-ins.</p><p role="status">{status}</p><div class="dialog-actions"><button type="button" disabled={pending} onClick={()=>{setConfirmRotation(false);setStatus('Username rotation cancelled.');}}>Cancel</button><button type="button" disabled={pending||needsReload} onClick={()=>run('rotateMasterUsername')}>{pending?'Rotating...':'Rotate'}</button></div></ModalShell>
+    <small>{managed ? 'Set by this host’s environment file. Change it there.' : 'Required with your password for master sign-in. Choose your own or create a random one.'}</small>
+    <ModalShell open={confirmRotation} title="Change master username" closeLabel="Cancel username change" className="dashboard-modal-compact dashboard-confirm-modal" closeDisabled={pending} onClose={() => { setConfirmRotation(false); setStatus(''); }}>
+      <form class="account-flow-fields" onSubmit={event => { event.preventDefault(); if (!pending && !needsReload && MASTER_USERNAME.test(chosen) && chosen !== username) run('rotateMasterUsername', chosen); }}>
+        <label>New username<input class="modal-input" autoComplete="off" autoCapitalize="none" spellcheck={false} maxLength={64} value={draft} disabled={pending} onInput={event => setDraft(event.currentTarget.value)} /></label>
+        <p>{chosen && !MASTER_USERNAME.test(chosen) ? 'Use 2–64 letters, numbers, dots, dashes or underscores, starting with a letter or number.' : 'The current username stops working for new sign-ins. Your password stays the same.'}</p>
+        <p role="status">{status}</p>
+        <div class="dialog-actions">
+          <button type="button" disabled={pending || needsReload} onClick={() => run('rotateMasterUsername')}>Use a random one</button>
+          <button type="submit" disabled={pending || needsReload || !MASTER_USERNAME.test(chosen) || chosen === username}>{pending ? 'Saving…' : 'Save username'}</button>
+        </div>
+      </form>
+    </ModalShell>
     <div class="master-username-status" role="status" aria-live="polite">{status}</div>
   </div>;
 }

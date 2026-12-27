@@ -104,6 +104,14 @@ it("initializes one device identity across independent manager instances and ret
   expect(context.secrets.store).toHaveBeenCalledTimes(2);
 });
 
+it("creates a file without a revision but never replaces, escapes the project or writes into .git", async () => {
+  const created = await saveWorkspaceFile(root, "notes/new.txt", "hello", undefined);
+  expect(await readWorkspaceFile(root, "notes/new.txt")).toMatchObject({ content: "hello", revision: created.revision });
+  await expect(saveWorkspaceFile(root, "notes/new.txt", "blind", undefined)).rejects.toThrow(/already exists/);
+  await expect(saveWorkspaceFile(root, "../outside.txt", "x", undefined)).rejects.toThrow(/outside/);
+  await expect(saveWorkspaceFile(root, ".git/hooks/pre-commit", "x", undefined)).rejects.toThrow(/managed by Git/);
+});
+
 it("protects the file revision check through the write and rejects save/delete overlap", async () => {
   await writeFile(join(root, "proof.txt"), "original");
   const file = await readWorkspaceFile(root, "proof.txt");

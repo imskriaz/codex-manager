@@ -275,3 +275,121 @@ it("routes manager_browser through the selected remote device", async () => {
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
 });
+
+it("passes the delegation sandbox through, rejects unknown options before sending, and says when nothing started", async () => {
+  const requests: any[] = [];
+  let status = 200;
+  const server = createServer((request, response) => {
+    let body = "";
+    request.on("data", (data) => { body += data; });
+    request.on("end", () => {
+      const value = JSON.parse(body);
+      requests.push(value);
+      response.statusCode = status;
+      response.setHeader("Content-Type", "application/json");
+      response.end(JSON.stringify(status === 200 ? { messages: [{ type: "dashboard:action-result", requestId: value.requestId, status: "completed", payload: { cliSession: { id: "child" } } }] } : { error: "Request rejected" }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    await withClient(async (send) => {
+      await send("initialize");
+      const delegate = async (args: object) => (await send("tools/call", { name: "delegate_to_codex", arguments: { projectPath: "D:/project", prompt: "Read package.json", ...args } })).result;
+      expect((await delegate({ model: "gpt-6.2-sol", reasoningEffort: "low", sandboxMode: "read-only" })).content[0].text).toContain("child");
+      expect(requests[0]).toMatchObject({ action: "startCodexCliSession", payload: { projectPath: "D:/project", model: "gpt-6.2-sol", reasoningEffort: "low", sandboxMode: "read-only" } });
+      for (const args of [{ sandboxMode: "none" }, { sandbox: "read-only" }, { model: 5 }]) expect((await delegate(args)).isError).toBe(true);
+      expect(requests).toHaveLength(1);
+      status = 400;
+      expect((await delegate({})).content[0].text).toContain("Nothing was started or changed.");
+      status = 500;
+      expect((await delegate({})).content[0].text).toContain("outcome may be unknown");
+    }, `http://127.0.0.1:${(server.address() as { port: number }).port}`);
+  } finally { await new Promise<void>((resolve) => server.close(() => resolve())); }
+});
+
+async function withHost(answer: (value: any) => unknown, run: (call: (name: string, args: object) => Promise<any>, requests: any[]) => Promise<void>) {
+  const requests: any[] = [];
+  const server = createServer((request, response) => {
+    let body = "";
+    request.on("data", (data) => { body += data; });
+    request.on("end", async () => {
+      response.setHeader("Content-Type", "application/json");
+      if (request.url === "/api/schema") { response.end(JSON.stringify({ token: { name: "test", permissions: ["*"] }, actions: ["startCodexCliSession", "workspaceGit", "futureAction"] })); return; }
+      const value = JSON.parse(body);
+      requests.push(value);
+      const payload = await answer(value);
+      response.end(JSON.stringify({ messages: [{ type: "dashboard:action-result", requestId: value.requestId, ...(payload instanceof Error ? { status: "failed", error: payload.message } : { status: "completed", payload }) }] }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    await withClient(async (send) => {
+      await send("initialize");
+      await run(async (name, args) => {
+        const { result } = await send("tools/call", { name, arguments: args });
+        return { isError: result.isError === true, text: result.content[0].text, value: result.isError ? undefined : JSON.parse(result.content[0].text) };
+      }, requests);
+    }, `http://127.0.0.1:${(server.address() as { port: number }).port}`);
+  } finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); }
+}
+
+it("guides a client from the action overview to an exact payload and rejects fields that would be ignored", async () => {
+  await withHost(() => ({}), async (call, requests) => {
+    const overview = (await call("manager_schema", {})).value;
+    expect(overview.groups.git.workspaceGit).toContain("(projectPath, gitRequest, [confirmed])");
+    expect(overview.groups.git.workspaceGitHub).toBeUndefined();
+    expect(overview.other).toEqual(["futureAction"]);
+    expect((await call("manager_schema", { action: "workspaceGit" })).value.payload.gitRequest).toMatch(/^Required\. .*read, diff/);
+    expect((await call("manager_schema", { group: "settings" })).value.settings.autoResumeEnabled).toBe("true or false");
+    expect((await call("manager_schema", { action: "refresh" })).text).toContain("not a permitted action");
+    const rejected = await call("manager_action", { action: "startCodexCliSession", payload: { projectPath: "D:/p", text: "Go", sandbox: "read-only" } });
+    expect(rejected).toMatchObject({ isError: true, text: expect.stringContaining("does not use sandbox. Nothing was sent.") });
+    expect(requests).toEqual([]);
+  });
+});
+
+it("waits for the result of the latest turn, and stops waiting when an answer is needed", async () => {
+  const user = (id: string) => ({ id, role: "user", kind: "message", text: "Question" });
+  let reads = 0, asking = false;
+  await withHost(value => {
+    if (value.action === "startCodexCliSession") return { cliSession: { id: "child", title: "Child", status: "running" } };
+    expect(value).toMatchObject({ action: "getCodexCliSessionMessages", payload: { sessionId: "child" } });
+    reads++;
+    const old = [user("1"), { id: "2", role: "assistant", kind: "message", text: "Old answer" }, user("3")];
+    if (asking) return { cliSession: { id: "child", status: "running" }, cliSessionMessages: old, codexRequests: [{ id: "ask", title: "Run command" }] };
+    return reads < 3 ? { cliSession: { id: "child", status: "running", steerTurnId: "turn" }, cliSessionMessages: old }
+      : { cliSession: { id: "child", status: "idle" }, cliSessionMessages: [...old, { id: "4", role: "assistant", kind: "message", text: "4.0.5" }] };
+  }, async call => {
+    const running = (await call("manager_session", { operation: "start", projectPath: "D:/p", text: "Read the version", sandboxMode: "read-only" })).value;
+    expect(running).toMatchObject({ finished: false, session: { id: "child", status: "running" } });
+    const early = (await call("manager_session", { operation: "wait", sessionId: "child", waitSeconds: 0 })).value;
+    expect(early).toMatchObject({ finished: false, next: expect.stringContaining("wait again") });
+    expect(early.result).toBeUndefined();
+    expect((await call("manager_session", { operation: "wait", sessionId: "child", waitSeconds: 10, messages: 1 })).value)
+      .toMatchObject({ finished: true, result: "4.0.5", messages: [{ role: "assistant", text: "4.0.5" }] });
+    asking = true;
+    expect((await call("manager_session", { operation: "wait", sessionId: "child", waitSeconds: 10 })).value).toMatchObject({ finished: false, requests: [{ id: "ask" }] });
+  });
+});
+
+it("steers the turn it just verified, answers requests, and explains mistakes before sending anything", async () => {
+  let turn: string | undefined = "turn-2";
+  await withHost(value => value.action === "getCodexCliSessionMessages"
+    ? { cliSession: { id: "child", status: turn ? "running" : "idle", steerTurnId: turn }, cliSessionMessages: [] }
+    : value.action === "cancelCodexCliSessionTurn" ? new Error("There is no turn to stop.") : { notice: { message: "Accepted" } }, async (call, requests) => {
+    expect((await call("manager_session", { operation: "steer", sessionId: "child", text: "Shorter" })).value.message).toBe("Accepted");
+    expect(requests.at(-1)).toMatchObject({ action: "steerCodexCliSessionTurn", payload: { sessionId: "child", expectedTurnId: "turn-2", text: "Shorter" } });
+    await call("manager_session", { operation: "respond", requestId: "ask", decision: "approve", answers: { q: "Yes" } });
+    expect(requests.at(-1)).toMatchObject({ action: "respondCodexServerRequest", payload: { codexRequestId: "ask", codexDecision: "approve", codexAnswers: { q: "Yes" } } });
+    expect(await call("manager_session", { operation: "stop", sessionId: "child" })).toMatchObject({ isError: true, text: "There is no turn to stop." });
+    turn = undefined;
+    expect((await call("manager_session", { operation: "steer", sessionId: "child", text: "More" })).text).toContain("No turn is running. Use send");
+    const sent = requests.length;
+    for (const [args, message] of [[{ operation: "wait" }, "needs sessionId"], [{ operation: "delete", sessionId: "child" }, "needs confirmed"], [{ operation: "read", sessionId: "child", text: "x" }, "does not use text"],
+      [{ operation: "start", projectPath: "D:/p", text: "Go", sandboxMode: "none" }, "sandboxMode must be"], [{ operation: "fly" }, "Choose an operation"]] as const)
+      expect(await call("manager_session", args)).toMatchObject({ isError: true, text: expect.stringContaining(message) });
+    expect(requests).toHaveLength(sent);
+    await call("delegate_to_claude", { projectPath: "D:/p", prompt: "Review", model: "opus", sandboxMode: "read-only" });
+    expect(requests.at(-1)).toMatchObject({ action: "startCodexCliSession", payload: { model: "claude-code/opus", text: "Review", sandboxMode: "read-only" } });
+  });
+});

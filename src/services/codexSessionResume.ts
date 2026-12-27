@@ -1,5 +1,7 @@
 import { providerConversation, saveProviderConversation, nativeSessionId, routedSessionId, presentProviderSessions, presentProviderSummary, providerHistoryPage, withNativeSession, providerRoutingSuppressed } from './sessionProviders';
 import { hydrateSessionImages, referenceSessionImages } from './codexSessionImages';
+import { providerCanContinue, providerModelsAvailable } from './providerAccounts';
+import { hasAccountRows, readAccountIndex } from '../storage/sqliteAccounts';
 import { activeApiAccount, apiAccountIdentity, hasApiAccountRuntime, withApiAccountRuntime } from './apiAccounts';
 import { DEFAULT_CODEX_FALLBACK_MODEL_IDS, codexFallbackModels, parseCodexFallbackModelIds } from '../domain/codexModelFallback';
 import { readCodexFallbackCatalog, rememberDiscoveredCodexModels } from './codexFallbackCatalog';
@@ -58,6 +60,7 @@ import { isSessionQueuePriority } from '../domain/sessionQueuePriority';
 import { sendCodexQuestionReply } from './codexQuestionReply';
 import { bundledCodexCli, discoverBundledCodexCli, managedCodexCli, resolveCodexNpmBinary } from './codexCliRuntime';
 import { discoverClaudeModels } from './claudeCliRuntime';
+import { CodexGoalStartUnconfirmedError } from '../domain/codexGoalStart';
 import { isRuntimeModuleEnabled, assertRuntimeModuleEnabled } from '../infrastructure/config/extensionSettings';
 import { isClaudeModel } from '../domain/dashboard/claudeModels';
 import { discoverAntigravityModels } from './antigravityCliRuntime';
@@ -1084,19 +1087,28 @@ async function readKnownProjectRoots(home: string, force = false): Promise<strin
   });
 }
 
+/** False only when every saved ChatGPT account is disabled and no OpenAI API account is selected. */
+function codexAccountsAvailable(): boolean {
+  const store = getSqliteStateStore();
+  if (!store || activeApiAccount('openai') || !hasAccountRows(store)) return true;
+  const { accounts } = readAccountIndex(store);
+  return !accounts.length || accounts.some(account => account.enabled !== false);
+}
+
 export function readCodexCliComposerConfig(codexHome = resolveCodexHome(), includeClaude = true, refreshModels = false): Promise<DashboardCliComposerConfig> {
   const workspaces = (vscode.workspace.workspaceFolders ?? []).map(folder => [folder.uri.fsPath, folder.name]);
   // API account/proxy catalogues do not launch the optional session harness.
-  const codexEnabled = !includeClaude || isRuntimeModuleEnabled('codex');
+  const codexEnabled = !includeClaude || isRuntimeModuleEnabled('codex') && codexAccountsAvailable();
   return createSharedInspection(`composer-config:${JSON.stringify([path.resolve(codexHome), workspaces, codexEnabled, refreshModels])}`, () => readCliComposerConfig(codexHome, codexEnabled, refreshModels))
     .then(async config => {
       const useLocalProviders = includeClaude && path.resolve(codexHome) === path.resolve(resolveCodexHome());
       const empty = { models: [], warning: undefined };
       const [native, gravity] = await Promise.all([
-        useLocalProviders ? discoverClaudeModels(refreshModels) : empty,
-        useLocalProviders ? discoverAntigravityModels(refreshModels) : empty
+        useLocalProviders ? discoverClaudeModels(refreshModels).then(async found => activeApiAccount('anthropic') || !found.models.length || await providerModelsAvailable('claude') ? found : empty) : empty,
+        useLocalProviders ? discoverAntigravityModels(refreshModels).then(async found => !found.models.length || await providerModelsAvailable('antigravity') ? found : empty) : empty
       ]);
-      return { ...config, models: [...config.models, ...native.models, ...gravity.models], ...((config.modelDiscoveryWarning || native.warning || gravity.warning) ? { modelDiscoveryWarning: [config.modelDiscoveryWarning, native.warning, gravity.warning].filter(Boolean).join(' ') } : {}), projects: workspaceProjectLabels(config.projects ?? []), hiddenProjectPaths: hiddenWorkspaceProjectPaths(), terminalSupported: true, standalone: vscode.env.appHost === 'node' }; });
+      const models = [...config.models, ...native.models, ...gravity.models];
+      return { ...config, models, ...(config.models.length ? {} : { defaultModel: models[0]?.id, defaultReasoningEffort: models[0]?.defaultReasoningEffort ?? config.defaultReasoningEffort }), ...((config.modelDiscoveryWarning || native.warning || gravity.warning) ? { modelDiscoveryWarning: [config.modelDiscoveryWarning, native.warning, gravity.warning].filter(Boolean).join(' ') } : {}), projects: workspaceProjectLabels(config.projects ?? []), hiddenProjectPaths: hiddenWorkspaceProjectPaths(), terminalSupported: true, standalone: vscode.env.appHost === 'node' }; });
 }
 
 async function readCliComposerConfig(codexHome: string, codexEnabled: boolean, refreshModels = false): Promise<DashboardCliComposerConfig> {
@@ -1303,8 +1315,13 @@ export async function sendCodexCliSessionMessage(options: {
 export async function autoSwitchSessionProviderForQuota(sessionId: string): Promise<boolean> {
   const session = await readCodexCliSessionSummary(sessionId, undefined, false);
   if (!session || session.status !== 'idle' || session.archived || session.locked || session.subAgent || session.parentSessionId) return false;
-  const catalogue = await readCodexCliComposerConfig(resolveCodexHome(), true, false);
   const current = session.provider ?? 'codex';
+  if (current !== 'codex' && !(current === 'claude' && activeApiAccount('anthropic')) && await providerCanContinue(current)) {
+    // Another account of the same provider has quota. The turn start switches to it.
+    await sendCodexCliSessionMessage({ sessionId, text: 'Continue the interrupted request. Preserve completed work and avoid repeating actions already confirmed.' });
+    return true;
+  }
+  const catalogue = await readCodexCliComposerConfig(resolveCodexHome(), true, false);
   const order = ['codex', 'claude', 'antigravity'] as const;
   const start = order.indexOf(current);
   const candidates = [...order.slice(start + 1), ...order.slice(0, Math.max(0, start + 1))];
@@ -1448,7 +1465,6 @@ async function runNewCodexCliSession(options: {
   if (options.sandboxMode && !isCliSandboxMode(options.sandboxMode)) {
     throw new Error("The selected access mode is invalid.");
   }
-  if (vscode.env.appHost === 'node') options = { ...options, sandboxMode: 'danger-full-access', autoApprove: options.autoApprove ?? true };
   try { resolveCliProjectPath(options.projectPath); }
   catch { await readKnownProjectRoots(resolveCodexHome(), true); }
   return startAppServerSession(options, onStarted);
@@ -1625,7 +1641,10 @@ async function sendAppServerSessionMessage(options: {
   }
   if (wasRunning === true) recordPersistentEvent('info', 'session-send', 'Stale session state cleared before sending', { sessionRef: toSessionLogRef(options.sessionId) });
   const savedAccess = standalone ? readSavedCodexSessionAccess(resolveCodexHome(), options.sessionId)?.access : undefined;
-  const standaloneApproval = savedAccess?.mode === 'danger-full-access' ? savedAccess.approvalPolicy ?? 'never' : 'never';
+  // A session started with a restricted sandbox keeps it on every later standalone turn.
+  const standaloneMode = savedAccess?.mode && savedAccess.mode !== 'danger-full-access' ? savedAccess.mode : undefined;
+  const standaloneApproval = savedAccess?.mode ? savedAccess.approvalPolicy ?? 'never' : 'never';
+  const standaloneAccess = { ...sessionAccessSettings(standaloneMode ?? 'danger-full-access', cwd, savedAccess?.networkAccess), approvalPolicy: standaloneApproval };
   const params = {
     threadId: options.sessionId, input: appServerChatInput(options.text.trim(), options.attachments), cwd,
     ...(options.model ? { model: options.model } : {}), ...(options.reasoningEffort ? { effort: options.reasoningEffort } : {}),
@@ -1692,7 +1711,7 @@ async function sendAppServerSessionMessage(options: {
     throw new CodexSessionWriterConflictError('The original Codex app still holds this chat. No private turn was started.');
   }
   let live = reserveCodexSessionLive();
-  if (standalone && !options.quotaRecovery) Object.assign(params, sessionAccessSettings('danger-full-access', cwd), { approvalPolicy: standaloneApproval });
+  if (standalone && !options.quotaRecovery) Object.assign(params, standaloneAccess);
   let rpc: CodexAppServerRpc | undefined;
   let dispatchAuth: string | undefined;
   let detachPrompts: () => void = () => undefined;
@@ -1720,11 +1739,11 @@ async function sendAppServerSessionMessage(options: {
       throw error;
     });
     const resumeStandalone = async () => {
-      const settings = options.quotaRecovery?.settings ?? { permissions: ':danger-full-access', approvalPolicy: standaloneApproval };
+      const settings = options.quotaRecovery?.settings ?? standaloneAccess;
       if (options.quotaRecovery) await options.quotaRecovery.verify(writer.auth!);
-      const current = await resumeThread(settings);
+      const current = await resumeThread(!options.quotaRecovery && standaloneMode ? { sandbox: standaloneMode, approvalPolicy: standaloneApproval } : settings);
       const applied = await syncCodexSessionAccess(owner.rpc, options.sessionId, settings, current);
-      if (!rememberSessionAccess(home, options.sessionId, applied.access, applied.settings)) throw new Error('Codex applied Full access, but recovery storage could not save it.');
+      if (!rememberSessionAccess(home, options.sessionId, applied.access, applied.settings)) throw new Error('Codex applied the session access, but recovery storage could not save it.');
       if (!options.nativeGoalResume) await reviewCodexHookTrust(owner.rpc, options.sessionId, options.signal, () => isConfirmedSessionAutoApproval(home, options.sessionId));
     };
     if (options.nativeGoalResume) {
@@ -1971,8 +1990,7 @@ export async function resumeCodexSessionGoal(session: DashboardCliSessionSummary
     if (!pending) return;
     const transcript = await findCliSessionTranscript(home, session.id, signal);
     const completed = await readCompletedCodexTurnId(transcript);
-    if (!completed || completed === pending.afterTurn)
-      throw new Error("An earlier goal start was not confirmed. Review the conversation before choosing Resume goal.");
+    if (!completed || completed === pending.afterTurn) throw new CodexGoalStartUnconfirmedError();
     store?.set("goal-resume-unconfirmed", key, undefined);
   };
   let accepted = false;
@@ -2335,7 +2353,8 @@ export async function setCodexSessionAccess(id: string, mode?: DashboardCliSandb
   if (autoApprove !== undefined && typeof autoApprove !== 'boolean' || mode === undefined && autoApprove === undefined) throw new Error('Choose permissions or an approval policy.');
   if (vscode.env.appHost === 'node') {
     if (mode && mode !== 'danger-full-access') throw new Error('Standalone sessions use Full access. Auto approve can be changed separately.');
-    mode = 'danger-full-access';
+    // Changing approvals must not widen a session that was started with a restricted sandbox.
+    mode ??= readSavedCodexSessionAccess(resolveCodexHome(), id)?.access.mode ?? 'danger-full-access';
   }
   const home = resolveCodexHome();
   return runCrossWindowExclusive(`codex:session-settings:${id}`, 'Change Codex access', async () => {
@@ -4259,7 +4278,9 @@ async function isWriterLockHeld(lockPath: string, targetOwners?: Map<string, num
         if (targetOwners) args.push("-SessionId", path.basename(lockPath, ".lock"));
         const startedAt = Date.now();
         const deadline = startedAt + 15_000;
-        const inspect = (windowsHide: boolean, locksOnly = false): void => {
+        // Only a targeted check uses owner identities. Compiling that helper for a
+        // general scan made it time out on a busy PC, so scan the locks directly.
+        const inspect = (windowsHide: boolean, locksOnly = !targetOwners): void => {
           const completed = (error: unknown, stdout?: string | Buffer): void => {
             const code = (error as NodeJS.ErrnoException | undefined)?.code;
             const failure = error as { killed?: boolean } | undefined;
@@ -4313,7 +4334,7 @@ async function isWriterLockHeld(lockPath: string, targetOwners?: Map<string, num
             const remaining = Math.max(1, deadline - Date.now());
             execFile(path.join(process.env["SystemRoot"] ?? process.env["WINDIR"] ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
               locksOnly ? [...args, "-LocksOnly"] : args,
-              { timeout: Math.min(remaining, locksOnly ? 4_000 : 6_000), maxBuffer: 256 * 1024, windowsHide }, completed);
+              { timeout: Math.min(remaining, !targetOwners ? remaining : locksOnly ? 4_000 : 6_000), maxBuffer: 256 * 1024, windowsHide }, completed);
           } catch (error) { completed(error); }
         };
         inspect(true);

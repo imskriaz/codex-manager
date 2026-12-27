@@ -60,6 +60,14 @@ export function validateBrowserPushSubscription(value: unknown): webPush.PushSub
   return { endpoint: url.href, keys: { p256dh: entry.keys.p256dh, auth: entry.keys.auth } };
 }
 
+/** Ended subscriptions, and ones created for an older server key, never accept another message.
+ * The browser registers again with the current key the next time it opens the dashboard. */
+function isInvalidPushRegistration(error: unknown): boolean {
+  const { statusCode, body } = error as { statusCode?: number; body?: unknown };
+  return statusCode === 404 || statusCode === 410 ||
+    (statusCode === 401 || statusCode === 403) && typeof body === "string" && /do not correspond|VapidPkHashMismatch|public key mismatch/i.test(body);
+}
+
 export class BrowserPushService {
   private mutations: Promise<unknown> = Promise.resolve();
   private sends: Promise<void> = Promise.resolve();
@@ -231,8 +239,8 @@ export class BrowserPushService {
             accepted.push([deliveryId, expiresAt]);
           } catch (error) {
             const status = (error as { statusCode?: number }).statusCode;
-            if (status === 404 || status === 410) expired.add(subscription.endpoint);
-            else { retryable = true; console.warn("[codexManager] push delivery failed", status ?? "network unavailable"); }
+            if (isInvalidPushRegistration(error)) expired.add(subscription.endpoint);
+            else { retryable = true; console.warn(`[codexManager] push delivery failed ${status ?? "network unavailable"} (${new URL(subscription.endpoint).hostname})`); }
           }
         });
         if (retryable || !accepted.length && !state.subscriptions.length) this.recent.delete(key);
@@ -281,7 +289,7 @@ export class BrowserPushService {
           result.accepted++;
         } catch (error) {
           result.failed++;
-          if ([404, 410].includes((error as { statusCode?: number }).statusCode ?? 0)) expired.add(subscription.endpoint);
+          if (isInvalidPushRegistration(error)) expired.add(subscription.endpoint);
         }
       }));
       if (expired.size) await this.mutate(current => {

@@ -103,7 +103,7 @@ describe("writer lock evidence", () => {
     probe.held = [path.join(busy, "thread-writer-locks", `${id}.lock`)];
     await expect(readRunningCodexSessionIds(idle)).resolves.toEqual([]);
     await expect(readRunningCodexSessionIds(busy)).resolves.toEqual([id]);
-    expect(probe.calls.map(call => call.args.includes("-LocksOnly"))).toEqual([false, true, false, true]);
+    expect(probe.calls.map(call => call.args.includes("-LocksOnly"))).toEqual([true, true]);
   });
   it.skipIf(process.platform !== "win32")("reports a real held Windows lock without a process identity", async () => {
     const root = await fixture();
@@ -148,7 +148,7 @@ describe("writer lock evidence", () => {
     expect(probe.calls.map(call => call.options.windowsHide)).toEqual([true, false]);
     expect(probe.calls[1]!.args).toEqual(expect.arrayContaining(["-WindowStyle", "Hidden", "-File", "-Directory"]));
     expect(probe.calls[1]!.args).not.toContain('-EncodedCommand');
-    expect(probe.calls[1]!.args.at(-1)).toBe(path.join(root, 'thread-writer-locks'));
+    expect(probe.calls[1]!.args.slice(-2)).toEqual([path.join(root, 'thread-writer-locks'), '-LocksOnly']);
     expect(probe.calls[1]!.options.timeout).toBeLessThanOrEqual(probe.calls[0]!.options.timeout);
   });
   it.skipIf(process.platform !== "win32")("keeps failed retry inconclusive instead of reporting an idle session", async () => {

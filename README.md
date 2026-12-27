@@ -11,7 +11,7 @@ Codex Manager is an independent community project.
 - Codex, Claude Code, and Antigravity session modules with live model discovery.
 - Native and API accounts, account switching, quota tracking, Auto Switch, and Auto Resume.
 - Provider handoff between Codex, Claude, and Antigravity.
-- Claude and Antigravity cards share the saved-account layout with provider-specific colors.
+- Several saved accounts each for ChatGPT, Claude and Antigravity, with the same cards, switching and bulk actions.
 - Claude and Antigravity can delegate child work through Manager MCP to Codex, Hydrogen, or Helium models.
 - Projects, tasks, files, Git, terminals, browser automation, connected PCs, API access, and encrypted sync.
 - Responsive browser dashboard, PWA support, offline saved views, and compact connection recovery.
@@ -68,20 +68,47 @@ npm run standalone:restart
 
 Enable **Auto Switch** and **Auto Resume** to recover eligible interrupted work. Manager verifies ownership, quota, permissions, completion, and account state before continuing. Explicit Stop or Pause prevents automatic continuation.
 
-Quota recovery uses the fixed provider order **Codex -> Claude -> Antigravity** when the current provider cannot continue and another enabled provider has an eligible model.
+Quota recovery uses the fixed provider order **Codex -> Claude -> Antigravity** when the current provider cannot continue and another enabled provider has an eligible model. Claude and Antigravity first try their other saved accounts.
 
-Native Antigravity and Claude logins expose one active native identity each. Change those identities through `agy logout`/`agy login` or Claude Code’s login flow.
+### Claude and Antigravity accounts
+
+Choose **Add account > Sign in with Claude** or **Sign in with Antigravity**, open the link, and paste the code the page shows. Manager also lists the login each CLI already uses. Signing in to another Claude account does not affect the active one. Antigravity keeps one login per Windows user, so Manager saves it, signs in to the new account, then puts the previous login back; saved Antigravity accounts need Windows.
+
+Each provider's CLI has one active login. **Switch** saves it and writes the chosen account's login in its place, so the CLI, and any other app that uses that login, moves to that account too. Wait for the provider's running turns to finish first. With Auto Switch on, a new turn leaves an account that is disabled or out of quota: starred accounts go first, then the one with the most quota left.
+
+Logins are stored in Manager's local database, as ChatGPT logins are, and are not included in encrypted sync. Claude quota refreshes for every saved account. Antigravity reports quota only for the active login. To remove the active account, switch to another first or sign out with the provider's CLI. Models are hidden when all of a provider's accounts are disabled.
 
 ## MCP and delegation
 
-Enable `codexManager.mcpAutoSetupEnabled` or run **Codex Manager: Set Up MCP**. The packaged `codex-manager-mcp` server exposes Manager actions and delegation tools.
+Manager includes an MCP server, `codex-manager-mcp`, for Claude Code, Codex and Antigravity. It talks to the running host on this PC and needs no API token.
 
-Claude and Antigravity can use:
+Register it in every installed client:
 
-- `delegate_to_codex`
-- `delegate_to_antigravity` with models such as `antigravity/gemini-4-hydrogen-medium` or `antigravity/gemini-helium-medium`
+```sh
+npm run mcp:setup
+```
 
-Use `manager_action` to read the child session messages after delegation.
+Add `claude`, `codex` or `antigravity` after `--` to choose one, for example `npm run mcp:setup -- claude`. The command is safe to repeat. It refreshes entries Manager created and leaves entries you manage, or have disabled, unchanged. In VS Code, run **Codex Manager: Set Up MCP** instead, or enable `codexManager.mcpAutoSetupEnabled` to keep the entries current at every start. Open a new session in the client to load the server.
+
+| Tool | Purpose |
+| --- | --- |
+| `delegate_to_codex`, `delegate_to_claude`, `delegate_to_antigravity` | Start a child session with a project, model, effort and sandbox. |
+| `manager_session` | List sessions and models, then read, wait, send, steer, stop, answer requests, rename, fork, archive or delete. |
+| `manager_schema` | Look up every permitted action, its exact payload, and the setting keys. |
+| `manager_action` | Run any permitted action: accounts, usage, projects, files, Git, GitHub, terminal, tasks, sync, backup and maintenance. |
+| `manager_state`, `manager_setting` | Read state and change settings. |
+| `manager_coordination`, `manager_workspace`, `manager_browser`, `manager_session_artifact` | Coordinate sessions, control visible workspace panels and browser tabs, and share deliverables. |
+
+Start a read-only worker, then wait for its answer:
+
+```json
+{"tool": "delegate_to_codex", "arguments": {"projectPath": "C:/Projects/example", "prompt": "Read package.json and report the version.", "model": "gpt-6.2-sol", "reasoningEffort": "low", "sandboxMode": "read-only"}}
+{"tool": "manager_session", "arguments": {"operation": "wait", "sessionId": "<cliSession.id>"}}
+```
+
+`sandboxMode` is `read-only`, `workspace-write` or `danger-full-access`. It applies to every later turn. Without it the child has full access to this PC. `wait` returns `finished: false` when its time runs out; call it again to keep waiting.
+
+On Windows, Codex runs `read-only` and `workspace-write` commands through its own sandbox. If they fail with `CreateProcessWithLogonW failed: 1385`, Windows policy is blocking the sandbox account. As an administrator, open `secpol.msc`, then **Local Policies > User Rights Assignment**. Make sure **Allow log on locally** includes `Users`, and **Deny log on locally** does not list `CodexSandboxOffline`, `CodexSandboxOnline`, `CodexSandboxUsers` or `Users`.
 
 ## API
 

@@ -1,8 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 import * as path from 'node:path';
-import { homedir } from 'node:os';
 import { createInterface } from 'node:readline';
 import { getCodexHome } from '../codex/authFile';
 import { prepareChatInput, readChatTextAttachments, type ChatAttachment } from '../domain/chatAttachments';
@@ -17,6 +16,10 @@ import { materializeChatAttachments } from './codexChatAttachments';
 import { reserveCodexSessionLive } from './codexSessionLive';
 import { publishDashboardRealtime } from './dashboardRealtime';
 import { getCodexManagerStorageRoot } from '../utils/storageRoot';
+import { isCodexQuotaInterruption } from '../domain/codexSessionState';
+import { markProviderQuotaRejected, prepareProviderTurn, recordProviderQuota } from './providerAccounts';
+import { resolveNodeExecutable } from '../utils/relayStartup';
+import { setupMcpClient } from '../../tools/mcp-setup.cjs';
 
 type SavedSession = { summary: DashboardCliSessionSummary; nativeId?: string; firstPrompt: string; turns: number; ownerPid?: number };
 type TurnOptions = { text: string; attachments?: ChatAttachment[]; model?: string; reasoningEffort?: string; sandboxMode?: DashboardCliSandboxMode; autoApprove?: boolean; projectPath?: string; signal?: AbortSignal; onCreated?: (id: string) => void; onStarted?: () => void };
@@ -56,29 +59,12 @@ function alive(pid: number | undefined): boolean {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
 
-async function ensureAntigravityManagerMcp(): Promise<void> {
-  const script = path.resolve(__dirname, '../../tools/codex-manager-mcp.mjs');
-  if (!(await stat(script).then(() => true, () => false))) return;
-  const file = path.join(homedir(), '.gemini', 'config', 'mcp_config.json');
-  let config: Record<string, unknown> = {};
+/** Keep this build's Manager tools available to Antigravity. A chat never fails because of this optional step. */
+async function ensureAntigravityManagerMcp(executable: string): Promise<void> {
   try {
-    const text = await readFile(file, 'utf8');
-    if (!text.trim()) {
-      config = {};
-    } else {
-      const parsed = JSON.parse(text) as unknown;
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) config = parsed as Record<string, unknown>;
-    }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('Antigravity MCP configuration is invalid. Fix mcp_config.json before starting a delegated session.');
-  }
-  const servers = config['mcpServers'] && typeof config['mcpServers'] === 'object' && !Array.isArray(config['mcpServers'])
-    ? config['mcpServers'] as Record<string, unknown> : {};
-  if (servers['codex-manager']) return;
-  servers['codex-manager'] = { command: process.execPath, args: [script], env: { CODEX_MANAGER_TRANSPORT: 'local', CODEX_MANAGER_STORAGE_ROOT: getCodexManagerStorageRoot() } };
-  config['mcpServers'] = servers;
-  await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, JSON.stringify(config, null, 2) + '\n', { mode: 0o600 });
+    await setupMcpClient('antigravity', { executable, node: await resolveNodeExecutable(),
+      script: path.resolve(__dirname, '../../tools/codex-manager-mcp.mjs'), storageRoot: getCodexManagerStorageRoot() });
+  } catch (error) { console.warn('[codexManager] Antigravity MCP setup did not finish; the chat continues without Manager tools', error); }
 }
 
 export function readAntigravitySession(id: string): DashboardCliSessionSummary | undefined {
@@ -189,7 +175,8 @@ async function runTurn(initial: SavedSession, options: TurnOptions, onAccepted: 
     if (prepared.attachments.some(file => file.kind === 'image')) throw new Error('Antigravity CLI workspace chats accept text and text files. Remove the images before sending.');
     const executable = await resolveAntigravityCli();
     if (!executable) throw new Error('Install the Antigravity CLI (agy) on this host, then sign in with agy login.');
-    await ensureAntigravityManagerMcp();
+    const loginId = await prepareProviderTurn('antigravity', () => listAntigravitySessions().some(session => session.id !== id && session.status === 'running'));
+    await ensureAntigravityManagerMcp(executable);
     const controller = new AbortController();
     const startup = new AbortController();
     const abortStartup = () => startup.abort(options.signal?.reason);
@@ -295,11 +282,13 @@ async function runTurn(initial: SavedSession, options: TurnOptions, onAccepted: 
         output: tokens('output_tokens'), reasoningOutput: tokens('thinking_tokens'), total: tokens('total_tokens') };
       const tokenUsage = entry.summary.tokenUsage;
       entry.summary.nativeQuota = await discoverAntigravityQuota();
+      recordProviderQuota('antigravity', loginId, entry.summary.nativeQuota);
       emit('thread/tokenUsage/updated', { tokenUsage: { total: { inputTokens: tokenUsage.input, cachedInputTokens: tokenUsage.cachedInput,
         outputTokens: tokenUsage.output, reasoningOutputTokens: tokenUsage.reasoningOutput, totalTokens: tokenUsage.total } } });
       blockedNotice = stderr.split(/\r?\n/).filter(line => /denied|requires approval/i.test(line)).join('\n').slice(0, 1600);
     } catch (error) {
       failure = signal.aborted && signal.reason instanceof Error ? signal.reason : error instanceof Error ? error : new Error(String(error));
+      if (!(failure instanceof AntigravityTurnCancelledError) && isCodexQuotaInterruption(failure.message)) markProviderQuotaRejected('antigravity', loginId);
       throw failure;
     } finally {
       clearTimeout(timer);

@@ -27,7 +27,7 @@ import { registerCodexSessionQueue } from './services/codexSessionQueue';
 import { registerCompletedGoalCleanup } from './services/completedGoalCleanup';
 import { disposeSqliteContext, initializeSqliteContextWithRetry } from "./storage/sqliteContext";
 import { showStorageRecovery } from "./presentation/storageRecovery";
-import { registerCodexManagerMcpSetup, setupCodexManagerMcp } from './services/codexManagerMcpSetup';
+import { registerCodexManagerMcpSetup, setupManagerMcp } from './services/codexManagerMcpSetup';
 import { openConnectedCodexDesktop, setupCodexOwnerBridge } from './services/codexOwnerBridgeSetup';
 
 let workbench: AccountsWorkbench | undefined;
@@ -117,7 +117,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         : `Codex Manager could not finish loading: ${detail}. Run Developer: Reload Window to retry.`
     );
   }
-  void setupCodexManagerMcp(context, true).then(message => console.info('[codexManager]', message), error => {
+  void setupManagerMcp(context, true).then(message => console.info('[codexManager]', message), error => {
     void vscode.window.showWarningMessage(`Codex Manager MCP setup could not finish: ${error instanceof Error ? error.message : String(error)}`);
   });
   void setupCodexOwnerBridge(context).then(changed => {
