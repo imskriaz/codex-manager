@@ -2,8 +2,7 @@
 ## 4.1.1
 - Use one dismissible top toast across the app, including connection and chat errors with retry controls. Let standalone conversations switch access modes for the next turn. Show live Codex MCP progress in collapsed activity, fix runtime update checks, and link to the [official Codex changelog](https://learn.chatgpt.com/docs/changelog) in runtime settings. Publish peer account updates without waiting for token refreshes, and block fallback startup after an unconfirmed app-server shutdown.
 - Resume verified conversations after a restart while retaining any individual sessions whose metadata is still incomplete.
-- Render project images inline in conversations and Markdown previews, including Windows file paths.
-- Continue restarting the standalone host when the old process releases its port before sending a shutdown response.
+- Render project images inline in conversations and Markdown previews, including Windows file paths. Continue restarting the standalone host when the old process releases its port before sending a shutdown response.
 ## 4.1.0
 - Automatically import existing Codex, Claude Code, and Antigravity sign-ins available on this PC and show the current account in Accounts.
 - Show each native Codex message once when it appears in both the live stream and saved history. Keep separate messages with identical text.

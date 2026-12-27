@@ -34,10 +34,13 @@ describe("database-driven usage graphs", () => {
     store.close();
     store = await SqliteStateStore.open(path.join(root, 'manager.sqlite'));
     configureSqliteStateStore(store);
+    const clearedAt = store.get<number>('capacity-history', 'cleared-at')!;
+    expect(clearedAt).toBeGreaterThanOrEqual(now);
+    const newEventAt = clearedAt + 1;
     recordCapacityFailure(store, 'a', 'late-old', now, 'Server overloaded');
-    recordCapacityFailure(store, 'a', 'new', now + 1000, 'Selected model is at capacity');
-    expect(readCapacityHistory(store, ['a'], 30, now + 1000)[0]?.errors)
-      .toEqual([{ at: now + 1000, message: 'Selected model is at capacity' }]);
+    recordCapacityFailure(store, 'a', 'new', newEventAt, 'Selected model is at capacity');
+    expect(readCapacityHistory(store, ['a'], 30, newEventAt)[0]?.errors)
+      .toEqual([{ at: newEventAt, message: 'Selected model is at capacity' }]);
     expect(readDashboardUsageSummary(ctx()).count).toBe(1);
     expect(store.get('model-capacity', 'counter')).toEqual({ count: 3 });
   });
