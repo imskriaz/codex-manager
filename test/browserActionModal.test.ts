@@ -15,7 +15,7 @@ describe("port dashboard action modals", () => {
     expect(source).toContain('type: "dashboard:notification-response"');
     expect(source).toContain("handleConfigureEncryptedSync");
     expect(source).toContain('kind: "password"');
-    expect(source).toContain("No other saved account is available. Add an account in Dashboard or wait for the current switch to finish.");
+    expect(source).toContain("Add another account in Dashboard or wait for the current switch.");
     expect(source).toContain("uiPreferences.filter === option.value ? 'is-selected'");
     expect(source).toContain('aria-pressed={uiPreferences.filter === option.value}');
     expect(source).toContain("<BrowserActionModal");

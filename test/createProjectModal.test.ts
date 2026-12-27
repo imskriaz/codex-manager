@@ -114,7 +114,7 @@ it('preserves input and sends the host error to action feedback for retry', () =
 });
 it('reports an unconfirmed timeout and ignores late replies without replaying creation', () => {
   submit(); vi.advanceTimersByTime(25_000);
-  expect(props.onFeedback).toHaveBeenCalledWith(expect.objectContaining({ level: 'warning', message: expect.stringContaining('not replayed') }));
+  expect(props.onFeedback).toHaveBeenCalledWith(expect.objectContaining({ level: 'warning', message: 'Project creation unconfirmed. Check the project list before retrying.' }));
   reply('create-id', { workspaceProject: { path: 'late' } });
   expect(fixture.send).toHaveBeenCalledOnce(); expect(props.onCreated).not.toHaveBeenCalled();
 });

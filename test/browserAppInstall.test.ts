@@ -13,9 +13,9 @@ describe('browser app installation', () => {
   });
 
   it('provides browser menu guidance when a prompt is unavailable', () => {
-    expect(source).toContain('Chrome or Edge menu > Install Codex Manager');
-    expect(source).toContain('Safari Share > Add to Home Screen');
-    expect(source).toContain('App installation requires HTTPS or localhost');
+    expect(source).toContain('Install from the Chrome or Edge menu.');
+    expect(source).toContain('Safari > Share > Add to Home Screen');
+    expect(source).toContain('Open the dashboard over HTTPS or localhost to install the app.');
   });
 
   it('only renders install controls when the browser exposes an install prompt', () => {

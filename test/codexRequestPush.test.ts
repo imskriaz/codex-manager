@@ -112,10 +112,13 @@ it('routes typed notification replies exactly once to Codex and keeps blank answ
   expect((await post('Typed answer')).status).toBe(400); expect(processMessage).toHaveBeenCalledOnce();
 });
 
-it('pushes permission requests with approve and reject actions and never grants access on delivery', () => {
+it('keeps short permission actions and requires review when details exceed the push preview', () => {
   const notify = vi.fn(); server.browserPush.notify = notify; server.peerSessions = new Map();
-  server.notifyCodexRequest({ id: 'permission', threadId: 'session', kind: 'permissions', title: 'Grant additional permissions?', detail: 'Network access requested. ' + 'Review these roots. '.repeat(12) });
-  expect(notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ actions: ['Approve','Reject'], url: '/workspace/session', message: expect.stringContaining('Network access requested') }));
+  const request = { id: 'permission', threadId: 'session', kind: 'permissions', title: 'Grant additional permissions?', detail: 'Network access requested.' };
+  server.notifyCodexRequest(request);
+  expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({ actions: ['Approve','Reject'], url: '/workspace/session', message: request.detail }));
+  server.notifyCodexRequest({ ...request, id: 'long-permission', detail: request.detail + ' Review these roots.'.repeat(12) });
+  expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({ actions: ['Review','Decline'], url: '/workspace/session' }));
   expect(processMessage).not.toHaveBeenCalled();
 });
 it('routes a permission Reject action as a decline exactly once', async () => {

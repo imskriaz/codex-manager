@@ -272,7 +272,7 @@ it.each(['offline', 'unverified-owner', 'access-change', 'storage-full', 'timeou
   if (failure === 'timeout') {
     expect(steer).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(65_001); await flush();
-    expect(queue.items[0]).toMatchObject({ state: 'uncertain', error: expect.stringContaining('not be sent again automatically') });
+    expect(queue.items[0]).toMatchObject({ state: 'uncertain', error: expect.stringContaining('No automatic resend') });
     render({ turnId: 'next-turn' }); await flush();
     expect(steer).toHaveBeenCalledOnce();
   } else {
@@ -592,8 +592,8 @@ it.each([false, 'reject'])('keeps a priority change unsent when storage returns 
   queue.sendNow(urgent); await flush();
   render({ canDispatch: true }); await flush();
   expect(send).not.toHaveBeenCalled();
-  expect(queue.items[0]).toMatchObject({ id: urgent, state: 'failed', error: expect.stringContaining('priority could not be saved') });
-  expect(queue.notice).toContain('not sent');
+  expect(queue.items[0]).toMatchObject({ id: urgent, state: 'failed', error: expect.stringContaining('Priority not saved') });
+  expect(queue.notice).toContain('unsent');
   queue.resend(urgent); await flush(); expect(send).toHaveBeenCalledExactlyOnceWith(draft('Urgent'));
 });
 

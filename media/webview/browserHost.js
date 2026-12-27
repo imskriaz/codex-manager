@@ -26,6 +26,7 @@
   const retiredSourceRequests = new Set();
   let authenticationRequired = false;
   let statusDetail;
+  let hostUnreachable = false;
   let retrying = false;
   const pendingSocketActions = new Map();
   const pendingHttpActions = new Set();
@@ -81,6 +82,9 @@
   };
 
   const publishStatus = (stage, retryInMs) => {
+    if (stage === "unreachable") hostUnreachable = true;
+    if (stage === "live" || stage === "degraded") hostUnreachable = false;
+    if (stage === "reconnecting" && hostUnreachable) stage = "unreachable";
     const timings = {};
     if (socketOpenedAt !== undefined) timings.socketMs = Math.max(0, socketOpenedAt - hostStartedAt);
     if (firstLiveAt !== undefined) timings.firstLiveMs = Math.max(0, firstLiveAt - hostStartedAt);

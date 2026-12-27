@@ -228,7 +228,7 @@ describe("dashboard toast", () => {
     controller.show({ level: 'error', message: 'Original failure' });
     const id = changed.mock.lastCall![0]!.id;
     expect(await controller.copy(id, async () => { throw new Error('Denied'); })).toBe(false);
-    expect(changed.mock.lastCall![0]).toMatchObject({ message: 'Original failure', actionError: expect.stringContaining('Copy failed') });
+    expect(changed.mock.lastCall![0]).toMatchObject({ message: 'Original failure', actionError: 'Couldn’t copy. Try again.' });
     let finish!: () => void;
     const copying = controller.copy(id, () => new Promise<void>(resolve => { finish = resolve; }));
     controller.show({ level: 'warning', message: 'Newer failure' });
@@ -241,7 +241,7 @@ describe("dashboard toast", () => {
     controller.show({ level: 'warning', message: 'Queued work', cancel });
     const id = changed.mock.lastCall![0]!.id;
     expect(await controller.cancel(id)).toBe(false);
-    expect(changed.mock.lastCall![0]).toMatchObject({ message: 'Queued work', actionError: expect.stringContaining('Cancellation was not confirmed') });
+    expect(changed.mock.lastCall![0]).toMatchObject({ message: 'Queued work', actionError: 'Cancel unconfirmed. Check the queue before retrying.' });
     cancel.mockResolvedValue(true);
     expect(await controller.cancel(id)).toBe(true);
     expect(changed.mock.lastCall![0]).toBeUndefined();

@@ -2059,7 +2059,7 @@ function App() {
   };
   const startupTimedOut = !snapshot && connectionClock - connectionStartedAt.current >= 10_000;
   const hostOutage = browserHostStage === 'offline' || browserHostStage === 'unreachable' ? browserHostStage
-    : (startupTimedOut && !realtimeConnected) || (isBrowserDashboard && !realtimeConnected && browserHostStage === 'reconnecting') ? 'unreachable' : undefined;
+    : startupTimedOut && !realtimeConnected && browserHostStage !== 'degraded' ? 'unreachable' : undefined;
   const outage = selectedPeerOffline ? 'system-offline' : hostOutage;
   const outageKey = reloadStatus || !outage ? undefined : selectedPeerOffline ? `peer:${reloadKey}` : 'host';
   const [confirmedOutage, setConfirmedOutage] = useState<string>();
