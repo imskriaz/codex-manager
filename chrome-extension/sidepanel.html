@@ -6,15 +6,28 @@
 </head>
 <body class="sidebar">
   <header class="sidebar-toolbar">
-    <span class="sidebar-spacer" aria-hidden="true"></span>
-    <button type="button" id="reload" title="Reload Workspace" aria-label="Reload Workspace">↻</button>
-    <button type="button" id="settings" title="Sidebar settings" aria-label="Sidebar settings">⚙</button>
+    <button type="button" id="settings" title="Sidebar settings" aria-label="Sidebar settings" aria-controls="setup" aria-expanded="true">⋮</button>
   </header>
-  <section class="setup" id="setup">
-    <div class="setup-heading"><span class="setup-mark">CM</span><div><h1>Connect Codex Manager</h1><p>Keep the full Workspace in this sidebar.</p></div></div>
-    <form id="settings-form"><label for="origin">Dashboard address</label><input id="origin" type="url" required placeholder="https://codex.madebydevs.com"><button class="primary" type="submit">Save and connect</button><p id="status" role="status">Connecting…</p></form>
-    <div class="update-row"><span id="version"></span><span id="update-status">Checking updates…</span></div><a id="download-update" hidden target="_blank" rel="noreferrer">Download update ↗</a>
-    <button type="button" id="retry" hidden>Retry connection</button>
+  <section class="setup" id="setup" aria-labelledby="setup-title">
+    <div class="setup-heading">
+      <h1 id="setup-title">Connection settings</h1>
+      <button type="button" id="back" hidden>Back to Workspace</button>
+    </div>
+    <form id="settings-form" class="panel">
+      <label for="origin">Dashboard address</label>
+      <input id="origin" type="url" required placeholder="https://codex.madebydevs.com" autocomplete="url">
+      <p id="status" role="status">Connecting…</p>
+      <div class="update-actions"><button class="primary" type="submit">Save and connect</button><button type="button" id="retry" hidden>Retry</button><button type="button" id="reload" hidden>Reload Workspace</button></div>
+    </form>
+    <section class="panel" aria-labelledby="updates-title">
+      <div class="section-heading"><h2 id="updates-title">Updates</h2><span id="version"></span></div>
+      <p id="update-status" role="status">Checking GitHub…</p>
+      <div class="update-actions">
+        <button id="check-update" type="button">Check GitHub</button>
+        <a id="download-update" class="primary" hidden target="_blank" rel="noreferrer">Download update ↗</a>
+      </div>
+      <details id="update-help" hidden><summary>Apply the update</summary><p>Extract the ZIP over the existing extension folder, then reload Codex Manager in <code>chrome://extensions</code>.</p></details>
+    </section>
   </section>
   <iframe id="workspace" title="Codex Manager Workspace" hidden
     sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"

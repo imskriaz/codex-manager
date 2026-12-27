@@ -1120,7 +1120,8 @@ export class WebDashboardServer implements vscode.Disposable {
     }
     const isDashboardPage = isWebDashboardPagePath(path) || path === '/login' || path === '/logout';
     const frameAncestors = isDashboardPage ? "'self'" : "'none'";
-    const sidebarDocument = isDashboardPage && path !== '/logout' && request.headers['sec-fetch-dest'] === 'iframe';
+    // A PWA service worker can forward a frame navigation without its original fetch destination.
+    const sidebarDocument = isDashboardPage && path !== '/logout';
     const allowedFrameAncestors = sidebarDocument ? `'self' ${CHROME_SIDEBAR_ORIGIN}` : frameAncestors;
     const configuredCloudflaredOrigin = normalizeCloudflaredDomain(
       this.settingsStore.getDashboardSettings().cloudflaredDomain ?? ""

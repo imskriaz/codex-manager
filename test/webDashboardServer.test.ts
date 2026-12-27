@@ -31,7 +31,7 @@ import type { DashboardAccountViewModel } from "../src/domain/dashboard/types";
 import * as sessionMetadata from "../src/services/codexSessionResume";
 import { normalizeCloudflaredDomain } from "../src/presentation/dashboard/settings";
 
-it('allows the Chrome sidebar on dashboard iframe navigations and preserves private response headers', async () => {
+it('allows the Chrome sidebar even when a service worker forwards navigation without a fetch destination', async () => {
   let authorized = true;
   const server = Object.assign(Object.create(WebDashboardServer.prototype), {
     settingsStore: { getDashboardSettings: () => ({}) },
@@ -46,7 +46,7 @@ it('allows the Chrome sidebar on dashboard iframe navigations and preserves priv
       const response = { statusCode: 200, setHeader: (key: string, value: string) => headers.set(key.toLowerCase(), value), end: (value?: string) => { body = value ?? ''; } };
       // API response bodies are covered elsewhere; inspect their denied frame policy before authorization.
       if (path === '/api/state') authorized = false;
-      await server.handle({ method: 'GET', url: path, headers: { host: '127.0.0.1:39875', 'sec-fetch-dest': 'iframe' }, socket: { remoteAddress: '127.0.0.1' } }, response);
+      await server.handle({ method: 'GET', url: path, headers: { host: '127.0.0.1:39875' }, socket: { remoteAddress: '127.0.0.1' } }, response);
       authorized = authenticated;
       const dashboard = path !== '/api/state' && path !== '/missing';
       const sidebar = dashboard && path !== '/logout';

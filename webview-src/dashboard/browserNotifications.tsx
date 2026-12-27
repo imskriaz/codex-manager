@@ -221,13 +221,22 @@ export function BrowserNotifications(props: { passive?: boolean; workspace?:bool
   const bell = <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>;
   const installFeedback = app.notice ? <p class={`browser-notification-feedback ${app.notice.level === "warning" ? "is-failed" : ""}`} role={app.notice.level === "warning" ? "alert" : "status"}><FeedbackText message={app.notice.message} /></p> : null;
   const feedbackView = feedback ? <p class={`browser-notification-feedback ${failed ? "is-failed" : ""}`} role={failed ? "alert" : "status"}><FeedbackText message={feedback} /></p> : null;
-  if(props.workspace)return <div class="settings-block settings-block-wide browser-notification-settings"><div class="browser-notification-heading"><span class="browser-notification-mark">{bell}</span><div><div class="settings-block-title">Notifications</div><p class="settings-block-sub">When work finishes or needs you.</p></div><button type="button" class="browser-notification-button" aria-busy={busy} disabled={busy||!supported} onClick={()=>void toggle()}>{busy?'Please wait...':enabled?'Disable':'Enable'}</button></div>{!supported?<p class="settings-note">Notifications are unavailable in this browser.</p>:null}{feedbackView}</div>;
+  const sidebarOrigin = 'chrome-extension://jmhanhkmiocbhjkikhmnobcbmokfjldm';
+  const sidebarSettings = window.location.ancestorOrigins?.[0] === sidebarOrigin ? (
+    <button class="settings-action-btn browser-notification-help" type="button" onClick={() => window.parent.postMessage({ type: 'codex-manager:open-sidebar-settings' }, sidebarOrigin)}>Sidebar connection settings</button>
+  ) : null;
+  if (props.workspace) return <div class="settings-block settings-block-wide browser-notification-settings">
+    <div class="browser-notification-heading"><span class="browser-notification-mark">{bell}</span><div><div class="settings-block-title">Notifications</div><p class="settings-block-sub">When work finishes or needs you.</p></div><button type="button" class="browser-notification-button" aria-busy={busy} disabled={busy || !supported} onClick={() => void toggle()}>{busy ? 'Please wait…' : enabled ? 'Disable' : 'Enable'}</button></div>
+    {!supported ? <p class="settings-note">Notifications are unavailable in this browser.</p> : null}
+    {feedbackView}{sidebarSettings}
+  </div>;
   return <div class="settings-block settings-block-wide browser-notification-settings">
     <div class="browser-notification-heading"><span class="browser-notification-mark">{bell}</span><div><div class="settings-block-title">Browser notifications</div><p class="settings-block-sub" title="Get account switches and alerts on this device.">{enabled ? "Notifications are on for this device." : "Get account switches and alerts on this device."}</p></div><span class={`browser-notification-badge ${enabled ? "is-enabled" : ""}`}>{enabled ? "On" : "Off"}</span></div>
     {!supported ? <p class="settings-note">Notifications are unavailable in this browser.</p> : null}
     <div class="browser-notification-actions"><button type="button" class={`browser-notification-button ${enabled ? "" : "is-primary"}`} aria-busy={busy} disabled={busy || !supported} onClick={() => void toggle()}>{busy ? "Please wait…" : enabled ? "Disable notifications" : "Enable notifications"}</button><button type="button" class="browser-notification-button" aria-busy={testBusy} disabled={testBusy || !supported} onClick={() => void sendTest()}>{testBusy ? "Sending…" : "Send test notification"}</button>{app.available ? <button type="button" class="browser-notification-button" disabled={app.busy} aria-busy={app.busy} onClick={() => void app.installApp()}>Install app</button> : null}</div>
     {feedbackView}{installFeedback}
     {window.isSecureContext && window.parent === window ? <a class="browser-notification-help" href={extensionReleaseUrl} target="_blank" rel="noreferrer">Chrome extension ↗</a> : null}
+    {sidebarSettings}
     <button class="settings-action-btn browser-notification-help" type="button" aria-haspopup="dialog" onClick={() => setHelpOpen(true)}>Install &amp; offline help</button>
     <ModalShell open={helpOpen && props.settingsOpen === true} title="Install & offline help" closeLabel="Close install help" className="dashboard-modal-compact" onClose={() => setHelpOpen(false)}>
       <p>Open the installed app from your apps or taskbar. On iPhone or iPad, use Safari → Share → Add to Home Screen.</p>

@@ -5,10 +5,12 @@ import { describe, expect, it } from 'vitest';
 const root = resolve('chrome-extension');
 const manifest = JSON.parse(readFileSync(resolve(root, 'manifest.json'), 'utf8')) as Record<string, unknown>;
 
-describe('Chrome extension 1.0.2', () => {
+describe('Chrome extension', () => {
   it('uses MV3 and exposes the Chrome side panel', () => {
     expect(manifest.manifest_version).toBe(3);
-    expect(manifest.version).toBe('1.0.2');
+    expect(manifest.version).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(manifest).not.toHaveProperty('options_ui');
+    expect(manifest).not.toHaveProperty('options_page');
     expect(manifest.side_panel).toEqual({ default_path: 'sidepanel.html' });
     expect(manifest.background).toMatchObject({ service_worker: 'background.js', type: 'module' });
   });

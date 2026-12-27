@@ -17,6 +17,7 @@ WORKSPACE-GOAL.md
 .playwright-cli/**
 .playwright-mcp/**
 output/**
+dist/**
 
 src/**
 webview-src/**

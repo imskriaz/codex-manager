@@ -109,7 +109,12 @@ async function checkChromeSidebar() {
   execFileSync(process.env.OPENSSL_COMMAND || (process.platform === 'win32' ? 'C:/Program Files/Git/usr/bin/openssl.exe' : 'openssl'),
     ['req', '-x509', '-newkey', 'rsa:2048', '-keyout', key, '-out', cert, '-days', '1', '-nodes', '-subj', '/CN=localhost',
      '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1'], { stdio: 'ignore' });
+  let workspaceOffline = false;
   const proxy = https.createServer({ key: await readFile(key), cert: await readFile(cert) }, (request, response) => {
+    if (workspaceOffline && request.url === '/workspace') {
+      response.writeHead(503, { 'Cache-Control': 'no-store' }).end('Server offline');
+      return;
+    }
     const headers = { ...request.headers, host: 'dashboard.example', 'x-forwarded-proto': 'https' };
     if (headers.origin === testOrigin) headers.origin = 'https://dashboard.example';
     const upstream = http.request(origin + request.url, { method: request.method, headers }, reply => {
@@ -139,28 +144,55 @@ async function checkChromeSidebar() {
     const behavior = await worker.evaluate(() => chrome.sidePanel.getPanelBehavior());
     assert.equal(behavior.openPanelOnActionClick, true);
     await worker.evaluate(address => chrome.storage.local.set({ dashboardOrigin: address }), testOrigin);
-    const settings = await context.newPage();
-    await settings.route('https://api.github.com/repos/**', route => route.fulfill({ json: {
+    const sidebar = await context.newPage();
+    const workspaceTraffic = [];
+    sidebar.on('response', response => {
+      if (response.url().startsWith(testOrigin + '/workspace')) workspaceTraffic.push({ status: response.status() });
+    });
+    sidebar.on('requestfailed', request => {
+      if (request.url().startsWith(testOrigin + '/workspace')) workspaceTraffic.push({ error: request.failure()?.errorText });
+    });
+    sidebar.on('console', message => {
+      if (message.type() === 'error' && /frame|security/i.test(message.text())) workspaceTraffic.push({ console: message.text() });
+    });
+    await sidebar.route('https://api.github.com/repos/**', route => route.fulfill({ json: {
       tag_name: 'v1.0.10', assets: [{ name: 'codex-manager-chrome-1.0.10.zip', browser_download_url: 'https://github.com/imskriaz/codex-manager-chrome-extension/releases/download/v1.0.10/codex-manager-chrome-1.0.10.zip' }]
     } }));
-    await settings.goto(extensionOrigin + '/options.html');
-    await settings.getByRole('link', { name: 'Download update' }).waitFor();
-    assert.equal(await settings.getByRole('status').filter({hasText: 'Version 1.0.10 available.'}).count(), 1);
-    const sidebar = await context.newPage();
     await sidebar.goto(extensionOrigin + '/sidepanel.html');
+    await sidebar.getByRole('button', { name: 'Sidebar settings' }).click();
+    await sidebar.getByRole('link', { name: /Download update/ }).waitFor();
+    assert.equal(await sidebar.getByRole('status').filter({hasText: 'Version 1.0.10 available.'}).count(), 1);
+    await sidebar.getByRole('button', { name: 'Back to Workspace' }).click();
     const workspace = sidebar.frameLocator('#workspace');
-    await workspace.getByRole('button', { name: 'Sign in' }).waitFor();
-    const tab = await context.newPage();
-    await tab.goto(testOrigin + '/login');
-    await tab.getByLabel('Email').fill('manager-test');
-    await tab.getByLabel('Password').fill(password);
-    await Promise.all([tab.waitForURL(testOrigin + '/'), tab.getByRole('button', { name: 'Sign in' }).click()]);
-    await sidebar.getByRole('button', { name: 'Reload Workspace' }).click();
-    await workspace.locator('#dashboard-main').waitFor({ timeout: 15_000 });
+    await workspace.getByLabel('Email').fill('manager-test');
+    await workspace.getByLabel('Password').fill(password);
+    await workspace.locator('button[type="submit"]').click();
+    await workspace.locator('#dashboard-main').waitFor({ state: 'attached', timeout: 15_000 });
     const frame = sidebar.frames().find(frame => frame.url().startsWith(testOrigin + '/workspace'));
+    assert.ok(frame);
+    await workspace.getByRole('button', { name: 'Show sessions sidebar' }).click();
+    await workspace.locator('.cli-settings-shortcut').click();
+    await workspace.getByRole('button', { name: 'Sidebar connection settings' }).click();
+    await sidebar.getByRole('heading', { name: 'Connection settings' }).waitFor();
+    await sidebar.getByRole('button', { name: 'Back to Workspace' }).click();
+    await workspace.locator('#dashboard-main').waitFor({ state: 'attached' });
     assert.equal(await frame.evaluate(() => fetch('/api/state', { cache: 'no-store' }).then(result => result.status)), 200);
     assert.equal((await context.cookies(testOrigin)).find(cookie => cookie.name === 'codex_dashboard_session')?.sameSite, 'Strict');
-    console.log('Chrome sidebar, existing Master sign-in, and GitHub update action passed.');
+    workspaceOffline = true;
+    await sidebar.getByRole('button', { name: 'Sidebar settings' }).click();
+    await sidebar.getByRole('button', { name: 'Reload Workspace' }).click();
+    await sidebar.getByRole('button', { name: 'Retry', exact: true }).waitFor({ timeout: 15_000 });
+    assert.equal(await sidebar.locator('#status').textContent(), 'Workspace unavailable.');
+    workspaceOffline = false;
+    await sidebar.getByRole('button', { name: 'Retry', exact: true }).click();
+    try {
+      await sidebar.getByRole('heading', { name: 'Connection settings' }).waitFor({ state: 'hidden', timeout: 15_000 });
+    } catch (error) {
+      console.error('Retry failed:', await sidebar.locator('#status').textContent(), sidebar.frames().map(item => item.url()), workspaceTraffic,
+        await sidebar.locator('#workspace').evaluate(node => ({ src: node.src, hidden: node.hidden, width: node.offsetWidth })));
+      throw error;
+    }
+    console.log('Chrome sidebar sign-in, Workspace settings, offline retry, and GitHub update passed.');
   } finally {
     await context?.close();
     proxy.closeAllConnections();

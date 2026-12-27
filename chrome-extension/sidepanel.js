@@ -1,64 +1,163 @@
-import { normalizeOrigin, permissionPattern, readOrigin } from './shared.js';
+import { normalizeOrigin, permissionPattern, readOrigin, RELEASE_URL } from './shared.js';
 
-const frame = document.querySelector('#workspace');
+let frame = document.querySelector('#workspace');
 const setup = document.querySelector('#setup');
 const status = document.querySelector('#status');
 const retry = document.querySelector('#retry');
+const reload = document.querySelector('#reload');
+const settings = document.querySelector('#settings');
+const back = document.querySelector('#back');
 const form = document.querySelector('#settings-form');
 const input = document.querySelector('#origin');
+const save = form.querySelector('[type="submit"]');
+const check = document.querySelector('#check-update');
+const updateStatus = document.querySelector('#update-status');
+const download = document.querySelector('#download-update');
+const updateHelp = document.querySelector('#update-help');
+const version = chrome.runtime.getManifest().version;
 let origin;
+let ready = false;
+let settingsOpen = false;
+let updateChecked = false;
 let timer;
 let revision = 0;
 
-async function loadWorkspace() {
+function render() {
+  setup.hidden = ready && !settingsOpen;
+  frame.hidden = !origin;
+  frame.inert = !setup.hidden;
+  back.hidden = !ready;
+  reload.hidden = !ready;
+  settings.setAttribute('aria-expanded', String(!setup.hidden));
+  if (!setup.hidden && !updateChecked) void checkUpdates();
+}
+
+function toggleSettings(open) {
+  settingsOpen = open;
+  render();
+  if (open) input.focus();
+  else settings.focus();
+}
+
+async function loadWorkspace(address) {
   const attempt = ++revision;
   clearTimeout(timer);
-  frame.hidden = true;
-  setup.hidden = false;
+  ready = false;
+  origin = undefined;
+  if (frame.hasAttribute('src')) {
+    const next = frame.cloneNode(false);
+    next.removeAttribute('src');
+    frame.replaceWith(next);
+    frame = next;
+  }
   retry.hidden = true;
   status.textContent = 'Connecting…';
-  const address = await readOrigin();
-  input.value = address;
-  const allowed = await chrome.permissions.contains({ origins: [permissionPattern(address)] });
-  if (attempt !== revision) return;
-  origin = address;
-  if (!allowed) { status.textContent = 'Allow access, then save to connect.'; return; }
-  frame.src = new URL('/workspace', origin).href;
-  frame.hidden = false;
-  setup.hidden = true;
-  timer = setTimeout(() => { setup.hidden = false; status.textContent = 'Workspace unavailable.'; retry.hidden = false; }, 10_000);
+  render();
+
+  try {
+    address ??= await readOrigin();
+    const allowed = await chrome.permissions.contains({ origins: [permissionPattern(address)] });
+    if (attempt !== revision) return;
+    input.value = address;
+    if (!allowed) {
+      status.textContent = 'Save to grant dashboard access.';
+      return;
+    }
+    origin = address;
+    frame.src = new URL('/workspace', origin).href;
+    render();
+    timer = setTimeout(() => {
+      status.textContent = 'Workspace unavailable.';
+      retry.hidden = false;
+    }, 10_000);
+  } catch {
+    if (attempt !== revision) return;
+    status.textContent = 'Couldn’t connect.';
+    retry.hidden = false;
+  }
 }
 
 window.addEventListener('message', event => {
   if (event.source !== frame.contentWindow || event.origin !== origin) return;
+  if (event.data?.type === 'codex-manager:open-sidebar-settings') {
+    if (ready) toggleSettings(true);
+    return;
+  }
   if (!['codex-manager:sidebar-ready', 'codex-manager:sidebar-login'].includes(event.data?.type)) return;
   clearTimeout(timer);
-  setup.hidden = true;
-  frame.hidden = false;
+  status.textContent = '';
+  retry.hidden = true;
+  ready = true;
+  render();
 });
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
+  save.disabled = true;
   try {
     const address = normalizeOrigin(input.value);
-    if (!(await chrome.permissions.request({ origins: [permissionPattern(address)] }))) { status.textContent = 'Dashboard access declined.'; return; }
+    if (!(await chrome.permissions.request({ origins: [permissionPattern(address)] }))) {
+      status.textContent = 'Dashboard access declined.';
+      return;
+    }
     await chrome.storage.local.set({ dashboardOrigin: address });
-    status.textContent = 'Saved. Connecting…';
-    await loadWorkspace();
-  } catch (error) { status.textContent = error.message; }
+    toggleSettings(false);
+    if (!ready || origin !== address) await loadWorkspace(address);
+  } catch (error) {
+    status.textContent = error instanceof TypeError ? 'Enter a dashboard address.' : error.message;
+  } finally {
+    save.disabled = false;
+  }
 });
-retry.addEventListener('click', () => void loadWorkspace());
-document.querySelector('#reload').addEventListener('click', () => void loadWorkspace());
-document.querySelector('#settings').addEventListener('click', () => { setup.hidden = !setup.hidden; });
-chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local' && changes.dashboardOrigin) void loadWorkspace(); });
-document.querySelector('#version').textContent = `Extension ${chrome.runtime.getManifest().version}`;
+retry.addEventListener('click', () => { settingsOpen = false; void loadWorkspace(); });
+reload.addEventListener('click', () => { settingsOpen = false; void loadWorkspace(); });
+settings.addEventListener('click', () => toggleSettings(!ready || !settingsOpen));
+back.addEventListener('click', () => toggleSettings(false));
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.dashboardOrigin && !save.disabled) void loadWorkspace();
+});
+
+function compareVersions(latest, installed) {
+  const left = latest.split('.').map(Number);
+  const right = installed.split('.').map(Number);
+  return left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
+}
+
+async function checkUpdates() {
+  updateChecked = true;
+  check.disabled = true;
+  download.hidden = true;
+  download.removeAttribute('href');
+  updateHelp.hidden = true;
+  updateStatus.textContent = 'Checking GitHub…';
+  try {
+    const response = await fetch('https://api.github.com/repos/imskriaz/codex-manager-chrome-extension/releases/latest', {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(6000)
+    });
+    if (!response.ok) throw new Error('GitHub unavailable');
+    const release = await response.json();
+    const latest = /^v(\d+\.\d+\.\d+)$/.exec(release.tag_name)?.[1];
+    if (!latest) throw new Error('Invalid release');
+    if (compareVersions(latest, version) <= 0) {
+      updateStatus.textContent = 'Up to date.';
+      return;
+    }
+    updateStatus.textContent = `Version ${latest} available.`;
+    const file = `codex-manager-chrome-${latest}.zip`;
+    const expected = new URL(`download/v${latest}/${file}`, RELEASE_URL).href;
+    const asset = release.assets?.find(item => item.name === file && item.browser_download_url === expected);
+    download.href = asset ? expected : RELEASE_URL;
+    download.textContent = asset ? 'Download update ↗' : 'Open release ↗';
+    download.hidden = false;
+    updateHelp.hidden = !asset;
+  } catch {
+    updateStatus.textContent = 'Update check unavailable.';
+  } finally {
+    check.disabled = false;
+  }
+}
+
+document.querySelector('#version').textContent = 'v' + version;
+check.addEventListener('click', () => void checkUpdates());
 void loadWorkspace();
-void fetch('https://api.github.com/repos/imskriaz/codex-manager-chrome-extension/releases/latest', { cache: 'no-store' }).then(async response => {
-  const release = response.ok ? await response.json() : undefined;
-  const latest = typeof release?.tag_name === 'string' ? release.tag_name : undefined;
-  if (latest && latest !== `v${chrome.runtime.getManifest().version}`) {
-    document.querySelector('#update-status').textContent = `Update ${latest} available.`;
-    const asset = release.assets?.find(item => item.name === `codex-manager-chrome-${latest.slice(1)}.zip`);
-    if (asset?.browser_download_url) { const link = document.querySelector('#download-update'); link.href = asset.browser_download_url; link.hidden = false; }
-  } else document.querySelector('#update-status').textContent = 'Up to date.';
-}).catch(() => { document.querySelector('#update-status').textContent = 'Update check unavailable.'; });
