@@ -6,6 +6,9 @@
 </head>
 <body class="sidebar">
   <header class="sidebar-toolbar" hidden>
+    <button type="button" id="open-page-tools" title="Chrome tab" aria-label="Chrome tab">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h1"/></svg>
+    </button>
     <button type="button" id="settings" title="Sidebar settings" aria-label="Sidebar settings" aria-controls="setup" aria-expanded="false">⋮</button>
   </header>
   <section class="setup" id="setup" aria-labelledby="setup-title">
@@ -29,6 +32,42 @@
       <details id="update-help" hidden><summary>Apply the update</summary><p>Extract the ZIP over the existing extension folder, then reload Codex Manager in <code>chrome://extensions</code>.</p></details>
     </section>
   </section>
+  <dialog id="page-tools" aria-labelledby="page-tools-title">
+    <header class="section-heading">
+      <h2 id="page-tools-title">Chrome tab</h2>
+      <button id="close-page-tools" type="button">Done</button>
+    </header>
+    <div class="tab-tools-bar">
+      <button type="button" data-tab-command="back" aria-label="Back" title="Back">←</button>
+      <button type="button" data-tab-command="forward" aria-label="Forward" title="Forward">→</button>
+      <button type="button" data-tab-command="reload" aria-label="Reload" title="Reload">↻</button>
+      <button type="button" id="read-tab" class="primary">Read tab</button>
+    </div>
+    <p id="tab-tools-status" role="status" aria-live="polite"></p>
+    <section id="tab-context" class="tab-context" hidden>
+      <strong id="tab-title"></strong>
+      <small id="tab-site"></small>
+      <div class="tab-tools-bar">
+        <button id="use-page-text" type="button" aria-pressed="true">Page</button>
+        <button id="use-selection" type="button" aria-pressed="false">Selection</button>
+        <button id="capture-tab" type="button" aria-pressed="false">Screenshot</button>
+      </div>
+      <pre id="tab-preview" tabindex="0"></pre>
+      <img id="tab-capture" alt="Chrome tab screenshot" hidden>
+      <button id="add-tab-context" type="button" class="primary">Add to chat</button>
+    </section>
+    <form id="tab-action" class="tab-context" hidden>
+      <label for="tab-element">Page action</label>
+      <select id="tab-element"></select>
+      <input id="tab-action-text" aria-label="Value to fill" maxlength="2000" hidden>
+      <select id="tab-action-option" aria-label="Option to select" hidden></select>
+      <div class="tab-tools-bar">
+        <button id="apply-tab-action" type="submit">Click</button>
+        <button type="button" data-tab-command="up">Scroll up</button>
+        <button type="button" data-tab-command="down">Scroll down</button>
+      </div>
+    </form>
+  </dialog>
   <iframe id="workspace" title="Codex Manager Workspace" hidden
     sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"
     allow="clipboard-write 'src'; microphone 'src'"></iframe>

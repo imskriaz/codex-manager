@@ -13,6 +13,7 @@ describe('Chrome extension', () => {
     expect(manifest).not.toHaveProperty('options_page');
     expect(manifest.side_panel).toEqual({ default_path: 'sidepanel.html' });
     expect(manifest.background).toMatchObject({ service_worker: 'background.js', type: 'module' });
+    expect(manifest.permissions).toEqual(expect.arrayContaining(['activeTab', 'scripting', 'contextMenus']));
   });
 
   it('keeps extension pages free of inline script and stores access through the background worker', () => {
@@ -22,5 +23,7 @@ describe('Chrome extension', () => {
     expect(sidepanel).toContain('sidepanel.js');
     expect(shared).toContain('chrome.storage.local');
     expect(background).toContain('onMessageExternal');
+    expect(background).toContain('chrome.contextMenus.onClicked');
+    expect(readFileSync(resolve(root, 'tabTools.js'), 'utf8')).toContain('documentIds: [current.documentId]');
   });
 });

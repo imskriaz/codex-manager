@@ -8,12 +8,32 @@ type ExtensionRuntime = {
   sendMessage?: (id: string, message: { type: string }, response: (result?: { version?: string; opened?: boolean }) => void) => void;
 };
 
+export function useChromeTabContext(onContext: (text: string, image?: string) => boolean): void {
+  useEffect(() => {
+    if (!isChromeSidebar()) return;
+    const receive = (event: MessageEvent) => {
+      if (event.source !== window.parent || event.origin !== sidebarOrigin || event.data?.type !== 'codex-manager:chrome-tab-context') return;
+      const { id, text, image } = event.data;
+      if (typeof id !== 'string' || typeof text !== 'string' || text.length > 40_000) return;
+      let added = false;
+      try { added = onContext(text, typeof image === 'string' ? image : undefined); } catch { /* report rejection to the sidebar */ }
+      window.parent.postMessage({ type: 'codex-manager:chrome-tab-context-result', id, added }, sidebarOrigin);
+    };
+    window.addEventListener('message', receive);
+    return () => window.removeEventListener('message', receive);
+  }, [onContext]);
+}
+
 export function isChromeSidebar(): boolean {
   return window.location.ancestorOrigins?.[0] === sidebarOrigin;
 }
 
 export function openChromeSidebarSettings(): void {
   window.parent.postMessage({ type: 'codex-manager:open-sidebar-settings' }, sidebarOrigin);
+}
+
+export function openChromeTabTools(): void {
+  window.parent.postMessage({ type: 'codex-manager:open-tab-tools' }, sidebarOrigin);
 }
 
 export function openChromeSidebarAccountCenter(fallback: () => void): void {
@@ -28,13 +48,17 @@ export function openChromeSidebarAccountCenter(fallback: () => void): void {
   }
 }
 
-export function useChromeSidebarToolbar(enabled: boolean): boolean {
+export function useChromeSidebarToolbar(enabled: boolean) {
   const [supported, setSupported] = useState(false);
+  const [tabTools, setTabTools] = useState(false);
   useEffect(() => {
     if (!enabled || !isChromeSidebar()) return;
     const receive = (event: MessageEvent) => {
       if (event.source === window.parent && event.origin === sidebarOrigin &&
-          event.data?.type === 'codex-manager:sidebar-toolbar-available') setSupported(true);
+          event.data?.type === 'codex-manager:sidebar-toolbar-available') {
+        setSupported(true);
+        setTabTools(event.data.tabTools === true);
+      }
     };
     const report = (available: boolean) => window.parent.postMessage({ type: 'codex-manager:sidebar-toolbar', available }, sidebarOrigin);
     const leave = () => report(false);
@@ -50,7 +74,7 @@ export function useChromeSidebarToolbar(enabled: boolean): boolean {
       window.removeEventListener('pageshow', enter);
     };
   }, [enabled]);
-  return enabled && supported;
+  return { supported: enabled && supported, tabTools: enabled && tabTools };
 }
 
 export function BrowserExtensionOffer() {

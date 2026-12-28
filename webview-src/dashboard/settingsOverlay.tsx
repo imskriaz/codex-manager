@@ -128,6 +128,8 @@ export function SettingsOverlay(props: {
   targetDeviceId?: string;
   targetName: string;
   webviewZoom: number;
+  infiniteSessionScroll?: boolean;
+  onInfiniteSessionScroll?: (enabled: boolean) => void;
   onWebviewZoom: (value: number) => void;
   office?: DashboardOfficeView;
 }) {
@@ -152,6 +154,13 @@ export function SettingsOverlay(props: {
   const passwordCopy = resolvePasswordCopy(props.lang, !props.encryptedSyncNeedsConfiguration);
   const navigationCopy = resolveSettingsNavigationCopy(props.lang);
   const browser = document.documentElement.dataset["dashboardHost"] === "browser";
+  const sessionScrollSetting = props.onInfiniteSessionScroll ? <SettingsToggleBlock
+    settingKey="infiniteSessionScroll"
+    title="Infinite scroll"
+    sub="Load older session messages as you scroll up."
+    enabled={props.infiniteSessionScroll === true}
+    onToggle={props.onInfiniteSessionScroll}
+  /> : null;
   const webDashboardEnabled = props.settings.webDashboardEnabled === true;
   const canManageTeam = canShowTeamSettings(props.settings, props.office, browser, props.targetDeviceId);
   const allTabs = [...navigationCopy.tabs,
@@ -254,7 +263,7 @@ export function SettingsOverlay(props: {
             else handleTabKeyDown(event);
           }}>{['General','Personalization','Account','Proxy','Usage',...(props.office.features.includes('tasks')?['Scheduled']:[]),...(props.office.features.includes('files')?['Library']:[])].map(label => { const id = label.toLowerCase(); return <button type="button" role="tab" id={`user-settings-tab-${id}`} aria-selected={userTab === id} aria-controls="user-settings-panel" tabIndex={userTab === id ? 0 : -1} onClick={() => setUserTab(id)}>{label}</button>; })}</nav>
           <div class="settings-modal-body" id="user-settings-panel" role="tabpanel" aria-labelledby={`user-settings-tab-${userTab}`} tabIndex={0}>
-            <div hidden={userTab !== 'general'}><section class="settings-block user-appearance"><label class="settings-block-title" for="user-theme">Appearance</label><select id="user-theme" value={props.settings.dashboardTheme} onChange={event => { const value = event.currentTarget.value as DashboardSettings['dashboardTheme']; props.onPatchSettings({dashboardTheme:value});props.onSendSetting('dashboardTheme',value); }}><option value="auto">System</option><option value="light">Light</option><option value="dark">Dark</option></select></section>{props.open ? <BrowserNotifications workspace /> : null}</div>
+            <div hidden={userTab !== 'general'}><section class="settings-block user-appearance"><label class="settings-block-title" for="user-theme">Appearance</label><select id="user-theme" value={props.settings.dashboardTheme} onChange={event => { const value = event.currentTarget.value as DashboardSettings['dashboardTheme']; props.onPatchSettings({dashboardTheme:value});props.onSendSetting('dashboardTheme',value); }}><option value="auto">System</option><option value="light">Light</option><option value="dark">Dark</option></select></section>{sessionScrollSetting}{props.open ? <BrowserNotifications workspace /> : null}</div>
             {props.open && userTab === 'general' && browser ? <EmailSettings /> : null}
             {props.open && userTab === 'general' ? <UserWorkspaceClear connected={props.connected !== false} files={props.office.features.includes('files')} onFeedback={notice => props.onUserFeedback?.(notice)} /> : null}
             <div hidden={userTab !== 'account'}><UserWorkspaceAccount open={props.open} owner={props.office.id} /></div>
@@ -459,7 +468,7 @@ export function SettingsOverlay(props: {
                       targetDeviceId={props.targetDeviceId} targetName={props.targetName} sendAction={props.sendAction}
                       onDisable={() => props.onSendSetting('alwaysActiveStartWithSystem', false)}
                       onEnabled={() => props.onPatchSettings({ alwaysActiveStartWithSystem: true })}
-                    /></div></div><div class="settings-tab-panel" id="settings-panel-sessions" role="tabpanel" aria-labelledby="settings-tab-sessions" hidden={panelHidden("sessions")} ><SettingsPanelIntro tab={allTabs.find(tab => tab.id === "sessions")!} /><div class="settings-layout"><WorkspaceRuntimeSettings settings={props.settings} connected={props.connected !== false && props.targetConnected !== false} parentOpen={props.open} targetDeviceId={props.targetDeviceId} sendAction={props.sendAction} onEnabled={provider => props.onPatchSettings({[`${provider}ModuleEnabled`]: true, cliIntegrationEnabled: true})} onDisable={provider => patchAndSend(`${provider}ModuleEnabled`, false)} /><CodexModelsSetting onSaved={ids => props.onPatchSettings({codexFallbackModelIds: ids})} saved={props.settings.codexFallbackModelIds} connected={props.connected !== false && props.targetConnected !== false} targetDeviceId={props.targetDeviceId} sendAction={props.sendAction} /><div class="settings-block settings-block-wide"><div class="settings-block-head"><div class="settings-block-title">Workspace editor</div></div><div class="settings-block-head">
+                    /></div></div><div class="settings-tab-panel" id="settings-panel-sessions" role="tabpanel" aria-labelledby="settings-tab-sessions" hidden={panelHidden("sessions")} ><SettingsPanelIntro tab={allTabs.find(tab => tab.id === "sessions")!} /><div class="settings-layout">{sessionScrollSetting}<WorkspaceRuntimeSettings settings={props.settings} connected={props.connected !== false && props.targetConnected !== false} parentOpen={props.open} targetDeviceId={props.targetDeviceId} sendAction={props.sendAction} onEnabled={provider => props.onPatchSettings({[`${provider}ModuleEnabled`]: true, cliIntegrationEnabled: true})} onDisable={provider => patchAndSend(`${provider}ModuleEnabled`, false)} /><CodexModelsSetting onSaved={ids => props.onPatchSettings({codexFallbackModelIds: ids})} saved={props.settings.codexFallbackModelIds} connected={props.connected !== false && props.targetConnected !== false} targetDeviceId={props.targetDeviceId} sendAction={props.sendAction} /><div class="settings-block settings-block-wide"><div class="settings-block-head"><div class="settings-block-title">Workspace editor</div></div><div class="settings-block-head">
                         <div class="settings-block-title">Workspace file limit</div>
                         <div class="settings-block-sub">Maximum size for connected-folder files, saved workspace files, and Office documents.</div>
                       </div><SettingsDiscreteSlider

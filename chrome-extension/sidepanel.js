@@ -1,4 +1,5 @@
 import { normalizeOrigin, permissionPattern, readOrigin, RELEASE_URL } from './shared.js';
+import { createTabTools } from './tabTools.js';
 
 let frame = document.querySelector('#workspace');
 const setup = document.querySelector('#setup');
@@ -16,6 +17,7 @@ const updateStatus = document.querySelector('#update-status');
 const download = document.querySelector('#download-update');
 const updateHelp = document.querySelector('#update-help');
 const version = chrome.runtime.getManifest().version;
+const currentWindowId = chrome.windows.getCurrent().then(window => window.id);
 let origin;
 let ready = false;
 let settingsOpen = false;
@@ -24,7 +26,43 @@ let failed = false;
 let updateChecked = false;
 let timer;
 let revision = 0;
-const accountCenterKey = chrome.windows.getCurrent().then(window => `accountCenter:${window.id}`);
+const accountCenterKey = currentWindowId.then(id => `accountCenter:${id}`);
+const pageToolsKey = currentWindowId.then(id => `pageTools:${id}`);
+
+async function addBrowserContext(text, image) {
+  if (!ready || !origin || !setup.hidden) throw new Error('Open a Workspace chat first.');
+  const source = frame.contentWindow;
+  const targetOrigin = origin;
+  const id = crypto.randomUUID();
+  return new Promise((resolve, reject) => {
+    const finish = () => {
+      clearTimeout(timer);
+      window.removeEventListener('message', receive);
+    };
+    const receive = event => {
+      if (event.source !== source || event.origin !== targetOrigin ||
+          event.data?.type !== 'codex-manager:chrome-tab-context-result' || event.data.id !== id) return;
+      finish();
+      if (event.data.added) resolve();
+      else reject(new Error('Couldn’t add context. Check the chat and attachments.'));
+    };
+    const timer = setTimeout(() => {
+      finish();
+      reject(new Error('Context unconfirmed. Check the chat draft.'));
+    }, 3000);
+    window.addEventListener('message', receive);
+    source.postMessage({ type: 'codex-manager:chrome-tab-context', id, text, image }, targetOrigin);
+  });
+}
+
+const tabTools = createTabTools({ windowId: currentWindowId, addContext: addBrowserContext });
+async function showPendingTabTools() {
+  const key = await pageToolsKey;
+  const pending = (await chrome.storage.session.get(key))[key];
+  if (!pending) return;
+  await chrome.storage.session.remove(key);
+  if (pending.expiresAt >= Date.now()) tabTools(pending.tabId);
+}
 
 async function showAccountCenter() {
   if (!ready || !origin) return;
@@ -103,8 +141,12 @@ window.addEventListener('message', event => {
   if (event.source !== frame.contentWindow || event.origin !== origin) return;
   if (event.data?.type === 'codex-manager:sidebar-toolbar') {
     workspaceToolbar = event.data.available === true;
-    if (workspaceToolbar) frame.contentWindow.postMessage({ type: 'codex-manager:sidebar-toolbar-available' }, origin);
+    if (workspaceToolbar) frame.contentWindow.postMessage({ type: 'codex-manager:sidebar-toolbar-available', tabTools: true }, origin);
     render();
+    return;
+  }
+  if (event.data?.type === 'codex-manager:open-tab-tools') {
+    if (ready && setup.hidden) tabTools();
     return;
   }
   if (event.data?.type === 'codex-manager:open-sidebar-settings') {
@@ -143,11 +185,15 @@ form.addEventListener('submit', async event => {
 retry.addEventListener('click', () => { settingsOpen = false; void loadWorkspace(); });
 reload.addEventListener('click', () => { settingsOpen = false; void loadWorkspace(); });
 settings.addEventListener('click', () => toggleSettings(!ready || !settingsOpen));
+document.querySelector('#open-page-tools').addEventListener('click', () => tabTools());
 back.addEventListener('click', () => toggleSettings(false));
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.dashboardOrigin && !save.disabled) void loadWorkspace();
   if (area === 'session') void accountCenterKey.then(key => {
     if (changes[key]?.newValue) return showAccountCenter();
+  });
+  if (area === 'session') void pageToolsKey.then(key => {
+    if (changes[key]?.newValue) return showPendingTabTools();
   });
 });
 
@@ -195,3 +241,4 @@ async function checkUpdates() {
 document.querySelector('#version').textContent = 'v' + version;
 check.addEventListener('click', () => void checkUpdates());
 void loadWorkspace();
+void showPendingTabTools();

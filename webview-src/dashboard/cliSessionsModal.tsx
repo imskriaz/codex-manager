@@ -81,7 +81,7 @@ import type { DashboardAccountViewModel } from "../../src/domain/dashboard/types
 import { chatAttachmentPreviews, validateChatAttachments, prepareChatInput, type ChatAttachment } from "../../src/domain/chatAttachments";
 import { presentAgentName, readSubAgentMetadata } from "../../src/domain/sessionSource";
 import { BrowserWorkWindow } from './browserWorkWindow';
-import { isChromeSidebar, openChromeSidebarAccountCenter, openChromeSidebarSettings, useChromeSidebarToolbar } from './browserExtensionOffer';
+import { isChromeSidebar, openChromeSidebarAccountCenter, openChromeSidebarSettings, openChromeTabTools, useChromeSidebarToolbar, useChromeTabContext } from './browserExtensionOffer';
 import { buildCliSessionPath, cliSessionTargetKey, sameCliSessionTarget } from "./cliSessionRoute";
 import { isCliTurnActive, isCliLiveStateCurrent, isCliTranscriptRunning, reconcileCliSessionStatuses } from "./cliSessionLiveState";
 import { handleTabKeyDown, ModalShell, useModalAccessibility } from "./primitives";
@@ -263,6 +263,8 @@ export type CliSessionsPageProps = {
   loading: boolean;
   messagesLoading: boolean;
   olderMessagesLoading?: boolean;
+  infiniteSessionScroll?: boolean;
+  olderHistoryCursor?: string;
   historyWarnings?: string[];
   onLoadOlderMessages?: () => void;
   sending: boolean;
@@ -602,6 +604,17 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
       return { ...current, [draftKey]: { ...previous, attachments: typeof value === "function" ? value(previous.attachments) : value } };
     });
   };
+  useChromeTabContext((text, image) => {
+    if (props.dashboardMode || props.taskBoardActive || props.selectedSession?.archived || !draftReadyKeys.has(draftKey)) return false;
+    if (image) {
+      setAttachments(validateChatAttachments([...attachments, {
+        id: crypto.randomUUID(), name: 'chrome-tab.jpg', kind: 'image', mimeType: 'image/jpeg', data: image, size: 0
+      }]));
+    }
+    setDraft(current => `${current}${current ? '\n\n' : ''}${text}`);
+    props.onActionFeedback({ level: 'info', message: 'Chrome tab context added.' });
+    return true;
+  });
   const [mobileLayout, setMobileLayout] = useState(() => window.matchMedia("(max-width: 760px)").matches);
   const [railCollapsed, setRailCollapsed] = useState(() => window.matchMedia("(max-width: 760px)").matches);
   const sidebarRef = useRef<HTMLElement>(null);
@@ -710,6 +723,10 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
   }, [readFeedback, historyFeedback, draftKey]);
   const [shareOpen, setShareOpen] = useState(false);
   const messageViewportRef = useRef<HTMLElement>(null);
+  const requestedHistory = useRef<string>();
+  const historyAnchor = useRef<{ scope: string; cursor: string; node: Element; offset: number }>();
+  const historyScope = props.selectedSession ? cliSessionTargetKey(props.selectedSession) : '';
+  const historyTouchStart = useRef<number>();
   const messagesContentRef = useRef<HTMLDivElement>(null);
   const followLatestRef = useRef(true);
   const previousScrollTopRef = useRef(0);
@@ -839,6 +856,8 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
   useLayoutEffect(() => {
     followLatestRef.current = true;
     previousScrollTopRef.current = 0;
+    requestedHistory.current = undefined;
+    historyAnchor.current = undefined;
     setShowLatestButton(false);
     const viewport = messageViewportRef.current;
     const content = messagesContentRef.current;
@@ -864,10 +883,18 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
       observer.disconnect();
       window.cancelAnimationFrame(frame);
     };
-  }, [props.selectedSession?.id]);
+  }, [historyScope]);
   useLayoutEffect(() => {
     const viewport = messageViewportRef.current;
     if (!viewport) return;
+    const anchor = historyAnchor.current;
+    if (anchor && anchor.cursor !== props.olderHistoryCursor) {
+      historyAnchor.current = undefined;
+      if (anchor.scope === historyScope && viewport.contains(anchor.node) && !followLatestRef.current) {
+        viewport.scrollTop += anchor.node.getBoundingClientRect().top - viewport.getBoundingClientRect().top - anchor.offset;
+        previousScrollTopRef.current = viewport.scrollTop;
+      }
+    }
     if (followLatestRef.current) {
       viewport.scrollTop = viewport.scrollHeight;
       previousScrollTopRef.current = viewport.scrollTop;
@@ -875,11 +902,27 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     } else {
       setShowLatestButton((visible) => shouldShowLatestButton(viewport.scrollHeight, viewport.clientHeight, viewport.scrollTop, visible));
     }
-  }, [props.messages, props.sending, props.messagesLoading]);
+  }, [props.messages, props.sending, props.messagesLoading, props.olderHistoryCursor, historyScope]);
+  const loadOlderHistory = (automatic = false): void => {
+    const viewport = messageViewportRef.current;
+    const cursor = props.olderHistoryCursor;
+    if (!viewport || !cursor || !props.onLoadOlderMessages || props.connected === false || props.olderMessagesLoading || props.selectedSession?.archived) return;
+    if (automatic && (!props.infiniteSessionScroll || props.messagesLoading || requestedHistory.current === cursor)) return;
+    requestedHistory.current = cursor;
+    followLatestRef.current = false;
+    const bounds = viewport.getBoundingClientRect();
+    const node = Array.from(messagesContentRef.current?.children ?? []).find(child => child.getBoundingClientRect().bottom > bounds.top);
+    historyAnchor.current = node ? { scope: historyScope, cursor, node, offset: node.getBoundingClientRect().top - bounds.top } : undefined;
+    props.onLoadOlderMessages();
+  };
+  const loadHistoryNearTop = () => {
+    if ((messageViewportRef.current?.scrollTop ?? Infinity) <= 96) loadOlderHistory(true);
+  };
   const updateMessageScrollState = (): void => {
     const viewport = messageViewportRef.current;
     if (!viewport) return;
     const currentTop = viewport.scrollTop;
+    if (currentTop < previousScrollTopRef.current) loadHistoryNearTop();
     const remaining = Math.max(0, viewport.scrollHeight - currentTop - viewport.clientHeight);
     if (currentTop < previousScrollTopRef.current - 2 && remaining > 16) followLatestRef.current = false;
     else if (remaining <= 16) followLatestRef.current = true;
@@ -1778,7 +1821,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     };
   }, [toolsCollapsed, layout.railWidth, layout.terminalWidth, railCollapsed]);
 
-  const chromeSidebarToolbar = useChromeSidebarToolbar(Boolean(props.browser && !props.dashboardMode && !props.nativeWorkspace));
+  const { supported: chromeSidebarToolbar, tabTools: chromeTabTools } = useChromeSidebarToolbar(Boolean(props.browser && !props.dashboardMode && !props.nativeWorkspace));
   const openAccountCenter = () => {
     if (isChromeSidebar()) {
       if (mobileLayout) setRailCollapsed(true);
@@ -1887,7 +1930,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
           aria-hidden={props.dashboardMode || undefined}
           inert={props.dashboardMode || (mobileLayout && !railCollapsed) || undefined}
         >
-          {(!props.selectedSession && !pendingNewChat) ? <header class="cli-content-toolbar"><span id="session-sidebar-toggle-slot" class="content-sidebar-slot" />{chromeSidebarSettings}</header> : null}
+          {(!props.selectedSession && !pendingNewChat) ? <header class="cli-content-toolbar"><span id="session-sidebar-toggle-slot" class="content-sidebar-slot" />{chromeTabTools ? <IconButton label="Chrome tab" onClick={openChromeTabTools}><SidebarIcon /></IconButton> : null}{chromeSidebarSettings}</header> : null}
           {props.connectionStatus ? <div class="workspace-connection-status">{props.connectionStatus}</div> : null}
           {props.selectedSession || pendingNewChat ? (
             <>
@@ -1910,27 +1953,34 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                 onDelete={() => setDeleteTarget(props.selectedSession)}
                 onRenameCancelled={() => reportLocalFeedback({ level: "info", message: "Rename cancelled." })}
                 onSidebarSettings={chromeSidebarToolbar ? openChromeSidebarSettings : undefined}
+                onChromeTabTools={chromeTabTools && !selectedArchived ? openChromeTabTools : undefined}
                 toolsAvailable={props.browser && !props.nativeWorkspace && (!props.officeUser || hasUserProjectContext && contextTabs.length>0)}
                 terminalCollapsed={toolsCollapsed}
                 onToggleTerminal={() => { if (props.nativeWorkspace) props.onNativeTool?.("files", toolProjectPath); else setContextCollapsed(current => !current); setContextAddOpen(false); }}
               /> : <header class="cli-conversation-header"><span id="session-sidebar-toggle-slot" class="content-sidebar-slot" /><strong>{visiblePendingMessages[0]?.message.text.slice(0, 80) || 'New session'}</strong>{chromeSidebarSettings}</header>}
               {deleteTarget && !deleteTarget.archived ? <DeleteConfirmation title={deleteTarget.title} onCancel={() => { setDeleteTarget(undefined); reportLocalFeedback({ level: "info", message: "Session deletion cancelled." }); }} onDelete={() => { const target = deleteTarget; setDeleteTarget(undefined); props.onDelete(target); }} /> : null}
-              <div class="cli-message-region"><section ref={messageViewportRef} class="cli-message-viewport" aria-live="polite" aria-busy={props.messagesLoading} onScroll={updateMessageScrollState}>
+              <div class="cli-message-region"><section ref={messageViewportRef} class="cli-message-viewport" aria-live="polite" aria-busy={props.messagesLoading} onScroll={updateMessageScrollState}
+                onWheel={event => { if (event.deltaY < 0) loadHistoryNearTop(); }}
+                onTouchStart={event => { historyTouchStart.current = event.touches[0]?.clientY; }}
+                onTouchMove={event => {
+                  if (historyTouchStart.current !== undefined && (event.touches[0]?.clientY ?? 0) - historyTouchStart.current > 12) loadHistoryNearTop();
+                }}>
                 {props.selectedSession?.quotaRecovery?.status === 'held'
                   ? sessionNotice('Standalone quota recovery is on hold. Your work is saved. Review this conversation before retrying.')
                   : props.selectedSession?.quotaRecovery?.status === 'waiting' || props.selectedSession?.quotaRecovery?.status === 'switching' || props.selectedSession?.quotaRecovery?.status === 'starting'
                     ? sessionNotice('Standalone is checking quota or starting the continuation.') : null}
                 {props.messagesLoading && props.messages.length === 0 ? <MessageSkeleton /> : null}
                 {unavailableCli && props.messagesError ? <InlineError text={props.messagesError} retry={props.onRefreshMessages} /> : null}
-                {!selectedArchived && (props.onLoadOlderMessages || props.historyWarnings?.length) ? <div class="cli-history-tools">
-                  {props.onLoadOlderMessages ? <div class="cli-history-pagination">
+                {!selectedArchived && (props.olderMessagesLoading || props.historyWarnings?.length ||
+                  props.onLoadOlderMessages && (!props.infiniteSessionScroll || props.messagesError)) ? <div class="cli-history-tools">
+                  {props.onLoadOlderMessages && (!props.infiniteSessionScroll || props.messagesError) ? <div class="cli-history-pagination">
                     <button type="button" class="cli-history-button" aria-busy={props.olderMessagesLoading || undefined}
                       disabled={props.connected === false || props.olderMessagesLoading}
-                      onClick={() => { followLatestRef.current = false; props.onLoadOlderMessages?.(); }}>
+                      onClick={() => loadOlderHistory()}>
                       {props.olderMessagesLoading ? <span class="cli-live-spinner" aria-hidden="true" /> : <ChevronIcon />}
                       <span>{props.olderMessagesLoading ? "Loading older messages…" : "Load older messages"}</span>
                     </button>
-                  </div> : null}
+                  </div> : props.olderMessagesLoading ? <p role="status">Loading older messages…</p> : null}
                   {props.historyWarnings?.map(warning => <p key={warning} role="status">{warning}</p>)}
                 </div> : null}
                 {!pendingNewChat && !props.messagesLoading && !props.messagesError && props.messages.length === 0 ? <ConversationEmpty archived={selectedArchived} logoUri={props.logoUri} /> : null}
@@ -2220,6 +2270,7 @@ export function ConversationHeader(props: {
   onRename?: (name: string) => void; onFork?: () => void; onCopyLink?: () => void; onShare?: () => void; onOpenInBrowser?: () => void;
   onArchive?: () => void; onRestore?: () => void; onDelete?: () => void; onRenameCancelled?: () => void; onOpenInCodex?: () => void;
   onSidebarSettings?: () => void;
+  onChromeTabTools?: () => void;
   toolsAvailable?:boolean; terminalCollapsed?: boolean; onToggleTerminal?: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -2266,6 +2317,7 @@ export function ConversationHeader(props: {
             <span />
           </> : null}
           {props.onSidebarSettings ? <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); props.onSidebarSettings?.(); }}>Sidebar settings</button> : null}
+          {props.onChromeTabTools ? <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); props.onChromeTabTools?.(); }}>Chrome tab</button> : null}
           <button type="button" role="menuitem" class="is-danger" disabled={props.busy || props.sending} onClick={() => { setMenuOpen(false); props.onDelete?.(); }}><TrashIcon /> Delete</button>
         </div> : null}
       </div>

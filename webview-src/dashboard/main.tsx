@@ -146,6 +146,7 @@ import { isAccountTagResult, isAccountTagUpdate } from '../../src/domain/account
 import { CONNECTION_NOTICE_GRACE_MS, connectionCopy, receiveReload, reconcileReloads, reloadStage, type Reloads, type ConnectionStage } from './connectionRecovery';
 
 const ACCOUNT_SORT_STORAGE_KEY = "codexManager.dashboardAccountSort.v3";
+const INFINITE_SESSION_SCROLL_KEY = "codexManager.autoLoadOlder.v1";
 type AccountSort =
   | "auto-queue"
   | "quota"
@@ -215,6 +216,17 @@ function App() {
   const isNativeWorkspace = document.documentElement.dataset["dashboardHost"] === "vscode-workspace";
   const isWorkspaceHost = isBrowserDashboard || isNativeWorkspace;
   const [webviewZoom, setWebviewZoom] = useState(() => readWebviewZoom());
+  const [infiniteSessionScroll, setInfiniteSessionScroll] = useState(() => {
+    try { return localStorage.getItem(INFINITE_SESSION_SCROLL_KEY) === 'true'; }
+    catch { return false; }
+  });
+  useEffect(() => {
+    const receive = (event: StorageEvent) => {
+      if (event.key === INFINITE_SESSION_SCROLL_KEY) setInfiniteSessionScroll(event.newValue === 'true');
+    };
+    window.addEventListener('storage', receive);
+    return () => window.removeEventListener('storage', receive);
+  }, []);
   useEffect(() => {
     if (isBrowserDashboard) return;
     const body = document.body;
@@ -1877,7 +1889,7 @@ function App() {
     replaceDashboardPath(`${url.pathname}${url.search}`, setBrowserPath);
   }, [isBrowserDashboard, browserPath, selectedPeerId, selectedPeer?.local]);
 
-  const sidebarDashboardToolbar = useChromeSidebarToolbar(isBrowserDashboard && browserPath === '/');
+  const { supported: sidebarDashboardToolbar } = useChromeSidebarToolbar(isBrowserDashboard && browserPath === '/');
   useLayoutEffect(() => {
     if (!isBrowserDashboard || !isChromeSidebar()) return;
     const openAccountCenter = (event: MessageEvent) => {
@@ -3184,6 +3196,11 @@ function App() {
         usageHistoryCount={snapshot.usageSummary?.count ?? 0}
         onClose={() => dispatch({ type: "close-settings" })}
         webviewZoom={webviewZoom}
+        infiniteSessionScroll={infiniteSessionScroll}
+        onInfiniteSessionScroll={enabled => {
+          setInfiniteSessionScroll(enabled);
+          try { localStorage.setItem(INFINITE_SESSION_SCROLL_KEY, String(enabled)); } catch { /* optional persistence */ }
+        }}
         onWebviewZoom={setWebviewZoom}
         onPatchSettings={patchSettings}
         onSendSetting={sendSetting}
@@ -3341,6 +3358,8 @@ function App() {
               requestPanel={codexRequestView}
               messages={combineCliLiveMessages(cliHistoryPage?.view === openHistoryView.current && cliHistoryPage?.older.length ? [...cliHistoryPage.older, ...cliSessionMessages] : cliSessionMessages, selectedCliSession && !historicalStreams.current.has(cliLiveStates[cliSessionTargetKey(selectedCliSession)]?.streamId ?? "") ? cliLiveStates[cliSessionTargetKey(selectedCliSession)] : undefined)}
               historyWarnings={cliHistoryPage?.view === openHistoryView.current ? cliHistoryPage?.warnings : undefined}
+              infiniteSessionScroll={infiniteSessionScroll}
+              olderHistoryCursor={cliHistoryPage?.view === openHistoryView.current ? cliHistoryPage?.olderThan : undefined}
               onLoadOlderMessages={selectedCliSession && cliHistoryPage?.view === openHistoryView.current && cliHistoryPage?.olderThan ? () => requestCliSessionMessages(selectedCliSession.id, selectedCliSession.deviceId, true, false, { before: cliHistoryPage.olderThan }) : undefined}
               liveState={selectedCliSession ? cliLiveStates[cliSessionTargetKey(selectedCliSession)] : undefined}
               liveStates={cliLiveStates}

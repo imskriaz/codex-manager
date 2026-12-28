@@ -43,6 +43,17 @@ a:hover { text-decoration: underline; }
 }
 .sidebar-toolbar button { width: 30px; min-height: 28px; padding: 0; border-color: transparent; background: transparent; font-size: 20px; line-height: 1; }
 .sidebar-toolbar button:hover { background: var(--surface); border-color: var(--border); }
+dialog { width: min(420px, calc(100vw - 20px)); max-height: calc(100dvh - 20px); padding: 14px; color: inherit; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 14px 50px #0008; }
+dialog::backdrop { background: #0007; }
+dialog header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; }
+dialog h2 { font-size: 16px; }
+.tab-tools-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.tab-tools-bar button { min-height: 30px; padding: 4px 9px; }
+.tab-tools-bar button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.tab-context { display: grid; gap: 8px; margin-top: 12px; }
+.tab-context small, #tab-tools-status { color: var(--muted); font-size: 12px; }
+#tab-preview { max-height: 30dvh; overflow: auto; padding: 9px; margin: 0; white-space: pre-wrap; border: 1px solid var(--border); border-radius: 7px; background: var(--field); font: 12px/1.4 ui-monospace, monospace; }
+#tab-capture { display: block; width: 100%; max-height: 36dvh; object-fit: contain; border-radius: 7px; background: #000; }
 .setup { grid-area: 1 / 1 / -1 / 2; z-index: 2; display: grid; align-content: start; gap: 10px; padding: 14px 12px; overflow: auto; background: var(--field); }
 .setup-heading, .section-heading, .update-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .setup-heading, .section-heading { justify-content: space-between; }
