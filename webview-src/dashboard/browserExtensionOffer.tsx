@@ -12,8 +12,9 @@ export function useChromeTabContext(onContext: (text: string, image?: string) =>
   useEffect(() => {
     if (!isChromeSidebar()) return;
     const receive = (event: MessageEvent) => {
-      if (event.source !== window.parent || event.origin !== sidebarOrigin || event.data?.type !== 'codex-manager:chrome-tab-context') return;
-      const { id, text, image } = event.data;
+      const data = event.data as { type?: unknown; id?: unknown; text?: unknown; image?: unknown };
+      if (event.source !== window.parent || event.origin !== sidebarOrigin || data.type !== 'codex-manager:chrome-tab-context') return;
+      const { id, text, image } = data;
       if (typeof id !== 'string' || typeof text !== 'string' || text.length > 40_000) return;
       let added = false;
       try { added = onContext(text, typeof image === 'string' ? image : undefined); } catch { /* report rejection to the sidebar */ }
@@ -54,10 +55,11 @@ export function useChromeSidebarToolbar(enabled: boolean) {
   useEffect(() => {
     if (!enabled || !isChromeSidebar()) return;
     const receive = (event: MessageEvent) => {
+      const data = event.data as { type?: unknown; tabTools?: unknown };
       if (event.source === window.parent && event.origin === sidebarOrigin &&
-          event.data?.type === 'codex-manager:sidebar-toolbar-available') {
+          data.type === 'codex-manager:sidebar-toolbar-available') {
         setSupported(true);
-        setTabTools(event.data.tabTools === true);
+        setTabTools(data.tabTools === true);
       }
     };
     const report = (available: boolean) => window.parent.postMessage({ type: 'codex-manager:sidebar-toolbar', available }, sidebarOrigin);
