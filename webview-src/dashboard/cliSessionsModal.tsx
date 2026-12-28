@@ -916,7 +916,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     props.onLoadOlderMessages();
   };
   const loadHistoryNearTop = () => {
-    if ((messageViewportRef.current?.scrollTop ?? Infinity) <= 96) loadOlderHistory(true);
+    if ((messageViewportRef.current?.scrollTop ?? Infinity) <= 160) loadOlderHistory(true);
   };
   const updateMessageScrollState = (): void => {
     const viewport = messageViewportRef.current;
@@ -1971,9 +1971,9 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                     ? sessionNotice('Standalone is checking quota or starting the continuation.') : null}
                 {props.messagesLoading && props.messages.length === 0 ? <MessageSkeleton /> : null}
                 {unavailableCli && props.messagesError ? <InlineError text={props.messagesError} retry={props.onRefreshMessages} /> : null}
-                {!selectedArchived && (props.olderMessagesLoading || props.historyWarnings?.length ||
-                  props.onLoadOlderMessages && (!props.infiniteSessionScroll || props.messagesError)) ? <div class="cli-history-tools">
-                  {props.onLoadOlderMessages && (!props.infiniteSessionScroll || props.messagesError) ? <div class="cli-history-pagination">
+                {props.olderMessagesLoading && props.infiniteSessionScroll ? <div class="cli-history-loading" role="status">Loading older messages…</div> : null}
+                {!selectedArchived && (props.historyWarnings?.length || props.onLoadOlderMessages) ? <div class="cli-history-tools">
+                  {props.onLoadOlderMessages ? <div class="cli-history-pagination">
                     <button type="button" class="cli-history-button" aria-busy={props.olderMessagesLoading || undefined}
                       disabled={props.connected === false || props.olderMessagesLoading}
                       onClick={() => loadOlderHistory()}>
