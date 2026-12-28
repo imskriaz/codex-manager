@@ -217,7 +217,7 @@ function App() {
   const isWorkspaceHost = isBrowserDashboard || isNativeWorkspace;
   const [webviewZoom, setWebviewZoom] = useState(() => readWebviewZoom());
   const [infiniteSessionScroll, setInfiniteSessionScroll] = useState(() => {
-    try { return localStorage.getItem(INFINITE_SESSION_SCROLL_KEY) === 'true'; }
+    try { return localStorage.getItem(INFINITE_SESSION_SCROLL_KEY) !== 'false'; }
     catch { return false; }
   });
   useEffect(() => {
