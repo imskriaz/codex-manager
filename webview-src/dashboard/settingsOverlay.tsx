@@ -34,7 +34,7 @@ import { BrowserNotifications } from "./browserNotifications";
 import { EmailSettings } from './emailSettings';
 import { UserWorkspaceClear } from './userWorkspaceClear';
 import { MaintenanceTools } from "./maintenanceTools";
-import { SystemStartupSetting } from './systemStartupSetup';
+import { SystemStartupSetting, WindowsStartupSetting } from './systemStartupSetup';
 import { MasterUsernameField } from './masterUsernameField';
 import type { SendAction } from "./hookTypes";
 import { TeamManagementPage, TEAM_SETTINGS_SECTIONS, type TeamSettingsSection } from "./teamManagementPage";
@@ -462,13 +462,19 @@ export function SettingsOverlay(props: {
                       onToggle={(enabled) => patchAndSend("alwaysActive", enabled)}
                     >
                       <div class="settings-note">The standalone Node host will keep using port 39875 after VS Code closes.</div>
-                    </SettingsToggleBlock><SystemStartupSetting
+                    </SettingsToggleBlock><WindowsStartupSetting
+                      enabled={props.settings.alwaysActiveStartWithWindows === true}
+                      connected={props.connected !== false && props.targetConnected !== false} parentOpen={props.open}
+                      targetDeviceId={props.targetDeviceId} sendAction={props.sendAction}
+                      onDisable={() => props.onSendSetting('alwaysActiveStartWithWindows', false)}
+                      onEnabled={() => props.onPatchSettings({ alwaysActiveStartWithWindows: true })}
+                    /><SystemStartupSetting
                       enabled={props.settings.alwaysActiveStartWithSystem === true}
                       connected={props.connected !== false && props.targetConnected !== false} parentOpen={props.open}
                       targetDeviceId={props.targetDeviceId} targetName={props.targetName} sendAction={props.sendAction}
                       onDisable={() => props.onSendSetting('alwaysActiveStartWithSystem', false)}
                       onEnabled={() => props.onPatchSettings({ alwaysActiveStartWithSystem: true })}
-                    /></div></div><div class="settings-tab-panel" id="settings-panel-sessions" role="tabpanel" aria-labelledby="settings-tab-sessions" hidden={panelHidden("sessions")} ><SettingsPanelIntro tab={allTabs.find(tab => tab.id === "sessions")!} /><div class="settings-layout">{sessionScrollSetting}<WorkspaceRuntimeSettings settings={props.settings} connected={props.connected !== false && props.targetConnected !== false} parentOpen={props.open} targetDeviceId={props.targetDeviceId} sendAction={props.sendAction} onEnabled={provider => props.onPatchSettings({[`${provider}ModuleEnabled`]: true, cliIntegrationEnabled: true})} onDisable={provider => patchAndSend(`${provider}ModuleEnabled`, false)} /><CodexModelsSetting onSaved={ids => props.onPatchSettings({codexFallbackModelIds: ids})} saved={props.settings.codexFallbackModelIds} connected={props.connected !== false && props.targetConnected !== false} targetDeviceId={props.targetDeviceId} sendAction={props.sendAction} /><div class="settings-block settings-block-wide"><div class="settings-block-head"><div class="settings-block-title">Workspace editor</div></div><div class="settings-block-head">
+                    /><div class="settings-block"><div class="settings-block-title">Manager recovery</div><p class="settings-note">Restart the Manager host if a conversation owner is unreachable or Stop stays pending.</p><button type="button" class="settings-action-btn" disabled={props.connected === false || props.targetConnected === false} onClick={() => props.sendAction('restartManagerHost')}>Restart Manager host</button></div></div></div><div class="settings-tab-panel" id="settings-panel-sessions" role="tabpanel" aria-labelledby="settings-tab-sessions" hidden={panelHidden("sessions")} ><SettingsPanelIntro tab={allTabs.find(tab => tab.id === "sessions")!} /><div class="settings-layout">{sessionScrollSetting}<WorkspaceRuntimeSettings settings={props.settings} connected={props.connected !== false && props.targetConnected !== false} parentOpen={props.open} targetDeviceId={props.targetDeviceId} sendAction={props.sendAction} onEnabled={provider => props.onPatchSettings({[`${provider}ModuleEnabled`]: true, cliIntegrationEnabled: true})} onDisable={provider => patchAndSend(`${provider}ModuleEnabled`, false)} /><CodexModelsSetting onSaved={ids => props.onPatchSettings({codexFallbackModelIds: ids})} saved={props.settings.codexFallbackModelIds} connected={props.connected !== false && props.targetConnected !== false} targetDeviceId={props.targetDeviceId} sendAction={props.sendAction} /><div class="settings-block settings-block-wide"><div class="settings-block-head"><div class="settings-block-title">Workspace editor</div></div><div class="settings-block-head">
                         <div class="settings-block-title">Workspace file limit</div>
                         <div class="settings-block-sub">Maximum size for connected-folder files, saved workspace files, and Office documents.</div>
                       </div><SettingsDiscreteSlider

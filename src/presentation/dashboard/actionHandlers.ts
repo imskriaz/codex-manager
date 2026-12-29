@@ -20,6 +20,7 @@ import { moveProjectTask, startProjectTaskSession } from '../../services/project
 import { clearPersistentLogs, exportPersistentLogs, recordPersistentEvent } from "../../utils/persistentLog";
 import { dismissMaintenanceProject, getMaintenanceJob, readMaintenancePage, inspectMaintenanceStorage, previewMaintenance, runMaintenance } from "../../services/maintenance";
 import { reopenCodexUi } from "../../services/codexUiRecovery";
+import { restartManagerHost } from '../../utils/managerHostRestart';
 import { resumeCodexSessionWork } from "../../services/codexSessionRecovery";
 import { normalizeNativePath } from "../../utils/nativePaths";
 import { runAccountBatch } from "../../application/accounts/batch";
@@ -509,6 +510,13 @@ async function runDashboardAction(
       await new AlwaysOnlineServer(ctx.context).enableSystemStartup();
       ctx.schedulePublishState();
       return { notice: { level: 'info', message: 'System startup registration verified and enabled.' } };
+    case 'enableWindowsStartup':
+      await new AlwaysOnlineServer(ctx.context).enableWindowsStartup();
+      ctx.schedulePublishState();
+      return { notice: { level: 'info', message: 'Start with Windows sign-in was registered and verified.' } };
+    case 'restartManagerHost':
+      restartManagerHost(ctx.context);
+      return { notice: { level: 'info', message: 'Manager host restart started. Reconnect when the dashboard returns.' } };
     case 'workspaceBrowser':
       return { workspaceBrowser: await workspaceBrowser(await resolveWorkspaceProjectPathAsync(payload?.projectPath), payload?.browserRequest) };
     case "setCrossPcSyncEnabled": {

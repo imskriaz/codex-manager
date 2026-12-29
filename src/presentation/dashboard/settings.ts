@@ -70,6 +70,14 @@ export async function handleDashboardSettingUpdate(
         await updateDashboardConfiguration(config, key, value, vscode.ConfigurationTarget.Global);
       });
       return config.get<boolean>(key, !value) === value;
+    case "alwaysActiveStartWithWindows":
+      if (typeof value !== "boolean") return false;
+      if (value) throw new Error('Use Start with Windows setup to verify startup before enabling it.');
+      await runCrossWindowExclusive('host:windows-startup', 'System startup setup', async () => {
+        await removeRelayStartup(vscode.env.appHost === 'node' ? process.env['CODEX_MANAGER_CONFIG_PATH'] : undefined, 'login');
+        await updateDashboardConfiguration(config, key, value, vscode.ConfigurationTarget.Global);
+      });
+      return config.get<boolean>(key, !value) === value;
     case "persistentLogLevel":
       if (typeof value === "string") { await setPersistentLogLevel(value); updated = true; }
       break;
@@ -375,6 +383,7 @@ function resolveConfigurationTarget(
     key === "encryptedSyncVsCodeHeartbeatMinutes" ||
     key === "crossWindowAccountModeEnabled" ||
     key === "alwaysActive" ||
+    key === "alwaysActiveStartWithWindows" ||
     key === "alwaysActiveStartWithSystem"
   ) {
     return vscode.ConfigurationTarget.Global;

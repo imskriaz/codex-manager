@@ -1,6 +1,9 @@
 import { execFile } from 'node:child_process';
 
-export const WINDOWS_BOOT_LAUNCHER = 'always-online-relay-boot.cmd';
+// Keep the scheduler action and the generated launcher on the same filename.
+// A task can remain registered across extension updates, so a mismatch here
+// silently makes Windows start a command file that does not exist.
+export const WINDOWS_BOOT_LAUNCHER = 'always-online-relay-start.cmd';
 
 export interface WindowsBootTaskStatus {
   elevated: boolean;

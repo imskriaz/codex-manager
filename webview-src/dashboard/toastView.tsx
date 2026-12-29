@@ -2,7 +2,7 @@ import { createContext } from 'preact';
 import { createPortal } from 'preact/compat';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { createDashboardToastController, type DashboardToast, type DashboardLocalNotice } from './toast';
-import { notificationSummary, shortenNotificationText } from '../../src/domain/dashboard/notificationText';
+import { notificationSummary } from '../../src/domain/dashboard/notificationText';
 
 export const DashboardToastContext = createContext<(notice: DashboardLocalNotice, showInfo?: boolean) => void>(() => {});
 
@@ -25,7 +25,7 @@ export function DashboardToastView({ notice, onDismiss, kind }: {
 }) {
   if (!notice) return null;
   const action = notice.toastAction;
-  const message = shortenNotificationText(notificationSummary(notice.actionError ?? notice.message));
+  const message = notificationSummary(notice.actionError ?? notice.message);
   const level = notice.actionError ? 'error' : notice.level;
   const detail = notice.actionError ? `${notice.actionError} — ${notice.message}` : notice.detail || notice.message;
   return createPortal(

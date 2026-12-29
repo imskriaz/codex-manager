@@ -57,6 +57,7 @@ export type DashboardSettingKey =
   | "webDashboardEnabled"
   | "webSocketServerEnabled"
   | "alwaysActive"
+  | "alwaysActiveStartWithWindows"
   | "alwaysActiveStartWithSystem"
   | "cloudflaredDomain"
   | "officeWorkspaceRoot"
@@ -136,6 +137,7 @@ export interface DashboardSettings {
   webDashboardEnabled: boolean;
   webSocketServerEnabled?: boolean;
   alwaysActive?: boolean;
+  alwaysActiveStartWithWindows?: boolean;
   alwaysActiveStartWithSystem?: boolean;
   /** Optional public HTTPS origin used when the dashboard is exposed by Cloudflared. */
   cloudflaredDomain?: string;
@@ -606,6 +608,8 @@ export type DashboardActionName =
   | "saveApiAccount"
   | "checkSystemStartup"
   | "enableSystemStartup"
+  | "enableWindowsStartup"
+  | "restartManagerHost"
   | "workspaceBrowser"
   | "sessionArtifact"
   | "workspacePanel"

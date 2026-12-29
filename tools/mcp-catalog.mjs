@@ -282,7 +282,9 @@ export const groups = {
     setPrivacyMode: a('Hide or show account details.', 'privacyMode!'),
     completeOnboarding: a('Finish first-time setup. The user does this in the dashboard.', 'newMasterUsername passphrase passphraseConfirmation'),
     checkSystemStartup: a('Check start-with-system registration.'),
-    enableSystemStartup: a('Enable start with system.'),
+    enableSystemStartup: a('Enable start before sign-in.'),
+    enableWindowsStartup: a('Enable start with Windows sign-in.'),
+    restartManagerHost: a('Restart the Manager host.'),
     getMasterUsername: a('Read the dashboard master username, where permitted.'),
     rotateMasterUsername: a('Change the dashboard master username.', 'masterUsername! confirmed! newMasterUsername'),
     teamSettingsRequest: a('Team settings, managed from the local dashboard.', 'teamSettingsRequest!')

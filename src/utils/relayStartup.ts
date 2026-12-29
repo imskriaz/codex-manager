@@ -3,13 +3,14 @@ import * as fs from "fs/promises";
 import * as path from "path";
 import { getCodexManagerStorageRoot } from "./storageRoot";
 import { installMacRelayStartup, removeMacRelayStartup } from './macRelayStartup';
-import { windowsBootTask } from './windowsBootTask';
+import { WINDOWS_BOOT_LAUNCHER, windowsBootTask } from './windowsBootTask';
 
 const REGISTRY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const VALUE = "CodexManagerAlwaysOnline";
-const LAUNCHER = "always-online-relay-start.cmd";
+const LAUNCHER = WINDOWS_BOOT_LAUNCHER;
 
 type CommandError = NodeJS.ErrnoException & { code?: number | string };
+export type RelayStartupMode = 'login' | 'boot';
 
 function command(executable: string, args: string[], timeout = 5_000): Promise<void> {
   return new Promise((resolve, reject) => execFile(executable, args, { windowsHide: true, timeout }, error => error ? reject(error instanceof Error ? error : new Error(`${executable} failed.`)) : resolve()));
@@ -22,6 +23,10 @@ function legacyLauncher(): string | undefined {
 
 function loginLauncher(): string | undefined {
   return legacyLauncher()?.replace(/\.cmd$/, ".vbs");
+}
+
+function vbsLiteral(value: string): string {
+  return value.replaceAll('"', '""');
 }
 
 function launcherPath(configPath: string): string {
@@ -60,6 +65,23 @@ async function writeBootLauncher(configPath: string, scriptPath: string, executa
     ""
   ].join("\r\n");
   await fs.writeFile(file, content, { encoding: "utf8", mode: 0o600 });
+  return file;
+}
+
+async function writeLoginLauncher(configPath: string, scriptPath: string, executable: string): Promise<string> {
+  const file = loginLauncher();
+  if (!file) throw new Error('Windows sign-in startup is unavailable because APPDATA is not set.');
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const invocation = [executable, scriptPath, configPath].map(value => `"${vbsLiteral(value)}"`).join(' ');
+  const content = [
+    'Set shell = CreateObject("WScript.Shell")',
+    'shell.Environment("PROCESS")("ELECTRON_RUN_AS_NODE") = "1"',
+    `shell.Run "${vbsLiteral(invocation)}", 0, False`,
+    ''
+  ].join('\r\n');
+  await fs.writeFile(file, content, { encoding: 'utf8', mode: 0o600 });
+  const stat = await fs.stat(file).catch(() => undefined);
+  if (!stat?.isFile?.()) throw new Error('The Windows sign-in startup launcher could not be verified.');
   return file;
 }
 
@@ -102,7 +124,7 @@ export async function resolveNodeExecutable(): Promise<string> {
 }
 
 /** Register a pre-login Windows boot task under the configured Windows user. */
-export async function installRelayStartup(configPath: string, scriptPath: string, executable = process.execPath, enabled = true): Promise<void> {
+export async function installRelayStartup(configPath: string, scriptPath: string, executable = process.execPath, enabled = true, mode: RelayStartupMode = 'boot'): Promise<void> {
   if (process.platform === 'darwin') {
     if (enabled) await installMacRelayStartup(configPath, scriptPath, executable);
     else await removeMacRelayStartup();
@@ -110,7 +132,13 @@ export async function installRelayStartup(configPath: string, scriptPath: string
   }
   if (process.platform !== "win32") return;
   if (!enabled) {
-    await removeRelayStartup(configPath);
+    await removeRelayStartup(configPath, mode);
+    return;
+  }
+  if (mode === 'login') {
+    await writeLoginLauncher(configPath, scriptPath, executable);
+    await removeLegacyRegistryEntry();
+    await fs.unlink(legacyLauncher() ?? '').catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT' && error.code !== 'EISDIR') throw error; });
     return;
   }
   const launcher = await writeBootLauncher(configPath, scriptPath, executable);
@@ -125,12 +153,12 @@ export async function installRelayStartup(configPath: string, scriptPath: string
   await removeLegacyLauncher();
 }
 
-export async function removeRelayStartup(configPath = path.join(getCodexManagerStorageRoot(), "always-online-relay.json")): Promise<void> {
+export async function removeRelayStartup(configPath = path.join(getCodexManagerStorageRoot(), "always-online-relay.json"), mode?: RelayStartupMode): Promise<void> {
   if (process.platform === 'darwin') return removeMacRelayStartup();
   if (process.platform !== "win32") return;
   const results = await Promise.allSettled([
-    windowsBootTask('remove', path.dirname(configPath)), removeLegacyRegistryEntry(), removeLegacyLauncher(),
-    fs.unlink(launcherPath(configPath)).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; })
+    ...(mode === undefined || mode === 'boot' ? [windowsBootTask('remove', path.dirname(configPath)), fs.unlink(launcherPath(configPath)).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; })] : []),
+    ...(mode === undefined || mode === 'login' ? [removeLegacyRegistryEntry(), removeLegacyLauncher()] : [])
   ]);
   const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason as Error] : []);
   if (errors.length) throw new AggregateError(errors, errors.map(error => error.message).join(' '));

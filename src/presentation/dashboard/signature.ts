@@ -82,6 +82,7 @@ export function buildDashboardStateSignature(state: DashboardState): string {
     state.settings.resolvedCodexAppPath,
     state.settings.webSocketServerEnabled !== false ? "1" : "0",
     state.settings.alwaysActive ? "1" : "0",
+    state.settings.alwaysActiveStartWithWindows ? "1" : "0",
     state.settings.alwaysActiveStartWithSystem ? "1" : "0",
     state.settings.autoRefreshMinutes,
     state.settings.autoRefreshCurrentMinutes,

@@ -5,6 +5,36 @@ import type { SystemStartupCheck } from '../../src/domain/systemStartup';
 import type { SendAction } from './hookTypes';
 import { SettingsToggleBlock } from './components';
 
+export function WindowsStartupSetting(props: {
+  enabled: boolean; connected: boolean; parentOpen: boolean; targetDeviceId?: string;
+  sendAction: SendAction; onDisable: () => void; onEnabled: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const pending = useRef<string>();
+  useEffect(() => {
+    const receive = (event: MessageEvent<DashboardHostMessage>) => {
+      const message = event.data;
+      if (message?.type !== 'dashboard:action-result' || message.action !== 'enableWindowsStartup' || message.requestId !== pending.current) return;
+      pending.current = undefined; setBusy(false);
+      if (message.status !== 'completed') { setError(message.error || 'Windows startup could not be enabled.'); return; }
+      setError(''); props.onEnabled();
+    };
+    window.addEventListener('message', receive);
+    return () => window.removeEventListener('message', receive);
+  }, [props.targetDeviceId, props.parentOpen]);
+  return <SettingsToggleBlock title="Start with Windows" sub="Start the Manager after this Windows user signs in." enabled={props.enabled} disabled={busy}
+    onToggle={enabled => {
+      setError('');
+      if (!enabled) { props.onDisable(); return; }
+      if (!props.connected) { setError('Reconnect to this system, then try again.'); return; }
+      setBusy(true); pending.current = props.sendAction('enableWindowsStartup', undefined, { targetDeviceId: props.targetDeviceId });
+    }}>
+    <div class="settings-note">This sign-in startup works without administrator access.</div>
+    {error ? <div class="settings-note settings-notice-warning" role="alert">{error}</div> : null}
+  </SettingsToggleBlock>;
+}
+
 export function SystemStartupSetting(props: {
   enabled: boolean; connected: boolean; parentOpen: boolean; targetDeviceId?: string; targetName: string;
   sendAction: SendAction; onDisable: () => void; onEnabled: () => void;
@@ -30,7 +60,7 @@ export function SystemStartupSetting(props: {
         if (!message.payload?.systemStartupCheck) { setError('The system returned no check results. Retry the check.'); return; }
         setCheck(message.payload.systemStartupCheck); return;
       }
-      props.onEnabled(); setNotice('System startup registration verified and enabled.'); setVerified(true);
+      props.onEnabled(); setNotice('Boot startup registration verified and enabled.'); setVerified(true);
     };
     window.addEventListener('message', receive);
     return () => { window.removeEventListener('message', receive); clear(); };
@@ -48,7 +78,7 @@ export function SystemStartupSetting(props: {
   };
   const cancel = () => { setOpen(false); if (!verified) setNotice('System startup setup cancelled.'); };
   return <>
-    <SettingsToggleBlock title="Start with system" sub="Check this system and verify startup before enabling."
+    <SettingsToggleBlock title="Start at boot" sub="Start before Windows sign-in. Administrator access is required."
       enabled={props.enabled} disabled={busy}
       onToggle={enabled => {
         setError(''); setNotice('');
@@ -62,7 +92,7 @@ export function SystemStartupSetting(props: {
       <section class="startup-readiness" aria-label="System startup readiness" aria-busy={busy}>
         <strong>{props.targetName}</strong>
         {busy ? <p role="status">{checking ? 'Checking this system before showing setup instructions...' : 'Registering and verifying system startup...'}</p> : null}
-        {verified ? <p role="status">Startup registration passed verification. Start with system is now enabled.</p> : null}
+        {verified ? <p role="status">Boot startup registration passed verification. Start at boot is now enabled.</p> : null}
         {check && !verified ? <>
           <dl class="startup-check-results">{check.checks.map(item => <div key={item.label}>
             <dt>{item.label}</dt><dd>{item.detail}</dd>

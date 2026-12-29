@@ -187,10 +187,11 @@ describe("dashboard toast", () => {
     expect(css).toMatch(/\.dashboard-notice-stack \.dashboard-notice\s*\{[\s\S]*?position:\s*relative/);
   });
 
-  it("keeps mobile notices compact and limited to two lines", () => {
+  it("wraps mobile notices so the full message remains readable", () => {
     const css = readFileSync("media/webview/quotaSummary.css", "utf8");
     expect(css).toContain(".dashboard-notice-stack { right: 8px; width: min(300px");
-    expect(css).toContain("-webkit-line-clamp: 2");
+    expect(css).toContain("overflow-wrap: anywhere");
+    expect(css).not.toContain("max-height: 52px");
     expect(css).not.toContain(".dashboard-connection-banner");
     expect(css).toContain(".cli-workspace .cli-composer-unavailable { width: calc(100% - 16px);");
   });

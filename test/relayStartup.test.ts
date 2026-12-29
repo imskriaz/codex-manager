@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const fixture = vi.hoisted(() => ({ exec: vi.fn(), stat: vi.fn(), unlink: vi.fn(), writeFile: vi.fn() }));
+const fixture = vi.hoisted(() => ({ exec: vi.fn(), stat: vi.fn(), unlink: vi.fn(), writeFile: vi.fn(), mkdir: vi.fn() }));
 const mac = vi.hoisted(() => ({ install: vi.fn(), remove: vi.fn() }));
 const boot = vi.hoisted(() => ({ run: vi.fn() }));
 vi.mock('../src/utils/macRelayStartup', () => ({ installMacRelayStartup: mac.install, removeMacRelayStartup: mac.remove }));
-vi.mock('../src/utils/windowsBootTask', () => ({ windowsBootTask: boot.run }));
+vi.mock('../src/utils/windowsBootTask', () => ({ WINDOWS_BOOT_LAUNCHER: 'always-online-relay-start.cmd', windowsBootTask: boot.run }));
 vi.mock("child_process", () => ({ execFile: fixture.exec }));
-vi.mock("fs/promises", () => ({ stat: fixture.stat, unlink: fixture.unlink, writeFile: fixture.writeFile }));
+vi.mock("fs/promises", () => ({ stat: fixture.stat, unlink: fixture.unlink, writeFile: fixture.writeFile, mkdir: fixture.mkdir }));
 import { installRelayStartup, migrateRelayStartup, removeRelayStartup, resolveNodeExecutable } from "../src/utils/relayStartup";
+import { WINDOWS_BOOT_LAUNCHER } from "../src/utils/windowsBootTask";
 const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
 beforeEach(() => {
   Object.defineProperty(process,"platform", { ...platform, value: "win32" });
@@ -15,6 +16,7 @@ beforeEach(() => {
   fixture.stat.mockResolvedValue({ isFile: () => true });
   fixture.unlink.mockResolvedValue(undefined);
   fixture.writeFile.mockResolvedValue(undefined);
+  fixture.mkdir.mockResolvedValue(undefined);
   boot.run.mockResolvedValue({ elevated: true, registration: 'boot' });
 });
 afterEach(() => { Object.defineProperty(process,"platform",platform); vi.unstubAllEnvs(); vi.clearAllMocks(); });
@@ -32,9 +34,14 @@ describe("relay startup without generated files", () => {
   it("registers the packaged script and removes the legacy launcher only after success", async () => {
     await installRelayStartup("C:\\test home\\.codex\\always-online-relay.json", "C:\\extension\\tools\\always-online-server.js");
     expect(boot.run).toHaveBeenCalledWith('register', 'C:\\test home\\.codex');
-    expect(fixture.writeFile).toHaveBeenCalledWith(expect.stringContaining("always-online-relay-start.cmd"), expect.stringContaining("Windows boot task triggered"), expect.any(Object));
+    expect(fixture.writeFile).toHaveBeenCalledWith(expect.stringContaining(WINDOWS_BOOT_LAUNCHER), expect.stringContaining("Windows boot task triggered"), expect.any(Object));
     expect(fixture.unlink).toHaveBeenCalledTimes(2);
     expect(fixture.unlink).toHaveBeenCalledTimes(2);
+  });
+  it("registers a per-user sign-in launcher without requiring the boot task", async () => {
+    await installRelayStartup("C:\\test home\\.codex\\always-online-relay.json", "C:\\extension\\tools\\start-node.cjs", "C:\\node path\\node.exe", true, 'login');
+    expect(boot.run).not.toHaveBeenCalled();
+    expect(fixture.writeFile).toHaveBeenCalledWith(expect.stringContaining('CodexManagerAlwaysOnline.vbs'), expect.stringContaining('shell.Run'), expect.any(Object));
   });
   it("handles missing entries and reports inconclusive removal", async () => {
     boot.run.mockResolvedValue({ elevated: true, registration: 'missing' });

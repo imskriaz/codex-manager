@@ -109,6 +109,7 @@ export class ExtensionSettingsStore {
       webDashboardEnabled: config.get<boolean>("webDashboardEnabled", false),
       webSocketServerEnabled: config.get<boolean>("webSocketServerEnabled", false),
       alwaysActive: config.get<boolean>("alwaysActive", false),
+      alwaysActiveStartWithWindows: config.get<boolean>("alwaysActiveStartWithWindows", false),
       alwaysActiveStartWithSystem: config.get<boolean>("alwaysActiveStartWithSystem", false),
       cloudflaredDomain: config.get<string>("cloudflaredDomain", "").trim(),
       officeWorkspaceRoot: config.get<string>("officeWorkspaceRoot", "").trim(),

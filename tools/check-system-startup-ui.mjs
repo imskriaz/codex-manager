@@ -18,9 +18,11 @@ export async function checkSystemStartupUi(page, { origin, width, output }) {
   const section = page.locator('.settings-mobile-picker select');
   if (await section.isVisible()) await section.selectOption('connections');
   else await page.locator('#settings-tab-connections').click();
-  const boot = page.getByRole('button', { name: 'Start with system', exact: true });
+  const boot = page.getByRole('button', { name: 'Start at boot', exact: true });
+  const windows = page.getByRole('button', { name: 'Start with Windows', exact: true });
   const active = page.getByRole('button', { name: 'Always Active', exact: true });
   await boot.waitFor();
+  await windows.waitFor();
   assert.equal(await active.getAttribute('aria-pressed'), 'false');
   assert.equal(await boot.isEnabled(), true, 'Boot startup works with Always Active off');
   await boot.click();
@@ -111,12 +113,12 @@ export async function checkSystemStartupUi(page, { origin, width, output }) {
   await verify.click();
   enableId = await activeRequest(enableId);
   await result('completed');
-  await modal.getByRole('status').getByText('Startup registration passed verification. Start with system is now enabled.', { exact: true }).waitFor();
+  await modal.getByRole('status').getByText('Boot startup registration passed verification. Start at boot is now enabled.', { exact: true }).waitFor();
   await page.screenshot({ path: path.join(output, `startup-passed-${width}.png`) });
   await modal.getByRole('button', { name: 'Done', exact: true }).click();
   await modal.waitFor({state:'hidden'});
   assert.equal(await boot.getAttribute('aria-pressed'), 'true', 'Only matching confirmed success enables startup');
   assert.equal(await active.getAttribute('aria-pressed'), 'false', 'Always Active remains independent');
-  await page.getByText('System startup registration verified and enabled.', {exact:true}).first().waitFor();
+  await page.getByText('Boot startup registration verified and enabled.', {exact:true}).first().waitFor();
   assert.deepEqual(consoleErrors, [], 'Startup instructions have no browser console errors');
 }

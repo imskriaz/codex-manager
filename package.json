@@ -2,7 +2,7 @@
   "name": "codex-manager",
   "displayName": "Codex Manager",
   "description": "Run standalone or in VS Code. Manage Codex, Claude, and Antigravity sessions, accounts, quota, Auto Resume, tasks, files, Git, terminals, browser tools, and connected PCs.",
-  "version": "5.0.1",
+  "version": "5.0.2",
   "publisher": "imskriaz",
   "preview": false,
   "icon": "media/product-icons/codex-openai.png",
@@ -380,11 +380,17 @@
           "default": false,
           "markdownDescription": "Keep the local dashboard, session queue, and automation services running after VS Code closes. Runs as a standalone local Node host using the same dashboard port and requires a shared dashboard password."
         },
+        "codexManager.alwaysActiveStartWithWindows": {
+          "type": "boolean",
+          "scope": "machine",
+          "default": false,
+          "markdownDescription": "Start the local dashboard host when this Windows user signs in."
+        },
         "codexManager.alwaysActiveStartWithSystem": {
           "type": "boolean",
           "scope": "machine",
           "default": false,
-          "markdownDescription": "Start the local dashboard host at Windows boot or sign-in, or at macOS user sign-in. Separate from Always Active. Windows needs administrator permission for a pre-sign-in boot task; macOS installs a per-user LaunchAgent without sudo for the next sign-in."
+          "markdownDescription": "Start the local dashboard host before Windows sign-in. Separate from Start with Windows and Always Active. Requires administrator permission."
         },
         "codexManager.cloudflaredDomain": {
           "type": "string",

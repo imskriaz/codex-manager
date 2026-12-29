@@ -1,4 +1,9 @@
 # Changelog
+## 5.0.2
+- Fix Windows startup registration so the Task Scheduler action launches the generated relay script.
+- Add separate Start with Windows sign-in and Start at boot settings, plus a Manager host restart action for stale Codex owners and unconfirmed Stop requests.
+- Let dashboard toasts wrap and show their full message on desktop and mobile.
+
 ## 4.1.2
 - Shorten dashboard and push notifications, dialogs and settings. Remove the duplicate email popup, and show one-line connection notices after three seconds. Fix Always Active handoff and stale PID cleanup.
 ## 4.1.1
