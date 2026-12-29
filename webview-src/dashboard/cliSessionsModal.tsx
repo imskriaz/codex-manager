@@ -1610,9 +1610,9 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
       const duplicateRecent = [...props.messages].reverse().some(message => {
         if (message.role !== 'user' || (message.kind && message.kind !== 'message') || message.text.trim() !== value.text.trim()) return false;
         const timestamp = message.timestamp ? Date.parse(message.timestamp) : NaN;
-        return [...submittedDrafts.current.values()].some(submitted => sameCliSessionTarget(submitted.session, props.selectedSession) && sameCliComposerDraft(submitted, value))
-          && Number.isFinite(timestamp) && Date.now() - timestamp <= CLI_DUPLICATE_SUBMISSION_WINDOW_MS
-          && JSON.stringify(message.textAttachments ?? []) === attachmentPreview;
+        return Number.isFinite(timestamp) && Date.now() - timestamp >= 0 && Date.now() - timestamp <= CLI_DUPLICATE_SUBMISSION_WINDOW_MS
+          && JSON.stringify(message.textAttachments ?? []) === attachmentPreview
+          && (message.images?.length ?? 0) === value.attachments.filter(file => file.kind === 'image').length;
       });
       if (duplicatePending || duplicateRecent) {
         reportLocalFeedback({ level: 'warning', message: 'This message was just sent. Check the conversation before sending it again.' });

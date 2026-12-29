@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const fixture = vi.hoisted(() => ({ exec: vi.fn(), stat: vi.fn(), unlink: vi.fn(), writeFile: vi.fn() }));
 const mac = vi.hoisted(() => ({ install: vi.fn(), remove: vi.fn() }));
+const boot = vi.hoisted(() => ({ run: vi.fn() }));
 vi.mock('../src/utils/macRelayStartup', () => ({ installMacRelayStartup: mac.install, removeMacRelayStartup: mac.remove }));
+vi.mock('../src/utils/windowsBootTask', () => ({ windowsBootTask: boot.run }));
 vi.mock("child_process", () => ({ execFile: fixture.exec }));
 vi.mock("fs/promises", () => ({ stat: fixture.stat, unlink: fixture.unlink, writeFile: fixture.writeFile }));
 import { installRelayStartup, migrateRelayStartup, removeRelayStartup, resolveNodeExecutable } from "../src/utils/relayStartup";
@@ -13,6 +15,7 @@ beforeEach(() => {
   fixture.stat.mockResolvedValue({ isFile: () => true });
   fixture.unlink.mockResolvedValue(undefined);
   fixture.writeFile.mockResolvedValue(undefined);
+  boot.run.mockResolvedValue({ elevated: true, registration: 'boot' });
 });
 afterEach(() => { Object.defineProperty(process,"platform",platform); vi.unstubAllEnvs(); vi.clearAllMocks(); });
 
@@ -28,44 +31,29 @@ describe("relay startup without generated files", () => {
   });
   it("registers the packaged script and removes the legacy launcher only after success", async () => {
     await installRelayStartup("C:\\test home\\.codex\\always-online-relay.json", "C:\\extension\\tools\\always-online-server.js");
-    expect(fixture.exec).toHaveBeenCalledWith("schtasks.exe", expect.arrayContaining(["/Create", "/SC", "ONSTART", "/RU", "SYSTEM"]), { windowsHide: true, timeout: 5000 }, expect.any(Function));
-    const args = fixture.exec.mock.calls[0]![1] as string[];
-    expect(args[args.indexOf('/TR') + 1]).toBe('cmd.exe /d /s /c ""C:\\test home\\.codex\\always-online-relay-start.cmd""');
+    expect(boot.run).toHaveBeenCalledWith('register', 'C:\\test home\\.codex');
     expect(fixture.writeFile).toHaveBeenCalledWith(expect.stringContaining("always-online-relay-start.cmd"), expect.stringContaining("Windows boot task triggered"), expect.any(Object));
     expect(fixture.unlink).toHaveBeenCalledTimes(2);
-    fixture.exec.mockImplementationOnce((_command, _args, _options, callback) => callback(new Error("Access is denied")));
-    fixture.exec.mockImplementationOnce((_command, _args, _options, callback) => callback(new Error("Task creation disabled")));
-    fixture.unlink.mockClear();
-    fixture.writeFile.mockClear();
-    await installRelayStartup("config", "script");
-    expect(fixture.writeFile).toHaveBeenCalledTimes(2);
-    expect(fixture.writeFile.mock.calls[1]![0]).toContain('Startup');
-    expect(fixture.writeFile.mock.calls[1]![0]).toMatch(/\.vbs$/);
-    expect(fixture.writeFile.mock.calls[1]![1]).toContain(', 0, False');
-    expect(fixture.unlink).toHaveBeenCalledWith(expect.stringContaining('CodexManagerAlwaysOnline.cmd'));
-    expect(fixture.unlink).toHaveBeenCalledWith(expect.stringContaining('always-online-relay-start.cmd'));
-    expect(fixture.writeFile.mock.calls[0]![0]).not.toContain('Startup');
+    expect(fixture.unlink).toHaveBeenCalledTimes(2);
   });
   it("handles missing entries and reports inconclusive removal", async () => {
-    fixture.exec.mockImplementationOnce((_command, _args, _options, callback) => callback(Object.assign(new Error("missing"), { code: 1 })));
+    boot.run.mockResolvedValue({ elevated: true, registration: 'missing' });
     await removeRelayStartup();
-    expect(fixture.exec).toHaveBeenCalledWith("schtasks.exe", ["/Query", "/TN", "CodexManagerAlwaysOnline"], expect.any(Object), expect.any(Function));
+    expect(boot.run).toHaveBeenCalledWith('remove', expect.any(String));
     expect(fixture.unlink).toHaveBeenCalledWith(expect.stringContaining('always-online-relay-start.cmd'));
     expect(fixture.unlink).toHaveBeenCalledWith(expect.stringContaining('CodexManagerAlwaysOnline.vbs'));
-    fixture.exec.mockImplementationOnce((_command, _args, _options, callback) => callback(new Error("timeout")));
+    boot.run.mockRejectedValueOnce(new Error("timeout"));
     fixture.unlink.mockClear();
     await expect(removeRelayStartup()).rejects.toThrow("timeout");
     expect(fixture.unlink).toHaveBeenCalledWith(expect.stringContaining('always-online-relay-start.cmd'));
   });
   it("removes login startup when system startup is disabled", async () => {
-    fixture.exec.mockImplementationOnce((_command, _args, _options, callback) => callback(Object.assign(new Error("missing"), { code: 1 })));
     await installRelayStartup("config", "script", "node", false);
-    expect(fixture.exec).toHaveBeenCalledWith("schtasks.exe", ["/Query", "/TN", "CodexManagerAlwaysOnline"], { windowsHide: true, timeout: 3000 }, expect.any(Function));
-    expect(fixture.exec).toHaveBeenCalledWith("schtasks.exe", ["/Query", "/TN", "CodexManagerAlwaysOnline"], expect.any(Object), expect.any(Function));
+    expect(boot.run).toHaveBeenCalledWith('remove', expect.any(String));
   });
   it("migrates an existing startup launcher and does not arm a previously disabled host", async () => {
     await migrateRelayStartup("new-storage", "extension");
-    expect(fixture.exec).toHaveBeenCalledWith("schtasks.exe", expect.arrayContaining(["/Create", "/SC", "ONSTART"]), expect.any(Object), expect.any(Function));
+    expect(boot.run).toHaveBeenCalledWith('register', expect.any(String));
     fixture.exec.mockClear();
     fixture.stat.mockRejectedValueOnce(Object.assign(new Error("missing"),{code:"ENOENT"}));
     fixture.stat.mockRejectedValueOnce(Object.assign(new Error("missing"),{code:"ENOENT"}));

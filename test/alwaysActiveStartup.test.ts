@@ -133,6 +133,20 @@ it('resets an old enabled flag when boot registration fails, preserving Always A
   expect(spawn).toHaveBeenCalledOnce();
 });
 
+it('replaces the Task Scheduler PowerShell stack with an elevated restart command', async () => {
+  const originalHost = Object.getOwnPropertyDescriptor(vscode.env, 'appHost');
+  Object.defineProperty(vscode.env, 'appHost', { configurable: true, value: 'node' });
+  try {
+    vi.mocked(installRelayStartup).mockRejectedValueOnce(new Error('Windows Task Scheduler register failed. Run the Manager host as administrator. At line:47 char:21'));
+    const { host } = server(true, true);
+    await expect(host.applyConfiguration()).resolves.toBe('paused');
+    expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(expect.stringContaining('codex-manager --restart'));
+  } finally {
+    if (originalHost) Object.defineProperty(vscode.env, 'appHost', originalHost);
+    else Reflect.deleteProperty(vscode.env, 'appHost');
+  }
+});
+
 it('rejects unsupported systems and a disabled dashboard before registration', async () => {
   const { host, settings } = server(false, false);
   settings.webDashboardEnabled = false;

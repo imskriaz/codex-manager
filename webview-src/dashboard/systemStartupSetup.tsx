@@ -71,7 +71,7 @@ export function SystemStartupSetting(props: {
             <strong>Next steps for this system</strong>
             <ul>{check.checks.filter(item => item.instruction).map(item => <li key={item.label}>{item.instruction}</li>)}</ul>
           </div> : <p>Prerequisite checks passed. Choose Verify and enable to register startup.</p>}
-          {check.ready ? <p class="settings-note">{check.platform === 'darwin' ? 'Manager will start at your next sign-in. Allow it in macOS Login Items if prompted.' : check.checks.some(item => item.label === 'Windows account' && item.status === 'passed') ? 'Manager will register pre-login boot startup (ONSTART / SYSTEM).' : 'Sign-in startup only. Use the steps above for startup before sign-in.'} Startup stays off until registration is verified.</p> : null}
+          {check.ready ? <p class="settings-note">{check.platform === 'darwin' ? 'Manager will start at your next sign-in. Allow it in macOS Login Items if prompted.' : check.checks.some(item => item.label === 'Windows account' && item.status === 'passed') ? 'Manager will register a pre-login boot task for this Windows user.' : 'Sign-in startup only. Use the steps above for startup before sign-in.'} Startup stays off until registration is verified.</p> : null}
         </> : null}
         {error ? <div class="settings-note settings-notice-warning" role="alert">{error}</div> : null}
         <div class="modal-actions"><button type="button" disabled={busy && !checking} onClick={() => { clear(); setBusy(false); setChecking(false); cancel(); }}>{verified ? 'Done' : 'Cancel'}</button>

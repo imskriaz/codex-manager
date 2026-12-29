@@ -1049,7 +1049,7 @@ html[data-theme="auto"] body.vscode-light .settings-theme-option.active {
 .cli-workspace .cli-pc-group { margin-bottom: 2px; }
 .cli-workspace .cli-pc-group-toggle { min-height: 31px; }
 .cli-workspace .cli-project-row { min-height: 31px; }
-.cli-workspace .cli-session-row { min-height: 34px; padding-block: 2px; }
+.cli-workspace .cli-session-row { min-height: 30px; padding-block: 1px; }
 .cli-workspace .cli-pc-group-toggle strong,
 .cli-workspace .cli-project-select strong,
 .cli-workspace .cli-session-row-main strong { font-size: calc(12px * var(--dashboard-text-scale, 1)); line-height: 1.25; }
@@ -5242,6 +5242,7 @@ html[data-theme="dark"] .cli-terminal-panel {
 
 @media (max-width: 760px) {
   /* Mobile workspace keeps action feedback in its initiating control; fixed toasts cover the composer and transcript. */
+  .dashboard-density-compact .hero .brand-name { display: none; }
   .cli-workspace .cli-workspace-grid,
   .cli-workspace .cli-workspace-grid.has-context,
   .cli-workspace.is-rail-collapsed .cli-workspace-grid,
@@ -5291,11 +5292,14 @@ html[data-theme="dark"] .cli-terminal-panel {
 
 /* Hover actions are overlays, so session rows keep their two-line height and
    title/meta alignment when the pointer enters or leaves. */
-.cli-workspace .cli-session-row-main { min-height: 27px; grid-template-rows: minmax(0, 1fr) auto; }
+.cli-workspace .cli-session-row-main { min-height: 25px; grid-template-rows: minmax(0, 1fr) auto; }
 .cli-workspace .cli-session-row-main strong { min-width: 0; }
 .cli-workspace .cli-session-row-actions { top: 50%; right: 4px; transform: translateY(-50%); }
 @media (max-width: 760px) {
-  .cli-workspace .cli-session-row-main { min-height: 40px; }
+  .cli-workspace .cli-session-row { min-height: 30px; padding-block: 1px; }
+  .cli-workspace .cli-session-row-main { min-height: 30px; gap: 0; }
+  .cli-workspace .cli-session-row-main strong { line-height: 1.15; }
+  .cli-workspace .cli-session-row-main small { line-height: 1.15; }
   .cli-workspace .cli-session-row:has(.cli-session-row-actions button) .cli-session-row-select { padding-right: 8px; }
 }
 

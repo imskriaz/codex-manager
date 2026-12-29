@@ -3,10 +3,10 @@ import * as fs from "fs/promises";
 import * as path from "path";
 import { getCodexManagerStorageRoot } from "./storageRoot";
 import { installMacRelayStartup, removeMacRelayStartup } from './macRelayStartup';
+import { windowsBootTask } from './windowsBootTask';
 
 const REGISTRY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const VALUE = "CodexManagerAlwaysOnline";
-const TASK = "CodexManagerAlwaysOnline";
 const LAUNCHER = "always-online-relay-start.cmd";
 
 type CommandError = NodeJS.ErrnoException & { code?: number | string };
@@ -45,15 +45,6 @@ async function removeLegacyRegistryEntry(): Promise<void> {
     throw error;
   }
   await command("reg.exe", ["delete", REGISTRY, "/v", VALUE, "/f"], 2_000);
-}
-
-async function removeBootTask(): Promise<void> {
-  try { await command("schtasks.exe", ["/Query", "/TN", TASK], 3_000); }
-  catch (error) {
-    if (String((error as CommandError).code) === "1") return;
-    throw error;
-  }
-  await command("schtasks.exe", ["/Delete", "/TN", TASK, "/F"], 3_000);
 }
 
 async function writeBootLauncher(configPath: string, scriptPath: string, executable: string, destination = launcherPath(configPath)): Promise<string> {
@@ -110,8 +101,7 @@ export async function resolveNodeExecutable(): Promise<string> {
   throw new Error(`Always Active could not verify Node.js 22.13 or newer. Retry when the system is less busy, or install a compatible Node.js runtime and restart the Manager host (VS Code or standalone Node.js). ${failures.join("; ")}`);
 }
 
-/** Register a pre-login Windows boot task. The task runs as SYSTEM so it does
- * not depend on an interactive account session being present. */
+/** Register a pre-login Windows boot task under the configured Windows user. */
 export async function installRelayStartup(configPath: string, scriptPath: string, executable = process.execPath, enabled = true): Promise<void> {
   if (process.platform === 'darwin') {
     if (enabled) await installMacRelayStartup(configPath, scriptPath, executable);
@@ -124,49 +114,22 @@ export async function installRelayStartup(configPath: string, scriptPath: string
     return;
   }
   const launcher = await writeBootLauncher(configPath, scriptPath, executable);
-  const taskAction = `cmd.exe /d /s /c ""${launcher}""`;
-  let schedulerRegistered = true;
-  let usingLegacyLauncher = false;
   try {
-    await command("schtasks.exe", ["/Create", "/TN", TASK, "/SC", "ONSTART", "/RU", "SYSTEM", "/RL", "HIGHEST", "/TR", taskAction, "/F"]);
+    const status = await windowsBootTask('register', path.dirname(configPath));
+    if (status.registration !== 'boot') throw new Error(`Windows startup registration was not verified (${status.registration}).`);
   } catch (error) {
-    // A non-admin desktop can still keep the host alive across login. Use the
-    // current user's logon task when Windows refuses the pre-login SYSTEM task.
-    try {
-      await command("schtasks.exe", ["/Create", "/TN", TASK, "/SC", "ONLOGON", "/RL", "LIMITED", "/TR", taskAction, "/F"]);
-    } catch {
-      // Some managed Windows profiles disallow task creation entirely. The
-      // user's Startup folder is the last verified, non-admin fallback.
-      const loginFile = loginLauncher();
-      if (!loginFile) throw error;
-      const invocation = [executable, scriptPath, configPath].map(value => `"${value}"`).join(" ");
-      const content = `Set shell = CreateObject("WScript.Shell")\r\nshell.Environment("PROCESS")("ELECTRON_RUN_AS_NODE") = "1"\r\nshell.Run "${invocation.replaceAll('"', '""')}", 0, False\r\n`;
-      await fs.writeFile(loginFile, content, { encoding: "utf8", mode: 0o600 }).catch(() => { throw error; });
-      const oldLoginFile = legacyLauncher();
-      if (oldLoginFile) await fs.unlink(oldLoginFile).catch((unlinkError: NodeJS.ErrnoException) => { if (unlinkError.code !== "ENOENT") throw unlinkError; });
-      schedulerRegistered = false;
-      usingLegacyLauncher = true;
-    }
-  }
-  // Confirm the scheduler accepted the task before removing older login-only
-  // registrations. This also leaves a useful failure in the persistent log.
-  if (schedulerRegistered) await command("schtasks.exe", ["/Query", "/TN", TASK], 3_000);
-  else {
-    const loginFile = loginLauncher();
-    if (!loginFile || !(await fs.stat(loginFile).catch(() => undefined))?.isFile()) throw new Error("The per-user Windows startup launcher could not be verified.");
-    // A legacy SYSTEM task can be inaccessible to this user and still point at
-    // our batch file. The verified login launcher starts Node directly.
-    await fs.unlink(launcher).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; });
+    await fs.unlink(launcher).catch((unlinkError: NodeJS.ErrnoException) => { if (unlinkError.code !== 'ENOENT') throw unlinkError; });
+    throw error;
   }
   await removeLegacyRegistryEntry();
-  if (!usingLegacyLauncher) await removeLegacyLauncher();
+  await removeLegacyLauncher();
 }
 
 export async function removeRelayStartup(configPath = path.join(getCodexManagerStorageRoot(), "always-online-relay.json")): Promise<void> {
   if (process.platform === 'darwin') return removeMacRelayStartup();
   if (process.platform !== "win32") return;
   const results = await Promise.allSettled([
-    removeBootTask(), removeLegacyRegistryEntry(), removeLegacyLauncher(),
+    windowsBootTask('remove', path.dirname(configPath)), removeLegacyRegistryEntry(), removeLegacyLauncher(),
     fs.unlink(launcherPath(configPath)).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; })
   ]);
   const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason as Error] : []);

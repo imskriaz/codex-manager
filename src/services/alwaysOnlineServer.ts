@@ -15,6 +15,15 @@ import { recordHostLifecycle } from './hostLifecycle';
 
 const STARTUP_OPERATION = 'host:windows-startup';
 
+function formatSystemStartupRegistrationError(error: unknown): Error {
+  const original = error instanceof Error ? error : new Error(String(error));
+  if (process.platform !== 'win32' || !/Windows Task Scheduler|Task Scheduler|Run the Manager host as administrator/i.test(original.message)) return original;
+  const instruction = vscode.env.appHost === 'node'
+    ? 'Open PowerShell as Administrator and run `codex-manager --restart`, then retry Verify and enable.'
+    : 'Close VS Code, reopen it using Run as administrator, then retry Verify and enable.';
+  return new Error(`Windows startup registration needs administrator access. ${instruction}`);
+}
+
 /** Reuses the normal dashboard port; the detached relay takes over when the
  * VS Code-managed server releases it. */
 export const ALWAYS_ONLINE_RELAY_PORT = 39875;
@@ -128,7 +137,7 @@ export class AlwaysOnlineServer implements vscode.Disposable {
           recordPersistentEvent('info', 'node-host', 'System startup registration saved', { startWithSystem: true });
         } catch (error) {
           recordPersistentEvent('error', 'node-host', 'System startup registration failed', { startWithSystem: true }, error);
-          throw error;
+          throw formatSystemStartupRegistrationError(error);
         }
         return;
       }
@@ -354,8 +363,9 @@ export class AlwaysOnlineServer implements vscode.Disposable {
       recordPersistentEvent("error", "node-host", "System startup registration failed", {
         configPath, scriptTarget, executable, startWithSystem
       }, error);
-      if (enableStartup) throw error;
-      const message = `Start with system could not ${startWithSystem ? "register startup. On Windows, run the Manager host (VS Code or standalone Node.js) as administrator; on macOS, use your signed-in user account without sudo, then retry" : "remove startup; it may still start at boot or sign-in"}. Always Active can still keep the host running after VS Code closes. ${error instanceof Error ? error.message : String(error)}`;
+      const displayError = formatSystemStartupRegistrationError(error);
+      if (enableStartup) throw displayError;
+      const message = `Start with system could not ${startWithSystem ? "register startup. On Windows, run the Manager host (VS Code or standalone Node.js) as administrator; on macOS, use your signed-in user account without sudo, then retry" : "remove startup; it may still start at boot or sign-in"}. Always Active can still keep the host running after VS Code closes. ${displayError.message}`;
       if (message !== this.startupWarning) {
         this.startupWarning = message;
         void vscode.window.showWarningMessage(message);

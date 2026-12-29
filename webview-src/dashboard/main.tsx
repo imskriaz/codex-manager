@@ -115,7 +115,7 @@ import { AutoResumeIcon, formatElapsed, projectDisplayName, type CliSessionFeedb
 import { isCodexSessionInspectionNotice, isCodexQuotaInterruption, filterCliSessionsBySection, isCodexSessionRunningForDisplay, mergeDashboardPeers, showsCodexSessionAutoResume } from "../../src/domain/codexSessionState";
 import type { CliSubmissionResult } from "./cliSessionComposerState";
 import { acceptCliLiveState, combineCliLiveMessages, hasCurrentCliLiveHistory, isCliTurnActive, reconcileCliSessionStatus, reconcileCliSessionStatuses } from "./cliSessionLiveState";
-import { prependCliHistory, refreshCliHistory, type CliHistorySnapshot } from "./cliSessionHistory";
+import { dedupeAdjacentCliMessages, prependCliHistory, refreshCliHistory, type CliHistorySnapshot } from "./cliSessionHistory";
 import {
   bindBrowserCacheSystem,
   invalidateCliHistoryCache,
@@ -3356,7 +3356,7 @@ function App() {
               openQuestionId={questionToOpen && sameCliSessionTarget(questionToOpen.target, selectedCliSession) ? questionToOpen.id : undefined}
               onQuestionOpened={() => setQuestionToOpen(undefined)}
               requestPanel={codexRequestView}
-              messages={combineCliLiveMessages(cliHistoryPage?.view === openHistoryView.current && cliHistoryPage?.older.length ? [...cliHistoryPage.older, ...cliSessionMessages] : cliSessionMessages, selectedCliSession && !historicalStreams.current.has(cliLiveStates[cliSessionTargetKey(selectedCliSession)]?.streamId ?? "") ? cliLiveStates[cliSessionTargetKey(selectedCliSession)] : undefined)}
+              messages={combineCliLiveMessages(dedupeAdjacentCliMessages(cliHistoryPage?.view === openHistoryView.current && cliHistoryPage?.older.length ? [...cliHistoryPage.older, ...cliSessionMessages] : cliSessionMessages), selectedCliSession && !historicalStreams.current.has(cliLiveStates[cliSessionTargetKey(selectedCliSession)]?.streamId ?? "") ? cliLiveStates[cliSessionTargetKey(selectedCliSession)] : undefined)}
               historyWarnings={cliHistoryPage?.view === openHistoryView.current ? cliHistoryPage?.warnings : undefined}
               infiniteSessionScroll={infiniteSessionScroll}
               olderHistoryCursor={cliHistoryPage?.view === openHistoryView.current ? cliHistoryPage?.olderThan : undefined}
