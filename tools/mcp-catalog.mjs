@@ -313,7 +313,7 @@ export const settings = {
   dailyTokenUsageEnabled: onOff, dailyTokenUsageIntervalMinutes: minutes, usageHistoryRetentionDays: days, capacityHistoryRetentionDays: days, tokenHistoryRetentionDays: days,
   persistentLoggingEnabled: onOff, persistentLogLevel: 'debug, info, warning or error', persistentLogRetentionDays: days,
   workspaceFileLimitMb: 'number of MB', workspaceTextFileLimitMb: 'number of MB',
-  webDashboardEnabled: onOff, webSocketServerEnabled: onOff, apiAccessEnabled: onOff, cloudflaredDomain: 'text: public HTTPS address', alwaysActive: onOff, alwaysActiveStartWithSystem: 'false to disable; enable with enableSystemStartup',
+  webDashboardEnabled: onOff, webSocketServerEnabled: onOff, apiAccessEnabled: onOff, cloudflaredDomain: 'text: public HTTPS address', alwaysActive: onOff, alwaysActiveStartWithWindows: 'false to disable; enable with enableWindowsStartup', alwaysActiveStartWithSystem: 'false to disable; enable with enableSystemStartup',
   encryptedSyncEnabled: onOff, encryptedSyncClaimAllAccountsEnabled: onOff, fullCrossPcAccountSyncEnabled: onOff, encryptedSyncVsCodeHeartbeatMinutes: minutes,
   teamWorkspaceEnabled: onOff, officeWorkspaceRoot: 'text: absolute folder', officeDatabaseProvider: 'sqlite or postgres', officePostgresUrl: 'secret: the user enters it in the dashboard'
 };

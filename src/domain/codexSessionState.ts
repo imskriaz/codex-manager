@@ -3,7 +3,12 @@ import { readSubAgentMetadata } from "./sessionSource";
 
 export function isCodexSessionInspectionNotice(message: string): boolean {
   const pending = message.replace(/^Session history is available, but running state could not be verified\. Refresh before sending\. /, '');
-  return pending === 'Running state is being checked. Conversation history remains available.' || pending === 'Checking saved running activity. Refresh before sending.';
+  return pending === 'Running state is being checked. Conversation history remains available.' ||
+    pending === 'Checking saved running activity. Refresh before sending.' ||
+    pending === 'Conversation details are still being checked.' ||
+    pending === 'This window does not own an active Codex turn to steer. Refresh the session.' ||
+    pending === 'Codex did not confirm a controllable turn to stop. Refresh this session before retrying.' ||
+    pending === 'Reconnecting. Your message stays queued; try Steer after reconnecting.';
 }
 
 export function isCodexQuotaInterruption(message: string): boolean {

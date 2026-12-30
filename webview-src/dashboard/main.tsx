@@ -524,7 +524,7 @@ function App() {
   const showNotice = useCallback(
     (next: DashboardLocalNotice, showInfo = false) => {
       if (next.level === 'error' || /private app-server process/i.test(next.message)) next = { ...next, message: sessionFailureMessage(next.message, noticeRoute.current === '/tasks' ? 'Task management' : isCliSessionsPath(noticeRoute.current) ? 'Workspace' : 'Dashboard') };
-      if (isCodexSessionInspectionNotice(next.message)) return;
+      if (isCodexSessionInspectionNotice(next.message) || /^Quota recovery paused \(\d+ tries?\)\. Review chat\.$/i.test(next.message)) return;
       noticeControllerRef.current?.show(next, showInfo);
       if (next.level !== "info" && !offlineNoticeMode.current) pushBrowserNotification(next);
     },
@@ -1525,14 +1525,17 @@ function App() {
         if (target) requestCliSessionMessages(target.id, target.deviceId, true);
       }
       if (message.type === "dashboard:action-result" && message.action === "cancelCodexCliSessionTurn") {
-        showCliSessionFeedback({
-          key: Date.now(),
-          level: message.status === "completed" ? "warning" : "error",
-          message:
-            message.status === "completed"
-              ? (message.payload?.notice?.message ?? "Stop requested. Waiting for Codex to end the turn.")
-              : formatSessionReadError(message.action, message.error ?? "The turn could not be stopped.")
-        });
+        const staleStop = /controllable turn to stop|active Codex turn changed|turn is no longer active/i.test(message.error ?? "");
+        if (staleStop || message.status === "completed") {
+          requestCliSessions(true);
+          if (selectedCliSession) requestCliSessionMessages(selectedCliSession.id, selectedCliSession.deviceId, true);
+        } else {
+          showCliSessionFeedback({
+            key: Date.now(),
+            level: "error",
+            message: formatSessionReadError(message.action, message.error ?? "The turn could not be stopped.")
+          });
+        }
       }
       if (message.type === 'dashboard:action-result') {
         if (message.action === 'commitWorkspaceChanges' || message.action === 'pushWorkspaceBranch') recordSubmissionResult(message.requestId, message.status, message.error ?? message.payload?.notice?.message);
@@ -1892,7 +1895,7 @@ function App() {
   const { supported: sidebarDashboardToolbar } = useChromeSidebarToolbar(isBrowserDashboard && browserPath === '/');
   useLayoutEffect(() => {
     if (!isBrowserDashboard || !isChromeSidebar()) return;
-    const openAccountCenter = (event: MessageEvent) => {
+    const openAccountCenter = (event: MessageEvent<{ type?: unknown }>) => {
       if (event.origin === sidebarOrigin && event.source === window.parent &&
           event.data?.type === 'codex-manager:open-account-center') navigateDashboardPath('/', setBrowserPath);
     };

@@ -1,4 +1,7 @@
 # Changelog
+## 5.0.3
+- Keep transient conversation-state checks and stale steer/stop ownership responses out of global toasts, refresh the affected session quietly, and preserve actionable queue errors inline.
+
 ## 5.0.2
 - Fix Windows startup registration so the Task Scheduler action launches the generated relay script.
 - Add separate Start with Windows sign-in and Start at boot settings, plus a Manager host restart action for stale Codex owners and unconfirmed Stop requests.
@@ -10,23 +13,13 @@
 - Use one dismissible top toast across the app, including connection and chat errors with retry controls. Let standalone conversations switch access modes for the next turn. Show live Codex MCP progress in collapsed activity, fix runtime update checks, and link to the [official Codex changelog](https://learn.chatgpt.com/docs/changelog) in runtime settings. Publish peer account updates without waiting for token refreshes, and block fallback startup after an unconfirmed app-server shutdown.
 - Resume verified conversations after restart and keep sessions with incomplete metadata. Render project images inline in chats and Markdown previews, including Windows paths. Continue restarting when the old host releases its port before responding.
 ## 4.1.0
-- Automatically import existing Codex, Claude Code, and Antigravity sign-ins available on this PC and show the current account in Accounts.
-- Show each native Codex message once when it appears in both the live stream and saved history. Keep separate messages with identical text.
-- Use the one account card for ChatGPT, Claude and Antigravity, including Unload, account info and quota sorting. Show an enabled provider with no account as a card instead of a banner. Wait for you to create a sign-in link, let you name the Claude account to add, and say when the browser returned another or an already saved one.
-- Clear a completed goal as soon as its turn ends instead of a minute later. Close the More menu on an immediate Escape.
-- Return a finished session's answer from `manager_session` read and wait when its saved and live copies differ. Keep the unconfirmed-outcome warning when a runtime check times out.
-- Save several Claude and Antigravity accounts and manage them like ChatGPT accounts: sign in from Add account, switch, star, tag, disable, refresh, remove and use bulk actions. Switching replaces the login the provider's CLI uses and restores the previous one if the new login is not accepted.
-- Switch a new Claude or Antigravity turn to another saved account when the active one is disabled or out of quota and Auto Switch is on. Quota recovery tries the provider's other accounts before the next provider. Hide a provider's models while all its accounts are disabled or it is signed out. Show a sign-in prompt for an enabled provider with no account.
-- Choose your own master username in Settings. Remove the duplicate menu from the accounts toolbar.
-- Create project files through the file action and MCP. Read runtime and sign-in status over local MCP.
-- Register Manager MCP for Claude Code, Codex and Antigravity with `npm run mcp:setup`, Set Up MCP, or automatic setup. Refresh entries Manager created, including Antigravity entries left on an older build, and keep entries you manage or disabled.
-- Add `manager_session` to list, read, wait for, message, steer, stop and manage sessions, and `delegate_to_claude`. Return pending approvals and questions with a session so an MCP client can answer them.
-- Describe every permitted action, its payload and each setting key in `manager_schema`. Reject payload fields an action would ignore before sending anything.
-- Choose the sandbox when delegating. Keep a read-only or workspace-write session restricted on standalone hosts through later turns and approval changes.
-- Let MCP wait for a busy host to connect, and say when nothing was started instead of reporting an unknown outcome.
-- Scan Windows writer locks directly, retry a timed-out Claude model check after a minute, and derive vault keys one at a time with a short retry when memory is low.
-- Accept this PC's own heartbeat through its public address. Remove browser notifications registered with replaced keys.
-- Hold a goal whose earlier start was not confirmed for your review instead of retrying it. Log unavailable daily usage as a warning.
+- Automatically import existing Codex, Claude Code, and Antigravity sign-ins, show the current account, and keep native messages de-duplicated across live and saved history.
+- Use one account card for all providers with sign-in, switching, tagging, disabling, refresh, removal, bulk actions, account recovery, quota sorting, and provider sign-in prompts.
+- Return finished session answers from `manager_session` read and wait, retain unconfirmed outcomes, and keep goals and More menus responsive.
+- Add project files through dashboard actions and MCP, expose runtime and sign-in status, and register Manager MCP for Codex, Claude Code, and Antigravity.
+- Add `manager_session` list, read, wait, message, steer, stop, management, approvals, questions, delegation, sandbox restrictions, and busy-host waiting.
+- Describe every permitted action and setting in `manager_schema`, reject ignored fields, scan Windows writer locks, and retry transient provider checks.
+- Accept this PC's own heartbeat through its public address, remove replaced browser notification keys, hold unconfirmed goals for review, and log unavailable daily usage.
 ## 4.0.2
 - Wait for the local host before loading settings. Hide email and dependent settings until Web Dashboard is enabled. Update Settings tabs and search when modules are turned off.
 ## 4.0.1

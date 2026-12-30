@@ -28,7 +28,7 @@ describe("dashboard toast", () => {
   });
   it('suppresses cached-session inspection progress even when an older host labels it as a warning', () => {
     const changed=vi.fn(),controller=createDashboardToastController(changed);
-    for(const message of ['Checking saved running activity. Refresh before sending.','Session history is available, but running state could not be verified. Refresh before sending. Checking saved running activity. Refresh before sending.']) controller.show({level:'warning',message});
+    for(const message of ['Checking saved running activity. Refresh before sending.','Session history is available, but running state could not be verified. Refresh before sending. Checking saved running activity. Refresh before sending.','Conversation details are still being checked.','This window does not own an active Codex turn to steer. Refresh the session.','Codex did not confirm a controllable turn to stop. Refresh this session before retrying.','Quota recovery paused (3 tries). Review chat.','Reconnecting. Your message stays queued; try Steer after reconnecting.']) controller.show({level:'warning',message});
     expect(changed).not.toHaveBeenCalled();
     controller.show({level:'error',message:'Session inspection failed: storage unavailable.'});
     expect(changed).toHaveBeenCalledOnce();controller.dispose();

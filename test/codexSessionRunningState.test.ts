@@ -166,6 +166,7 @@ describe("shared running-session detection and auto resume", () => {
     const pending = { id: "pending", title: "Pending", status: "unknown" as const, statusError: "Running state is being checked. Conversation history remains available." };
     expect(getCodexSessionReadNotice([pending])).toBeUndefined();
     expect(getCodexSessionReadNotice([{ ...pending, statusError: 'Checking saved running activity. Refresh before sending.' }])).toBeUndefined();
+    expect(getCodexSessionReadNotice([{ ...pending, statusError: 'Conversation details are still being checked.' }])).toBeUndefined();
     expect(getCodexSessionReadNotice([pending, { ...pending, id: "failed", statusError: "Inspection timeout" }])?.message).toContain("Inspection timeout");
     expect(getCodexSessionReadNotice([{ ...pending, statusError: undefined }])).toBeDefined();
   });
