@@ -1338,7 +1338,7 @@ export async function resumeNativeProviderSessions(signal?: AbortSignal): Promis
     .filter(session => {
       if (session.status !== 'idle' || session.interrupted !== true || session.autoResumeEnabled === false || session.archived || session.locked) return false;
       if (session.provider !== 'antigravity') return true;
-      const lastError = antigravity.readAntigravityHistory(session.id).messages.findLast(message => message.kind === 'error')?.text ?? '';
+      const lastError = [...antigravity.readAntigravityHistory(session.id).messages].reverse().find(message => message.kind === 'error')?.text ?? '';
       return !isCodexQuotaInterruption(lastError);
     });
   let resumed = 0;
