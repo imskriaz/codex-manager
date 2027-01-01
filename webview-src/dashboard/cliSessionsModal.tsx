@@ -511,7 +511,8 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
   }, [props.connected, props.selectedSession?.id, props.selectedSession?.deviceId, props.selectedSession?.status]);
 
   const [goalDeleteTarget, setGoalDeleteTarget] = useState<string>();
-  const [section, setSection] = useState<CliSessionSection>("active");
+  const [chosenSection, setSection] = useState<CliSessionSection>();
+  const section = props.officeUser ? "active" : chosenSection ?? (props.selectedSession?.archived ? "archived" : "active");
   const sessionRunningOrder = useRef(new Map<string, boolean>());
   const [search, setSearch] = useState("");
   const [projectEditTarget, setProjectEditTarget] = useState<{ project: { id: string; label: string; path: string }; deviceId?: string }>();
@@ -846,10 +847,6 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
   useEffect(() => saveWorkspaceLayout(layout,props.officeUser?.id), [layout,props.officeUser?.id]);
 
   useEffect(() => {
-    // A session deep link should open in its matching state tab, but returning
-    // to the workspace list (including after archive/delete) must restore the
-    // default Active view instead of leaving the rail on Archive.
-    setSection(props.officeUser ? "active" : props.selectedSession?.archived ? "archived" : "active");
     setDeleteTarget(undefined);
   }, [props.selectedSession?.id, props.selectedSession?.archived]);
 
@@ -1855,12 +1852,23 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
               <div class="cli-sidebar-toolbar">
                 {!props.officeFeatures ? <button type="button" class="cli-dashboard-nav" aria-current={props.dashboardMode && !props.taskBoardActive && !props.apiActive ? 'page' : undefined} title="Dashboard" aria-label="Dashboard" onClick={() => { selectNewRequest(); if (mobileLayout) setRailCollapsed(true); props.onDashboard(); }}><DashboardIcon /><span>Dashboard</span></button> : null}
                 {!props.officeUser ?                 <button type="button" class="cli-dashboard-nav cli-task-nav" aria-current={props.taskBoardActive ? 'page' : undefined} onClick={() => { selectNewRequest(); props.onTasks?.(); }} title="Project task board"><TaskActivityIcon /><span>Kanban</span></button> : null}{props.apiEnabled ? <button type="button" class="cli-icon-button cli-api-shortcut" aria-current={props.apiActive ? "page" : undefined} aria-label="API access" title="API access" onClick={() => { if (mobileLayout) setRailCollapsed(true); props.onApi?.(); }}><ApiIcon /></button> : null}
-                <div class="cli-sidebar-actions" role="group" aria-label="Session list controls"><button type="button" class="cli-icon-button cli-new-chat-icon" aria-label="New chat" title="New chat" onClick={() => startNewChat()}><PlusIcon /></button><button type="button" class={`cli-icon-button cli-session-section-toggle ${section === "archived" ? "is-active" : ""}`} aria-pressed={section === "archived"} aria-label={section === "active" ? `Show archived sessions (${archivedSessions.length})` : `Show active sessions (${activeSessions.length})`} title={section === "active" ? `Show archived sessions (${archivedSessions.length})` : `Show active sessions (${activeSessions.length})`} onClick={() => setSection((current) => current === "active" ? "archived" : "active")}><ArchiveIcon /></button><button type="button" class="cli-icon-button cli-session-view-toggle" aria-pressed={layout.sessionView === "compact"} aria-label={layout.sessionView === "projects" ? "Show compact session list" : "Show projects and sessions"} title={layout.sessionView === "projects" ? "Show compact session list" : "Show projects and sessions"} onClick={() => setLayout((current) => ({ ...current, sessionView: current.sessionView === "projects" ? "compact" : "projects" }))}>{layout.sessionView === "projects" ? <SessionListIcon /> : <EmptyFolderIcon />}</button></div>
+                <div class="cli-sidebar-actions" role="group" aria-label="Session list controls"><button type="button" class="cli-icon-button cli-new-chat-icon" aria-label="New chat" title="New chat" onClick={() => startNewChat()}><PlusIcon /></button><button type="button" class={`cli-icon-button cli-session-section-toggle ${section === "archived" ? "is-active" : ""}`} aria-pressed={section === "archived"} aria-label={section === "archived" ? `Show active sessions (${activeSessions.length})` : `Show archived sessions (${archivedSessions.length})`} title={section === "archived" ? `Show active sessions (${activeSessions.length})` : `Show archived sessions (${archivedSessions.length})`} onClick={() => setSection(section === "archived" ? "active" : "archived")}><ArchiveIcon /></button><button type="button" class="cli-icon-button cli-session-view-toggle" aria-pressed={layout.sessionView === "compact"} aria-label={layout.sessionView === "projects" ? "Show compact session list" : "Show projects and sessions"} title={layout.sessionView === "projects" ? "Show compact session list" : "Show projects and sessions"} onClick={() => setLayout((current) => ({ ...current, sessionView: current.sessionView === "projects" ? "compact" : "projects" }))}>{layout.sessionView === "projects" ? <SessionListIcon /> : <EmptyFolderIcon />}</button></div>
               </div>
             </nav> : null}
 
           <div class="cli-session-filters">
-            <div class="cli-session-search-line"><div class="cli-session-search-wrap"><SearchIcon /><input class="cli-session-search" name="session-search" type="search" autoComplete="off" value={search} placeholder="Search sessions…" aria-label="Search sessions" onInput={(event) => setSearch(event.currentTarget.value)} /></div><select class="cli-session-filter-select" aria-label="Session filter" value={props.officeUser ? "active" : section} onChange={(event) => setSection(event.currentTarget.value as CliSessionSection)}>{props.officeUser ? null : <option value="all">All</option>}<option value="active">Active</option>{props.officeUser ? null : <option value="system">System</option>}{props.officeUser ? null : <option value="archived">Archive</option>}</select></div>
+            <div class="cli-session-search-line">
+              <div class="cli-session-search-wrap"><SearchIcon /><input class="cli-session-search" name="session-search" type="search" autoComplete="off" value={search} placeholder="Search sessions…" aria-label="Search sessions" onInput={(event) => setSearch(event.currentTarget.value)} /></div>
+              {props.officeUser ? null : <span class="cli-session-filter" title={`Session filter: ${{ all: "All", active: "Active", system: "System", archived: "Archive" }[section]}`}>
+                <select class="cli-session-filter-select" aria-label="Session filter" value={section} onChange={(event) => setSection(event.currentTarget.value as CliSessionSection)}>
+                  <option value="all">All</option>
+                  <option value="active">Active</option>
+                  <option value="system">System</option>
+                  <option value="archived">Archive</option>
+                </select>
+                <FilterIcon />
+              </span>}
+            </div>
           </div>
 
           <div class="cli-session-list-region">
@@ -4105,6 +4113,7 @@ function ReviewIcon() { return <Icon><path d="M4 5h16v12H8l-4 4V5Zm4 4h8m-8 4h5"
 function WarningIcon() { return <Icon><path d="M12 3 2.8 20h18.4L12 3Zm0 6v5m0 3h.01" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></Icon>; }
 function CheckIcon() { return <Icon><path d="m5 12 4 4L19 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></Icon>; }
 function ChevronIcon() { return <Icon><path d="m8 10 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></Icon>; }
+function FilterIcon() { return <Icon><path d="M4 5h16l-6 7v6l-4 2v-8z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></Icon>; }
 function ApiIcon() { return <Icon><circle cx="6" cy="6" r="2.2" fill="none" stroke="currentColor" stroke-width="1.7" /><circle cx="18" cy="6" r="2.2" fill="none" stroke="currentColor" stroke-width="1.7" /><circle cx="12" cy="18" r="2.2" fill="none" stroke="currentColor" stroke-width="1.7" /><path d="M8.2 6h7.6M7.4 7.8l3.2 7.8m6-7.8-3.2 7.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></Icon>; }
 function SignOutIcon() { return <Icon><path d="M14 5h5v14h-5M4 12h11m-4-4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></Icon>; }
 

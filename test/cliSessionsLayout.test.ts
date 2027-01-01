@@ -892,14 +892,11 @@ describe("sessions sidebar layout", () => {
     expect(transitioned).toEqual([completed, { ...active, status: 'completed' }]);
   });
 
-  it("defaults the workspace rail to Active when no session is selected", () => {
+  it("keeps the chosen session filter when opening a session", () => {
     const source = readFileSync("webview-src/dashboard/cliSessionsModal.tsx", "utf8");
-    const stateEffectStart = source.indexOf("// A session deep link should open in its matching state tab");
-    const stateEffect = source.slice(stateEffectStart, source.indexOf("setDeleteTarget(undefined);", stateEffectStart));
-
-    expect(stateEffectStart).toBeGreaterThan(-1);
-    expect(stateEffect).toContain('setSection(props.officeUser ? "active" : props.selectedSession?.archived ? "archived" : "active")');
-    expect(stateEffect).not.toContain("if (props.selectedSession)");
+    expect(source).toContain('chosenSection ?? (props.selectedSession?.archived ? "archived" : "active")');
+    expect(source).not.toContain('setSection(props.officeUser');
+    expect(source).toMatch(/class="cli-session-filter"[\s\S]*?<select[^>]*aria-label="Session filter"[\s\S]*?<\/select>\s*<FilterIcon \/>/);
   });
 
   it("shows the dashboard at home and keeps session navigation in the workspace", () => {
