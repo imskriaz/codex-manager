@@ -1335,7 +1335,12 @@ export async function autoSwitchSessionProviderForQuota(sessionId: string): Prom
 
 export async function resumeNativeProviderSessions(signal?: AbortSignal): Promise<number> {
   const sessions = [...claude.listClaudeSessions(), ...antigravity.listAntigravitySessions()]
-    .filter(session => session.provider !== 'antigravity' && session.status === 'idle' && session.interrupted === true && session.autoResumeEnabled !== false && !session.archived && !session.locked);
+    .filter(session => {
+      if (session.status !== 'idle' || session.interrupted !== true || session.autoResumeEnabled === false || session.archived || session.locked) return false;
+      if (session.provider !== 'antigravity') return true;
+      const lastError = antigravity.readAntigravityHistory(session.id).messages.findLast(message => message.kind === 'error')?.text ?? '';
+      return !isCodexQuotaInterruption(lastError);
+    });
   let resumed = 0;
   for (const session of sessions) {
     signal?.throwIfAborted();

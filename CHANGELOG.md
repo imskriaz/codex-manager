@@ -3,6 +3,7 @@
 - Add compact All, Active, System, and Archive session filters with MCP-session tracking. Keep externally managed MCP sessions out of the composer and show their state in the System view.
 - Allow the MCP caller to clean up only its own sessions after reporting the result, including incomplete sessions with no remaining reference. Keep other-session deletion confirmation and active-turn protections.
 - Stabilize Antigravity model discovery, account quota refresh, session startup, and quota handling. Antigravity sessions appear immediately, avoid unsupported Windows mode flags, and stop automatic replay when its provider quota is exhausted.
+- Keep Auto Resume for non-quota Antigravity interruptions and simplify the offline recovery page.
 
 ## 5.0.4
 - Recover abandoned Windows operation locks and add dashboard-only Stop beside Restart. Clarify token-free local MCP setup and quota recovery. Compact queued message controls with Promote and move Resend into message details.
