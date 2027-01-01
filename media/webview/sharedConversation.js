@@ -44,7 +44,7 @@
         window.renderCodexSharedMessages(conversation, data.messages); signature = next;
         if (follow) window.requestAnimationFrame?.(() => { conversation.scrollTop = conversation.scrollHeight; });
       }
-      if (header && window.renderCodexSharedHeader) window.renderCodexSharedHeader(header, { id: 'shared-session', title: data.title, status: data.status || 'unknown' });
+      if (header && window.renderCodexSharedHeader) window.renderCodexSharedHeader(header, { id: 'shared-session', title: data.title, status: data.status || 'unknown', projectPath: data.projectPath });
       else { const title = document.getElementById('conversation-title'); if (title) title.textContent = data.title; }
       state.textContent = data.warning || ''; state.classList.remove('offline');
     } catch {

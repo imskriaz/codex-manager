@@ -4,7 +4,7 @@ import type { DashboardCliSessionMessage, DashboardCliSessionSummary } from '../
 import { deferredPanel } from './deferredPanel';
 import type { TaskBoard } from './taskBoard';
 import { DashboardToastContext, DashboardToastView, useDashboardNotice, useDashboardToast } from './toastView';
-import { ConversationHeader, SessionTranscript } from './cliSessionsModal';
+import { ConversationHeader, projectDisplayName, SessionTranscript } from './cliSessionsModal';
 
 const SharedTaskBoard = deferredPanel<ComponentProps<typeof TaskBoard>>(
   () => import('./taskBoard').then(module => ({ default: module.TaskBoard })),
@@ -23,7 +23,7 @@ declare global {
 /** Public pages reuse the workspace renderer without starting authenticated dashboard polling. */
 export function initializePublicMessages(): void {
   window.renderCodexSharedBoard = (target, props) => render(<SharedNotices><SharedTaskBoard {...props}/></SharedNotices>, target);
-  window.renderCodexSharedHeader = (target, session) => render(<ConversationHeader session={session} readOnly />, target);
+  window.renderCodexSharedHeader = (target, session) => render(<ConversationHeader session={session} readOnly showProjectPath={false} projectLabel={session.projectPath ? projectDisplayName(session.projectPath) : undefined} />, target);
   window.clearCodexSharedMessages = target => render(null, target);
   window.renderCodexSharedMessages = (target, messages) => {
     render(<SharedNotices><SharedTranscript messages={messages}/></SharedNotices>, target);

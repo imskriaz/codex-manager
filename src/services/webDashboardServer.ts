@@ -1236,7 +1236,9 @@ export class WebDashboardServer implements vscode.Disposable {
       }
       const updated = !share.nativeSession && current ? await this.conversationShares.refresh(token, current) : await this.conversationShares.get(token);
       if (!updated) { response.statusCode = 404; this.sendJson(response, { error: "This shared link is invalid, expired, or revoked." }); return; }
-      this.sendJson(response, { title: updated.title, expiresAt: updated.expiresAt, messages: updated.nativeSession && current ? publicShareMessages(current) : updated.messages, ...(updated.nativeSession && !current ? {warning:'Activity is temporarily unavailable. Refresh to retry.'} : {}) });
+      const recovery = sessionId ? await readCodexCliSessionRecoveryMetadata([sessionId], share.sourceHome).catch(() => ({} as Record<string, { title?: string; projectPath?: string }>)) : {};
+      const metadata = sessionId ? recovery[sessionId] : undefined;
+      this.sendJson(response, { title: metadata?.title ?? updated.title, projectPath: metadata?.projectPath, expiresAt: updated.expiresAt, messages: updated.nativeSession && current ? publicShareMessages(current) : updated.messages, ...(updated.nativeSession && !current ? {warning:'Activity is temporarily unavailable. Refresh to retry.'} : {}) });
       return;
     }
     if (method === "POST" && path === "/api/peer-account-claim") {
