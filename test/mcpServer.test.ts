@@ -372,6 +372,15 @@ it("waits for the result of the latest turn, and stops waiting when an answer is
   });
 });
 
+it('reports an idle Antigravity session without an answer as settled when the wait window ends', async () => {
+  await withHost(() => ({ cliSession: { id: 'child', provider: 'antigravity', status: 'idle' },
+    cliSessionMessages: [{ id: 'prompt', role: 'user', text: 'Check the result' }] }), async call => {
+    const { value } = await call('manager_session', { operation: 'wait', sessionId: 'child', waitSeconds: 0 });
+    expect(value).toMatchObject({ finished: true, next: expect.stringContaining('no assistant response') });
+    expect(value.result).toBeUndefined();
+  });
+});
+
 it("returns the answer when the saved and live copies of the same turn carry different IDs", async () => {
   const prompt = { role: "user", kind: "message", text: "Read it", turnId: "turn" };
   const answer = { id: "answer", role: "assistant", kind: "message", text: "4.1.1", turnId: "turn" };

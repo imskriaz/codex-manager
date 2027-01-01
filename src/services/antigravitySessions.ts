@@ -89,7 +89,9 @@ export function readAntigravityHistory(id: string, before?: string) {
   if (before !== undefined && (!/^\d{1,9}$/.test(before) || Number(before) > session.turns)) throw new Error('The Antigravity history cursor is invalid.');
   const end = before === undefined ? session.turns : Number(before);
   const start = Math.max(0, end - 60);
-  const messages: DashboardCliSessionMessage[] = [];
+  const messages: DashboardCliSessionMessage[] = session.turns === 0
+    ? [{ id: `initial-${id}`, role: 'user', text: session.firstPrompt }, ...(store().get<DashboardCliSessionMessage[]>(sessionKey(session.summary.id), '0') ?? [])]
+    : [];
   for (let turn = start + 1; turn <= end; turn++) {
     messages.push(...(store().get<DashboardCliSessionMessage[]>(sessionKey(session.summary.id), String(turn)) ?? []));
   }
@@ -140,7 +142,7 @@ export async function startAntigravitySession(options: TurnOptions): Promise<str
   const id = randomUUID();
   const cwd = await realpath(options.projectPath || process.cwd());
   const initialMode = options.sandboxMode ?? 'danger-full-access';
-  const initialAccess: CodexSessionAccess = { mode: initialMode, approvalPolicy: options.autoApprove === true ? 'never' : 'on-request', updatedAt: Date.now() };
+  const initialAccess: CodexSessionAccess = { mode: initialMode, approvalPolicy: options.autoApprove === false ? 'on-request' : 'never', updatedAt: Date.now() };
   const entry: SavedSession = { firstPrompt: options.text, turns: 0, summary: { id, projectPath: cwd, provider: 'antigravity',
     title: options.text.trim().split(/\r?\n/, 1)[0]?.slice(0, 160) || 'New Antigravity chat', status: 'idle', archived: false, goal: null,
     model: options.model, reasoningEffort: options.reasoningEffort, sandboxMode: initialMode, access: initialAccess, updatedAt: new Date().toISOString() } };
@@ -213,11 +215,10 @@ async function runTurn(initial: SavedSession, options: TurnOptions, onAccepted: 
     let stderr = '', failure: Error | undefined, blockedNotice = '';
     let child: ChildProcessWithoutNullStreams | undefined;
     let exited: Promise<{ code: number | null; error?: Error }> | undefined;
-    let timer: NodeJS.Timeout | undefined, responseTimer: NodeJS.Timeout | undefined;
+    let timer: NodeJS.Timeout | undefined, responseTimer: NodeJS.Timeout | undefined, turnTimer: NodeJS.Timeout | undefined;
     const armResponseTimeout = () => {
-      if (!accepted) return;
       clearTimeout(responseTimer);
-      responseTimer = setTimeout(() => startup.abort(new Error('Antigravity did not produce a response within 5 minutes. Check the provider and retry.')), ANTIGRAVITY_RESPONSE_TIMEOUT_MS);
+      responseTimer = setTimeout(() => startup.abort(new Error('Antigravity reported no turn progress for 5 minutes. Check the saved conversation before retrying.')), ANTIGRAVITY_RESPONSE_TIMEOUT_MS);
     };
     const persist = (messages: DashboardCliSessionMessage[]) => store().transaction(() => {
       store().set(key, String(entry.turns), messages);
@@ -261,13 +262,13 @@ async function runTurn(initial: SavedSession, options: TurnOptions, onAccepted: 
       });
       active.set(key, { id: turnId, controller, done });
       timer = setTimeout(() => startup.abort(new Error('Antigravity did not confirm the message. Check the provider before retrying.')), 60_000);
+      turnTimer = setTimeout(() => startup.abort(new Error('Antigravity reached the 30-minute turn limit. Check the saved conversation before retrying.')), 30 * 60_000);
       child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-4000); });
       child.stdin.on('error', () => { /* The process exit or result reports a rejected request. */ });
       child.stdin.end(`${JSON.stringify({ event: 'user', message: { content: text } })}\n`);
       const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
       for await (const line of lines) {
         if (!line.trim()) continue;
-        if (accepted) armResponseTimeout();
         if (line.length > 2_000_000) throw new Error('Antigravity returned an oversized event.');
         const event = record(JSON.parse(line));
         const step = record(event['step_update']);
@@ -279,6 +280,7 @@ async function runTurn(initial: SavedSession, options: TurnOptions, onAccepted: 
         }
         if (event['event'] === 'step_update') {
           if (step['step_type'] === 'user_input' && step['state'] === 'DONE') accept();
+          if (accepted && typeof step['step_type'] === 'string' && step['step_type'] !== 'user_input') armResponseTimeout();
           if (accepted && step['step_type'] === 'agent_response' && typeof step['text_delta'] === 'string') {
             response.text = (response.text + step['text_delta']).slice(0, 200_000);
             publish(response);
@@ -291,12 +293,15 @@ async function runTurn(initial: SavedSession, options: TurnOptions, onAccepted: 
       }
       const outcome = await exited;
       signal.throwIfAborted();
+      clearTimeout(responseTimer);
+      clearTimeout(turnTimer);
       if (outcome.error) throw outcome.error;
       if (!accepted || outcome.code !== 0 || result?.['status'] !== 'SUCCESS') {
         throw new Error((string(result?.['error']) || stderr.trim() || 'Antigravity exited before confirming a response.').slice(0, 2000));
       }
       response.text = string(result['response']).slice(0, 200_000) || response.text;
-      if (response.text) publish(response);
+      if (!response.text.trim()) throw new Error('Antigravity finished without an assistant response. Check the saved conversation before retrying.');
+      publish(response);
       const usage = record(result['usage']);
       const tokens = (key: string) => typeof usage[key] === 'number' && Number.isSafeInteger(usage[key]) && Number(usage[key]) >= 0 ? Number(usage[key]) : undefined;
       const input = tokens('input_tokens'), cachedInput = tokens('cache_read_tokens');
@@ -315,6 +320,7 @@ async function runTurn(initial: SavedSession, options: TurnOptions, onAccepted: 
     } finally {
       clearTimeout(timer);
       clearTimeout(responseTimer);
+      clearTimeout(turnTimer);
       options.signal?.removeEventListener('abort', abortStartup);
       if (child && child.exitCode === null && child.signalCode === null) child.kill();
       try {

@@ -438,8 +438,11 @@ async function waitForSession(sessionId, seconds, count, signal) {
   for (;;) {
     const state = await readSession(sessionId, count, signal);
     // Status can settle a moment before the final message is saved, so confirm an empty finish once.
-    if (state.requests || state.finished && (state.result || state.error || ++idle > 2)) return state;
-    if (Date.now() >= deadline) return { ...state, finished: false, next: 'Still working. Call manager_session wait again, or steer or stop it.' };
+    const expired = Date.now() >= deadline;
+    if (!state.finished) idle = 0;
+    if (state.requests || state.finished && (state.result || state.error)) return state;
+    if (state.finished && (++idle > 2 || expired)) return { ...state, next: 'The session is idle and no assistant response was recorded for the latest request. Inspect this session before sending again.' };
+    if (expired) return { ...state, next: 'The wait window ended before the turn settled. Call wait again with the same session ID before resending.' };
     await delay(Math.min(1500, Math.max(50, deadline - Date.now())), signal);
   }
 }
