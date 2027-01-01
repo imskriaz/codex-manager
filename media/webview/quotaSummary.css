@@ -15612,26 +15612,52 @@ body.is-api-workspace-route #dashboard-main { padding: 0; margin: 0; overflow: h
   box-shadow: none;
 }
 .cli-session-filter {
-  position: relative;
   display: grid;
   place-items: center;
   width: 26px;
-  border-radius: 4px;
-  color: var(--text-muted);
-}
-.cli-session-filter:hover, .cli-session-filter:focus-within { color: var(--text-primary); background: var(--bg-surface); }
-.cli-session-filter > svg { width: 13px; height: 13px; pointer-events: none; }
-.cli-workspace .cli-session-filter-select {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
   padding: 0;
   border: 0;
-  opacity: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
   cursor: pointer;
 }
-.cli-session-filter:has(.cli-session-filter-select:focus-visible) { outline: 1px solid var(--accent); outline-offset: -2px; }
+.cli-session-filter:hover, .cli-session-filter[aria-expanded="true"] { color: var(--text-primary); background: var(--bg-surface); }
+.cli-session-filter[data-filter]:not([data-filter="active"]) { color: var(--accent); }
+.cli-session-filter:focus-visible { outline: 1px solid var(--accent); outline-offset: -2px; }
+.cli-session-filter > svg { width: 13px; height: 13px; pointer-events: none; }
+.cli-session-filter-menu {
+  width: 144px;
+  padding: 3px;
+  border: 1px solid var(--border-default);
+  border-radius: 7px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: 0 5px 18px #0005;
+}
+.cli-session-filter-menu > button {
+  display: grid;
+  grid-template-columns: 13px minmax(0, 1fr) auto 12px;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-height: 26px;
+  padding: 3px 5px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  font: inherit;
+  font-size: calc(11px * var(--dashboard-text-scale, 1));
+  cursor: pointer;
+}
+.cli-session-filter-menu > button[aria-checked="true"] { background: var(--bg-selected); color: var(--accent); }
+.cli-session-filter-menu > button:hover, .cli-session-filter-menu > button:focus-visible { background: var(--bg-hover); }
+.cli-session-filter-menu > button:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.cli-session-filter-menu svg { width: 12px; height: 12px; }
+.cli-session-filter-menu small { color: var(--text-muted); font-size: inherit; font-variant-numeric: tabular-nums; }
+@media (pointer: coarse) { .cli-session-filter-menu > button { min-height: 36px; } }
 .task-detail-panel { position:fixed; z-index:22000; right:0; top:0; bottom:0; display:flex; flex-direction:column; width:min(560px,var(--dashboard-viewport-width, 100vw)); max-height:var(--dashboard-viewport-height, 100dvh); border:0; border-left:1px solid var(--border-muted); border-radius:0; background:var(--bg-surface); box-shadow:-10px 0 30px #0002; }
 .task-detail-panel>.settings-modal-head { flex:none; min-height:44px; padding:8px 12px; border-bottom:1px solid var(--border-muted); }
 .task-detail-panel-body { min-height:0; overflow:auto; padding:8px 10px; }

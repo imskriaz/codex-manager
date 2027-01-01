@@ -894,9 +894,10 @@ describe("sessions sidebar layout", () => {
     const source = readFileSync("webview-src/dashboard/cliSessionsModal.tsx", "utf8");
     expect(source).toContain('chosenSection ?? (props.selectedSession?.archived ? "archived" : "active")');
     expect(source).not.toContain('setSection(props.officeUser');
-    expect(source).toMatch(/class="cli-session-filter"[\s\S]*?<select[^>]*aria-label="Session filter"[\s\S]*?<\/select>\s*<FilterIcon \/>/);
-    expect(source).toContain('<option value="system">MCP</option>');
-    expect(source).toContain('<option value="archived">Archive</option>');
+    expect(source).toContain('class="cli-session-filter-menu" role="menu"');
+    expect(source).toContain('role="menuitemradio" tabIndex={-1} aria-checked={section === value}');
+    expect(source).toContain('value: "system", label: "MCP"');
+    expect(source).toContain('value: "archived", label: "Archive"');
     expect(source).not.toContain('cli-session-section-toggle');
   });
 

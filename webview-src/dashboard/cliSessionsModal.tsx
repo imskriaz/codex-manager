@@ -451,6 +451,64 @@ function SessionRowMenu(props: {
   </>;
 }
 
+const sessionFilterOptions = [
+  { value: "all", label: "All", Icon: SessionListIcon },
+  { value: "active", label: "Active", Icon: FilterIcon },
+  { value: "system", label: "MCP", Icon: ApiIcon },
+  { value: "archived", label: "Archive", Icon: ArchiveIcon },
+] as const;
+
+function SessionFilterMenu({ section, counts, onChange }: {
+  section: CliSessionSection;
+  counts: Record<CliSessionSection, number>;
+  onChange: (section: CliSessionSection) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+  const selected = sessionFilterOptions.find(option => option.value === section)!;
+  useAnchoredPopover(open, trigger, panel);
+  useLayoutEffect(() => {
+    if (!open) return;
+    panel.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus({ preventScroll: true });
+    const dismissOutside = (event: Event) => {
+      if (event.target instanceof Node && !trigger.current?.contains(event.target) && !panel.current?.contains(event.target)) setOpen(false);
+    };
+    window.addEventListener("pointerdown", dismissOutside);
+    window.addEventListener("focusin", dismissOutside);
+    return () => {
+      window.removeEventListener("pointerdown", dismissOutside);
+      window.removeEventListener("focusin", dismissOutside);
+    };
+  }, [open]);
+  const close = () => {
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  };
+  return <>
+    <button ref={trigger} type="button" class="cli-session-filter" data-filter={section} title={`Session filter: ${selected.label}`} aria-label={`Session filter: ${selected.label}`} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} onClick={() => setOpen(value => !value)}><selected.Icon /></button>
+    {open ? <div ref={panel} id={menuId} popover="manual" class="cli-session-filter-menu" role="menu" aria-label="Filter sessions" onKeyDown={event => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+        event.preventDefault();
+        const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
+        const index = items.indexOf(document.activeElement as HTMLButtonElement);
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : (index + step + items.length) % items.length;
+        items[next]?.focus();
+      }
+    }}>
+      {sessionFilterOptions.map(({ value, label, Icon: OptionIcon }) => <button key={value} type="button" role="menuitemradio" tabIndex={-1} aria-checked={section === value} onClick={() => { onChange(value); close(); }}>
+        <OptionIcon /><span>{label}</span><small>{counts[value].toLocaleString()}</small>{section === value ? <CheckIcon /> : <span aria-hidden="true" />}
+      </button>)}
+    </div> : null}
+  </>;
+}
+
 export function CliSessionsPage(props: CliSessionsPageProps) {
   const presentation=props.composerConfig?.presentation??DEFAULT_OFFICE_PRESENTATION;
   const recommendedSkills=presentation.contextualCards?[...new Set([...(props.sessions.flatMap(session=>session.recommendedSkills??[])),...(props.composerConfig?.recommendedSkills??[])])].slice(0,6):[];
@@ -1859,15 +1917,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
           <div class="cli-session-filters">
             <div class="cli-session-search-line">
               <div class="cli-session-search-wrap"><SearchIcon /><input class="cli-session-search" name="session-search" type="search" autoComplete="off" value={search} placeholder="Search sessions…" aria-label="Search sessions" onInput={(event) => setSearch(event.currentTarget.value)} /></div>
-              {props.officeUser ? null : <span class="cli-session-filter" title={`Session filter: ${{ all: "All", active: "Active", system: "MCP", archived: "Archive" }[section]}`}>
-                <select class="cli-session-filter-select" aria-label="Session filter" value={section} onChange={(event) => setSection(event.currentTarget.value as CliSessionSection)}>
-                  <option value="all">All</option>
-                  <option value="active">Active</option>
-                  <option value="system">MCP</option>
-                  <option value="archived">Archive</option>
-                </select>
-                <FilterIcon />
-              </span>}
+              {props.officeUser ? null : <SessionFilterMenu section={section} counts={{ all: allSessions.length, active: activeSessions.length, system: systemSessions.length, archived: archivedSessions.length }} onChange={setSection} />}
             </div>
           </div>
 
