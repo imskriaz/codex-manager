@@ -155,7 +155,7 @@ export async function discoverAntigravityQuota(refresh = false): Promise<Antigra
   if (!email) return undefined;
   const accountKey = createHash('sha256').update(email.toLowerCase()).digest('hex');
   if (!refresh && quotaCache?.executable === executable && quotaCache.accountKey === accountKey && quotaCache.until > Date.now()) return quotaCache.result;
-  const result = runFile(executable, ['usage', '--json'], { timeout: 15_000, windowsHide: true, maxBuffer: 512 * 1024 }).then(({ stdout }) => {
+  const result = runFile(executable, ['usage', '--json'], { timeout: 30_000, windowsHide: true, maxBuffer: 512 * 1024 }).then(({ stdout }) => {
     const raw = JSON.parse(stdout) as { command?: { data?: { groups?: Array<{ buckets?: Array<{ window?: string; remaining_fraction?: number; reset_time?: string }> }> } } };
     const limits = (raw.command?.data?.groups ?? []).flatMap(group => group.buckets ?? []).flatMap(bucket => {
       if (typeof bucket.remaining_fraction !== 'number' || !Number.isFinite(bucket.remaining_fraction)) return [];
@@ -191,7 +191,7 @@ export async function discoverAntigravityModels(refresh = false): Promise<Discov
     const executable = await resolveAntigravityCli();
     if (!executable) return { models: [], warning: 'Install the Antigravity CLI (agy) on this host, then refresh models.' };
     if (!refresh && discovery?.executable === executable && discovery.until > Date.now()) return discovery.result;
-    const result = runFile(executable, ['models'], { timeout: 15_000, windowsHide: true, maxBuffer: 512 * 1024 })
+    const result = runFile(executable, ['models'], { timeout: 45_000, windowsHide: true, maxBuffer: 512 * 1024 })
       .then(({ stdout }) => {
         const models = groupAntigravityModels(parseAntigravityModels(stdout));
         return models.length ? { models } : { models, warning: 'Antigravity did not list any models. Run agy login on this host, then refresh models.' };

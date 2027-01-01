@@ -62,7 +62,7 @@ function cliSessionKey(session: DashboardCliSessionSummary): string {
   return `${session.deviceId ?? "local"}:${session.id}`;
 }
 
-const SESSION_METADATA = ["provider","nativeQuota","model","reasoningEffort","sandboxMode","access","tokenUsage","goal","sessionSurface","subAgent","parentSessionId","agentName","archived"] as const;
+const SESSION_METADATA = ["provider","nativeQuota","model","reasoningEffort","sandboxMode","access","tokenUsage","goal","sessionSurface","startedBy","lastRunBy","subAgent","parentSessionId","agentName","archived"] as const;
 
 function sessionRuntime(session: DashboardCliSessionSummary) {
   const { status, statusCheckedAt, locked, canStop, steerTurnId, statusError, runningBy, runningSince, responseRetry, interrupted, stopped } = session;
@@ -112,7 +112,8 @@ export function mergeCachedCliSession(
     access: (incoming.access?.updatedAt ?? 0) >= (previous.access?.updatedAt ?? 0) ? incoming.access : previous.access, sandboxMode: incoming.access ? incoming.access.mode : incoming.sandboxMode ?? previous.sandboxMode,
     model:incoming.model ?? previous.model,reasoningEffort:incoming.reasoningEffort ?? previous.reasoningEffort,
     goal:incoming.goal === undefined ? previous.goal : incoming.goal,
-    sessionSurface:incoming.sessionSurface ?? previous.sessionSurface,subAgent:incoming.subAgent ?? previous.subAgent,
+    sessionSurface:incoming.sessionSurface ?? previous.sessionSurface,startedBy:incoming.startedBy ?? previous.startedBy,
+    lastRunBy:incoming.lastRunBy ?? previous.lastRunBy,subAgent:incoming.subAgent ?? previous.subAgent,
     parentSessionId:incoming.parentSessionId ?? previous.parentSessionId,agentName:incoming.agentName ?? previous.agentName,
     archived:incoming.archived ?? previous.archived };
 }

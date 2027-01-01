@@ -1288,7 +1288,7 @@ async function runDashboardAction(
     case "unarchiveCodexCliSession":
       return handleUnarchiveCodexCliSession(payload?.sessionId);
     case "deleteCodexCliSession":
-      return handleDeleteCodexCliSession(payload);
+      return handleDeleteCodexCliSession(payload, ctx.actor);
     case 'manageWorkspaceRuntime': {
       if (ctx.hostKind === 'browser' && ctx.localMasterAccess !== true && ctx.authenticatedMasterAccess !== true && !(ctx.actor?.id === 'local-mcp' && ['check', 'checkUpdate'].includes(payload?.runtimeRequest?.operation ?? ''))) throw new Error('Runtime setup requires the local dashboard or a signed-in master account.');
       const request = payload?.runtimeRequest;
@@ -2688,13 +2688,15 @@ async function handleUnarchiveCodexCliSession(sessionId: string | undefined) {
   };
 }
 
-async function handleDeleteCodexCliSession(payload: DashboardActionPayload | undefined) {
+async function handleDeleteCodexCliSession(payload: DashboardActionPayload | undefined, actor?: OfficeActor) {
   ensureCliIntegrationEnabled();
   if (!payload?.sessionId) throw new Error("Choose a session first.");
-  if (payload.confirmed !== true) throw new Error("Confirm permanent deletion, then try again.");
+  const session = await readCodexCliSessionSummary(payload.sessionId, undefined, "display").catch(() => undefined);
+  const mcpOwned = actor?.id === "local-mcp" && session?.startedBy?.id === "local-mcp";
+  if (payload.confirmed !== true && !mcpOwned) throw new Error("Confirm permanent deletion, then try again.");
   await deleteCodexCliSession(payload.sessionId);
   return {
-    notice: { level: "info" as const, message: "Codex session permanently deleted." }
+    notice: { level: "info" as const, message: mcpOwned ? "MCP-created session permanently deleted." : "Codex session permanently deleted." }
   };
 }
 

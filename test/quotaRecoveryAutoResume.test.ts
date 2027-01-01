@@ -545,6 +545,27 @@ it.each(['node', 'desktop'])('does not let an old account quota refresh or failu
   expect(mocks.resume).toHaveBeenCalledOnce();
 });
 
+it('resets an exhausted retry budget when a fresh active account is already in place', async () => {
+  Object.defineProperty(vscode.env, 'appHost', { configurable: true, value: 'node' });
+  start(); await flush(); recover();
+  mocks.resume.mockResolvedValue({ attempted: 1, opened: 0, failed: [{ sessionId: 'stale', message: 'Provider rejected the start.' }] });
+  const changed = mocks.subscribe.mock.calls[0]![1] as () => void;
+  changed(); await flush();
+  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(mocks.resume).toHaveBeenCalledTimes(3);
+
+  vi.mocked(readRecordedSessionAccount).mockReturnValue('older-account');
+  mocks.resume.mockResolvedValueOnce({ attempted: 1, opened: 1, failed: [] });
+  mocks.liveListener!({ type: 'dashboard:codex-session-live', state: {
+    sessionId: 'tour-session', streamId: 'tour-rejected', status: 'failed', error: 'usage limit reached'
+  } });
+  await flush();
+
+  expect(mocks.resume).toHaveBeenCalledTimes(4);
+  expect(saved.get('codexManager.quotaRecovery:test-home')).toBeUndefined();
+});
+
 it.each(['node', 'desktop'])('captures first-turn quota rejection in %s and waits for a fresh verified quota before recovering', async host => {
   Object.defineProperty(vscode.env, 'appHost', { configurable: true, value: host });
   recover(); start(); await flush();

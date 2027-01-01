@@ -115,9 +115,9 @@ type WorkspaceFileDraft = { text: string; revision: string };
 type BrowserWorkspacePage = { id: string; url: string; title: string; revision: string; openedBy?: 'ai' | 'user' };
 type WorkspaceProjectState = { tabs: WorkspaceTab[]; active: WorkspaceTab; activeAgentId?: string; activeAgentNonce?: number; draft?: string; browserPages?: BrowserWorkspacePage[]; browserClosePageId?: string; browserPreviewPath?: string; browserUrl?: string; browserDownloadUrl?: string; browserActionNonce?: number; browserOpenNonce?: number; fileNotice?: DashboardNotice; fileDrafts?: Record<string, WorkspaceFileDraft>; commitDraft?: string; workspaceGitPending?: boolean; workspaceGitNotice?: string; gitPending?: { requestId: string; kind: 'commit' | 'push' }; gitNotice?: DashboardNotice };
 const emptyWorkspaceProject = (): WorkspaceProjectState => ({ tabs: ['env'], active: 'env' });
-export type CliSessionSection = "active" | "archived";
-import { isCodexQuotaInterruption, canConfigureCodexSessionAutoResume, canResumeCodexSession, filterCliSessionsBySection, isCodexSessionInspectionNotice, isCodexCapacityInterruption, isCodexSessionRunning, isCodexSessionRunningForDisplay, codexGoalActivityLabel, normalizeCodexGoalStatus, normalizeCodexSessionGoal, stabilizeCliSessionOrder } from "../../src/domain/codexSessionState";
-export { filterCliSessionsBySection, countPeerSessions } from "../../src/domain/codexSessionState";
+export type CliSessionSection = CliSessionListView;
+import { isCodexQuotaInterruption, canConfigureCodexSessionAutoResume, canResumeCodexSession, filterCliSessionsBySection, filterCliSessionsByView, isCodexSessionInspectionNotice, isCodexCapacityInterruption, isCodexSessionRunning, isCodexSessionRunningForDisplay, isMcpSession, codexGoalActivityLabel, normalizeCodexGoalStatus, normalizeCodexSessionGoal, stabilizeCliSessionOrder, type CliSessionListView } from "../../src/domain/codexSessionState";
+export { filterCliSessionsBySection, filterCliSessionsByView, countPeerSessions } from "../../src/domain/codexSessionState";
 
 const CLI_DUPLICATE_SUBMISSION_WINDOW_MS = 15_000;
 
@@ -1009,19 +1009,22 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     setNewChatProject(undefined);
     setProjectPath(undefined);
   }, [composerSystemKey]);
-  const activeSessions = filterCliSessionsBySection(orderedSessions, "active");
-  const archivedSessions = props.officeUser ? [] : filterCliSessionsBySection(orderedSessions, "archived");
+  const allSessions = filterCliSessionsByView(orderedSessions, "all");
+  const activeSessions = filterCliSessionsByView(orderedSessions, "active");
+  const systemSessions = props.officeUser ? [] : filterCliSessionsByView(orderedSessions, "system");
+  const archivedSessions = props.officeUser ? [] : filterCliSessionsByView(orderedSessions, "archived");
   const [sessionLimits, setSessionLimits] = useState<Record<string,number>>({});
   useEffect(() => setSessionLimits({}), [selectedSystem, search, section, layout.sessionView]);
   const growSessions = (key: string) => setSessionLimits(current => ({...current,[key]:(current[key] ?? 50)+50}));
   const visibleSessions = useMemo(() => {
-    const source = props.officeUser ? activeSessions : section === "active" ? activeSessions : archivedSessions;
+    const source = props.officeUser ? activeSessions : section === "all" ? allSessions : section === "system" ? systemSessions : section === "active" ? activeSessions : archivedSessions;
     const query = search.trim().toLocaleLowerCase();
     return query
       ? source.filter((session) => `${session.title} ${session.id} ${session.projectPath ?? ""}`.toLocaleLowerCase().includes(query))
       : source;
-  }, [activeSessions, archivedSessions, search, section]);
+  }, [activeSessions, allSessions, archivedSessions, search, section, systemSessions]);
   const selectedModel = props.composerConfig?.models.find((option) => option.id === model);
+  const selectedMcpSession = props.selectedSession ? isMcpSession(props.selectedSession) : false;
   const reasoningOptions = selectedModel?.reasoningEfforts.length
     ? selectedModel.reasoningEfforts
     : props.officeUser?["medium"]:["low", "medium", "high", "xhigh"];
@@ -1857,7 +1860,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
             </nav> : null}
 
           <div class="cli-session-filters">
-            <div class="cli-session-search-line"><div class="cli-session-search-wrap"><SearchIcon /><input class="cli-session-search" name="session-search" type="search" autoComplete="off" value={search} placeholder="Search sessions…" aria-label="Search sessions" onInput={(event) => setSearch(event.currentTarget.value)} /></div></div>
+            <div class="cli-session-search-line"><div class="cli-session-search-wrap"><SearchIcon /><input class="cli-session-search" name="session-search" type="search" autoComplete="off" value={search} placeholder="Search sessions…" aria-label="Search sessions" onInput={(event) => setSearch(event.currentTarget.value)} /></div><select class="cli-session-filter-select" aria-label="Session filter" value={props.officeUser ? "active" : section} onChange={(event) => setSection(event.currentTarget.value as CliSessionSection)}>{props.officeUser ? null : <option value="all">All</option>}<option value="active">Active</option>{props.officeUser ? null : <option value="system">System</option>}{props.officeUser ? null : <option value="archived">Archive</option>}</select></div>
           </div>
 
           <div class="cli-session-list-region">
@@ -2041,6 +2044,8 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                 <div class="cli-archived-lock"><ArchiveIcon /><span><strong>This session is archived.</strong> Restore it to open or continue the conversation.</span><button type="button" class="cli-primary-button" disabled={props.mutating} onClick={() => props.onUnarchive(props.selectedSession!)}>Restore session</button></div>
               ) : !props.selectedSession ? (
                 <div class="cli-composer-unavailable" role="status">{props.connected === false ? 'Connection interrupted. Your prompt is kept; check sessions after reconnecting.' : visiblePendingMessages.some(item => item.failed) ? 'Session creation unconfirmed. Review the sent prompt before retrying.' : <><span class="cli-live-spinner" aria-hidden="true" />Starting your Codex session…</>}</div>
+               ) : selectedMcpSession ? (
+                 <div class="cli-composer-unavailable cli-external-session-notice" role="status">This session is running in another MCP client. Continue it from that client.</div>
                ) : <>
                  <QueuedMessages queue={messageQueue} onRefresh={props.onRefreshMessages} />
                  {composerQuestion ? <section class="cli-composer-question" aria-label="Current question" aria-live="polite">{composerQuestionText ? <p class="cli-question-context">{composerQuestionText}</p> : null}<SessionQuestionPrompt assistantName={props.officeUser ? "Assistant" : props.selectedSession?.provider === "claude" ? "Claude" : "Codex"} key={`${draftKey}:${composerQuestion.id}`} message={composerQuestion} openRequested={props.openQuestionId === composerQuestion.id} onOpened={props.onQuestionOpened} onReply={text => messageQueue.enqueue({text, attachments: []})} disabled={!messageQueue.ready} scope={draftKey} answered={answeredSessionQuestionIds([...props.messages, ...queuedQuestionAnswers])} autoOpen={!!activeSessionQuestion(props.messages)} /></section> : null}
@@ -3996,7 +4001,11 @@ function activityLabel(message: DashboardCliSessionMessage): string {
   if (message.kind === "command") return (message.status === "inProgress" ? "Running " : message.status === "failed" ? "Failed " : "Ran ") + (message.command ?? message.text).split("\n")[0];
   return message.title ?? activityTitle(message.kind);
 }
-function EmptySessions(props: { simple?:boolean; search: boolean; section: CliSessionSection }) { return <div class="cli-inline-state"><EmptyFolderIcon /><strong>{props.search ? "No matching sessions" : `No ${props.section} sessions`}</strong><span>{props.search ? props.simple ? "Try another conversation title." : "Try another title or session ID." : props.section === "active" ? props.simple ? "Start a chat to see it here." : "Start a Codex chat to see it here." : "Archived sessions will appear here."}</span></div>; }
+function EmptySessions(props: { simple?:boolean; search: boolean; section: CliSessionSection }) {
+  const label = props.section === "system" ? "system" : props.section === "archived" ? "archived" : props.section;
+  const hint = props.section === "active" ? props.simple ? "Start a chat to see it here." : "Start a Codex chat to see it here." : props.section === "system" ? "Sessions started through MCP will appear here." : props.section === "all" ? "Start a chat to see it here." : "Archived sessions will appear here.";
+  return <div class="cli-inline-state"><EmptyFolderIcon /><strong>{props.search ? "No matching sessions" : `No ${label} sessions`}</strong><span>{props.search ? props.simple ? "Try another conversation title." : "Try another title or session ID." : hint}</span></div>;
+}
 function ConversationEmpty({ archived, logoUri }: { archived: boolean; logoUri?: string }) { return <div class="cli-conversation-empty">{logoUri ? <img src={logoUri} alt="" aria-hidden="true" /> : <CodexSessionIcon />}<h2>No messages yet</h2><p>{archived ? "This archived transcript has no readable messages." : "Send a message below to continue this session."}</p></div>; }
 function AssistantMark(){return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>;}
 

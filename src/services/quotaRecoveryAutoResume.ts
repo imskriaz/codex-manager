@@ -179,8 +179,22 @@ export function registerQuotaRecoveryAutoResume(
         resetRetry();
         selectionAccepted = true;
       }
+      const activeQueue = toAutoQueueOrderValue(active);
+      const fresh = isAutoQueueSnapshotFresh(activeQueue, getAccountAutoQueuePolicy());
       // A replacement account must not inherit the failed account's retry delay.
-      if (Date.now() < retryAt && !switched) return;
+      // This also covers a failure recorded after the active account had already
+      // changed, when observedAccountId still points at that same replacement.
+      const replacementReady = Boolean(lastFailureAccountId && lastFailureAccountId !== active.id &&
+        availability === "available" && !quotaRefresh && !active.resetCreditAttempt &&
+        !needsWindowReloadForAccount(active.id) && fresh);
+      if (replacementReady && (attempts > 0 || retryAt > 0)) {
+        recordPersistentEvent("debug", "auto-resume", "Quota recovery delay cleared", {
+          reason: "replacement-account-ready", accountRef: toLogRef(active.id), previousDueAt: retryAt || undefined
+        });
+        resetRetry();
+        selectionAccepted = true;
+      }
+      if (Date.now() < retryAt && !switched && !replacementReady) return;
       if (switched) {
         recordPersistentEvent("debug", "auto-resume", "Quota recovery delay cleared", {
           reason: "active-account-changed", accountRef: toLogRef(active.id), previousDueAt: retryAt || undefined
@@ -202,9 +216,6 @@ export function registerQuotaRecoveryAutoResume(
         return;
       }
       if (!isAutoResumeAvailable()) return;
-      const activePolicy = getAccountAutoQueuePolicy();
-      const activeQueue = toAutoQueueOrderValue(active);
-      const fresh = isAutoQueueSnapshotFresh(activeQueue, activePolicy);
       const canResume = async () => {
         const latest = (await waitWithin(repo.listAccounts(), 5_000, 'Quota recovery could not verify the active account.'))
           .find(account => account.isActive);
@@ -336,7 +347,7 @@ export function registerQuotaRecoveryAutoResume(
   });
   const stopLive = subscribeDashboardRealtime(message => {
     if (message.type !== 'dashboard:codex-session-live' || message.state.deviceId) return;
-    if (message.state.provider !== undefined && message.state.provider !== 'codex' && ['failed', 'disconnected'].includes(message.state.status)) {
+    if (message.state.provider === 'claude' && ['failed', 'disconnected'].includes(message.state.status)) {
       const detail = JSON.stringify([message.state.error, message.state.messages?.filter(item => item.kind === 'error')]);
       if (isCodexQuotaInterruption(detail) && isAutoResumeAvailable() && !providerRecoveryTimers.has(message.state.sessionId)) {
         const attempts = providerRecoveryAttempts.get(message.state.sessionId) ?? 0;
@@ -352,7 +363,7 @@ export function registerQuotaRecoveryAutoResume(
       }
       return;
     }
-    if (message.state.provider === 'claude') return;
+    if (message.state.provider === 'claude' || message.state.provider === 'antigravity') return;
     if (heldSessions.has(message.state.sessionId) && (message.state.status === 'running' || message.state.status === 'completed')) {
       recordPersistentEvent("debug", "auto-resume", "Held quota recovery will recheck", {
         reason: "live-turn-changed", sessionRef: toLogRef(message.state.sessionId), status: message.state.status

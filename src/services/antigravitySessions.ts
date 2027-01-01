@@ -25,6 +25,7 @@ type SavedSession = { summary: DashboardCliSessionSummary; nativeId?: string; fi
 type TurnOptions = { text: string; attachments?: ChatAttachment[]; model?: string; reasoningEffort?: string; sandboxMode?: DashboardCliSandboxMode; autoApprove?: boolean; projectPath?: string; signal?: AbortSignal; onCreated?: (id: string) => void; onStarted?: () => void };
 type ActiveTurn = { id: string; controller: AbortController; done: Promise<void> };
 const active = new Map<string, ActiveTurn>();
+const starting = new Set<string>();
 const validId = (id: string) => /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id);
 const scope = () => 'antigravity-sessions:' + createHash('sha256').update(getCodexHome()).digest('hex');
 const record = (value: unknown): Record<string, unknown> => value && typeof value === 'object' ? value as Record<string, unknown> : {};
@@ -70,7 +71,7 @@ async function ensureAntigravityManagerMcp(executable: string): Promise<void> {
 export function readAntigravitySession(id: string): DashboardCliSessionSummary | undefined {
   const entry = saved(id);
   if (!entry) return undefined;
-  const running = active.has(sessionKey(entry.summary.id));
+  const running = active.has(sessionKey(entry.summary.id)) || starting.has(entry.summary.id);
   const elsewhere = entry.ownerPid !== process.pid && alive(entry.ownerPid);
   return { ...entry.summary, status: running || elsewhere ? 'running' : 'idle', locked: elsewhere,
     canStop: running, runningBy: running ? 'Codex Manager' : elsewhere ? 'another Manager process' : undefined,
@@ -139,10 +140,21 @@ export async function startAntigravitySession(options: TurnOptions): Promise<str
   const cwd = await realpath(options.projectPath || process.cwd());
   const entry: SavedSession = { firstPrompt: options.text, turns: 0, summary: { id, projectPath: cwd, provider: 'antigravity',
     title: options.text.trim().split(/\r?\n/, 1)[0]?.slice(0, 160) || 'New Antigravity chat', status: 'idle', archived: false, goal: null,
-    updatedAt: new Date().toISOString() } };
-  return new Promise((resolve, reject) => {
-    void runTurn(entry, options, () => { options.onCreated?.(id); resolve(id); }).catch(reject);
-  });
+    model: options.model, reasoningEffort: options.reasoningEffort, updatedAt: new Date().toISOString() } };
+  store().set(scope(), id, entry);
+  starting.add(id);
+  options.onCreated?.(id);
+  void runTurn(entry, options, () => undefined).catch(error => {
+    if (entry.turns > 0 || active.has(sessionKey(id))) return;
+    const message = error instanceof Error ? error.message : String(error);
+    entry.summary = { ...entry.summary, status: 'idle', interrupted: true, updatedAt: new Date().toISOString() };
+    store().transaction(() => {
+      store().set(scope(), id, entry);
+      store().set(sessionKey(id), '0', [{ id: `${id}-startup-error`, kind: 'error', status: 'failed', text: message }]);
+    });
+    publishDashboardRealtime({ type: 'dashboard:notice', level: 'error', message: `Antigravity failed to start: ${message}` });
+  }).finally(() => starting.delete(id));
+  return id;
 }
 
 export async function sendAntigravityMessage(id: string, options: TurnOptions): Promise<void> {
@@ -226,8 +238,8 @@ async function runTurn(initial: SavedSession, options: TurnOptions, onAccepted: 
       store();
       const text = await materializeChatAttachments(prepared.text, prepared.attachments, cwd, signal, { home: getCodexHome(), sessionId: id });
       signal.throwIfAborted();
-      const mode = sandboxMode === 'read-only' ? 'plan' : sandboxMode === 'workspace-write' ? 'accept-edits' : 'auto';
-      const args = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--print-timeout', '30m', '--disable-slash-commands', '--model', slug, '--mode', mode];
+      const mode = sandboxMode === 'read-only' ? 'plan' : sandboxMode === 'workspace-write' ? 'accept-edits' : undefined;
+      const args = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--print-timeout', '30m', '--disable-slash-commands', '--model', slug, ...(mode ? ['--mode', mode] : [])];
       if (sandboxMode === 'read-only') args.push('--sandbox');
       if (autoApprove) args.push('--dangerously-skip-permissions');
       if (nativeId) args.push('--conversation', nativeId);

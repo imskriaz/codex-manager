@@ -139,8 +139,11 @@ async function inspectRuntime(provider: Provider): Promise<WorkspaceRuntime> {
 async function verifyRuntime(provider: Provider, original: string): Promise<WorkspaceRuntime> {
   const executable = provider === 'codex' ? await resolveCodexNpmBinary(original) : original;
   const script = /\.(?:c?js|mjs)$/i.test(executable);
+  const env = { ...process.env };
+  if (script) env['ELECTRON_RUN_AS_NODE'] = '1';
+  else delete env['ELECTRON_RUN_AS_NODE'];
   const version = await new Promise<string>((resolve, reject) => execFile(script ? process.execPath : executable, [...(script ? [executable] : []), '--version'], {
-    windowsHide: true, timeout: 5_000, maxBuffer: 128 * 1024, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
+    windowsHide: true, timeout: 5_000, maxBuffer: 128 * 1024, env
   }, (error, stdout) => {
     if (error) reject(new Error(`${label(provider)} could not be verified. Setup did not enable the module. ${error.message}`, { cause: error }));
     else if (!/\d+\.\d+\.\d+/.test(stdout)) reject(new Error(`${label(provider)} returned no recognizable version. Check its installation before retrying.`));

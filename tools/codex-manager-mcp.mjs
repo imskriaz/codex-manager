@@ -314,7 +314,7 @@ const tools = [
   },
   {
     name: "manager_session",
-    description: "Follow and control one Codex, Claude or Antigravity session. list and models discover; read returns a compact status, the latest result, any error and requests waiting for an answer; wait returns the same as soon as the turn ends or needs an answer, and says finished:false when time runs out, so call it again. start, send, steer, stop and respond act on turns; send also waits. The rest manage the session. Delete needs confirmed:true after the user approved it.",
+    description: "Follow one Codex, Claude or Antigravity session. list/models discover, read/wait inspect, start/send/steer/stop/respond act, and the rest manage it. Verify state and report to the MCP caller before cleanup. Delete only this MCP client's sessions when no longer needed or referenced, including incomplete tasks. Other deletions require confirmed:true after user approval. Active or locked turns must settle first.",
     inputSchema: {
       type: "object",
       required: ["operation"],
@@ -684,7 +684,7 @@ async function handle(message, signal) {
       instructions: [
         'Read AGENTS.md. Set sandboxMode. Reuse one session ID. Steer while active, send when idle. At quota limits, wait for Auto Switch and check the same session. A quota pause or wait timeout is pending. If resume fails, report the session ID and verified reason so it can be resumed.',
         'Parallelize inside that session with disjoint files. The lead integrates, verifies and releases. Helpers never commit, push, publish, build or restart live.',
-        'Verify before reporting. Keep updates short and name UI elements made more compact. Delete sessions you started after verification. Never stop or delete others’ sessions. Ask before deleting others’ work, publishing, spending reset credits or switching accounts.',
+        'Verify state and report to the MCP caller. Delete only your MCP sessions when no longer needed or referenced, including incomplete tasks. Never stop/delete others’ sessions. Ask before other destructive work, publishing, spending reset credits, or account changes.',
         'Use manager_schema before manager_action. Local MCP needs no API token.'
       ].join('\n')
     };

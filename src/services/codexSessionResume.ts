@@ -1317,6 +1317,7 @@ export async function autoSwitchSessionProviderForQuota(sessionId: string): Prom
   const session = await readCodexCliSessionSummary(sessionId, undefined, false);
   if (!session || session.status !== 'idle' || session.archived || session.locked || session.subAgent || session.parentSessionId) return false;
   const current = session.provider ?? 'codex';
+  if (current === 'antigravity') return false;
   if (current !== 'codex' && !(current === 'claude' && activeApiAccount('anthropic')) && await providerCanContinue(current)) {
     // Another account of the same provider has quota. The turn start switches to it.
     await sendCodexCliSessionMessage({ sessionId, text: 'Continue the interrupted request. Preserve completed work and avoid repeating actions already confirmed.' });
@@ -1334,7 +1335,7 @@ export async function autoSwitchSessionProviderForQuota(sessionId: string): Prom
 
 export async function resumeNativeProviderSessions(signal?: AbortSignal): Promise<number> {
   const sessions = [...claude.listClaudeSessions(), ...antigravity.listAntigravitySessions()]
-    .filter(session => session.status === 'idle' && session.interrupted === true && session.autoResumeEnabled !== false && !session.archived && !session.locked);
+    .filter(session => session.provider !== 'antigravity' && session.status === 'idle' && session.interrupted === true && session.autoResumeEnabled !== false && !session.archived && !session.locked);
   let resumed = 0;
   for (const session of sessions) {
     signal?.throwIfAborted();

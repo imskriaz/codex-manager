@@ -85,6 +85,11 @@ export function canResumeCodexSession(session: DashboardCliSessionSummary | unde
     !session.subAgent && !session.parentSessionId && (!session.goal || ['active','paused','usage_limited'].includes(session.goal.status)));
 }
 
+/** Sessions started through the local Codex Manager MCP transport belong in the System view. */
+export function isMcpSession(session: Pick<DashboardCliSessionSummary, "startedBy">): boolean {
+  return session.startedBy?.id === "local-mcp";
+}
+
 export function canConfigureCodexSessionAutoResume(session: Pick<DashboardCliSessionSummary, "provider" | "archived" | "subAgent" | "parentSessionId">): boolean {
   return session.provider !== 'claude' && session.provider !== 'antigravity' && !session.archived && !session.subAgent && !session.parentSessionId;
 }
@@ -98,15 +103,23 @@ export function filterCliSessionsBySection(
   sessions: DashboardCliSessionSummary[],
   section: "active" | "archived"
 ): DashboardCliSessionSummary[] {
+  return filterCliSessionsByView(sessions, section);
+}
+
+export type CliSessionListView = "all" | "active" | "system" | "archived";
+
+export function filterCliSessionsByView(
+  sessions: DashboardCliSessionSummary[],
+  view: CliSessionListView
+): DashboardCliSessionSummary[] {
   const seen = new Set<string>();
   return sessions.filter((session) => {
     const key = `${session.deviceId ?? "local"}:${session.id}`;
-    if (
-      readSubAgentMetadata(session).subAgent ||
-      seen.has(key) ||
-      (session.archived === true) !== (section === "archived")
-    )
-      return false;
+    if (readSubAgentMetadata(session).subAgent || seen.has(key)) return false;
+    if (view === "system" && !isMcpSession(session)) return false;
+    if ((view === "active" || view === "archived") && isMcpSession(session)) return false;
+    if (view === "archived" && session.archived !== true) return false;
+    if ((view === "active" || view === "all") && session.archived === true) return false;
     seen.add(key);
     return true;
   });

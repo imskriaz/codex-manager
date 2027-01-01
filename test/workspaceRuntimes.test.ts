@@ -33,6 +33,7 @@ it('installs and verifies Antigravity only when explicitly enabled', async () =>
   expect(await manageWorkspaceRuntime('antigravity', 'enable')).toMatchObject({ available: true, enabled: true, executable: '/managed/agy.exe' });
   expect(antigravity.install).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal));
   expect(fixture.exec).toHaveBeenCalledWith('/managed/agy.exe', ['--version'], expect.any(Object), expect.any(Function));
+  expect(fixture.exec.mock.calls[0][2].env.ELECTRON_RUN_AS_NODE).toBeUndefined();
 });
 
 it('checks the vendor Antigravity release and preserves an up-to-date CLI', async () => {
