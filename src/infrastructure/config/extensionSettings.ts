@@ -47,6 +47,7 @@ export class ExtensionSettingsStore {
       dashboardTheme: normalizeDashboardTheme(config.get<string>("dashboardTheme", "auto")),
       privacyMode: config.get<boolean>("privacyMode", false),
       persistentLoggingEnabled: isPersistentLoggingEnabled(),
+      standaloneHost: vscode.env.appHost === 'node',
       persistentLogRetentionDays: getPersistentLogRetentionDays(),
       persistentLogLevel: getPersistentLogLevel(),
       cliIntegrationEnabled: config.get<boolean>("cliIntegrationEnabled", false),

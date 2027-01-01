@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "async_hooks";
+import { execFile } from "child_process";
 import * as crypto from "crypto";
 import * as os from "os";
 import * as path from "path";
@@ -8,6 +9,7 @@ import { peekManagerCacheId, readManagerCacheEntry, writeManagerCacheEntry } fro
 
 const DEFAULT_HEARTBEAT_MS = 5_000;
 const DEFAULT_STALE_AFTER_MS = 30_000;
+const OPERATION_LEASES = "operation-leases";
 const activeOwners = new Map<string, { token: string; controller: AbortController; background: boolean }>();
 type OperationOptions = { waitMs?: number; background?: boolean };
 type SharedResult<T> = { id: string; completedAt: number; value?: T };
@@ -32,6 +34,29 @@ export const ENCRYPTED_SYNC_OPERATION_KEY = "accounts:encrypted-sync";
 type LockOwner = { token: string; pid: number; startedAt: number; heartbeatAt: number; background: boolean; yieldRequested?: boolean };
 type OperationLease = { active: boolean; signal: AbortSignal };
 
+function readWindowsProcessStarts(pids: number[]): Promise<Map<number, number | null> | undefined> {
+  // A departed process from another Windows account can still return EPERM
+  // from process.kill(pid, 0). Inspect the system process inventory instead.
+  const command = `$ErrorActionPreference = 'Stop'
+$pids = @(${[process.pid, ...pids].join(',')})
+$rows = @(Get-Process | Where-Object { $pids -contains $_.Id } | ForEach-Object {
+  $startedAt = $null
+  try { if ($_.StartTime) { $startedAt = $_.StartTime.ToUniversalTime().ToString('o') } } catch {}
+  @{ pid = $_.Id; startedAt = $startedAt }
+})
+ConvertTo-Json -InputObject $rows -Compress`;
+  return new Promise(resolve => {
+    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { windowsHide: true, timeout: 10_000 }, (error, stdout) => {
+      if (error) return resolve(undefined);
+      try {
+        const rows = JSON.parse(stdout) as Array<{ pid: number; startedAt: string | null }>;
+        const starts = new Map(rows.map(row => [row.pid, row.startedAt ? Date.parse(row.startedAt) : null]));
+        resolve(starts.has(process.pid) && [...starts.values()].every(value => value === null || Number.isFinite(value)) ? starts : undefined);
+      } catch { resolve(undefined); }
+    });
+  });
+}
+
 export class CrossWindowOperationBusyError extends Error {
   constructor(public readonly operationLabel: string) {
     super(`${operationLabel} is still in progress. The new request was not started; retry after the current operation finishes.`);
@@ -49,7 +74,30 @@ export class CrossWindowOperationCoordinator {
     this.databasePath = path.resolve(storageRootPath, "manager.sqlite");
   }
 
-  async initialize(): Promise<void> { await this.withStore(() => undefined); }
+  async initialize(): Promise<void> {
+    await this.withStore(async store => {
+      if (process.platform !== "win32") return;
+      const candidates = store.keys(OPERATION_LEASES).flatMap(key => {
+        const owner = store.get<LockOwner>(OPERATION_LEASES, key);
+        return owner && Number.isSafeInteger(owner.pid) && owner.pid > 0 && owner.pid !== process.pid && Number.isFinite(owner.startedAt)
+          ? [{ key, owner }] : [];
+      });
+      if (!candidates.length) return;
+      const starts = await readWindowsProcessStarts([...new Set(candidates.map(({ owner }) => owner.pid))]);
+      if (!starts) return;
+      const stale = candidates.filter(({ owner }) => {
+        const startedAt = starts.get(owner.pid);
+        return startedAt === undefined || startedAt !== null && startedAt > owner.startedAt + 1_000;
+      });
+      if (!stale.length) return;
+      await store.writeTransaction(() => {
+        for (const { key, owner } of stale) {
+          const current = store.get<LockOwner>(OPERATION_LEASES, key);
+          if (current?.token === owner.token && current.heartbeatAt === owner.heartbeatAt) store.set(OPERATION_LEASES, key, undefined);
+        }
+      });
+    });
+  }
 
   private async withStore<T>(task: (store: SqliteStateStore) => T | Promise<T>): Promise<T> {
     const shared = getSqliteStateStore();

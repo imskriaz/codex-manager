@@ -15,7 +15,10 @@ export async function checkInlineQueueUi(page, { origin, parentId, output, width
   await page.evaluate(sessionId => {
     Object.assign(window.__uiSessions.find(item => item.id === sessionId), { status: 'running', steerTurnId: 'inline-queue-turn', model: 'gpt-5', reasoningEffort: 'medium' });
     window.dispatchEvent(new MessageEvent('message', { data: { type: 'dashboard:action-result', action: 'listCodexCliSessions', requestId: 'dashboard-auto-inline-queue', status: 'completed', payload: { cliSessions: window.__uiSessions } } }));
+    window.__steerState = { sessionId, streamId: 'inline-queue', sequence: 1, turnId: 'inline-queue-turn', status: 'running', updatedAt: Date.now() + 1000, messages: [] };
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'dashboard:codex-session-live', state: window.__steerState } }));
   }, parentId);
+  await page.getByRole('button', { name: 'Stop', exact: true }).waitFor();
   await page.getByRole('button', { name: 'Message settings', exact: true }).click();
   await page.getByRole('combobox', { name: 'Follow-up mode', exact: true }).selectOption('queue');
   await page.keyboard.press('Escape');
@@ -27,6 +30,10 @@ export async function checkInlineQueueUi(page, { origin, parentId, output, width
   const first = rows.filter({ hasText: 'First queued message' }), second = rows.filter({ hasText: 'Second queued message' });
   await second.getByRole('button', { name: /Steer$/ }).waitFor();
   assert.equal(await rows.count(), 2, 'Every waiting message has an inline row');
+  await second.getByRole('button', { name: 'Promote queued message', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('.cli-queued-message-copy')?.textContent === 'Second queued message');
+  await first.getByRole('button', { name: 'Reorder queued message 2 of 2', exact: true }).press('ArrowUp');
+  await page.waitForFunction(() => document.querySelector('.cli-queued-message-copy')?.textContent === 'First queued message');
   await second.getByRole('button', { name: 'Reorder queued message 2 of 2', exact: true }).press('ArrowUp');
   await page.waitForFunction(() => document.querySelector('.cli-queued-message-copy')?.textContent === 'Second queued message');
   const handle = await second.locator('.cli-queue-drag-handle').boundingBox();
@@ -74,6 +81,8 @@ export async function checkInlineQueueUi(page, { origin, parentId, output, width
   assert.equal(await page.locator('.dashboard-notice').filter({ hasText: 'Steering could not be confirmed.' }).count(), 0, 'Queue delivery feedback stays in its status tools without a toast');
   assert.equal(await first.evaluate(row => row.open), false, 'Failure does not expand a row without user action');
   assert.equal(await first.getByRole('alert').getAttribute('title'), 'Steering could not be confirmed. Check before retrying.', 'The error is available on the warning icon');
+  assert.equal(await first.locator('summary').getByRole('button', { name: 'Resend queued message', exact: true }).count(), 0);
+  await first.locator(':scope > summary').click();
   await first.getByRole('button', { name: 'Resend queued message', exact: true }).waitFor();
   assert.equal(await input.inputValue(), 'Keep my newer draft', 'Steering and failure preserve newer input');
   assert.equal(await page.evaluate(() => window.__uiActions.filter(item => item.action === 'steerCodexCliSessionTurn').length), 1, 'Explicit steering dispatches once');
@@ -191,7 +200,9 @@ export async function checkSteerUi(page, { origin, parentId, output, width }) {
   });
   assert.equal(await page.evaluate(() => window.__uiActions.filter(action => action.action === 'steerCodexCliSessionTurn').length), 1, 'Repeated submit events send only once');
   await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { ...window.__heldSteerResult, status: 'failed', error: 'Confirmation lost; verify before retrying.' } })));
-  await page.locator('.cli-queued-message.is-failed').last().getByRole('button',{name:'Resend queued message',exact:true}).waitFor();
+  const firstFailed = page.locator('.cli-queued-message.is-failed').last();
+  if (!(await firstFailed.evaluate(row => row.open))) await firstFailed.locator('summary').click();
+  await firstFailed.getByRole('button',{name:'Resend queued message',exact:true}).waitFor();
   const controlSizes = await page.evaluate(() => {
     const size = selector => { const box = document.querySelector(selector).getBoundingClientRect(); return { width: box.width, height: box.height }; };
     return { goal: size('.cli-goal-strip:not(.cli-queued-message) .cli-goal-control'), queue: size('.cli-queued-message .cli-goal-control') };
@@ -214,7 +225,9 @@ export async function checkSteerUi(page, { origin, parentId, output, width }) {
   await page.evaluate(() => {
     window.dispatchEvent(new MessageEvent('message', { data: { ...window.__heldSteerResult, status: 'failed', error: 'Uncertain result' } }));
   });
-  await page.locator('.cli-queued-message.is-failed').last().getByRole('button',{name:'Resend queued message',exact:true}).waitFor();
+  const secondFailed = page.locator('.cli-queued-message.is-failed').last();
+  if (!(await secondFailed.evaluate(row => row.open))) await secondFailed.locator('summary').click();
+  await secondFailed.getByRole('button',{name:'Resend queued message',exact:true}).waitFor();
   await page.keyboard.press('Escape');
   assert.equal(await input.inputValue(),'','The failed follow-up offers inline Resend');
   await page.evaluate(() => {

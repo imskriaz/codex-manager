@@ -105,6 +105,20 @@ describe("CrossWindowOperationCoordinator", () => {
     await removeTestDirectory(directory);
   });
 
+  it.skipIf(process.platform !== "win32")("clears leases left by a stopped Windows host during initialization", async () => {
+    const directory = await createTestDirectory("windows-dead-host");
+    const now = Date.now();
+    try {
+      await seed(directory, "operation-leases", "dead", { token: "old", pid: 999999999, startedAt: now, heartbeatAt: now });
+      await seed(directory, "operation-leases", "live", { token: "current", pid: process.pid, startedAt: now, heartbeatAt: now });
+      await new CrossWindowOperationCoordinator(directory).initialize();
+      const store = await SqliteStateStore.open(path.join(directory, "manager.sqlite"));
+      try {
+        expect(store.keys("operation-leases")).toEqual(["live"]);
+      } finally { store.close(); }
+    } finally { await removeTestDirectory(directory); }
+  }, 15_000);
+
   it("reports a bounded conflict while a real mutation retains its lease", async () => {
     const directory = await createTestDirectory("switch-live-owner");
     const first = new CrossWindowOperationCoordinator(directory, 100_000, 1);

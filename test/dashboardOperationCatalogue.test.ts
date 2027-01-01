@@ -20,7 +20,7 @@ const cases = (file: string) => {
 
 it('routes every declared operation and lists externally available actions exactly once', () => {
   const declared = values('DashboardActionName');
-  const internalActions = ['sessionArtifact', 'clearCapacityHistory'];
+  const internalActions = ['sessionArtifact', 'clearCapacityHistory', 'stopManagerHost'];
   expect(declared).toEqual(expect.arrayContaining(internalActions));
   expect([...DASHBOARD_API_ACTIONS].sort()).toEqual(declared.filter(action => !internalActions.includes(action)));
   const handled = cases('src/presentation/dashboard/actionHandlers.ts');

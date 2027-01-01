@@ -123,7 +123,7 @@ it('keeps the runtime explorer in sync with externally available dashboard actio
   const source = await readFile(join(process.cwd(), 'src/domain/dashboard/types.ts'), 'utf8');
   const declaration = source.split('export type DashboardActionName =')[1]!.split(';')[0]!;
   const names = [...declaration.matchAll(/"([^"]+)"/g)].map(match => match[1]);
-  const internalActions = new Set(['sessionArtifact', 'clearCapacityHistory']);
+  const internalActions = new Set(['sessionArtifact', 'clearCapacityHistory', 'stopManagerHost']);
   expect([...new Set(DASHBOARD_API_ACTIONS)].sort()).toEqual(names.filter(name => !internalActions.has(name!)).sort());
   await expect(createDashboardApiToken(context, { name: 'Artifact publisher', permissions: ['sessionArtifact'] }))
     .rejects.toThrow('Choose valid API permissions.');

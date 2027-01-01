@@ -34,7 +34,8 @@ const buildDir = path.join(dataDir, 'standalone-builds');
 if (restartId && (!args.includes('--worker') || !/^[a-f0-9-]{36}$/.test(restartId))) throw new Error('Invalid restart worker ID.');
 if (candidate && (!args.includes('--worker') || path.dirname(candidate) !== buildDir || !/^build-[a-f0-9-]{36}$/.test(path.basename(candidate)))) throw new Error('Invalid staged standalone build.');
 const resultPath = restartId && path.join(dataDir, `standalone-restart-${restartId}.json`);
-const workerTimeout = 210_000;
+// Copying the first rollback build on Windows can take several minutes.
+const workerTimeout = process.platform === 'win32' ? 600_000 : 210_000;
 
 function run(command, commandArgs, { cwd = root, env = process.env, timeout } = {}) {
   const result = spawnSync(command, commandArgs, { cwd, env, timeout, stdio: resultPath ? 'pipe' : 'inherit', encoding: 'utf8', windowsHide: true });
@@ -87,6 +88,22 @@ function portIsOpen(port) {
       else reject(error);
     });
     socket.setTimeout(500, () => { socket.destroy(); resolve(true); });
+  });
+}
+
+function waitForStoppedProcess(pid) {
+  if (!pid || process.platform !== 'win32') return Promise.resolve();
+  // The old host releases its port before finishing shutdown writes. Windows
+  // can also return EPERM from a process.kill(pid, 0) probe across accounts.
+  const script = `$deadline = [DateTime]::UtcNow.AddSeconds(10)
+while (Get-Process -Id ${pid} -ErrorAction SilentlyContinue) {
+  if ([DateTime]::UtcNow -ge $deadline) { exit 1 }
+  Start-Sleep -Milliseconds 100
+}`;
+  return new Promise((resolve, reject) => {
+    const probe = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, stdio: 'ignore', timeout: 15_000 });
+    probe.once('error', reject);
+    probe.once('exit', code => code === 0 ? resolve() : reject(new Error(`The previous Manager process (PID ${pid}) did not confirm shutdown.`)));
   });
 }
 
@@ -225,6 +242,7 @@ async function stopHost(port, token, pid) {
     if (Date.now() >= deadline) throw new Error(`Host still owns port ${port}; no process was forcibly stopped.`, { cause: requestError });
     await new Promise(resolve => setTimeout(resolve, 100));
   }
+  await waitForStoppedProcess(pid);
 }
 
 function readStorageShape(directory) {

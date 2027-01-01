@@ -2712,7 +2712,8 @@ export class WebDashboardServer implements vscode.Disposable {
       if (!isDashboardClientMessage(parsed)) throw new Error("Invalid message");
       message = parsed;
       if (message.type === 'dashboard:action' && !DASHBOARD_API_ACTIONS.includes(message.action) &&
-          message.action !== 'sessionArtifact' && message.action !== 'clearCapacityHistory') throw new Error('Unknown action.');
+          message.action !== 'sessionArtifact' && message.action !== 'clearCapacityHistory' &&
+          message.action !== 'stopManagerHost') throw new Error('Unknown action.');
     } catch (error) {
       if (error instanceof RequestBodyTooLargeError) {
         response.statusCode = 413;
@@ -3010,6 +3011,7 @@ export class WebDashboardServer implements vscode.Disposable {
   }
 
   private async appendClientSnapshot(messages: DashboardHostMessage[], request: DashboardClientMessage): Promise<void> {
+    if (request.type === 'dashboard:action' && (request.action === 'stopManagerHost' || request.action === 'restartManagerHost')) return;
     if (vscode.env.appHost === 'node' && request.type === 'dashboard:action' && request.action === 'switch' &&
         (!request.payload?.targetDeviceId || request.payload.targetDeviceId === 'local' || request.payload.targetDeviceId === this.deviceId)) {
       if (messages.some(message => message.type === 'dashboard:action-result' && message.status === 'completed')) {

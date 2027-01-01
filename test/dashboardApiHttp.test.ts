@@ -71,11 +71,11 @@ it('enforces multiple project scopes on state, session ownership, remote targets
   for (const project of [first, second]) expect((await request(multi.token, '/api/state?projectPath=' + encodeURIComponent(project))).status).toBe(200);
 });
 
-it('keeps capacity log deletion in the dashboard when an API token grants every operation', async () => {
+it.each(['clearCapacityHistory', 'stopManagerHost'])('keeps %s in the dashboard when an API token grants every operation', async (name) => {
   const { token } = await createDashboardApiToken(context, { name: 'All project operations', permissions: ['*'] });
   const schema = await request(token, '/api/schema').then(response => response.json());
-  expect(schema.actions).not.toContain('clearCapacityHistory');
-  const denied = await request(token, '/api/message', action('clearCapacityHistory', { confirmed: true }));
+  expect(schema.actions).not.toContain(name);
+  const denied = await request(token, '/api/message', action(name, { confirmed: true }));
   expect(denied.status).toBe(403);
   expect(dispatch).not.toHaveBeenCalled();
 });

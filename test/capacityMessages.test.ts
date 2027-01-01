@@ -135,6 +135,10 @@ it('renders every waiting message and its controls without opening a dialog', ()
     expect(summary.props.children[1].props.children).toBe(`Message ${index}`);
     const actions = summary.props.children.find((child: VNode<any>) => child?.props?.class === 'cli-queued-message-actions').props.children.filter(Boolean);
     for (const action of actions) action.props.onClick();
+    expect(actions.some((action: VNode<any>) => action.props['aria-label'] === 'Resend queued message')).toBe(false);
+    const details = row.props.children[1];
+    const retry = details.props.children.find((child: VNode<any>) => child?.props?.children?.props?.['aria-label'] === 'Resend queued message');
+    retry?.props.children.props.onClick();
     expect(row.props.open).toBeUndefined();
   }
   expect(steerNow).toHaveBeenCalledExactlyOnceWith('queued');

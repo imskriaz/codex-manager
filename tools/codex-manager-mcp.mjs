@@ -77,7 +77,14 @@ async function api(path, signal, body) {
       let connected = false;
       const accepted = () => { connected = true; clearTimeout(connectTimer); };
       request.once('socket', socket => socket.connecting ? socket.once('connect', accepted) : accepted());
-      request.once('error', error => { clearTimeout(connectTimer); reject(Object.assign(new Error(`Local Manager MCP is unavailable (${error.code || error.message}). Start or update the VS Code or standalone host; no token is required.`), { notSent: !connected })); });
+      request.once('error', error => {
+        clearTimeout(connectTimer);
+        const endpointMissing = process.platform === 'win32' && error.code === 'ENOENT';
+        const help = endpointMissing
+          ? 'If the host is running, check that it runs under the same Windows account and uses the same Manager storage folder as this client. No API token is required.'
+          : 'Check the VS Code or standalone host. No API token is required.';
+        reject(Object.assign(new Error(`Local Manager MCP is unavailable (${error.code || error.message}). ${help}`), { notSent: !connected }));
+      });
       request.end(body ? JSON.stringify(body) : undefined);
     }) : await fetch(new URL(path, base), {
       method: body ? "POST" : "GET",
@@ -674,7 +681,12 @@ async function handle(message, signal) {
         : versions[0],
       capabilities: { tools: {} },
       serverInfo: { name: "codex-manager", version: manifest.version },
-      instructions: "Codex Manager controls coding sessions, accounts, projects, files, Git, terminals, tasks and browser tabs on this PC. To give work to another model, use delegate_to_codex, delegate_to_claude or delegate_to_antigravity, then manager_session wait to get its result. For anything else, look up the action with manager_schema and run it with manager_action. Ask the user before deleting, publishing, spending a reset credit or changing accounts."
+      instructions: [
+        'Read AGENTS.md. Set sandboxMode. Reuse one session ID. Steer while active, send when idle. At quota limits, wait for Auto Switch and check the same session. A quota pause or wait timeout is pending. If resume fails, report the session ID and verified reason so it can be resumed.',
+        'Parallelize inside that session with disjoint files. The lead integrates, verifies and releases. Helpers never commit, push, publish, build or restart live.',
+        'Verify before reporting. Keep updates short and name UI elements made more compact. Delete sessions you started after verification. Never stop or delete others’ sessions. Ask before deleting others’ work, publishing, spending reset credits or switching accounts.',
+        'Use manager_schema before manager_action. Local MCP needs no API token.'
+      ].join('\n')
     };
   }
   if (message.method === "ping") return {};

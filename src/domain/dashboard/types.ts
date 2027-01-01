@@ -74,6 +74,7 @@ export interface DashboardSettings {
   privacyMode?: boolean;
   /** Local file-backed diagnostic preference, disabled by default. */
   persistentLoggingEnabled?: boolean;
+  standaloneHost?: boolean;
   persistentLogRetentionDays?: number;
   persistentLogLevel?: "debug" | "info" | "warning" | "error";
   /** Master gate for local Codex session access. */
@@ -610,6 +611,7 @@ export type DashboardActionName =
   | "enableSystemStartup"
   | "enableWindowsStartup"
   | "restartManagerHost"
+  | "stopManagerHost"
   | "workspaceBrowser"
   | "sessionArtifact"
   | "workspacePanel"

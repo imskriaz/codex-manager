@@ -19,6 +19,7 @@ import { initializeCodexProxyEnvironment, disposeCodexProxyEnvironment } from ".
 import { startHostLifecycle, recordHostLifecycle } from './services/hostLifecycle';
 import { observeSavedDesktopRecovery } from './services/codexDesktopRecovery';
 import { getCodexHome } from './codex/authFile';
+import { resolveMasterOfficeUsername } from './services/officeUsers';
 
 function createMemento(): vscode.Memento {
   const values = new Map<string, unknown>();
@@ -106,6 +107,7 @@ export async function startNodeHost(): Promise<void> {
     recordPersistentEvent("info", "node-host", "Standalone startup started", { pid: process.pid });
     void startHostLifecycle(context, 'node').catch(error => console.warn('[codexManager] standalone close tracking could not initialize', error));
     await configureCrossWindowOperationCoordinator(getCodexManagerStorageRoot());
+    await resolveMasterOfficeUsername();
     await initializeCodexProxyEnvironment().catch(error => console.warn("[codexManager] standalone provider connection settings failed:", error));
     await repo.init();
     const deadline = Date.now() + 8_000;

@@ -29,6 +29,7 @@ export async function checkSendRecoveryUi(page, { origin, parentId, output, widt
   assert.equal(await input.inputValue(), 'Keep my newer draft', 'A failure preserves newer input');
   await page.screenshot({ path: path.join(output, `send-failure-${width}.png`) });
   await page.evaluate(() => { window.__holdNextSend = true; window.__heldSendResult = undefined; });
+  await failed.locator('summary').click();
   await failed.getByRole('button', { name: 'Resend queued message', exact: true }).click();
   await page.waitForFunction(() => window.__heldSendResult);
   await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: window.__heldSendResult })));

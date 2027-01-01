@@ -40,6 +40,29 @@ import type { SendAction } from "./hookTypes";
 import { TeamManagementPage, TEAM_SETTINGS_SECTIONS, type TeamSettingsSection } from "./teamManagementPage";
 import { settingsGroup, isSettingsSectionEnabled, matchesSettingsSearch } from "./settingsNavigation";
 
+function ManagerRecovery(props: { canStop: boolean; disabled: boolean; sendAction: SendAction }) {
+  const [confirming, setConfirming] = useState(false);
+  const cancel = () => setConfirming(false);
+  return <div class="settings-block">
+    <div class="settings-block-title">Manager recovery</div>
+    <p class="settings-note">Restart Manager if a conversation owner is unreachable or a session stop stays pending.</p>
+    <div class="dialog-actions">
+      <button type="button" class="settings-action-btn" disabled={props.disabled} onClick={() => props.sendAction('restartManagerHost')}>Restart Manager host</button>
+      {props.canStop ? <button type="button" class="settings-action-btn" disabled={props.disabled} onClick={() => setConfirming(true)}>Stop Manager host</button> : null}
+    </div>
+    <ModalShell open={confirming} title="Stop Manager host?" closeLabel="Cancel stopping Manager" className="dashboard-modal-compact" onClose={cancel}>
+      <p>The dashboard and local MCP will disconnect until you start Manager again.</p>
+      <footer class="dialog-actions">
+        <button type="button" onClick={cancel}>Cancel</button>
+        <button type="button" disabled={props.disabled || !props.canStop} onClick={() => {
+          cancel();
+          props.sendAction('stopManagerHost', undefined, { confirmed: true });
+        }}>Stop Manager host</button>
+      </footer>
+    </ModalShell>
+  </div>;
+}
+
 const AUTO_REFRESH_VALUES = Array.from({ length: 56 }, (_, index) => index + 5);
 const AUTO_REFRESH_SCALE_VALUES = [5, 15, 30, 45, 60];
 const CURRENT_AUTO_REFRESH_VALUES = Array.from({ length: 60 }, (_, index) => index + 1);
@@ -474,7 +497,7 @@ export function SettingsOverlay(props: {
                       targetDeviceId={props.targetDeviceId} targetName={props.targetName} sendAction={props.sendAction}
                       onDisable={() => props.onSendSetting('alwaysActiveStartWithSystem', false)}
                       onEnabled={() => props.onPatchSettings({ alwaysActiveStartWithSystem: true })}
-                    /><div class="settings-block"><div class="settings-block-title">Manager recovery</div><p class="settings-note">Restart the Manager host if a conversation owner is unreachable or Stop stays pending.</p><button type="button" class="settings-action-btn" disabled={props.connected === false || props.targetConnected === false} onClick={() => props.sendAction('restartManagerHost')}>Restart Manager host</button></div></div></div><div class="settings-tab-panel" id="settings-panel-sessions" role="tabpanel" aria-labelledby="settings-tab-sessions" hidden={panelHidden("sessions")} ><SettingsPanelIntro tab={allTabs.find(tab => tab.id === "sessions")!} /><div class="settings-layout">{sessionScrollSetting}<WorkspaceRuntimeSettings settings={props.settings} connected={props.connected !== false && props.targetConnected !== false} parentOpen={props.open} targetDeviceId={props.targetDeviceId} sendAction={props.sendAction} onEnabled={provider => props.onPatchSettings({[`${provider}ModuleEnabled`]: true, cliIntegrationEnabled: true})} onDisable={provider => patchAndSend(`${provider}ModuleEnabled`, false)} /><CodexModelsSetting onSaved={ids => props.onPatchSettings({codexFallbackModelIds: ids})} saved={props.settings.codexFallbackModelIds} connected={props.connected !== false && props.targetConnected !== false} targetDeviceId={props.targetDeviceId} sendAction={props.sendAction} /><div class="settings-block settings-block-wide"><div class="settings-block-head"><div class="settings-block-title">Workspace editor</div></div><div class="settings-block-head">
+                    />{props.open ? <ManagerRecovery key={props.targetDeviceId} canStop={props.settings.standaloneHost === true} disabled={props.connected === false || props.targetConnected === false} sendAction={props.sendAction} /> : null}</div></div><div class="settings-tab-panel" id="settings-panel-sessions" role="tabpanel" aria-labelledby="settings-tab-sessions" hidden={panelHidden("sessions")} ><SettingsPanelIntro tab={allTabs.find(tab => tab.id === "sessions")!} /><div class="settings-layout">{sessionScrollSetting}<WorkspaceRuntimeSettings settings={props.settings} connected={props.connected !== false && props.targetConnected !== false} parentOpen={props.open} targetDeviceId={props.targetDeviceId} sendAction={props.sendAction} onEnabled={provider => props.onPatchSettings({[`${provider}ModuleEnabled`]: true, cliIntegrationEnabled: true})} onDisable={provider => patchAndSend(`${provider}ModuleEnabled`, false)} /><CodexModelsSetting onSaved={ids => props.onPatchSettings({codexFallbackModelIds: ids})} saved={props.settings.codexFallbackModelIds} connected={props.connected !== false && props.targetConnected !== false} targetDeviceId={props.targetDeviceId} sendAction={props.sendAction} /><div class="settings-block settings-block-wide"><div class="settings-block-head"><div class="settings-block-title">Workspace editor</div></div><div class="settings-block-head">
                         <div class="settings-block-title">Workspace file limit</div>
                         <div class="settings-block-sub">Maximum size for connected-folder files, saved workspace files, and Office documents.</div>
                       </div><SettingsDiscreteSlider

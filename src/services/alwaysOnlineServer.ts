@@ -157,7 +157,7 @@ export class AlwaysOnlineServer implements vscode.Disposable {
           throw new Error('Restart standalone Manager with its saved configuration before enabling Windows startup.');
         const script = path.join(this.context.extensionPath, 'tools', 'start-node.cjs');
         await fs.access(script);
-        await installRelayStartup(configPath, script, await resolveNodeExecutable(), true, 'login');
+        await installRelayStartup(configPath, script, process.execPath, true, 'login');
         await getCodexManagerConfiguration().update('alwaysActiveStartWithWindows', true, vscode.ConfigurationTarget.Global);
         return;
       }

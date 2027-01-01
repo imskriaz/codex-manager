@@ -82,6 +82,8 @@ Logins are stored in Manager's local database, as ChatGPT logins are, and are no
 
 Manager includes an MCP server, `codex-manager-mcp`, for Claude Code, Codex and Antigravity. It talks to the running host on this PC and needs no API token.
 
+On Windows, run Manager and the MCP client under the same Windows account and point both at the same Manager storage folder. Use **Start with Windows** for sign-in startup under that account.
+
 Register it in every installed client:
 
 ```sh

@@ -20,7 +20,7 @@ import { moveProjectTask, startProjectTaskSession } from '../../services/project
 import { clearPersistentLogs, exportPersistentLogs, recordPersistentEvent } from "../../utils/persistentLog";
 import { dismissMaintenanceProject, getMaintenanceJob, readMaintenancePage, inspectMaintenanceStorage, previewMaintenance, runMaintenance } from "../../services/maintenance";
 import { reopenCodexUi } from "../../services/codexUiRecovery";
-import { restartManagerHost } from '../../utils/managerHostRestart';
+import { restartManagerHost, stopManagerHost } from '../../utils/managerHostRestart';
 import { resumeCodexSessionWork } from "../../services/codexSessionRecovery";
 import { normalizeNativePath } from "../../utils/nativePaths";
 import { runAccountBatch } from "../../application/accounts/batch";
@@ -515,8 +515,12 @@ async function runDashboardAction(
       ctx.schedulePublishState();
       return { notice: { level: 'info', message: 'Start with Windows sign-in was registered and verified.' } };
     case 'restartManagerHost':
-      restartManagerHost(ctx.context);
+      await restartManagerHost(ctx.context);
       return { notice: { level: 'info', message: 'Manager host restart started. Reconnect when the dashboard returns.' } };
+    case 'stopManagerHost':
+      if (payload?.confirmed !== true) throw new Error('Confirm before stopping the Manager host.');
+      stopManagerHost();
+      return { notice: { level: 'info', message: 'Manager is shutting down. Start Manager again to reconnect.' } };
     case 'workspaceBrowser':
       return { workspaceBrowser: await workspaceBrowser(await resolveWorkspaceProjectPathAsync(payload?.projectPath), payload?.browserRequest) };
     case "setCrossPcSyncEnabled": {

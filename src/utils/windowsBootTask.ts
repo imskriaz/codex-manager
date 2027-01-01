@@ -58,6 +58,7 @@ if ($request.operation -eq 'remove' -and $registration -ne 'missing') {
   $registration = Get-Registration
 }
 if ($request.operation -eq 'register' -and $registration -ne 'boot') {
+  if ($identity.IsSystem) { throw 'Run Manager under your Windows user account before registering startup. Local MCP uses that account to connect.' }
   if (!$elevated) { throw 'Run the Manager host as administrator to register startup before sign-in.' }
   $definition = $scheduler.NewTask(0)
   $definition.RegistrationInfo.Description = 'Start the Codex Manager dashboard before Windows sign-in.'

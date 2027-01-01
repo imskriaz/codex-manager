@@ -4072,6 +4072,7 @@ function SparkIcon() { return <Icon><path d="m12 3 1.2 4.1L17 9l-3.8 1.9L12 15l-
 function ReasoningIcon() { return <Icon><path d="M9 18h6M10 21h4M8.5 15.5C6.9 14.4 6 12.6 6 10.6a6 6 0 1 1 12 0c0 2-.9 3.8-2.5 4.9-.5.4-.8.9-.8 1.5H9.3c0-.6-.3-1.1-.8-1.5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></Icon>; }
 function ShieldIcon() { return <Icon><path d="M12 3 5 6v5c0 4.6 2.9 8.2 7 10 4.1-1.8 7-5.4 7-10V6l-7-3Zm-3 9 2 2 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></Icon>; }
 function SendIcon() { return <Icon><path d="M12 19V5m-6 6 6-6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></Icon>; }
+function PromoteIcon() { return <Icon><path d="M6 5h12m-6 14V9m-4 4 4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></Icon>; }
 function GoalIcon() { return <Icon><circle cx="12" cy="12" r="8" stroke="currentColor" stroke-width="1.7" /><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.7" /><circle cx="12" cy="12" r="1" fill="currentColor" /></Icon>; }
 function QueueIcon() { return <Icon><path d="M8 5h12M8 12h12M8 19h12" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /><circle cx="4" cy="5" r="1" fill="currentColor" /><circle cx="4" cy="12" r="1" fill="currentColor" /><circle cx="4" cy="19" r="1" fill="currentColor" /></Icon>; }
 function StopIcon() { return <Icon><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor"/></Icon>; }
@@ -4103,6 +4104,7 @@ export function QueuedMessages({ queue, onRefresh }: { queue: ReturnType<typeof 
   queue = { ...queue, items: queue.items.filter(item => item.state !== 'sent') };
   const items = queue.items;
   const movable = items.filter(item => item.state === 'queued' && item.durable);
+  const firstWaiting = items.find(item => item.state === 'queued');
   const rowUnderPointer = (event: PointerEvent) => {
     const row = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-queue-item]');
     const id = row?.dataset['queueItem'];
@@ -4132,13 +4134,13 @@ export function QueuedMessages({ queue, onRefresh }: { queue: ReturnType<typeof 
         {item.state === 'queued' && !item.steerRequested ? <button type="button" class="cli-queued-steer" disabled={!queue.ready || item.durable === false} onClick={() => queue.steerNow(item.id)}><span>Steer</span></button> : null}
         {item.state === 'queued' && item.steerRequested ? <button type="button" class="cli-queued-steer" disabled={!queue.ready} title="Keep this message queued until the active turn finishes" onClick={() => { void queue.queueForLater(item.id); }}><span>Queue</span></button> : null}
         {item.state === 'uncertain' ? <button type="button" class="cli-icon-button cli-goal-control" aria-label="Check session" title="Check session" onClick={onRefresh}><RetryIcon /></button> : null}
-        {queue.connected && (item.state === 'failed' || item.state === 'uncertain') ? <button type="button" class="cli-icon-button cli-goal-control" aria-label="Resend queued message" title="Resend" onClick={() => queue.resend(item.id)}><SendIcon /></button> : null}
+        {item.state === 'queued' && !item.steerRequested && item !== firstWaiting ? <button type="button" class="cli-icon-button cli-goal-control" aria-label="Promote queued message" title="Move to the front of the queue" disabled={!queue.ready || item.durable === false} onClick={() => queue.sendNow(item.id)}><PromoteIcon /></button> : null}
         {item.state !== 'sending' && !(item.state === 'queued' && item.steerRequested) ? <button type="button" class="cli-icon-button cli-goal-control is-danger" aria-label="Delete queued message" title="Delete" onClick={() => { void queue.remove(item.id); }}><TrashIcon /></button> : null}
         {item.state !== 'sending' ? <button type="button" class="cli-icon-button cli-goal-control" aria-label="Edit queued message" title="Edit queued message" onClick={() => { void queue.remove(item.id, true); }}><PencilIcon /></button> : null}
       </span>
       <ChevronIcon />
       </summary>
-      <div class="cli-queued-message-expanded">{item.error ? <p class="cli-queued-message-error">{item.error}</p> : null}{text ? <p>{text}</p> : null}{item.draft.attachments.length ? <div class="cli-queued-attachments">{item.draft.attachments.map(attachment => attachment.kind === 'image' ? <img key={attachment.id} src={attachment.data} alt={attachment.name} /> : <span key={attachment.id}>{attachment.name}</span>)}</div> : null}</div>
+      <div class="cli-queued-message-expanded">{item.error ? <p class="cli-queued-message-error">{item.error}</p> : null}{text ? <p>{text}</p> : null}{item.draft.attachments.length ? <div class="cli-queued-attachments">{item.draft.attachments.map(attachment => attachment.kind === 'image' ? <img key={attachment.id} src={attachment.data} alt={attachment.name} /> : <span key={attachment.id}>{attachment.name}</span>)}</div> : null}{queue.connected && (item.state === 'failed' || item.state === 'uncertain') ? <div><button type="button" class="cli-queued-steer" aria-label="Resend queued message" onClick={() => queue.resend(item.id)}>Resend</button></div> : null}</div>
     </details>;
     })}
   </div>;

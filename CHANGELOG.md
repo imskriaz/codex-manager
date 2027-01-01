@@ -1,4 +1,6 @@
 # Changelog
+## 5.0.4
+- Recover abandoned Windows operation locks and add dashboard-only Stop beside Restart. Clarify token-free local MCP setup and quota recovery. Compact queued message controls with Promote and move Resend into message details.
 ## 5.0.3
 - Keep transient conversation-state checks and stale steer/stop ownership responses out of global toasts, refresh the affected session quietly, and preserve actionable queue errors inline.
 
