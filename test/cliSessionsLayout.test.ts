@@ -538,7 +538,8 @@ describe("sessions sidebar layout", () => {
     const main = readFileSync("webview-src/dashboard/main.tsx", "utf8");
     const css = readFileSync("media/webview/quotaSummary.css", "utf8");
 
-    expect(source).toContain('onOpenPanel={() => openContextTab("accounts")}');
+    expect(source).toContain('onOpenPanel={openAccountCenter}');
+    expect(source).toContain("openContextTab('accounts')");
     expect(source).not.toContain('class="cli-pc-group-heading"');
     expect(source).toContain("onOpenInCodex={props.nativeWorkspace || props.standalone || props.selectedSession?.provider === 'claude' || props.selectedSession?.provider === 'antigravity' ? undefined : () => props.onOpenInCodex(props.selectedSession!)}");
     expect(source).toContain("Open in Codex</button>");
@@ -590,7 +591,8 @@ describe("sessions sidebar layout", () => {
     expect(css).toContain(".cli-files-workbench.is-detail");
     expect(css).toContain(".cli-review-detail");
     expect(source).toContain('props.terminalCollapsed ? "Show workspace tools" : "Hide workspace tools"');
-    expect(source).toContain("const toolsCollapsed = props.nativeWorkspace || contextCollapsed || (props.officeUser && !hasUserProjectContext) || (activeContextTab !== 'accounts'");
+    expect(source).toContain("const toolsCollapsed = contextCollapsed || (props.officeUser && !hasUserProjectContext) || (activeContextTab !== 'accounts'");
+    expect(source).toContain("toolsAvailable={props.browser && (!props.officeUser");
     expect(source).toContain(".filter(tab => !(props.hideTerminal && tab === 'terminal') && featureAllows(tab) && (tab === 'browser' || !visibleTabs.includes(tab)))");
     expect(main).toContain('onClearFile={() => setWorkspaceFilesByPath({})}');
     expect(main).toContain("setWorkspaceFilesByPath((current) => ({ ...current, [workspaceFile.path]: workspaceFile }))");

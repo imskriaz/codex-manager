@@ -16,8 +16,8 @@ describe("port dashboard action modals", () => {
     expect(source).toContain("handleConfigureEncryptedSync");
     expect(source).toContain('kind: "password"');
     expect(source).toContain("Add another account in Dashboard or wait for the current switch.");
-    expect(source).toContain("uiPreferences.filter === option.value ? 'is-selected'");
-    expect(source).toContain('aria-pressed={uiPreferences.filter === option.value}');
+    expect(source).toContain('<select aria-label="Filter accounts" value={uiPreferences.filter}');
+    expect(source).toContain('filter: event.currentTarget.value as AccountFilter');
     expect(source).toContain("<BrowserActionModal");
     expect(source).toContain('presentation={isBrowserDashboard ? "modal" : "popover"}');
     const modal = readFileSync("webview-src/dashboard/browserActionModal.tsx", "utf8");

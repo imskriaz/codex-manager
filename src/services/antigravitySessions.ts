@@ -11,7 +11,7 @@ import type { CodexSessionAccess } from '../domain/codexSessionAccess';
 import { assertRuntimeModuleEnabled } from '../infrastructure/config/extensionSettings';
 import { getSqliteStateStore } from '../storage/sqliteState';
 import { runCrossWindowExclusive } from '../utils/crossWindowOperations';
-import { discoverAntigravityQuota, nativeAntigravityModel, resolveAntigravityCli } from './antigravityCliRuntime';
+import { discoverAntigravityQuota, nativeAntigravityModel, resolveAntigravityCli, resolveAntigravityTurnModel } from './antigravityCliRuntime';
 import { materializeChatAttachments } from './codexChatAttachments';
 import { reserveCodexSessionLive } from './codexSessionLive';
 import { publishDashboardRealtime } from './dashboardRealtime';
@@ -258,13 +258,14 @@ async function runTurn(initial: SavedSession, options: TurnOptions, onAccepted: 
     const reasoningEffort = options.reasoningEffort ?? entry.summary.reasoningEffort;
     const sandboxMode = options.sandboxMode ?? entry.summary.sandboxMode ?? 'danger-full-access';
     const autoApprove = options.autoApprove ?? (entry.summary.access?.approvalPolicy ? entry.summary.access.approvalPolicy === 'never' : true);
-    const slug = nativeAntigravityModel(model, reasoningEffort);
+    nativeAntigravityModel(model);
     const prepared = prepareChatInput(options.text, options.attachments);
     if (!prepared.text || prepared.text.length > 64_000) throw new Error('Write an Antigravity message of 1–64,000 characters.');
     if (prepared.attachments.some(file => file.kind === 'image')) throw new Error('Antigravity CLI workspace chats accept text and text files. Remove the images before sending.');
     const executable = await resolveAntigravityCli();
     if (!executable) throw new Error('Install the Antigravity CLI (agy) on this host, then sign in with agy login.');
     const loginId = await prepareProviderTurn('antigravity', () => listAntigravitySessions().some(session => session.id !== id && session.status === 'running'));
+    const slug = await resolveAntigravityTurnModel(model, reasoningEffort);
     await ensureAntigravityManagerMcp(executable);
     const controller = new AbortController();
     const startup = new AbortController();
@@ -401,15 +402,16 @@ async function runTurn(initial: SavedSession, options: TurnOptions, onAccepted: 
         if (eventName === 'step_update') {
           if (step['step_type'] === 'user_input' && step['state'] === 'DONE') accept();
           if (accepted && typeof step['step_type'] === 'string' && step['step_type'] !== 'user_input') armResponseTimeout();
-          if (accepted && step['step_type'] === 'agent_response' && (typeof step['text_delta'] === 'string' || typeof step['text'] === 'string')) {
-            const delta = typeof step['text_delta'] === 'string' ? step['text_delta'] : step['text'];
+          const delta = typeof step['text_delta'] === 'string' ? step['text_delta'] : step['text'];
+          if (accepted && step['step_type'] === 'agent_response' && typeof delta === 'string') {
             response.text = (response.text + delta).slice(0, 200_000);
             publish(response);
           }
           if (accepted && step['step_type'] !== 'agent_response' && step['step_type'] !== 'user_input') {
             const activity = stepActivity(turnId, step);
-            const nativeStepId = step['step_index'] ?? step['step_id'] ?? step['id'] ?? activity.id;
-            remember('step:' + String(nativeStepId), activity);
+            const nativeStepId = step['step_index'] ?? step['step_id'] ?? step['id'];
+            const activityKey = typeof nativeStepId === 'number' || typeof nativeStepId === 'string' ? nativeStepId : activity.id;
+            remember(`step:${activityKey}`, activity);
           }
         }
         if (eventName === 'result') {

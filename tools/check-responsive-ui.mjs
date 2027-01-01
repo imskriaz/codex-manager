@@ -38,7 +38,8 @@ import { dashboardCopyResources } from "../out/localization/resources/dashboard.
 // Only GET the canonical local snapshot. All browser actions are intercepted
 // in memory, so this check cannot send a turn or change a real account.
 const origin = process.env.CODEX_MANAGER_UI_URL || "http://127.0.0.1:39875";
-const fixtureOnly = process.argv.includes('--fixture');
+const docs = process.argv.includes('--docs');
+const fixtureOnly = docs || process.argv.includes('--fixture');
 const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
 const snapshot = fixtureOnly ? { lang: 'en', panelTitle: 'Codex Manager', brandSub: '', logoUri: '/assets/codex.svg', onboardingCompleted: true,
   copy: {}, settings: Object.fromEntries(Object.entries(manifest.contributes.configuration.properties).map(([key, schema]) => [key.slice('codexManager.'.length), schema.default])),
@@ -47,7 +48,7 @@ const snapshot = fixtureOnly ? { lang: 'en', panelTitle: 'Codex Manager', brandS
     if (!response.ok) throw new Error(`Local dashboard snapshot returned ${response.status}.`);
     return response.json();
   })();
-if (fixtureOnly) prepareDocsSnapshot(snapshot, [{ goal: {} }, {}], []);
+if (fixtureOnly && !docs) prepareDocsSnapshot(snapshot, [{ goal: {} }, {}], [], false);
 Object.assign(snapshot.copy, dashboardCopyResources.en);
 snapshot.connectedPeers = [{ id: 'fixture-local', name: 'This PC', connected: true, local: true, sessionCount: 2 }];
 snapshot.peerAccounts = {};
@@ -103,7 +104,7 @@ if (process.argv.includes('--images')) {
   messages.at(-1).text+='\n\n[Image file](preview.png)';
   messages.splice(1,0,{id:'earlier-gallery-image',kind:'image',text:'Earlier session image',images:[{src:'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="90"><rect width="120" height="90" fill="tomato"/></svg>'),alt:'Earlier session image'}]});
 }
-if(process.argv.includes('--docs'))prepareDocsSnapshot(snapshot,sessions,messages);
+if(docs)prepareDocsSnapshot(snapshot,sessions,messages);
 const config = { models: [{ id: "gpt-5", label: "GPT-5", reasoningEfforts: ["medium", "high"] }], projects: [{ id: "demo", path: "D:/demo", label: "demo" }, { id: "empty", path: "D:/empty-project-with-a-long-name", label: "empty-project-with-a-long-name" }], defaultModel: "gpt-5", defaultReasoningEffort: "medium", defaultSandboxMode: "danger-full-access", standalone: process.argv.includes('--connection-banner') || process.argv.includes('--composer-access') };
 const mockHost = `(() => {
   const state = ${JSON.stringify(snapshot)};
@@ -153,7 +154,12 @@ const mockHost = `(() => {
     localStorage.setItem('codexManager.usageGraphPreferences.v1',JSON.stringify({mode:'tokens',quotaRange:'1h',tokenRange:'30d',windowOffset:0}));
   }
 
-  const environmentFor = projectPath => ({projectPath,projectName:projectPath?.split('/').pop()||'demo',isGitRepository:true,branch:'main',changes:window.__inspectorMode?2:0,additions:1,deletions:0,ahead:0,behind:0,hasRemote:!!window.__inspectorMode,...(window.__inspectorMode?{changedFiles:[{path:'src/app.ts',index:' ',worktree:'M'},{path:'untracked/',index:'?',worktree:'?'}]}:{})});
+  const environmentFor = projectPath => {
+    const changedFiles = window.__docsFixture
+      ? [{path:'src/app.ts',index:' ',worktree:'M'},{path:'README.md',index:' ',worktree:'M'}]
+      : window.__inspectorMode ? [{path:'src/app.ts',index:' ',worktree:'M'},{path:'untracked/',index:'?',worktree:'?'}] : [];
+    return {projectPath,projectName:projectPath?.split('/').pop()||'demo',isGitRepository:true,branch:'main',changes:changedFiles.length,additions:1,deletions:0,ahead:0,behind:0,hasRemote:!!window.__inspectorMode,...(changedFiles.length?{changedFiles}:{})};
+  };
 
   window.__setUiPaths = customPath => {
     Object.assign(state.settings, {codexCliPath:customPath,codexAppPath:customPath,resolvedCodexAppPath:customPath});
@@ -301,7 +307,12 @@ const mockHost = `(() => {
             data:btoa(bytes.slice(offset,offset+512*1024)),...(offset===0?{mimeType:'image/png'}:{})}};
         }
         else if(message.action==='readWorkspaceFile' && message.payload.filePath.endsWith('preview.png')) payload={workspaceFile:{path:'preview.png',content:'',kind:'image',mimeType:'image/png',dataUrl:${JSON.stringify(previewImage)},size:67,revision:'image-fixture'}};
-        else if(message.action==='readWorkspaceFile') payload={workspaceFile:{path:message.payload.filePath,content:message.payload.filePath.endsWith('older.ts')?'const older = 2;':'const task = 1;',kind:'text',language:'typescript',mimeType:'text/plain',size:15,revision:window.__fileRevision||'fixture'}};
+        else if(message.action==='readWorkspaceFile') {
+          const content=window.__docsFixture
+            ? 'const releaseChecks = [\\n  "Review changes",\\n  "Run validation",\\n  "Update release notes",\\n];\\n\\nexport function releaseChecklist() {\\n  return releaseChecks.map(label => ({\\n    label,\\n    complete: false,\\n  }));\\n}\\n'
+            : message.payload.filePath.endsWith('older.ts')?'const older = 2;':'const task = 1;';
+          payload={workspaceFile:{path:message.payload.filePath,content,kind:'text',language:'typescript',mimeType:'text/plain',size:content.length,revision:window.__fileRevision||'fixture'}};
+        }
         else         if(message.action === 'downloadLogs' || message.action === 'viewLogs') {
           if(message.action === 'viewLogs') logReads++;
           if(window.__failLogReads || window.__failNextLogRead) { window.__failNextLogRead = false; error = 'Simulated log storage failure.'; }
@@ -419,17 +430,22 @@ const mockHost = `(() => {
             if(window.__failGithubAfterWrite && !['read','detail','connect'].includes(query.operation)) Object.assign(payload.workspaceGitHub,{items:[],refreshFailed:true,warning:'The action completed, but the updated list could not be read. Refresh before another action.'});
           }
         }
-        else if(message.action === 'workspaceBrowser' && window.__fixtureSurfaceSocket) {
+        else if(message.action === 'workspaceBrowser' && (window.__fixtureSurfaceSocket || window.__docsFixture)) {
           const query = message.payload.browserRequest, pages = window.__fixtureBrowserPages || (window.__fixtureBrowserPages = []);
-          if (query.operation === 'open') pages.push({ id: crypto.randomUUID(), title: pages.length ? 'Second fixture page' : 'First fixture page', url: query.url, revision: '1', openedBy: 'ai' });
+          if (query.operation === 'open') pages.push({ id: crypto.randomUUID(), title: window.__docsFixture ? 'New browser tab' : pages.length ? 'Second fixture page' : 'First fixture page', url: query.url, revision: '1', openedBy: window.__docsFixture ? 'user' : 'ai' });
           const page = pages.find(page => page.id === query.pageId) || pages.at(-1);
-          payload = { workspaceBrowser: { pages: [...pages], feedback: [], ...(page ? { pageId: page.id, revision: page.revision, image: ${JSON.stringify(previewImage)}, text: page.title } : {}) } };
+          payload = { workspaceBrowser: { pages: [...pages], feedback: [], ...(page ? { pageId: page.id, revision: page.revision, image: window.__docsBrowserPreview ?? ${JSON.stringify(previewImage)}, text: page.title } : {}) } };
         }
         else if(message.action === 'workspaceTerminal') {
           const query=message.payload.terminalRequest;
           const terminals=window.__fixtureTerminals||(window.__fixtureTerminals=[]);
           let terminal=terminals.find(item=>item.id===message.payload.terminalId);
-          if(query.operation==='create') {terminal={id:'pty:'+crypto.randomUUID(),name:'Project terminal',shared:true,cwd:message.payload.projectPath,state:'running',isActive:true,epoch:crypto.randomUUID(),sequence:0,inputSequence:0,cols:80,rows:24,content:'\\x1b[31mFixture error\\x1b[0m\\r\\nPS fixture> '};terminals.push(terminal);}
+          if(query.operation==='create') {
+            const content=window.__docsFixture
+              ? 'PS D:\\\\demo> claude mcp get codex-manager\\r\\nScope: User config\\r\\nStatus: Connected\\r\\nType: stdio\\r\\n\\r\\nPS D:\\\\demo> '
+              : '\\x1b[31mFixture error\\x1b[0m\\r\\nPS fixture> ';
+            terminal={id:'pty:'+crypto.randomUUID(),name:'Project terminal',shared:true,cwd:message.payload.projectPath,state:'running',isActive:true,epoch:crypto.randomUUID(),sequence:0,inputSequence:0,cols:80,rows:24,content};terminals.push(terminal);
+          }
           if(!terminal) error='Terminal no longer exists.';
           else {
             if(query.operation==='resize') {terminal.cols=query.cols;terminal.rows=query.rows;}
@@ -613,8 +629,13 @@ try {
     });
     if (fixtureOnly) {
       await context.route(`${origin}/assets/codex.svg*`, route => route.fulfill({ contentType: 'image/svg+xml', path: path.resolve('media/product-icons/codex-openai.svg') }));
-      await context.route(`${origin}/**`, route => route.request().isNavigationRequest()
-        ? route.fulfill({ contentType: 'text/html', path: path.resolve('media/webview/pwaDashboard.html') }) : route.fallback());
+      const shell = await readFile('media/webview/pwaDashboard.html','utf8');
+      await context.route(`${origin}/**`, route => {
+        if (!route.request().isNavigationRequest()) return route.fallback();
+        const nativeWorkspace = docs && new URL(route.request().url()).searchParams.has('docs-vscode');
+        const body = nativeWorkspace ? shell.replace('data-dashboard-host="browser"', 'data-dashboard-host="vscode-workspace"') : shell;
+        return route.fulfill({ contentType: 'text/html', body });
+      });
     }
     if (process.argv.includes('--workspace-surface')) {
       await checkWorkspaceSurfaceUi(page, { origin, width, output });
@@ -1146,7 +1167,7 @@ try {
       await context.close();continue;
     }
     if(process.argv.includes('--docs')){
-      await captureDocsScreenshots(page,{origin,width,parentId});assert.deepEqual(errors,[]);
+      await captureDocsScreenshots(page,{origin,width,parentId,version:manifest.version});assert.deepEqual(errors,[]);
       results.push({width,height,checks:'documentation screenshots with fictional data'});await context.close();continue;
     }
     if (process.argv.includes('--about-escape')) {

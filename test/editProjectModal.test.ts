@@ -57,5 +57,9 @@ it('uses a separate removal dialog, keeps the draft on cancel, and keeps errors 
  button('Remove').props.onClick();let tree=nodes(render());expect(tree.some(node=>node.type==='input')).toBe(false);expect(tree.find(node=>node.props.title==='Remove project?')?.props.open).toBe(true);
  button('Cancel').props.onClick();expect(nodes(render()).find(node=>node.type==='input')?.props.value).toBe('Unsaved name');expect(fixture.send).not.toHaveBeenCalled();
  button('Remove').props.onClick();button('Remove project').props.onClick();reply('failed','removeWorkspaceProject',undefined,'Removal failed');
- expect(nodes(render()).find(node=>node.props.title==='Remove project?')?.props.open).toBe(true);expect(nodes(render()).find(node=>node.props.role==='alert')?.props.children).toBe('Removal failed');expect(props.onClose).not.toHaveBeenCalled();
+ const confirmation=nodes(render()).find(node=>node.props.title==='Remove project?');
+ expect(confirmation?.props.open).toBe(true);
+ const alert=nodes(confirmation).find(node=>node.props.role==='alert');
+ expect(nodes(alert).some(node=>node.props.message==='Removal failed')).toBe(true);
+ expect(props.onClose).not.toHaveBeenCalled();
 });

@@ -203,6 +203,18 @@ export async function discoverAntigravityModels(refresh = false): Promise<Discov
   }
 }
 
+export async function resolveAntigravityTurnModel(id?: string, reasoningEffort?: string): Promise<string> {
+  const slug = nativeAntigravityModel(id);
+  const requested = nativeAntigravityModel(id, reasoningEffort);
+  if (requested === slug) return slug;
+
+  const { models } = await discoverAntigravityModels();
+  const model = models.find(option => option.id === id);
+  const effort = reasoningEffort?.toLowerCase();
+  // A saved or MCP-supplied effort can outlive a model change. Only use suffixes advertised for this model.
+  return nativeAntigravityModel(id, effort && model?.reasoningEfforts.includes(effort) ? effort : model?.defaultReasoningEffort);
+}
+
 /** A shared CLI server keeps the login it started with. Restart a running one after the login changes. */
 export async function restartAntigravityServer(): Promise<void> {
   const executable = await resolveAntigravityCli();

@@ -42,9 +42,8 @@ describe("mobile dashboard header", () => {
   it("keeps session rows compact while transcript actions overlay on hover", () => {
     const css = readFileSync("media/webview/quotaSummary.css", "utf8").replace(/\r\n/g, "\n");
     expect(css).toContain(".cli-session-spinner { display: inline-block;");
-    expect(css).toContain(".cli-workspace .cli-session-row-main { min-height: 27px;");
-    expect(css).toContain(".cli-workspace .cli-session-row-actions { top: 50%;");
-    expect(css).toContain("padding-right: 8px;");
+    expect(css).toContain(".cli-workspace .cli-session-row-main { min-height:0; grid-template-rows:auto auto;");
+    expect(css).toContain(".cli-workspace .cli-session-row-actions { top:auto; bottom:2px;");
     expect(css).toContain(".cli-session-message .cli-message-actions {\n  position: absolute;");
     expect(css).toContain(".cli-session-message:hover .cli-message-actions,");
     expect(css).toContain(".cli-session-message .cli-message-actions:focus-within { opacity: 1; pointer-events: auto; }");

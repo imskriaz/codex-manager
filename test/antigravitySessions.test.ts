@@ -10,7 +10,7 @@ import { listPendingCodexAppServerPrompts, respondCodexAppServerPrompt } from '.
 
 const mock = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock('node:child_process', async original => ({ ...await original<typeof import('node:child_process')>(), spawn: mock.spawn }));
-vi.mock('../src/services/antigravityCliRuntime', () => ({ resolveAntigravityCli: async () => 'agy.exe', nativeAntigravityModel: () => 'gemini-helium-high', discoverAntigravityQuota: async () => undefined }));
+vi.mock('../src/services/antigravityCliRuntime', () => ({ resolveAntigravityCli: async () => 'agy.exe', nativeAntigravityModel: () => 'gemini-helium-high', resolveAntigravityTurnModel: async () => 'gemini-helium-high', discoverAntigravityQuota: async () => undefined }));
 vi.mock('../src/services/providerAccounts', () => ({ prepareProviderTurn: async () => undefined, recordProviderQuota: vi.fn(), markProviderQuotaRejected: vi.fn() }));
 vi.mock('../src/utils/relayStartup', () => ({ resolveNodeExecutable: async () => process.execPath }));
 vi.mock('../tools/mcp-setup.cjs', () => ({ setupMcpClient: async () => undefined }));

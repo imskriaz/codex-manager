@@ -310,7 +310,7 @@ it("recovers verified conversations while retaining an unrelated session with in
     const open = vi.fn(async () => undefined);
 
     const result = await resumePersistedCodexSessions(state.context, open);
-    expect(result).toEqual({ attempted: 2, opened: 1, failed: [{ sessionId: pending, message: expect.stringContaining("metadata is missing or incomplete") }] });
+    expect(result).toEqual({ attempted: 2, opened: 1, failed: [{ sessionId: pending, message: expect.stringContaining("Codex session data is incomplete") }] });
     expect(open).toHaveBeenCalledExactlyOnceWith(verified, expect.any(AbortSignal));
     expect(state.saved.get(AUTO_RESUME_SESSION_IDS_KEY)).toEqual([pending]);
     expect(state.saved.get(AUTO_RESUME_OPEN_SESSION_IDS_KEY)).toBeUndefined();

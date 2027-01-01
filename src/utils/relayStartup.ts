@@ -161,6 +161,10 @@ export async function removeRelayStartup(configPath = path.join(getCodexManagerS
     ...(mode === undefined || mode === 'login' ? [removeLegacyRegistryEntry(), removeLegacyLauncher()] : [])
   ]);
   const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason as Error] : []);
+  // Removal is best effort. A task created by an older elevated Manager can be
+  // unreadable to the current VS Code token, while the setting is already off.
+  // Do not turn disabling startup into a user-facing failure or toast.
+  if (errors.length && mode !== undefined) return;
   if (errors.length) throw new AggregateError(errors, errors.map(error => error.message).join(' '));
 }
 

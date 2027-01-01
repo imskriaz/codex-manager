@@ -388,6 +388,11 @@ export class AlwaysOnlineServer implements vscode.Disposable {
       });
     } catch (error) {
       if (!enableStartup && error instanceof CrossWindowOperationBusyError) return prepared;
+      if (!enableStartup && !startWithSystem && !startWithWindows) {
+        this.startupWarning = undefined;
+        recordPersistentEvent('warning', 'node-host', 'Startup removal could not inspect an older registration; startup remains disabled', undefined, error);
+        return prepared;
+      }
       if (startWithSystem && !enableStartup) {
         try { await getCodexManagerConfiguration().update('alwaysActiveStartWithSystem', false, vscode.ConfigurationTarget.Global); }
         catch (updateError) { recordPersistentEvent('error', 'node-host', 'Failed to reset unverified system startup setting', undefined, updateError); }

@@ -38,7 +38,9 @@ describe("extension manifest configuration", () => {
     expect(new Set(releases).size).toBe(releases.length);
     expect(changelog).not.toMatch(/^## .*pre\./m);
     expect(changelog).toContain("## 1.0.9-1.0.0");
-    expect(changelog.split('\n').length).toBeLessThan(100);
+    const latestNotes = changelog.split(/^## /m)[1]?.trim().split(/\r?\n/) ?? [];
+    expect(latestNotes.length).toBeGreaterThan(1);
+    expect(latestNotes.length).toBeLessThan(20);
   });
 
   it("keeps required runtime modules in the VSIX dependency set", () => {

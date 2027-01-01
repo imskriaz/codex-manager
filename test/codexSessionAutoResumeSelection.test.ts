@@ -220,7 +220,7 @@ describe("auto resume selection", () => {
     await writeFile(path.join(home, "sessions", `rollout-${ids[2]}.jsonl`), "partial");
     locks.delete(path.join(home, 'thread-writer-locks', `${ids[2]}.lock`));
     expect(await readAutoResumeCodexSessionIds(home, [home])).toEqual([ids[0]]);
-    await expect(readAutoResumeCodexSessionIds(home, [home], ids, undefined, "open")).rejects.toThrow("metadata is missing or incomplete");
+    await expect(readAutoResumeCodexSessionIds(home, [home], ids, undefined, "open")).rejects.toThrow("Codex session data is incomplete");
   });
 
   it("fills partial database metadata from transcripts and excludes child evidence", async () => {

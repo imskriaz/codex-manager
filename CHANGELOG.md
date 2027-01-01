@@ -1,4 +1,10 @@
 # Changelog
+## 5.0.9
+- Use the effort variants advertised by Antigravity when starting a turn. Orchestrator models keep their native IDs when a session carries an unsupported effort.
+- Keep saved Antigravity and Claude account cards visible when a sign-in check is slow.
+- Show the workspace tools button and right panel in VS Code, with the same in-panel file, Git, terminal, and browser tools as the browser workspace.
+- Update the setup guide with current desktop and mobile screenshots, a narrated demo, and Windows Claude Code MCP setup instructions.
+
 ## 5.0.8
 - Render Antigravity tool calls, subagents, checkpoints, errors, and structured results as session activity and formatted answers.
 - Route Antigravity approvals and question forms through the shared Manager request flow, with dashboard links and replies from MCP clients.

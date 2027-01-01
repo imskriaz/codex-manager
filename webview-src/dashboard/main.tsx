@@ -3341,7 +3341,6 @@ function App() {
               connectionStatus={null}
               browser={isWorkspaceHost}
               nativeWorkspace={isNativeWorkspace}
-              onNativeTool={(tool, projectPath, filePath, url) => postMessageToHost({ type: "dashboard:native-tool", tool, projectPath, filePath, url })}
               standalone={cliComposerConfig?.standalone}
               dashboardMode={browserPath === "/" || browserPath === "/tasks" || apiTokenOpen}
               taskBoardActive={browserPath === '/tasks'}

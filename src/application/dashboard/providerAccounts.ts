@@ -3,12 +3,15 @@ import { isRuntimeModuleEnabled } from '../../infrastructure/config/extensionSet
 import { activeApiAccount } from '../../services/apiAccounts';
 import { nativeProviderLabels } from '../../services/nativeLogins';
 import { keepCurrentProviderLogin, nativeProviders, providerAccountHasLogin, providerQuotaExhausted, readProviderAccounts, refreshDueProviderQuotas, type NativeProvider, type ProviderAccountState } from '../../services/providerAccounts';
-import { getSqliteStateStore } from '../../storage/sqliteState';
+import { listProviderAccounts } from '../../storage/sqliteProviderAccounts';
+import { getSqliteStateStore, type SqliteStateStore } from '../../storage/sqliteState';
 import { waitWithin } from '../../utils/concurrency';
 
 /** The keys ChatGPT accounts use, so every card sorts, filters and averages the same windows. */
 const metricKeys: Record<string, string> = { five_hour: 'hourly', seven_day: 'weekly' };
 const metricLabels: Record<string, string> = { five_hour: '5h', seven_day: 'Weekly', usage: 'Usage' };
+type ProviderPresence = Pick<ProviderAccountState, 'currentId' | 'signedOut'>;
+const presenceByStore = new WeakMap<SqliteStateStore, Map<NativeProvider, ProviderPresence>>();
 
 function viewModel(provider: NativeProvider, state: ProviderAccountState, account: ProviderAccountState['accounts'][number]): DashboardAccountViewModel {
   const label = nativeProviderLabels[provider], now = Date.now(), current = account.id === state.currentId;
@@ -34,14 +37,28 @@ function viewModel(provider: NativeProvider, state: ProviderAccountState, accoun
 /** Saved Claude and Antigravity accounts, plus enabled providers that still need a first sign-in. */
 export async function providerDashboardAccounts(): Promise<{ accounts: DashboardAccountViewModel[]; needsSignIn: NonNullable<DashboardState['providersNeedingSignIn']> }> {
   const accounts: DashboardAccountViewModel[] = [], needsSignIn: NativeProvider[] = [];
-  if (!getSqliteStateStore()) return { accounts, needsSignIn };
+  const store = getSqliteStateStore();
+  if (!store) return { accounts, needsSignIn };
+  const presence = presenceByStore.get(store) ?? new Map<NativeProvider, ProviderPresence>();
+  presenceByStore.set(store, presence);
   await Promise.all(nativeProviders.filter(isRuntimeModuleEnabled).map(async provider => {
     const state = await waitWithin(readProviderAccounts(provider), 2_000, `${nativeProviderLabels[provider]} accounts are still loading.`).catch(() => undefined);
-    if (!state) return;
-    accounts.push(...state.accounts.map(account => viewModel(provider, state, account)));
-    if (!state.accounts.length && state.signedOut) needsSignIn.push(provider);
-    void keepCurrentProviderLogin(provider, state.currentId).catch(error => console.warn(`[codexManager] ${nativeProviderLabels[provider]} login import deferred`, error));
-    refreshDueProviderQuotas(provider);
+    if (state?.currentId || state?.signedOut === true) {
+      presence.set(provider, { currentId: state.currentId, signedOut: state.signedOut });
+    }
+    // Keep saved cards visible while the CLI checks sign-in. Re-read storage so a removed account stays removed.
+    let saved = state?.accounts;
+    if (!saved) {
+      try { saved = listProviderAccounts(store, provider); }
+      catch { return; }
+    }
+    const displayed = { accounts: saved, ...presence.get(provider) };
+    accounts.push(...displayed.accounts.map(account => viewModel(provider, displayed, account)));
+    if (!displayed.accounts.length && displayed.signedOut) needsSignIn.push(provider);
+    if (state) {
+      void keepCurrentProviderLogin(provider, state.currentId).catch(error => console.warn(`[codexManager] ${nativeProviderLabels[provider]} login import deferred`, error));
+      refreshDueProviderQuotas(provider);
+    }
   }));
   const order = (account: DashboardAccountViewModel) => nativeProviders.indexOf(account.provider as NativeProvider);
   return { accounts: accounts.sort((a, b) => order(a) - order(b)), needsSignIn: needsSignIn.sort() };

@@ -249,7 +249,6 @@ export type CliSessionsPageProps = {
   requestPanel?: preact.ComponentChildren;
   connectionStatus?: preact.ComponentChildren;
   nativeWorkspace?: boolean;
-  onNativeTool?: (tool: "files" | "git" | "reviews" | "terminal" | "env" | "browser", projectPath?: string, filePath?: string, url?: string) => void;
   messages: DashboardCliSessionMessage[];
   liveState?: DashboardCodexSessionLiveState;
   liveStates?: Record<string, DashboardCodexSessionLiveState>;
@@ -1193,7 +1192,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     ? normalizedActiveTab
     : contextTabs[0] ?? (officeFeatures?.has("files") ? "files" : officeFeatures?.has("browser") ? "browser" : "accounts");
   const activeAgentId = contextProjectState.activeAgentId ?? legacyActiveAgentId;
-  const toolsCollapsed = props.nativeWorkspace || contextCollapsed || (props.officeUser && !hasUserProjectContext) || (activeContextTab !== 'accounts' && ((!props.selectedSession && !(props.officeUser && userView==='library')) || props.dashboardMode === true));
+  const toolsCollapsed = contextCollapsed || (props.officeUser && !hasUserProjectContext) || (activeContextTab !== 'accounts' && ((!props.selectedSession && !(props.officeUser && userView==='library')) || props.dashboardMode === true));
   useLayoutEffect(() => {
     if (props.dashboardMode || props.taskBoardActive) return;
     props.onWorkspaceContextChange?.(contextProjectKey);
@@ -1324,12 +1323,6 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     }
   };
   const openContextTab = (tab: WorkspaceToolTab, filePath?: string, browserUrl?: string, browserDownloadUrl?: string): void => {
-    if (props.nativeWorkspace) {
-      if (tab === "accounts") props.onDashboard?.();
-      else if (tab === "agents") props.onActionFeedback({ level: "info", message: "Open sub-agent activity from the conversation." });
-      else props.onNativeTool?.(tab, toolProjectPath, filePath, browserUrl ?? browserDownloadUrl);
-      return;
-    }
     if (officeFeatures && !contextTabAllowed(tab)) {
       props.onActionFeedback({ level: 'warning', message: 'This workspace tool is not enabled for your account.' });
       return;
@@ -1458,7 +1451,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
       return { ...current, [contextProjectKey]: { ...entry, tabs: [...new Set([...entry.tabs.filter(tab => tab !== 'browser'), active])], active } };
     });
   };
-  useWorkspaceSurface(!props.nativeWorkspace && toolProjectPath && props.selectedSession && !props.dashboardMode && (!props.officeUser||userView==='chats') ? {
+  useWorkspaceSurface(toolProjectPath && props.selectedSession && !props.dashboardMode && (!props.officeUser||userView==='chats') ? {
     projectPath: toolProjectPath, sessionId: props.selectedSession.id,
     targetDeviceId: workspacePeer?.local === false ? workspacePeer.id : props.selectedSession.remote ? props.selectedSession.deviceId : undefined,
     panelOpen: !toolsCollapsed, activeTab: activeContextTab,
@@ -1908,7 +1901,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
         <aside ref={sidebarRef} id="cli-session-sidebar" class={`cli-session-rail ${props.selectedSession ? "has-selection" : ""}`} role={mobileLayout ? "dialog" : undefined} aria-modal={mobileLayout && !railCollapsed || undefined} aria-hidden={railCollapsed || undefined} inert={railCollapsed || undefined} aria-label={props.officeUser ? "Your conversations" : "Codex sessions"}>
           <div class="cli-rail-header">{!railCollapsed ? sidebarToggle : null}
             {props.officeFeatures ? null : <button type="button" class="cli-rail-brand" aria-label="Dashboard home" title="Dashboard home" onClick={() => { selectNewRequest(); if (mobileLayout) setRailCollapsed(true); props.onDashboard(); }}>{props.logoUri ? <img src={props.logoUri} alt="" aria-hidden="true" /> : <span class="cli-brand-mark"><CodexSessionIcon /></span>}<strong>Codex</strong></button>}
-            {props.browser && !props.officeUser ? <label class="cli-rail-system" title="Switch system"><select aria-label="System" value={props.selectedPeerId ?? localPeerId ?? 'local'} onChange={event => props.onPeerChange?.(event.currentTarget.value)}>{props.peers?.length ? props.peers.map(peer => <option key={peer.id} value={peer.id}>{getSensitiveDisplayValue(peer.name, props.privacyMode, 'name')}{peer.connected ? '' : ' · Offline'}</option>) : <option value="local">This PC</option>}</select>{(props.peers?.length ?? 0) > 1 ? <span class="cli-system-count" aria-label={`${props.peers!.length} systems`}>{props.peers!.length}</span> : null}</label> : null}
+            {props.browser && !props.officeUser && (props.peers?.length ?? 0) > 1 ? <label class="cli-rail-system" title="Switch system"><select aria-label="System" value={props.selectedPeerId ?? localPeerId ?? 'local'} onChange={event => props.onPeerChange?.(event.currentTarget.value)}>{props.peers!.map(peer => <option key={peer.id} value={peer.id}>{getSensitiveDisplayValue(peer.name, props.privacyMode, 'name')}{peer.connected ? '' : ' · Offline'}</option>)}</select><span class="cli-system-count" aria-label={`${props.peers!.length} systems`}>{props.peers!.length}</span></label> : null}
             {props.officeUser ? <div class="user-rail-actions"><button type="button" class="cli-icon-button" aria-label="New chat" title="New chat" onClick={() => startNewChat()}><PlusIcon /></button><button type="button" class="cli-icon-button" aria-pressed={layout.sessionView === "compact"} aria-label={layout.sessionView === "projects" ? "Show compact session list" : "Show projects and sessions"} title="Conversation view" onClick={() => setLayout(current => ({...current, sessionView: current.sessionView === "projects" ? "compact" : "projects"}))}>{layout.sessionView === "projects" ? <SessionListIcon /> : <EmptyFolderIcon />}</button></div> : null}
             {!props.officeUser?<IconButton label="Settings" className="cli-settings-shortcut" onClick={() => { if (mobileLayout) setRailCollapsed(true); props.onSettings(); }}><Icon><path d="m9 3-.5 2-1.7 1L5 5.5 3 9l1.5 1.5v2L3 14l2 3.5 1.8-.5 1.7 1L9 20h4l.5-2 1.7-1 1.8.5 2-3.5-1.5-1.5v-2L19 9l-2-3.5-1.8.5-1.7-1L13 3Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /><circle cx="11" cy="11.5" r="3" fill="none" stroke="currentColor" stroke-width="1.6" /></Icon></IconButton>:null}
           </div>
@@ -1972,7 +1965,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
             <div class="workspace-dialog-fields"><p>Future work in this conversation will use the destination project folder.</p><div>Destination project<ProjectPicker label="Destination project" value={moveDestination} projects={composerProjects.filter(project => canonicalWebPath(project.path) !== canonicalWebPath(moveTarget?.projectPath ?? ''))} scope={moveTarget?.deviceId} disabled={props.connected === false} onChange={setMoveDestination} /></div><footer class="workspace-dialog-footer"><button type="button" disabled={!moveDestination || props.connected === false} onClick={() => { if (moveTarget) props.onMoveSession?.(moveTarget, moveDestination); setMoveTarget(undefined); }}>Move session</button></footer></div>
           </ModalShell>
           </div>
-          {props.officeUser ? <UserWorkspaceFooter user={props.officeUser} onSettings={()=>{if(mobileLayout)setRailCollapsed(true);props.onSettings();}} /> : <SessionAccountFooter hostConnected={props.hostConnected} onOpenPanel={openAccountCenter} connected={props.connected} artifactRequest={artifactRequest}
+          {props.officeUser ? <UserWorkspaceFooter user={props.officeUser} onSettings={()=>{if(mobileLayout)setRailCollapsed(true);props.onSettings();}} /> : <SessionAccountFooter hostConnected={props.hostConnected} connected={props.connected} artifactRequest={artifactRequest}
 
             account={props.account}
             privacyMode={props.privacyMode}
@@ -2021,9 +2014,9 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                 onRenameCancelled={() => reportLocalFeedback({ level: "info", message: "Rename cancelled." })}
                 onSidebarSettings={chromeSidebarToolbar ? openChromeSidebarSettings : undefined}
                 onChromeTabTools={chromeTabTools && !selectedArchived ? openChromeTabTools : undefined}
-                toolsAvailable={props.browser && !props.nativeWorkspace && (!props.officeUser || hasUserProjectContext && contextTabs.length>0)}
+                toolsAvailable={props.browser && (!props.officeUser || hasUserProjectContext && contextTabs.length>0)}
                 terminalCollapsed={toolsCollapsed}
-                onToggleTerminal={() => { if (props.nativeWorkspace) props.onNativeTool?.("files", toolProjectPath); else setContextCollapsed(current => !current); setContextAddOpen(false); }}
+                onToggleTerminal={() => { setContextCollapsed(current => !current); setContextAddOpen(false); }}
               /> : <header class="cli-conversation-header"><span id="session-sidebar-toggle-slot" class="content-sidebar-slot" /><strong>{visiblePendingMessages[0]?.message.text.slice(0, 80) || 'New session'}</strong>{chromeSidebarSettings}</header>}
               {deleteTarget && !deleteTarget.archived ? <DeleteConfirmation title={deleteTarget.title} onCancel={() => { setDeleteTarget(undefined); reportLocalFeedback({ level: "info", message: "Session deletion cancelled." }); }} onDelete={() => { const target = deleteTarget; setDeleteTarget(undefined); props.onDelete(target); }} /> : null}
               <div class="cli-message-region"><section ref={messageViewportRef} class="cli-message-viewport" aria-live="polite" aria-busy={props.messagesLoading} onScroll={updateMessageScrollState}
@@ -2171,7 +2164,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
             </>
           )}
         </main>
-        {!props.nativeWorkspace && <><PanelResizeHandle
+        <PanelResizeHandle
           label="Resize terminal panel"
           value={layout.terminalWidth}
           minimum={220}
@@ -2307,7 +2300,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
           onResizePointerDown={(event) => beginPanelResize("terminal", event)}
           onResizeKeyDown={(event) => adjustPanelWithKeyboard("terminal", event.key, event.shiftKey)}
           onResizeReset={() => setLayout((current) => ({ ...current, terminalWidth: DEFAULT_WORKSPACE_LAYOUT.terminalWidth }))}
-        /></SessionLinkContext.Provider></>}
+        /></SessionLinkContext.Provider>
       </div>
       {linkedFile ? (
         <ModalShell open title="Download linked file" closeLabel="Close file download" className="dashboard-confirm-modal dashboard-modal-compact" onClose={cancelLinkedFile}>
@@ -3920,7 +3913,6 @@ function UserWorkspaceFooter(props: { user: import('../../src/domain/dashboard/t
 
 function SessionAccountFooter(props: {
   artifactRequest: ArtifactManagerRequest;
-  onOpenPanel: () => void;
   hostConnected?: boolean;
   connected?: boolean;
   account?: DashboardAccountViewModel;
@@ -3948,7 +3940,6 @@ function SessionAccountFooter(props: {
     </>}>
       <div role="group" aria-label="Workspace navigation">
       <button type="button" role="menuitem" onClick={props.onDashboard}><DashboardIcon /><span>Dashboard</span></button>
-      <button type="button" role="menuitem" aria-label="Open account center" onClick={props.onOpenPanel}><Icon><circle cx="12" cy="8" r="4" stroke="currentColor" stroke-width="1.7" /><path d="M4 21v-2a8 8 0 0 1 16 0v2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></Icon>Account center</button>
       <button type="button" role="menuitem" onClick={props.onSettings}><Icon><path d="m9 3-.5 2-1.7 1L5 5.5 3 9l1.5 1.5v2L3 14l2 3.5 1.8-.5 1.7 1L9 20h4l.5-2 1.7-1 1.8.5 2-3.5-1.5-1.5v-2L19 9l-2-3.5-1.8.5-1.7-1L13 3Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /><circle cx="11" cy="11.5" r="3" stroke="currentColor" stroke-width="1.6" /></Icon>Settings</button>
       <QueueToolsMenuItem artifactRequest={props.artifactRequest} icon={<Icon><path d="M14.5 6.5 18 10l3-3a6 6 0 0 1-7.5 7.5l-6.8 6.8a2.1 2.1 0 0 1-3-3l6.8-6.8A6 6 0 0 1 18 4Z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></Icon>} />
       </div>
