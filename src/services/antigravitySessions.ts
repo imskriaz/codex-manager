@@ -30,6 +30,7 @@ const validId = (id: string) => /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.te
 const scope = () => 'antigravity-sessions:' + createHash('sha256').update(getCodexHome()).digest('hex');
 const record = (value: unknown): Record<string, unknown> => value && typeof value === 'object' ? value as Record<string, unknown> : {};
 const string = (value: unknown) => typeof value === 'string' ? value : '';
+const ANTIGRAVITY_RESPONSE_TIMEOUT_MS = 5 * 60_000;
 
 export class AntigravityTurnCancelledError extends Error {
   constructor() { super('Antigravity turn was stopped.'); }
@@ -212,7 +213,12 @@ async function runTurn(initial: SavedSession, options: TurnOptions, onAccepted: 
     let stderr = '', failure: Error | undefined, blockedNotice = '';
     let child: ChildProcessWithoutNullStreams | undefined;
     let exited: Promise<{ code: number | null; error?: Error }> | undefined;
-    let timer: NodeJS.Timeout | undefined;
+    let timer: NodeJS.Timeout | undefined, responseTimer: NodeJS.Timeout | undefined;
+    const armResponseTimeout = () => {
+      if (!accepted) return;
+      clearTimeout(responseTimer);
+      responseTimer = setTimeout(() => startup.abort(new Error('Antigravity did not produce a response within 5 minutes. Check the provider and retry.')), ANTIGRAVITY_RESPONSE_TIMEOUT_MS);
+    };
     const persist = (messages: DashboardCliSessionMessage[]) => store().transaction(() => {
       store().set(key, String(entry.turns), messages);
       store().set(scope(), id, entry);
@@ -227,6 +233,7 @@ async function runTurn(initial: SavedSession, options: TurnOptions, onAccepted: 
       persist([prompt]);
       accepted = true;
       clearTimeout(timer);
+      armResponseTimeout();
       options.signal?.removeEventListener('abort', abortStartup);
       live.attach(id, { onNotification: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, onDisconnect: () => () => undefined }, raw => {
         const turns = record(record(raw)['thread'])['turns'] as { items?: { message?: DashboardCliSessionMessage }[] }[] | undefined;
@@ -260,6 +267,7 @@ async function runTurn(initial: SavedSession, options: TurnOptions, onAccepted: 
       const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
       for await (const line of lines) {
         if (!line.trim()) continue;
+        if (accepted) armResponseTimeout();
         if (line.length > 2_000_000) throw new Error('Antigravity returned an oversized event.');
         const event = record(JSON.parse(line));
         const step = record(event['step_update']);
@@ -306,6 +314,7 @@ async function runTurn(initial: SavedSession, options: TurnOptions, onAccepted: 
       throw failure;
     } finally {
       clearTimeout(timer);
+      clearTimeout(responseTimer);
       options.signal?.removeEventListener('abort', abortStartup);
       if (child && child.exitCode === null && child.signalCode === null) child.kill();
       try {
