@@ -26,7 +26,7 @@ import { readWorkspaceProjects } from './workspaceProjects';
 import { createOfficeWorkspaceFile } from "./officeWorkspaceFile";
 import { getSystemStatus } from './systemStatus';
 import { userWorkspaceNotice, userWorkspacePathText } from '../domain/teamWorkspacePresentation';
-import { quotaAvailability } from '../domain/quotaAvailability';
+import { quotaAvailability, sessionQuotaAvailability } from '../domain/quotaAvailability';
 import { OfficeActionError, OfficeCapacityError, OfficeModelSelectionError, OfficeSessionService, OfficeResponseError } from './officeSessions';
 import { OfficeScheduleService } from './officeSchedules';
 import { readSessionPlan, sessionPlanMessage } from '../domain/sessionPlan';
@@ -2953,9 +2953,9 @@ export class WebDashboardServer implements vscode.Disposable {
       });
       const result = collected.result;
       if ((message.action === 'setAccountTags' || message.action === 'manageAccountTag') && result.status === 'completed') this.publishLocalPeerState();
-      const payload = collected.actionPrompts.length
+      const payload = await this.withSessionQuotaAvailability(collected.actionPrompts.length
         ? { ...(result.payload ?? {}), actionPrompts: collected.actionPrompts.map(prompt => ({ ...prompt, targetDeviceId: "local" })) }
-        : result.payload;
+        : result.payload);
       messages.push({
         type: "dashboard:action-result",
         requestId: message.requestId,
@@ -4636,9 +4636,9 @@ export class WebDashboardServer implements vscode.Disposable {
       });
       const result = collected.result;
       if ((message.action === 'setAccountTags' || message.action === 'manageAccountTag') && result.status === 'completed') this.publishLocalPeerState();
-      const payload = collected.actionPrompts.length
+      const payload = await this.withSessionQuotaAvailability(collected.actionPrompts.length
         ? { ...(result.payload ?? {}), actionPrompts: collected.actionPrompts.map(prompt => ({ ...prompt, targetDeviceId: this.deviceId })) }
-        : result.payload;
+        : result.payload);
       send(
         JSON.stringify({
           type: "peer:action-result",
@@ -4934,6 +4934,13 @@ export class WebDashboardServer implements vscode.Disposable {
     } finally {
       clearTimeout(timeout);
     }
+  }
+
+  private async withSessionQuotaAvailability(payload?: import('../domain/dashboard/types').DashboardActionResultPayload) {
+    const limit = payload?.sessionQuotaLimit;
+    if (!limit) return payload;
+    const accounts = await waitWithin(this.buildState(), 1_500, 'Account quota is still loading.').then(state => state.accounts).catch(() => []);
+    return { ...payload, sessionQuotaLimit: { ...limit, availability: sessionQuotaAvailability(accounts, limit.provider, limit.model) } };
   }
 
   private async buildState() {

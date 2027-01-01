@@ -228,11 +228,13 @@ function toDashboardRequest(serverRequest: AppServerRequest, fallbackThreadId: s
   const params = serverRequest.params && typeof serverRequest.params === "object"
     ? serverRequest.params as Record<string, unknown> : {};
   const method = serverRequest.method;
-  if (params['provider'] === 'claude') {
+  const provider = params['provider'];
+  if (provider === 'claude' || provider === 'antigravity') {
     const nativeParams = { ...params };
     delete nativeParams['provider'];
     const request = toDashboardRequest({ ...serverRequest, params: nativeParams }, fallbackThreadId);
-    return request ? { ...request, title: request.title.replace(/Codex/g, 'Claude') } : undefined;
+    const label = provider === 'claude' ? 'Claude' : 'Antigravity';
+    return request ? { ...request, ...(provider === 'antigravity' ? { provider } : {}), title: request.title.replace(/Codex/g, label) } : undefined;
   }
   const threadId = typeof params["threadId"] === "string" ? params["threadId"] : typeof params["conversationId"] === "string" ? params["conversationId"] : fallbackThreadId;
   const id = randomUUID();

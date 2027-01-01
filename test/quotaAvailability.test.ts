@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DashboardAccountViewModel, DashboardMetricViewModel } from '../src/domain/dashboard/types';
-import { quotaAvailability, quotaOfflineMessage } from '../src/domain/quotaAvailability';
+import { quotaAvailability, quotaOfflineMessage, sessionQuotaAvailability } from '../src/domain/quotaAvailability';
 
 const now = Date.UTC(2026, 10, 22, 10);
 const reset = (minutes: number) => now / 1000 + minutes * 60;
@@ -8,6 +8,13 @@ const metric = (key: string, percentage: number | undefined, minutes?: number): 
 const account = (...metrics: DashboardMetricViewModel[]) => ({ enabled: true, metrics }) as DashboardAccountViewModel;
 
 describe('workspace quota availability', () => {
+  it('uses only the combined next-account availability for a rejected current account', () => {
+    const current = { ...account(metric('hourly', 95, 30)), provider: 'codex' as const, isActive: true };
+    const next = { ...account(metric('hourly', 0, 120)), provider: 'codex' as const, isActive: false };
+    expect(sessionQuotaAvailability([current, next], 'codex', undefined, now)).toEqual({ status: 'offline', availableAt: reset(120) });
+    expect(sessionQuotaAvailability([current, { ...account(metric('hourly', 20)), provider: 'codex' as const, isActive: false }], 'codex', undefined, now)).toEqual({ status: 'available' });
+    expect(sessionQuotaAvailability([current], 'codex', undefined, now)).toEqual({ status: 'checking' });
+  });
   it('waits for every exhausted window on each account, then chooses the earliest usable account', () => {
     const weekly = account(metric('hourly', 0, 60), metric('weekly', 0, 1440));
     const monthly = account(metric('hourly', 0, 120), { ...metric('weekly', 0, 43200), period: 'monthly' });

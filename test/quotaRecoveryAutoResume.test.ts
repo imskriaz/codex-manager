@@ -566,6 +566,30 @@ it('resets an exhausted retry budget when a fresh active account is already in p
   expect(saved.get('codexManager.quotaRecovery:test-home')).toBeUndefined();
 });
 
+it('keeps the retry limit after verifying the same replacement account', async () => {
+  Object.defineProperty(vscode.env, 'appHost', { configurable: true, value: 'node' });
+  recover(); start(); await flush();
+  const key = 'codexManager.quotaRecovery:test-home';
+  mocks.resume.mockResolvedValue({ attempted: 2, opened: 1, failed: [{ sessionId: 'pending', message: 'Original owner did not respond.' }] });
+  vi.mocked(readRecordedSessionAccount).mockReturnValue('older-account');
+  mocks.liveListener!({ type: 'dashboard:codex-session-live', state: {
+    sessionId: 'pending', streamId: 'old-turn', status: 'failed', error: 'usage limit reached'
+  } });
+  await flush();
+  const changed = mocks.subscribe.mock.calls[0]![1] as (topics: Set<string>) => void;
+  for (let i = 0; i < 5; i++) { changed(new Set(['accounts'])); await flush(); }
+  expect(mocks.resume).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(mocks.resume).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(mocks.resume).toHaveBeenCalledTimes(3);
+  changed(new Set(['accounts']));
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(mocks.resume).toHaveBeenCalledTimes(3);
+  expect(saved.get(key)).toBe(true);
+  expect(mocks.notice).toHaveBeenCalledWith(expect.objectContaining({ message: 'Quota recovery paused (3 tries). Review chat.' }));
+});
+
 it.each(['node', 'desktop'])('captures first-turn quota rejection in %s and waits for a fresh verified quota before recovering', async host => {
   Object.defineProperty(vscode.env, 'appHost', { configurable: true, value: host });
   recover(); start(); await flush();

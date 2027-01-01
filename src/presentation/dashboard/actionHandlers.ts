@@ -1,6 +1,8 @@
 import { checkSystemStartup } from '../../services/systemStartupCheck';
 import { clearModelCapacityTags } from '../../services/modelCapacitySwitch';
 import { ClaudeTurnCancelledError } from '../../services/claudeSessions';
+import { CodexAccountQuotaRejectedError } from '../../services/codexAppServerRpc';
+import { providerForWorkspaceModel } from '../../domain/dashboard/workspaceSessionProviders';
 import { saveCodexFallbackCatalog } from '../../services/codexFallbackCatalog';
 import { loadCodexModels, testCodexModel } from '../../services/codexSessionResume';
 import { apiAccountValidation, clearApiAccountSelection, importCurrentApiAccounts, isApiAccountId, listApiAccounts, removeApiAccount, selectApiAccount, setApiAccountEnabled, setApiAccountQueuePriority, refreshApiAccounts, saveValidatedApiAccount } from '../../services/apiAccounts';
@@ -114,7 +116,8 @@ import type {
   DashboardCliSessionSummary,
   DashboardClientMessage,
   DashboardHostMessage,
-  DashboardNotice
+  DashboardNotice,
+  DashboardSessionQuotaLimit
 } from "../../domain/dashboard/types";
 import type { CodexManagerAccountRecord, CodexManagerBackup } from "../../core/types";
 import type { DashboardLanguage } from "../../localization/languages";
@@ -159,7 +162,7 @@ import { runWithPersistentOperation } from "../../utils/persistentLog";
 import { DailyUsageUnavailableError } from "../../domain/dailyUsage";
 import { markOnboardingCompleted } from "../../services/onboarding";
 import { cancelCodexSessionAutoResume, withCodexSessionRecovery } from "../../services/codexSessionAutoResume";
-import { filterCliSessionsBySection } from "../../domain/codexSessionState";
+import { filterCliSessionsBySection, isCodexQuotaInterruption } from "../../domain/codexSessionState";
 import {
   clearTokenAutomationError,
   markTokenAutomationRefreshFailure,
@@ -340,7 +343,11 @@ async function executeDashboardActionMessageInTransport(
 
 function compactSessionActionResult(result: SessionActionResult): SessionActionResult {
   return { status: result.status, errorMessage: result.errorMessage,
-    payload: result.payload ? { cliSession: result.payload.cliSession, notice: result.payload.notice } : undefined };
+    payload: result.payload ? { cliSession: result.payload.cliSession, notice: result.payload.notice, sessionQuotaLimit: result.payload.sessionQuotaLimit } : undefined };
+}
+
+function isSessionQuotaError(message: string): boolean {
+  return isCodexQuotaInterruption(message) || /\b(?:you(?:'ve| have) )?hit your limit\b/i.test(message);
 }
 
 async function executeDashboardActionMessageCore(
@@ -413,6 +420,12 @@ async function executeDashboardActionMessageCore(
         : "failed";
     if (error instanceof WorkspaceTerminalCommandError) payload = { terminalResult: error.result };
     errorMessage = toFailureMessage(error);
+    if (status === 'failed' && ['startCodexCliSession', 'sendCodexCliSessionMessage'].includes(message.action) &&
+      (error instanceof CodexAccountQuotaRejectedError || isSessionQuotaError(errorMessage))) {
+      const { sessionId, model } = message.payload ?? {};
+      const current = sessionId ? await readCodexCliSessionSummary(sessionId, undefined, 'display', false).catch(() => undefined) : undefined;
+      payload = { sessionQuotaLimit: { sessionId, provider: model ? providerForWorkspaceModel(model) : current?.provider ?? 'codex', model: model ?? current?.model } };
+    }
     expected = error instanceof DailyUsageUnavailableError;
     if (!["viewLogs", "downloadLogs", "clearLogs"].includes(message.action))
       console[expected ? 'warn' : 'error'](`[codexManager] dashboard action failed: ${message.action}`, error);
@@ -1267,10 +1280,13 @@ async function runDashboardAction(
       const access = await setCodexSessionAccess(payload.sessionId, payload.sandboxMode, payload.autoApprove);
       return { cliSession: { ...session, access, sandboxMode: access.mode }, notice: { level: 'info' as const, message: session.provider === 'claude' ? session.status === 'running' ? 'Claude permission settings saved for the next turn. The active turn keeps its current permissions.' : 'Claude permission settings saved.' : payload.autoApprove === true ? 'Auto approval is active in Manager, including permission requests in the current turn. Access changes apply to the next turn.' : payload.autoApprove === false ? 'Auto approval is off for new permission requests. Responses already sent cannot be withdrawn.' : session.status === 'running' ? 'Access synced with Codex for the next turn. The active turn keeps its current permissions.' : 'Access synced with Codex.' } };
     }
-    case "respondCodexServerRequest":
+    case "respondCodexServerRequest": {
       if (!payload?.codexRequestId || !payload.codexDecision) throw new Error("Choose a Codex prompt response before continuing.");
+      const request = listPendingCodexAppServerPrompts().find(item => item.id === payload.codexRequestId);
       await respondCodexAppServerPrompt(payload.codexRequestId, payload.codexDecision, payload.codexAnswers);
-      return { notice: { level: "info" as const, message: payload.codexDecision === "approve" ? "Response sent to Codex." : "Codex request declined." } };
+      const provider = request?.provider === 'antigravity' ? 'Antigravity' : 'Codex';
+      return { notice: { level: "info" as const, message: payload.codexDecision === "approve" ? "Response sent to " + provider + "." : provider + " request declined." } };
+    }
     case "openCodexCliSession":
       return handleOpenCodexCliSession(payload?.sessionId, ctx.hostKind === "browser" && payload?.openInVsCode !== true);
     case "renameCodexCliSession":
@@ -2392,7 +2408,25 @@ async function handleGetCodexCliSessionMessages(sessionId: string | undefined, r
   if (resolveCodexHome() !== home) throw new Error("Conversation storage changed. Saved messages were kept. Refresh to retry.");
   // Lets a client without the live channel see and answer what is blocking the turn.
   const codexRequests = listPendingCodexAppServerPrompts().filter(request => request.threadId === sessionId);
-  return { cliSession, cliSessionMessages, cliSessionLive: getCodexSessionLiveState(sessionId), ...(codexRequests.length ? { codexRequests } : {}), notice: getCodexSessionReadNotice([cliSession]), ...(page ? { cliSessionHistory: { olderThan: page.olderThan, warnings: page.warnings } } : {}) };
+  const cliSessionLive = getCodexSessionLiveState(sessionId);
+  const provider = cliSession.provider ?? 'codex';
+  const latestPrompt = cliSessionMessages.map(message => message.role).lastIndexOf('user');
+  const latestPromptTime = Date.parse(cliSessionMessages[latestPrompt]?.timestamp ?? '');
+  const currentLive = cliSessionLive && !(latestPromptTime > cliSessionLive.updatedAt) &&
+    !(cliSession.runningSince && cliSession.runningSince > cliSessionLive.updatedAt) ? cliSessionLive : undefined;
+  const liveQuotaNotice = provider === 'claude' && currentLive && !['completed', 'cancelled'].includes(currentLive.status) &&
+    currentLive.messages.some(message => message.id.startsWith('claude-quota-') && isSessionQuotaError(message.text));
+  const liveQuotaFailure = currentLive?.status === 'failed' && isSessionQuotaError(currentLive.error ?? '');
+  const savedQuotaFailure = cliSession.status === 'idle' && (!currentLive || currentLive.status === 'failed') && !history?.before &&
+    cliSessionMessages.slice(latestPrompt + 1).some(message => message.kind === 'error' && message.status !== 'inProgress' && isSessionQuotaError(message.text));
+  const recovery = cliSession.quotaRecovery?.status;
+  const quotaPending = recovery === 'waiting' || recovery === 'switching' || recovery === 'starting';
+  let sessionQuotaLimit: DashboardSessionQuotaLimit | undefined;
+  if (quotaPending || liveQuotaNotice || liveQuotaFailure || cliSession.status !== 'running' &&
+    (cliSession.quotaLimited || cliSession.goal?.status === 'usage_limited' || savedQuotaFailure)) {
+    sessionQuotaLimit = { sessionId, provider, model: cliSession.model };
+  }
+  return { cliSession, cliSessionMessages, cliSessionLive, sessionQuotaLimit, ...(codexRequests.length ? { codexRequests } : {}), notice: getCodexSessionReadNotice([cliSession]), ...(page ? { cliSessionHistory: { olderThan: page.olderThan, warnings: page.warnings } } : {}) };
 }
 
 async function canonicalProjectPath(projectPath: string): Promise<string> {

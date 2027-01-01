@@ -45,6 +45,7 @@ export function registerQuotaRecoveryAutoResume(
   const observedFailures = new Set<string>();
   let quotaRefresh: { accountId?: string } | undefined, lastFailureAt = 0;
   let lastFailureAccountId: string | undefined;
+  let verifiedReplacementId: string | undefined;
   let selectionAccepted = false;
   let scheduledSelection: Promise<boolean> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -124,7 +125,7 @@ export function registerQuotaRecoveryAutoResume(
         key = `codexManager.quotaRecovery:${home}`;
       if (retryHome !== home) {
         if (retryHome !== undefined) {
-          interrupted.clear(); lastFailureAt = 0; lastFailureAccountId = undefined; selectionAccepted = false; scheduledSelection = undefined;
+          interrupted.clear(); lastFailureAt = 0; lastFailureAccountId = undefined; verifiedReplacementId = undefined; selectionAccepted = false; scheduledSelection = undefined;
           exhaustedAccountId = undefined;
         }
         retryHome = home; observedAccountId = undefined; resetRetry();
@@ -184,14 +185,17 @@ export function registerQuotaRecoveryAutoResume(
       // A replacement account must not inherit the failed account's retry delay.
       // This also covers a failure recorded after the active account had already
       // changed, when observedAccountId still points at that same replacement.
-      const replacementReady = Boolean(lastFailureAccountId && lastFailureAccountId !== active.id &&
+      const replacementReady = Boolean(lastFailureAccountId && lastFailureAccountId !== active.id && verifiedReplacementId !== active.id &&
         availability === "available" && !quotaRefresh && !active.resetCreditAttempt &&
         !needsWindowReloadForAccount(active.id) && fresh);
-      if (replacementReady && (attempts > 0 || retryAt > 0)) {
-        recordPersistentEvent("debug", "auto-resume", "Quota recovery delay cleared", {
-          reason: "replacement-account-ready", accountRef: toLogRef(active.id), previousDueAt: retryAt || undefined
-        });
-        resetRetry();
+      if (replacementReady) {
+        verifiedReplacementId = active.id;
+        if (attempts > 0 || retryAt > 0) {
+          recordPersistentEvent("debug", "auto-resume", "Quota recovery delay cleared", {
+            reason: "replacement-account-ready", accountRef: toLogRef(active.id), previousDueAt: retryAt || undefined
+          });
+          resetRetry();
+        }
         selectionAccepted = true;
       }
       if (Date.now() < retryAt && !switched && !replacementReady) return;
@@ -387,6 +391,7 @@ export function registerQuotaRecoveryAutoResume(
     if (isAutoResumeAvailable()) interrupted.add(message.state.sessionId);
     // A turn can fail after recovery has already acknowledged its start.
     lastFailureAt = Date.now();
+    verifiedReplacementId = undefined;
     selectionAccepted = false;
     lastFailureAccountId = readRecordedSessionAccount(message.state.streamId) ?? observedAccountId;
     recordPersistentEvent("debug", "auto-resume", "Turn rejection triggered quota recovery", {

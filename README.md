@@ -108,6 +108,8 @@ Start a read-only worker, then wait for its answer:
 {"tool": "manager_session", "arguments": {"operation": "wait", "sessionId": "<cliSession.id>"}}
 ```
 
+When a session reaches a usage limit, `manager_session` returns `quotaLimit` and `finished: false`. Tell the user which session and model are affected and whether recovery is underway. `quotaLimit.availability` reports the combined availability of other enabled accounts in the same provider lane. It says whether another account has quota now or is expected back by `availableAt`, in Unix seconds. Never present the rejected account's own reset as shared availability. Keep the session ID so you can check the same work again. Let the user decide whether to wait or change the model, account, or recovery settings.
+
 `sandboxMode` is `read-only`, `workspace-write` or `danger-full-access`. It applies to every later turn. Without it the child has full access to this PC. `wait` returns `finished: false` when its time runs out; call it again to keep waiting.
 
 On Windows, Codex runs `read-only` and `workspace-write` commands through its own sandbox. If they fail with `CreateProcessWithLogonW failed: 1385`, Windows policy is blocking the sandbox account. As an administrator, open `secpol.msc`, then **Local Policies > User Rights Assignment**. Make sure **Allow log on locally** includes `Users`, and **Deny log on locally** does not list `CodexSandboxOffline`, `CodexSandboxOnline`, `CodexSandboxUsers` or `Users`.

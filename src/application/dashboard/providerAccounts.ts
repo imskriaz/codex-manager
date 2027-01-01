@@ -24,9 +24,10 @@ function viewModel(provider: NativeProvider, state: ProviderAccountState, accoun
     healthKind: signedOut ? 'reauthorize' : account.error ? 'refresh_failed' : exhausted ? 'quota' : 'healthy',
     healthLabel: signedOut ? 'Sign in again' : account.error ? 'Check failed' : exhausted ? 'Quota exhausted' : current ? 'Signed in on this PC' : 'Login saved',
     healthMessage: signedOut ? `Sign in to ${account.email} again to use it.` : account.error, dismissedHealth: false, lastQuotaAt: account.quota?.checkedAt,
-    metrics: (account.quota?.limits ?? []).filter(limit => limit.usedPercent !== undefined || metricLabels[limit.kind] && limit.kind !== 'usage').map(limit => ({
+    metrics: (account.quota?.limits ?? []).filter(limit => limit.usedPercent !== undefined || limit.status === 'rejected' || metricLabels[limit.kind] && limit.kind !== 'usage').map(limit => ({
       key: metricKeys[limit.kind] ?? limit.kind, label: metricLabels[limit.kind] ?? limit.kind.replace(/^seven_day_/, 'Weekly ').replace(/_/g, ' '),
-      percentage: limit.usedPercent === undefined || limit.resetsAt && limit.resetsAt * 1000 <= now ? undefined : Math.max(0, 100 - limit.usedPercent), resetAt: limit.resetsAt, visible: true }))
+      percentage: limit.resetsAt && limit.resetsAt * 1000 <= now ? undefined :
+        limit.status === 'rejected' ? 0 : limit.usedPercent === undefined ? undefined : Math.max(0, 100 - limit.usedPercent), resetAt: limit.resetsAt, visible: true }))
   };
 }
 

@@ -712,9 +712,10 @@ async function readCodexCliSessionSummaryNative(
     status: nativeRunning === true ? "running" as const : nativeRunning === false ? "idle" as const : "unknown" as const,
     statusError: nativeRunning === undefined ? "The official Codex runtime is unavailable. Saved recovery was retained." : undefined
   } : undefined;
-  if (requireNativeRuntime === "display" && runtimeStatus?.status === "running" && !archived && transcriptPath) {
-    const turnState = await readRecentTranscriptTurnState(transcriptPath, true);
-    if (nativeRunning === undefined && !ownsSessionTurn(codexHome, sessionId) &&
+  if (requireNativeRuntime === "display" && !archived && transcriptPath) {
+    const turnState = runtimeStatus?.status === "running" ? await readRecentTranscriptTurnState(transcriptPath, true) :
+      await readRecentTranscriptTurnState(transcriptPath).catch(() => undefined);
+    if (runtimeStatus?.status === "running" && nativeRunning === undefined && !ownsSessionTurn(codexHome, sessionId) &&
       (turnState === "terminal" || turnState === "stopped" || turnState === "failed" || turnState === "quota-paused")) {
       runtimeStatus.status = "idle";
     }
@@ -954,6 +955,7 @@ async function toCliSessionSummary(
     runningSince,
     steerTurnId: running ? steerableSessionTurn(codexHome, entry.id) : undefined,
     interrupted: turnState && turnState !== "unknown" ? !running && (["active", "failed", "quota-paused"].includes(turnState) || turnMetadata?.cancelled === true) : undefined,
+    quotaLimited: !running && turnState === "quota-paused" ? true : undefined,
     stopped: !running && (turnState === 'stopped' || turnMetadata?.cancelled === true),
     updatedAt,
     ...state,

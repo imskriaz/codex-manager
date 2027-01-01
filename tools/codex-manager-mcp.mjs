@@ -314,7 +314,7 @@ const tools = [
   },
   {
     name: "manager_session",
-    description: "Follow one Codex, Claude or Antigravity session. list/models discover, read/wait inspect, start/send/steer/stop/respond act, and the rest manage it. Verify state and report to the MCP caller before cleanup. Delete only this MCP client's sessions when no longer needed or referenced, including incomplete tasks. Other deletions require confirmed:true after user approval. Active or locked turns must settle first.",
+    description: "Follow one Codex, Claude or Antigravity session. list/models discover, read/wait inspect, start/send/steer/stop/respond act, and the rest manage it. Report quota limits to the user promptly with the affected model, session ID, recovery state and any known reset time. Ask the user before changing the model, account or recovery settings. Verify state before cleanup. Delete only this MCP client's sessions when no longer needed or referenced, including incomplete tasks. Other deletions require confirmed:true after user approval. Active or locked turns must settle first.",
     inputSchema: {
       type: "object",
       required: ["operation"],
@@ -343,7 +343,7 @@ const tools = [
   },
   {
     name: "delegate_to_antigravity",
-    description: "Start an Antigravity child session for a focused subtask and return its session identity. The model may be Gemini Hydrogen or Gemini Helium, for example antigravity/gemini-4-hydrogen-medium or antigravity/gemini-helium-medium.",
+    description: "Start an Antigravity child session and return its session identity. Set autoApprove false to receive review requests in Manager and in manager_session read/wait. A user can review the dashboard link or authorize a response by request ID.",
     inputSchema: {
       type: "object",
       required: ["projectPath", "prompt"],
@@ -353,6 +353,7 @@ const tools = [
         model: { type: "string" },
         reasoningEffort: { type: "string" },
         sandboxMode: { type: "string", enum: sandboxModes },
+        autoApprove: { type: "boolean", description: "Set false for interactive review in Manager and MCP." },
         parentSessionId: { type: "string", description: "Accepted for compatibility. The child is an independent session and is not linked to a parent." }
       },
       additionalProperties: false
@@ -398,22 +399,43 @@ const delay = (ms, signal) => new Promise((resolve, reject) => {
   const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, ms);
   if (signal.aborted) abort(); else signal.addEventListener('abort', abort, { once: true });
 });
-async function run(name, payload, signal) {
+async function run(name, payload, signal, returnQuotaFailure = false) {
   const response = await action({ action: name, payload: Object.fromEntries(Object.entries(payload).filter(([, value]) => value !== undefined)) }, signal);
   const result = JSON.parse(response.content[0].text);
-  if (response.isError) throw new Error(result.error || result.payload?.notice?.message || `The session action ${result.status}.`);
+  if (response.isError) {
+    const error = result.error || result.payload?.notice?.message || `The session action ${result.status}.`;
+    if (returnQuotaFailure && result.payload?.sessionQuotaLimit) return { ...result.payload, quotaError: error };
+    throw new Error(error);
+  }
   return result.payload ?? {};
 }
 function compactSession(session) {
-  const { id, title, provider, model, reasoningEffort, status, projectPath, updatedAt, steerTurnId, access, sandboxMode, archived, deviceId, statusError, interrupted, goal } = session;
+  const { id, title, provider, model, reasoningEffort, status, projectPath, updatedAt, steerTurnId, access, sandboxMode, archived, deviceId, statusError, interrupted, goal, quotaRecovery, autoResumeEnabled } = session;
   return { id, title, provider: provider ?? 'codex', model, reasoningEffort, status, projectPath, updatedAt, sandboxMode: access?.mode ?? sandboxMode, approvalPolicy: access?.approvalPolicy,
-    ...(steerTurnId ? { steerTurnId } : {}), ...(archived ? { archived } : {}), ...(deviceId ? { deviceId } : {}), ...(statusError ? { statusError } : {}), ...(interrupted ? { interrupted } : {}), ...(goal ? { goalStatus: goal.status } : {}) };
+    ...(steerTurnId ? { steerTurnId } : {}), ...(archived ? { archived } : {}), ...(deviceId ? { deviceId } : {}), ...(statusError ? { statusError } : {}), ...(interrupted ? { interrupted } : {}), ...(goal ? { goalStatus: goal.status } : {}), quotaRecovery, autoResumeEnabled };
+}
+function quotaBlocked(state, limit) {
+  const recoveryStatus = state.session?.quotaRecovery?.status ?? 'unreported';
+  const trackingRecovery = ['waiting', 'switching', 'starting', 'accepted'].includes(recoveryStatus);
+  const { result: partialResult, error, messages, ...pending } = state;
+  const availability = limit.availability;
+  const availableBy = new Date((availability?.availableAt ?? NaN) * 1000);
+  const nextAccount = availability?.status === 'available' ? 'An eligible account in the same lane reports quota available now. ' :
+    Number.isFinite(availableBy.getTime()) ? `Expected available by ${availableBy.toISOString()} in the same account lane. ` :
+      'The next account reset time is currently unknown. ';
+  return { ...pending, finished: false, ...(error ? { error: 'Provider usage limit reached.' } : {}),
+    ...(messages ? { messages: messages.filter(message => message.kind !== 'error') } : {}),
+    ...(partialResult ? { partialResult } : {}), quotaLimit: { ...limit, recoveryStatus },
+      next: 'Tell the user the usage limit was reached, with the affected model, session ID, recovery status and the combined availability of other enabled accounts in the same provider lane. ' + nextAccount +
+      (trackingRecovery ? 'Manager is handling recovery. Check the same session before sending again. ' : 'Check available models or accounts if the user wants to continue sooner. ') +
+      'Let the user decide whether to wait or change the model, account or recovery settings.' };
 }
 async function readSession(sessionId, count, signal) {
   const payload = await run('getCodexCliSessionMessages', { sessionId }, signal);
   if (payload.cliSessionDeleted) throw new Error('This session was deleted.');
-  const live = payload.cliSessionLive;
   const messages = [...(payload.cliSessionMessages ?? [])];
+  const latestSavedPromptAt = Date.parse(messages.findLast(message => message.role === 'user')?.timestamp ?? '');
+  const live = latestSavedPromptAt > payload.cliSessionLive?.updatedAt ? undefined : payload.cliSessionLive;
   // The saved and live copies of a prompt or command carry different IDs. Match prompts by turn and text, and
   // once the live answer is saved, the saved turn is complete and its order is kept.
   const last = live?.messages?.findLast(message => message.role === 'assistant');
@@ -427,10 +449,13 @@ async function readSession(sessionId, count, signal) {
   const result = turn.findLast(message => message.role === 'assistant' && (message.kind ?? 'message') === 'message' && message.text)?.text;
   const error = live?.error ?? turn.findLast(message => message.kind === 'error')?.text;
   const requests = payload.codexRequests ?? [];
+  const antigravityRequest = requests.some(request => request.provider === 'antigravity');
   // Live progress can start a moment before the saved status changes.
   const active = ['starting', 'running'].includes(live?.status) && Date.now() - live.updatedAt < 120_000;
-  return { session: compactSession(payload.cliSession), finished: payload.cliSession.status === 'idle' && !active, ...(result ? { result } : {}), ...(error ? { error } : {}), ...(requests.length ? { requests } : {}),
+  const state = { session: compactSession(payload.cliSession), finished: payload.cliSession.status === 'idle' && !active && !requests.length, ...(result ? { result } : {}), ...(error ? { error } : {}), ...(requests.length ? { requests } : {}),
+    ...(antigravityRequest ? { reviewUrl: new URL('/workspace/' + encodeURIComponent(sessionId), base).href, next: 'Show the request to the user. They can answer in Manager or authorize manager_session respond with this request ID.' } : {}),
     ...(count ? { messages: messages.slice(-count).map(({ role, kind, text, title, command, status, exitCode, output, result: saved }) => ({ role, kind, text: text?.slice(0, 8000), title, command, status, exitCode, output: (output ?? saved)?.slice(0, 2000) })) } : {}) };
+  return payload.sessionQuotaLimit ? quotaBlocked(state, payload.sessionQuotaLimit) : state;
 }
 async function waitForSession(sessionId, seconds, count, signal) {
   const deadline = Date.now() + seconds * 1000;
@@ -440,7 +465,7 @@ async function waitForSession(sessionId, seconds, count, signal) {
     // Status can settle a moment before the final message is saved, so confirm an empty finish once.
     const expired = Date.now() >= deadline;
     if (!state.finished) idle = 0;
-    if (state.requests || state.finished && (state.result || state.error)) return state;
+    if (state.quotaLimit || state.requests || state.finished && (state.result || state.error)) return state;
     if (state.finished && (++idle > 2 || expired)) return { ...state, next: 'The session is idle and no assistant response was recorded for the latest request. Inspect this session before sending again.' };
     if (expired) return { ...state, next: 'The wait window ended before the turn settled. Call wait again with the same session ID before resending.' };
     await delay(Math.min(1500, Math.max(50, deadline - Date.now())), signal);
@@ -476,17 +501,28 @@ async function session(args, signal) {
   if (operation === 'read') return content(await readSession(sessionId, messages, signal));
   if (operation === 'wait') return content(await waitForSession(sessionId, waitSeconds ?? 45, messages, signal));
   if (operation === 'start') {
-    const payload = await run('startCodexCliSession', { projectPath, text, model, reasoningEffort, sandboxMode, autoApprove }, signal);
+    const payload = await run('startCodexCliSession', { projectPath, text, model, reasoningEffort, sandboxMode, autoApprove }, signal, true);
+    if (payload.sessionQuotaLimit) return content(quotaBlocked({ error: payload.quotaError }, payload.sessionQuotaLimit));
     const started = payload.cliSession;
     if (!started?.id) throw new Error('The session started without returning its ID. List sessions before retrying.');
     return content(waitSeconds ? await waitForSession(started.id, waitSeconds, messages, signal) : { session: compactSession(started), finished: false, next: 'Call manager_session wait with this session ID.' });
   }
   if (operation === 'send') {
-    const work = run('sendCodexCliSessionMessage', { sessionId, text, model, reasoningEffort, sandboxMode }, signal);
+    const work = run('sendCodexCliSessionMessage', { sessionId, text, model, reasoningEffort, sandboxMode }, signal, true);
     // The host finishes the turn even when this call returns first.
     const pending = Symbol('pending');
     const first = await Promise.race([work, delay((waitSeconds ?? 45) * 1000, signal).then(() => pending)]);
-    if (first === pending) { work.catch(() => undefined); return content({ ...await readSession(sessionId, messages, signal), finished: false, next: 'Still working. Call manager_session wait.' }); }
+    if (first === pending) {
+      work.catch(() => undefined);
+      const state = await readSession(sessionId, messages, signal);
+      return content(state.quotaLimit || state.requests ? state : { ...state, finished: false, next: 'Still working. Call manager_session wait.' });
+    }
+    if (first.sessionQuotaLimit) {
+      const state = await readSession(sessionId, messages, signal).catch(error => { signal.throwIfAborted(); return { statusError: error.message }; });
+      if (state.quotaLimit?.provider === first.sessionQuotaLimit.provider &&
+        (!first.sessionQuotaLimit.model || state.quotaLimit.model === first.sessionQuotaLimit.model)) return content(state);
+      return content(quotaBlocked({ session: state.session, statusError: state.statusError, error: first.quotaError }, first.sessionQuotaLimit));
+    }
     return content(await readSession(sessionId, messages, signal));
   }
   if (operation === 'steer') {
@@ -547,8 +583,10 @@ async function tool(name, args, signal) {
     return action({ action: 'startCodexCliSession', payload: { ...payload, model: model.startsWith('claude-code/') ? model : `claude-code/${model}` } }, signal);
   }
   if (name === "delegate_to_antigravity") {
-    const payload = delegation(name, args);
-    return action({ action: 'startCodexCliSession', payload: { ...payload, model: payload.model ?? 'antigravity/gemini-4-hydrogen-medium' } }, signal);
+    const { autoApprove, ...input } = args;
+    if (autoApprove !== undefined && typeof autoApprove !== 'boolean') throw new Error('autoApprove must be true or false.');
+    const payload = delegation(name, input);
+    return action({ action: 'startCodexCliSession', payload: { ...payload, autoApprove, model: payload.model ?? 'antigravity/gemini-4-hydrogen-medium' } }, signal);
   }
   if (name === "manager_session_artifact") {
     if (!localTransport) throw new Error("Session artifacts require local Codex Manager MCP.");
@@ -685,7 +723,7 @@ async function handle(message, signal) {
       capabilities: { tools: {} },
       serverInfo: { name: "codex-manager", version: manifest.version },
       instructions: [
-        'Read AGENTS.md. Set sandboxMode. Reuse one session ID. Steer while active, send when idle. At quota limits, wait for Auto Switch and check the same session. A quota pause or wait timeout is pending. If resume fails, report the session ID and verified reason so it can be resumed.',
+        'Read AGENTS.md. Set sandboxMode. Reuse one session ID. Report a quota limit to the user promptly with the session ID, affected model, recovery state and the combined availability of other enabled accounts in the same provider lane. Never present the rejected account\'s own reset as shared availability. Let the user decide whether to wait or change the model, account or recovery settings. Follow existing automatic recovery on the same session. A quota pause or wait timeout is pending. If resume fails, report the session ID and verified reason.',
         'Parallelize inside that session with disjoint files. The lead integrates, verifies and releases. Helpers never commit, push, publish, build or restart live.',
         'Verify state and report to the MCP caller. Delete only your MCP sessions when no longer needed or referenced, including incomplete tasks. Never stop/delete others’ sessions. Ask before other destructive work, publishing, spending reset credits, or account changes.',
         'Use manager_schema before manager_action. Local MCP needs no API token.'

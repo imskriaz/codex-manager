@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -32,15 +32,40 @@ const accountId = email => 'claude:' + createHash('sha256').update(JSON.stringif
 const [saved, active] = ['saved@example.test', 'active@example.test'];
 await writeFile(path.join(profile, '.credentials.json'), JSON.stringify({ ...login(active), mcpOAuth: { keep: true } }));
 await writeFile(path.join(profile, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, keep: true, oauthAccount: identity(active) }));
-// A stand-in CLI keeps the invented logins off the network; the real one would reject them and sign the profile out.
+// Stand-in CLIs keep native discovery from opening a provider connection or writing to the fixtures.
 const claudeCli = path.join(root, 'claude.js'); await writeFile(claudeCli, 'process.exit(1);');
+const codexCli = path.join(root, 'codex.js');
+await writeFile(codexCli, `
+  if (process.argv.includes('--version')) { console.log('codex-cli 0.0.1'); process.exit(0); }
+  require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+    const request = JSON.parse(line);
+    if (request.id === undefined) return;
+    const result = request.method === 'skills/list' ? { data: request.params.cwds.map(cwd => ({ cwd, skills: [] })) } : { data: [] };
+    console.log(JSON.stringify({ id: request.id, result }));
+  });
+`);
 const { updateProviderAccount, saveProviderAccountSecret } = require('../out/storage/sqliteProviderAccounts.js');
 updateProviderAccount(store, 'claude', accountId(saved), () => ({ email: saved, enabled: true, queuePriority: false, createdAt: 1, updatedAt: 1 }));
 saveProviderAccountSecret(store, { provider: 'claude', id: accountId(saved) }, JSON.stringify({ claudeAiOauth: login(saved).claudeAiOauth, oauthAccount: identity(saved) }));
+const quotaSessionId = randomUUID(), quotaModel = 'test-model';
+const rolloutRecord = (type, payload) => JSON.stringify({ timestamp: new Date().toISOString(), type, payload }) + '\n';
+const turnEvent = (type, turn_id, extra) => rolloutRecord('event_msg', { type, turn_id, ...extra });
+const turnMessage = (role, text) => rolloutRecord('response_item', { type: 'message', role, content: [{ type: role === 'user' ? 'input_text' : 'output_text', text }] });
+await mkdir(path.join(root, 'sessions'));
+const quotaFile = path.join(root, 'sessions', `rollout-${quotaSessionId}.jsonl`);
+await writeFile(path.join(root, 'session_index.jsonl'), JSON.stringify({ id: quotaSessionId, thread_name: 'Quota check', updated_at: new Date().toISOString() }) + '\n');
+await writeFile(quotaFile, rolloutRecord('session_meta', { id: quotaSessionId, cwd: project, source: 'vscode' }) +
+  turnEvent('task_started', 'quota') + rolloutRecord('turn_context', { model: quotaModel }) + turnMessage('user', 'Complete the work') +
+  turnEvent('task_failed', 'quota', { error: { codex_error_info: 'usage_limit_reached', message: 'Provider refused the turn' } }));
+const { saveSessionLive } = require('../out/storage/sqliteSessions.js');
+const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+saveSessionLive(store, root, { sessionId: quotaSessionId, streamId: randomUUID(), sequence: 1, turnId: 'quota', status: 'failed', updatedAt: Date.now(),
+  messages: [], error: 'Usage limit reached', rateLimits: { primary: { usedPercent: 100, resetsAt } } });
 store.close?.();
 const reservation = createServer(); await new Promise(resolve => reservation.listen(0, '127.0.0.1', resolve));
 const port = reservation.address().port; await new Promise(resolve => reservation.close(resolve));
-const environment = { ...process.env, CODEX_HOME: root, CLAUDE_CONFIG_DIR: profile, CLAUDE_CLI_PATH: claudeCli, CODEX_MANAGER_PORT: String(port), CODEX_MANAGER_WORKSPACE_STORAGE: root };
+const environment = { ...process.env, CODEX_HOME: root, CODEX_CLI_PATH: codexCli, CLAUDE_CONFIG_DIR: profile, CLAUDE_CLI_PATH: claudeCli,
+  CODEX_MANAGER_PORT: String(port), CODEX_MANAGER_WORKSPACE_STORAGE: root };
 let hostLog = '';
 const host = spawn(process.execPath, [path.join(repository, 'tools', 'start-node.cjs')], { cwd: project, env: environment, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
 for (const stream of [host.stdout, host.stderr]) stream.on('data', chunk => { hostLog = (hostLog + chunk).slice(-8000); });
@@ -76,6 +101,7 @@ try {
     try { await call('manager_schema', { action: 'refreshView' }); break; }
     catch (error) { if (host.exitCode !== null || Date.now() > deadline) throw new Error(`The disposable host did not start: ${error.message}\n${hostLog}`); await new Promise(resolve => setTimeout(resolve, 250)); }
   }
+  await call('manager_setting', { key: 'persistentLoggingEnabled', value: true });
   await check('schema, state and settings', async () => {
     const overview = await call('manager_schema');
     assert.equal(overview.other, undefined, 'Every host action is described');
@@ -155,11 +181,28 @@ try {
   await check('sessions: models, list and clear refusals', async () => {
     const id = randomUUID();
     assert.ok(Array.isArray((await call('manager_session', { operation: 'models' })).models));
-    assert.deepEqual((await call('manager_session', { operation: 'list' })).sessions.filter(row => row.provider === 'codex'), []);
-    for (const operation of ['read', 'stop', 'fork', 'archive']) await refuses(call('manager_session', { operation, sessionId: id }), /session|conversation|turn/i);
+    assert.deepEqual((await call('manager_session', { operation: 'list' })).sessions.filter(row => row.provider === 'codex').map(row => row.id), [quotaSessionId]);
+    for (const operation of ['read', 'stop', 'fork', 'archive']) await refuses(call('manager_session', { operation, sessionId: id }), /session|conversation|turn|saved messages/i);
     await refuses(call('manager_session', { operation: 'start', projectPath: path.join(root, 'missing'), text: 'Hi', sandboxMode: 'read-only' }), /project|folder/i);
     await refuses(call('delegate_to_codex', { projectPath: project, prompt: 'Hi', reasoningEffort: 'extreme' }), /effort|reasoning/i);
     await refuses(act('respondCodexServerRequest', { codexRequestId: id, codexDecision: 'approve' }), /request|prompt|answer/i);
+  });
+  await check('sessions: saved quota pause and resumed work through MCP', async () => {
+    const checkSession = operation => call('manager_session', { operation, sessionId: quotaSessionId, ...(operation === 'wait' ? { waitSeconds: 0 } : {}) });
+    for (const operation of ['read', 'wait']) {
+      const state = await checkSession(operation);
+      assert.deepEqual(state.quotaLimit, { sessionId: quotaSessionId, provider: 'codex', model: quotaModel,
+        recoveryStatus: 'unreported', availability: { status: 'checking' } });
+      assert.equal(state.finished, false);
+      assert.match(state.next, /Let the user decide/);
+    }
+    await appendFile(quotaFile, turnEvent('task_started', 'resume') + turnMessage('user', 'Continue the work') +
+      turnMessage('assistant', 'Work completed') + turnEvent('task_complete', 'resume'));
+    const resumed = await checkSession('wait');
+    assert.equal(resumed.quotaLimit, undefined);
+    assert.equal(resumed.error, undefined);
+    assert.equal(resumed.finished, true);
+    assert.equal(resumed.result, 'Work completed');
   });
   await check('coordination, workspace, browser and artifacts', async () => {
     for (const [tool, args] of [['manager_coordination', { request: { operation: 'list' } }], ['manager_workspace', { request: { operation: 'list' } }], ['manager_browser', { request: { operation: 'list' } }]]) await call(tool, inProject(args));
@@ -216,7 +259,19 @@ try {
     await act('checkSystemStartup');
     assert.ok(await act('manageWorkspaceRuntime', { runtimeRequest: { provider: 'codex', operation: 'check' } }));
     await act('listApiTokens');
-    await act('getCodexSkills', inProject());
+    // The disposable CLI only supplies the session protocol needed by this check.
+    // Skill discovery is covered by the live Codex runtime checks.
+  });
+  await check('system log: record findings, clear prior entries and keep logging enabled', async () => {
+    const readLogs = async () => JSON.parse((await act('viewLogs')).logDownload.text).records;
+    const records = await readLogs();
+    assert.ok(records.length > 0, 'The disposable host recorded diagnostics');
+    const relevant = records.filter(record => /session|quota/i.test(`${record.scope} ${record.message}`));
+    console.log(`System log before clear: ${records.length} entries, ${relevant.length} related to sessions or quota.`);
+    assert.equal((await act('clearLogs')).notice.message, 'System log cleared.');
+    const previous = new Set(records.map(({ timestamp, scope, message }) => JSON.stringify([timestamp, scope, message])));
+    assert.ok((await readLogs()).every(({ timestamp, scope, message }) => !previous.has(JSON.stringify([timestamp, scope, message]))));
+    assert.equal((await call('manager_state')).settings.persistentLoggingEnabled, true);
   });
 } finally {
   client.kill();

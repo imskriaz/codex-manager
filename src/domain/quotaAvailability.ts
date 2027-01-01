@@ -1,4 +1,4 @@
-import type { DashboardAccountViewModel } from './dashboard/types';
+import type { DashboardAccountViewModel, WorkspaceSessionProvider } from './dashboard/types';
 import { formatResetRelativeTime } from '../utils/resetTime';
 
 export interface QuotaAvailability {
@@ -7,12 +7,12 @@ export interface QuotaAvailability {
   availableAt?: number;
 }
 
-export function quotaAvailability(accounts: DashboardAccountViewModel[], now = Date.now()): QuotaAvailability {
+export function quotaAvailability(accounts: DashboardAccountViewModel[], now = Date.now(), blockingKeys = ['hourly', 'weekly']): QuotaAvailability {
   const eligible = accounts.filter(account => account.enabled && (!account.runningDeviceName || account.runningOnThisDevice));
   const candidates = eligible.map<QuotaAvailability>(account => {
     if (account.hasQuotaError || account.hasPendingResetCreditAttempt) return { status: 'checking' };
     // Monthly limits occupy the weekly slot; review/model-specific limits do not block ordinary chat.
-    const windows = account.metrics.filter(metric => metric.visible && ['hourly', 'weekly'].includes(metric.key));
+    const windows = account.metrics.filter(metric => metric.visible && blockingKeys.includes(metric.key));
     if (!windows.length) return { status: account.creditsUnlimited || (account.creditsBalance ?? 0) > 0 ? 'available' : 'checking' };
     const blocked = windows.filter(metric => metric.percentage === 0);
     if (!blocked.length) return { status: windows.every(metric => typeof metric.percentage === 'number' && Number.isFinite(metric.percentage) && metric.percentage > 0 && metric.percentage <= 100) ? 'available' : 'checking' };
@@ -23,6 +23,24 @@ export function quotaAvailability(accounts: DashboardAccountViewModel[], now = D
   if (candidates.some(candidate => candidate.status === 'available')) return { status: 'available' };
   if (!candidates.length || candidates.some(candidate => candidate.status === 'checking')) return { status: 'checking' };
   return { status: 'offline', availableAt: candidates.every(candidate => candidate.availableAt !== undefined) ? Math.min(...candidates.map(candidate => candidate.availableAt!)) : undefined };
+}
+
+/** Estimate return time for the account lane of a session that has hit a limit. */
+export function sessionQuotaAvailability(accounts: DashboardAccountViewModel[], provider: WorkspaceSessionProvider, model?: string, now = Date.now()): QuotaAvailability {
+  const lane = accounts.filter(account => (account.provider ?? 'codex') === provider && account.enabled);
+  if (lane.some(account => account.authMode === 'apiKey' && account.isActive)) return { status: 'checking' };
+  const keys = ['hourly', 'weekly'];
+  if (provider !== 'codex') keys.push('usage');
+  const claudeFamily = provider === 'claude' ? model?.match(/(?:^|[/-])(sonnet|opus)(?:$|[-.:])/)?.[1] : undefined;
+  if (claudeFamily) keys.push(`seven_day_${claudeFamily}`);
+  // The rejected account's own reset is deliberately excluded. This is a shared
+  // next-account estimate, so only other enabled accounts contribute.
+  const candidates = lane.filter(account => !account.isActive && account.authMode !== 'apiKey' && account.healthKind !== 'reauthorize' && account.healthKind !== 'disabled');
+  const availability = quotaAvailability(candidates, now, keys);
+  if (availability.status === 'available' || availability.availableAt !== undefined) return availability;
+  // An unverified account might reset sooner, but a verified account still gives an expected return time.
+  const known = candidates.flatMap(account => quotaAvailability([account], now, keys).availableAt ?? []);
+  return known.length ? { status: 'offline', availableAt: Math.min(...known) } : availability;
 }
 
 export function quotaOfflineMessage(availability: QuotaAvailability, now = Date.now()): string {

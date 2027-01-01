@@ -1,4 +1,11 @@
 # Changelog
+## 5.0.8
+- Render Antigravity tool calls, subagents, checkpoints, errors, and structured results as session activity and formatted answers.
+- Route Antigravity approvals and question forms through the shared Manager request flow, with dashboard links and replies from MCP clients.
+- Return session quota limits promptly to MCP callers with the affected model, recovery status, and combined availability from other enabled accounts in the same provider lane. Keep interrupted work pending while the user decides how to proceed.
+- Avoid presenting the rejected account's own reset as shared availability.
+- Retain the recovery retry budget after verifying a replacement account so failed sessions pause after three attempts.
+
 ## 5.0.7
 - Keep Claude and Antigravity models visible across dashboard and MCP model catalogues. Starting a turn still validates provider sign-in, permissions, and quota.
 - Show session permissions in the Information panel and initialize new Antigravity sessions with their selected access mode.

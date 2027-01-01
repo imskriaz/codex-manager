@@ -5,6 +5,7 @@ import { readCodexCliSessionSummary } from './codexSessionResume';
 import { resolveWorkspaceProjectPathAsync } from './workspaceTools';
 import { projectTaskKey } from './projectTasks';
 import { waitWithin } from '../utils/concurrency';
+import { listPendingCodexAppServerPrompts } from './codexAppServerPrompts';
 
 import { PROJECT_API_ACTIONS, apiTokenProjects } from '../domain/dashboard/apiActions';
 export { PROJECT_API_ACTIONS } from '../domain/dashboard/apiActions';
@@ -31,6 +32,12 @@ export async function authorizeApiMessage(token: DashboardApiToken, message: Das
   if (!PROJECT_API_ACTIONS.has(message.action) || target && target !== 'local' && target !== localDeviceId || message.accountId) throw new ApiPermissionError(`Operation ${message.action} is outside this token project scope. Account operations such as refreshAll require an all-project token.`);
   const requestedProject = message.payload?.projectPath ?? (projects.length === 1 ? projects[0] : undefined);
   let sessionProject: string | undefined;
+  if (message.action === 'respondCodexServerRequest') {
+    const requestId = message.payload?.codexRequestId;
+    const request = listPendingCodexAppServerPrompts().find(item => item.id === requestId);
+    if (!request) throw new ApiPermissionError('This request is unavailable. Read the session before responding.');
+    message = { ...message, payload: { ...message.payload, sessionId: request.threadId } };
+  }
   if (message.action === 'resumeCodexSessions' && !message.payload?.sessionId) throw new ApiPermissionError('Choose one session inside this token project. Bulk recovery requires an all-project token.');
   if (message.payload?.sessionId) {
     const session = await waitWithin(readCodexCliSessionSummary(message.payload.sessionId), 5000, 'Session ownership could not be verified. Retry when connected.');
@@ -66,7 +73,12 @@ export function scopeApiResults(token: DashboardApiToken, messages: DashboardHos
       if (input[key] !== undefined) Object.assign(payload, { [key]: input[key] });
     }
     if (input.cliSessions) payload.cliSessions = input.cliSessions.filter(owns);
-    if (owns(input.cliSession)) { payload.cliSession = input.cliSession; payload.cliSessionHistory = input.cliSessionHistory; }
+    if (owns(input.cliSession)) {
+      payload.cliSession = input.cliSession;
+      payload.cliSessionHistory = input.cliSessionHistory;
+      payload.codexRequests = input.codexRequests?.filter(request => request.threadId === input.cliSession?.id);
+    }
+    if (input.sessionQuotaLimit && (!input.sessionQuotaLimit.sessionId || owns(input.cliSession))) payload.sessionQuotaLimit = input.sessionQuotaLimit;
     if (owns(input.cliSubAgentSession)) { payload.cliSubAgentSession = input.cliSubAgentSession; payload.cliSubAgentMessages = input.cliSubAgentMessages; }
     if (input.cliComposerConfig) payload.cliComposerConfig = { ...input.cliComposerConfig, projects: input.cliComposerConfig.projects?.filter(project => owns({ projectPath: project.path })), hiddenProjectPaths: input.cliComposerConfig.hiddenProjectPaths?.filter(projectPath => owns({ projectPath })) };
     return { ...message, payload };

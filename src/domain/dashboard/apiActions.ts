@@ -9,7 +9,7 @@ export const PROJECT_API_ACTIONS = new Set<DashboardActionName>([
   'coordinateCodexSessions','workspacePanel','workspaceBrowser','workspaceTerminal','listWorkspaceTerminals','createWorkspaceTerminal',
   'getProjectBoard','getProjectTaskDetails','saveProjectTask','deleteProjectTask','addProjectComment','startProjectTask','startProjectSubtask','moveProjectTask','resetProjectTaskStart','shareProjectBoard','revokeProjectShares',
   'getCodexSkills','startCodexCliSession','listCodexCliSessions','getCodexSubAgentMessages','getCodexCliSessionMessages','sendCodexCliSessionMessage','steerCodexCliSessionTurn','setCodexSessionAccess','cancelCodexCliSessionTurn',
-  'openCodexCliSession','resumeCodexSessions','forkCodexCliSession','deleteCodexCliSession',
+  'openCodexCliSession','resumeCodexSessions','forkCodexCliSession','deleteCodexCliSession','respondCodexServerRequest',
   'renameCodexCliSession','archiveCodexCliSession','unarchiveCodexCliSession','setCodexSessionAutoResume','setCodexSessionQueue','setCodexSessionGoalStatus',
   'getWorkspaceEnvironment','listWorkspaceFiles','readWorkspaceFile','saveWorkspaceFile','deleteWorkspaceFile','commitWorkspaceChanges','pushWorkspaceBranch'
 ]);

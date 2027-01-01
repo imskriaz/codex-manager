@@ -171,7 +171,7 @@ try {
     await confirm.getByRole('button', { name: 'Clear all', exact: true }).click();
     await page.clock.runFor(100);
     await page.clock.fastForward(30_100);
-    await logs.getByRole('alert').filter({ hasText: 'Log clearing timed out' }).waitFor();
+    await logs.getByRole('alert').filter({ hasText: 'Log clear unconfirmed. Refresh before retrying.' }).waitFor();
     await page.evaluate(() => window.__mode = 'success');
     await clear.click();
     await confirm.getByRole('button', { name: 'Clear all', exact: true }).click();

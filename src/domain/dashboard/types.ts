@@ -930,6 +930,8 @@ export interface DashboardCliSessionSummary {
   sessionSurface?: "cli" | "vscode" | "desktop" | "app-server" | "other";
   /** An idle conversation still has a verified writer in another process. */
   writerLocked?: boolean;
+  /** The latest saved Codex turn ended at a provider usage limit. */
+  quotaLimited?: boolean;
   quotaRecovery?: { status: 'waiting' | 'switching' | 'starting' | 'accepted' | 'held' | 'done' };
   /** Human-readable owner shown while another surface holds the session lock. */
   runningBy?: string;
@@ -1267,6 +1269,7 @@ export interface DashboardWorkspaceTerminalOutput {
 
 export interface DashboardCodexServerRequest {
   id: string;
+  provider?: WorkspaceSessionProvider;
   createdAt?: number;
   sourceMessageId?: string;
   threadId: string;
@@ -1299,10 +1302,18 @@ export interface DashboardWorkspaceTerminalInfo {
 }
 
 export type WorkspaceSessionProvider = 'codex' | 'claude' | 'antigravity';
+
+export interface DashboardSessionQuotaLimit {
+  sessionId?: string;
+  provider: WorkspaceSessionProvider;
+  model?: string;
+  availability?: import('../quotaAvailability').QuotaAvailability;
+}
 export type ProviderSignIn = { provider: 'claude' | 'antigravity'; id: string; status: 'waiting' | 'completed' | 'failed' | 'cancelled'; /** Official sign-in page to open on any device. */ url?: string; accountId?: string; message?: string };
 export type WorkspaceRuntime = { provider: WorkspaceSessionProvider; available: boolean; enabled?: boolean; executable?: string; version?: string; latestVersion?: string; updateAvailable?: boolean; loginCommand?: string; message: string };
 
 export interface DashboardActionResultPayload {
+  sessionQuotaLimit?: DashboardSessionQuotaLimit;
   /** Account whose new-turn selection was committed by this switch. */
   selectedAccountId?: string;
   systemStartupCheck?: import('../systemStartup').SystemStartupCheck;

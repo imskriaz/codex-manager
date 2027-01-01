@@ -44,6 +44,7 @@ it("requires initialization, negotiates a supported version, and discovers share
     expect((await send("tools/list")).error.code).toBe(-32002);
     const init = await send("initialize", { protocolVersion: "not-supported" });
     expect(init.result.protocolVersion).toBe("2025-11-25");
+    expect(init.result.instructions).toContain('Report a quota limit to the user promptly');
     const list = await send("tools/list");
     expect(list.result.tools.map((tool: any) => tool.name)).toContain("manager_browser");
     expect(list.result.tools.map((tool: any) => tool.name)).toContain("manager_workspace");
@@ -318,7 +319,7 @@ async function withHost(answer: (value: any) => unknown, run: (call: (name: stri
       const value = JSON.parse(body);
       requests.push(value);
       const payload = await answer(value);
-      response.end(JSON.stringify({ messages: [{ type: "dashboard:action-result", requestId: value.requestId, ...(payload instanceof Error ? { status: "failed", error: payload.message } : { status: "completed", payload }) }] }));
+      response.end(JSON.stringify({ messages: [{ type: "dashboard:action-result", requestId: value.requestId, ...(payload instanceof Error ? { status: "failed", error: payload.message, payload: payload.cause } : { status: "completed", payload }) }] }));
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -378,6 +379,70 @@ it('reports an idle Antigravity session without an answer as settled when the wa
     const { value } = await call('manager_session', { operation: 'wait', sessionId: 'child', waitSeconds: 0 });
     expect(value).toMatchObject({ finished: true, next: expect.stringContaining('no assistant response') });
     expect(value.result).toBeUndefined();
+  });
+});
+
+it('exposes native Antigravity prompts with a dashboard link and routes responses by request ID', async () => {
+  let answered = false;
+  await withHost(value => {
+    if (value.action === 'getCodexCliSessionMessages') return {
+      cliSession: { id: 'child', provider: 'antigravity', status: answered ? 'idle' : 'running', model: 'antigravity/gemini-helium' },
+      cliSessionLive: { sessionId: 'child', provider: 'antigravity', streamId: 'stream', sequence: 1, status: answered ? 'completed' : 'running', updatedAt: Date.now(), messages: [] },
+      codexRequests: answered ? [] : [{ id: 'request-1', provider: 'antigravity', threadId: 'child', kind: 'mcp', title: 'Pick a format',
+        questions: [{ id: 'format', question: 'Pick a format', options: [{ label: 'CSV' }] }] }],
+      cliSessionMessages: answered
+        ? [{ id: 'prompt', role: 'user', text: 'Do it' }, { id: 'answer', role: 'assistant', text: 'Approved' }]
+        : [{ id: 'prompt', role: 'user', text: 'Do it' }]
+    };
+    if (value.action === 'respondCodexServerRequest') {
+      expect(value.payload).toEqual({ codexRequestId: 'request-1', codexDecision: 'approve', codexAnswers: { format: 'CSV' } });
+      answered = true;
+      return { notice: { message: 'Response sent to Antigravity.' } };
+    }
+    return {};
+  }, async call => {
+    const waiting = await call('manager_session', { operation: 'wait', sessionId: 'child', waitSeconds: 0 });
+    expect(waiting.value).toMatchObject({ finished: false, reviewUrl: expect.stringMatching(/\/workspace\/child$/), next: expect.stringContaining('manager_session respond'),
+      requests: [{ id: 'request-1', provider: 'antigravity', kind: 'mcp', questions: [{ question: 'Pick a format' }] }] });
+    expect((await call('manager_session', { operation: 'respond', requestId: 'request-1', decision: 'approve', answers: { format: 'CSV' } })).value)
+      .toEqual({ message: 'Response sent to Antigravity.' });
+    expect((await call('manager_session', { operation: 'read', sessionId: 'child' })).value).toMatchObject({ finished: true, result: 'Approved' });
+  });
+});
+
+it('returns a session quota pause immediately and lets the caller follow recovery on the same session', async () => {
+  const quota = { sessionId: 'child', provider: 'codex', model: 'model-a' };
+  let paused = true;
+  await withHost(() => ({
+    cliSession: { id: 'child', status: 'idle', model: 'model-a', ...(paused ? { quotaRecovery: { status: 'waiting' } } : {}) },
+    sessionQuotaLimit: paused ? quota : undefined,
+    cliSessionMessages: [{ id: 'prompt', role: 'user', text: 'Continue the work' }, { id: 'answer', role: 'assistant', text: paused ? 'Partial work' : 'Work completed' }]
+  }), async (call, requests) => {
+    const wait = () => call('manager_session', { operation: 'wait', sessionId: 'child', waitSeconds: 60 });
+    const { value } = await wait();
+    expect(requests).toHaveLength(1);
+    expect(value).toMatchObject({ finished: false, quotaLimit: { ...quota, recoveryStatus: 'waiting' }, partialResult: 'Partial work', next: expect.stringContaining('Let the user decide') });
+    expect(value.result).toBeUndefined();
+    paused = false;
+    expect((await wait()).value).toMatchObject({ finished: true, result: 'Work completed' });
+    expect(requests.map(request => request.payload.sessionId)).toEqual(['child', 'child']);
+  });
+});
+
+it('preserves a quota rejection returned before session startup or follow-up acceptance', async () => {
+  const quota = { provider: 'claude', model: 'claude-code/sonnet' };
+  await withHost(value => {
+    if (value.action === 'getCodexCliSessionMessages') return { cliSession: { id: 'child', status: 'idle', provider: 'claude' },
+      cliSessionMessages: [{ id: 'old', role: 'assistant', text: 'Previous answer' }] };
+    return new Error('Claude usage limit reached', { cause: { sessionQuotaLimit: { ...quota, sessionId: value.payload.sessionId } } });
+  }, async (call, requests) => {
+    const start = await call('manager_session', { operation: 'start', projectPath: 'D:/p', text: 'Start work', model: quota.model });
+    expect(start.value).toMatchObject({ finished: false, quotaLimit: quota, error: 'Provider usage limit reached.' });
+    expect(start.value.quotaLimit.sessionId).toBeUndefined();
+    const send = await call('manager_session', { operation: 'send', sessionId: 'child', text: 'Continue the work', model: quota.model });
+    expect(send.value).toMatchObject({ finished: false, quotaLimit: { ...quota, sessionId: 'child' }, error: 'Provider usage limit reached.' });
+    expect(send.value.partialResult).toBeUndefined();
+    expect(requests.map(request => request.action)).toEqual(['startCodexCliSession', 'sendCodexCliSessionMessage', 'getCodexCliSessionMessages']);
   });
 });
 
