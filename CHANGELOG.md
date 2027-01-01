@@ -1,9 +1,7 @@
 # Changelog
-## 5.0.6
-- Put the session filter icon inside the search field and keep the chosen filter when opening a session.
-
 ## 5.0.5
-- Add compact All, Active, System, and Archive session filters with MCP-session tracking. Keep externally managed MCP sessions out of the composer and show their state in the System view.
+- Add compact All, Active, MCP, and Archive session filters. Keep externally managed MCP sessions out of the composer.
+- Put the session filter icon inside the search field and keep the chosen filter when opening a session. Move Archive into the filter menu.
 - Allow the MCP caller to clean up only its own sessions after reporting the result, including incomplete sessions with no remaining reference. Keep other-session deletion confirmation and active-turn protections.
 - Stabilize Antigravity model discovery, account quota refresh, session startup, and quota handling. Antigravity sessions appear immediately, avoid unsupported Windows mode flags, and stop automatic replay when its provider quota is exhausted.
 - Keep Auto Resume for non-quota Antigravity interruptions and simplify the offline recovery page.

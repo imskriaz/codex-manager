@@ -595,7 +595,6 @@ describe("sessions sidebar layout", () => {
     expect(main).toContain('onClearFile={() => setWorkspaceFilesByPath({})}');
     expect(main).toContain("setWorkspaceFilesByPath((current) => ({ ...current, [workspaceFile.path]: workspaceFile }))");
     expect(css).toContain('width: min(var(--cli-terminal-width), 92vw)');
-    expect(source).toContain("cli-session-section-toggle");
     expect(css).toContain('.cli-session-state-toggle');
     expect(css).toContain('grid-template-columns: minmax(0, 1fr) !important');
     expect(css).toContain('.cli-workspace .cli-conversation.has-session');
@@ -616,7 +615,6 @@ describe("sessions sidebar layout", () => {
     expect(source).toContain('class="cli-session-search-line"');
     expect(source).toContain('class="cli-session-search-wrap"><SearchIcon />');
     expect(source).not.toContain('aria-label="Session state"');
-    expect(source).toContain('aria-pressed={section === "archived"}');
     expect(source).not.toContain("cli-session-tabs-search");
     expect(css).toContain("grid-template-columns: minmax(0, 1fr) 28px;");
     expect(css).toContain("grid-template-columns: repeat(2, minmax(0, 1fr));");
@@ -897,6 +895,9 @@ describe("sessions sidebar layout", () => {
     expect(source).toContain('chosenSection ?? (props.selectedSession?.archived ? "archived" : "active")');
     expect(source).not.toContain('setSection(props.officeUser');
     expect(source).toMatch(/class="cli-session-filter"[\s\S]*?<select[^>]*aria-label="Session filter"[\s\S]*?<\/select>\s*<FilterIcon \/>/);
+    expect(source).toContain('<option value="system">MCP</option>');
+    expect(source).toContain('<option value="archived">Archive</option>');
+    expect(source).not.toContain('cli-session-section-toggle');
   });
 
   it("shows the dashboard at home and keeps session navigation in the workspace", () => {
