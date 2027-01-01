@@ -3150,6 +3150,14 @@ function EnvironmentSection(props: { title: string; label?: string; className?: 
   </>;
 }
 
+function sessionPermissionSummary(mode?: DashboardCliSandboxMode, profile?: string): string | undefined {
+  if (profile && !profile.startsWith(':')) return profile;
+  if (mode === 'read-only' || profile === ':read-only') return 'Read only';
+  if (mode === 'workspace-write' || profile === ':workspace') return 'Workspace write';
+  if (mode === 'danger-full-access' || profile === ':danger-full-access') return 'Full access';
+  return undefined;
+}
+
 export function WorkspaceEnvironmentView(props: {
   presentation?:PublicOfficePresentation;
   officeFeatures?: string[];
@@ -3184,6 +3192,7 @@ export function WorkspaceEnvironmentView(props: {
     : props.session?.sessionSurface === 'vscode' ? 'VS Code Extension'
     : props.session?.sessionSurface === 'cli' ? 'CLI'
     : props.session?.sessionSurface === 'app-server' ? 'App Server' : undefined;
+  const permissions = sessionPermissionSummary(props.session?.access?.mode ?? props.session?.sandboxMode, props.session?.access?.profile);
   const usage=props.liveState?.tokenUsage??props.session?.tokenUsage,context=cliContextUsage(usage);
   const contextSummary=context?<section class="environment-context" aria-label="Context usage"><header><span>Context</span><strong>{context.percent}% used</strong></header><progress aria-label="Context used" max={context.limit} value={context.used}/><small>{formatTokenCount(context.used)} / {formatTokenCount(context.limit)} tokens</small></section>:null;
   if (props.officeFeatures) return <section class="cli-inspector-view cli-environment-view user-environment compact-environment" aria-label="Environment"><div class="cli-inspector-body">
@@ -3204,6 +3213,7 @@ export function WorkspaceEnvironmentView(props: {
         <EnvironmentSection title="Session" label="Session information" className="cli-information-group" defaultExpanded><dl>
           {iconDetail('Status', !props.session ? 'No session selected' : props.session.archived ? 'Archived' : props.session.status === 'unknown' && !liveStateCurrent ? 'Not verified' : activity, <WorkspaceToolIcon kind="play" />)}
           {iconDetail('Model', props.session?.model, <SparkIcon />)}{iconDetail('Reasoning', props.session?.reasoningEffort, <ReasoningIcon />)}{iconDetail('Surface', surface, <CodexSessionIcon />)}{iconDetail('Updated', props.session?.updatedAt ? formatTime(props.session.updatedAt) : undefined, <StatusIcon kind="uptime" />)}{iconDetail('Goal', props.session?.goal?.status ?? 'None', <GoalIcon />)}{iconDetail('Auto Resume', props.autoResumeEnabled ? 'Enabled' : 'Disabled', <AutoResumeIcon enabled={props.autoResumeEnabled} goal={!!props.session?.goal} />)}{iconDetail('Queue', props.session?.queueEnabled ? `Priority ${props.session.queuePriority ?? 3}` : 'Not queued', <QueueIcon />)}
+          {props.session ? iconDetail('Permissions', permissions, <ShieldIcon />) : null}
         </dl></EnvironmentSection>
         <EnvironmentSection title="Repository" label="Repository information" className="cli-information-group" defaultExpanded><dl>
           {iconDetail('Repository', environment?.availability ? 'Not verified' : environment ? environment.isGitRepository ? 'Git' : 'No Git repository' : props.loading ? 'Loading…' : 'Not verified', <WorkspaceToolIcon kind="branch" />)}

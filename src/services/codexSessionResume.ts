@@ -1,6 +1,6 @@
 import { providerConversation, saveProviderConversation, nativeSessionId, routedSessionId, presentProviderSessions, presentProviderSummary, providerHistoryPage, withNativeSession, providerRoutingSuppressed } from './sessionProviders';
 import { hydrateSessionImages, referenceSessionImages } from './codexSessionImages';
-import { providerCanContinue, providerModelsAvailable } from './providerAccounts';
+import { providerCanContinue } from './providerAccounts';
 import { hasAccountRows, readAccountIndex } from '../storage/sqliteAccounts';
 import { activeApiAccount, apiAccountIdentity, hasApiAccountRuntime, withApiAccountRuntime } from './apiAccounts';
 import { DEFAULT_CODEX_FALLBACK_MODEL_IDS, codexFallbackModels, parseCodexFallbackModelIds } from '../domain/codexModelFallback';
@@ -1104,9 +1104,12 @@ export function readCodexCliComposerConfig(codexHome = resolveCodexHome(), inclu
     .then(async config => {
       const useLocalProviders = includeClaude && path.resolve(codexHome) === path.resolve(resolveCodexHome());
       const empty = { models: [], warning: undefined };
+      // Keep discovered provider models visible in every catalogue endpoint. Account
+      // enablement, sign-in and quota are enforced when a turn starts, so a stale
+      // account snapshot must not hide otherwise valid Claude or Antigravity IDs.
       const [native, gravity] = await Promise.all([
-        useLocalProviders ? discoverClaudeModels(refreshModels).then(async found => activeApiAccount('anthropic') || !found.models.length || await providerModelsAvailable('claude') ? found : empty) : empty,
-        useLocalProviders ? discoverAntigravityModels(refreshModels).then(async found => !found.models.length || await providerModelsAvailable('antigravity') ? found : empty) : empty
+        useLocalProviders ? discoverClaudeModels(refreshModels) : empty,
+        useLocalProviders ? discoverAntigravityModels(refreshModels) : empty
       ]);
       const models = [...config.models, ...native.models, ...gravity.models];
       return { ...config, models, ...(config.models.length ? {} : { defaultModel: models[0]?.id, defaultReasoningEffort: models[0]?.defaultReasoningEffort ?? config.defaultReasoningEffort }), ...((config.modelDiscoveryWarning || native.warning || gravity.warning) ? { modelDiscoveryWarning: [config.modelDiscoveryWarning, native.warning, gravity.warning].filter(Boolean).join(' ') } : {}), projects: workspaceProjectLabels(config.projects ?? []), hiddenProjectPaths: hiddenWorkspaceProjectPaths(), terminalSupported: true, standalone: vscode.env.appHost === 'node' }; });

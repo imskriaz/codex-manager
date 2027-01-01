@@ -138,9 +138,11 @@ export async function startAntigravitySession(options: TurnOptions): Promise<str
   assertRuntimeModuleEnabled('antigravity');
   const id = randomUUID();
   const cwd = await realpath(options.projectPath || process.cwd());
+  const initialMode = options.sandboxMode ?? 'danger-full-access';
+  const initialAccess: CodexSessionAccess = { mode: initialMode, approvalPolicy: options.autoApprove === true ? 'never' : 'on-request', updatedAt: Date.now() };
   const entry: SavedSession = { firstPrompt: options.text, turns: 0, summary: { id, projectPath: cwd, provider: 'antigravity',
     title: options.text.trim().split(/\r?\n/, 1)[0]?.slice(0, 160) || 'New Antigravity chat', status: 'idle', archived: false, goal: null,
-    model: options.model, reasoningEffort: options.reasoningEffort, updatedAt: new Date().toISOString() } };
+    model: options.model, reasoningEffort: options.reasoningEffort, sandboxMode: initialMode, access: initialAccess, updatedAt: new Date().toISOString() } };
   store().set(scope(), id, entry);
   starting.add(id);
   options.onCreated?.(id);

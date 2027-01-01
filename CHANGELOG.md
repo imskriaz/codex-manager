@@ -1,6 +1,11 @@
 # Changelog
+## 5.0.7
+- Keep Claude and Antigravity models visible across dashboard and MCP model catalogues. Starting a turn still validates provider sign-in, permissions, and quota.
+- Show session permissions in the Information panel and initialize new Antigravity sessions with their selected access mode.
+
 ## 5.0.6
 - Show the first message as soon as it is sent. Keep it visible while the session starts, then replace it with the transcript copy without showing an empty conversation.
+- Keep discovered Claude and Antigravity models visible across dashboard and MCP catalogues. Enforce sign-in and quota when starting a turn, and report session permissions in the Information panel.
 
 ## 5.0.5
 - Add compact All, Active, MCP, and Archive session filters. Keep externally managed MCP sessions out of the composer.
