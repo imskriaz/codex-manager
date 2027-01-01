@@ -884,7 +884,9 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
 
   useEffect(() => {
     for (const [requestId, submitted] of submittedDrafts.current) {
-      if (!sameCliSessionTarget(submitted.session, props.selectedSession) || !props.messages.some(message => isCliSubmissionEcho(message, submitted, submitted.seenIds, submitted.turnId))) continue;
+      const session = submitted.session;
+      if (!session || !sameCliSessionTarget(session, props.selectedSession) || !props.messages.some(message =>
+        message.id !== `initial-${session.id}` && isCliSubmissionEcho(message, submitted, submitted.seenIds, submitted.turnId))) continue;
       submittedDrafts.current.delete(requestId);
       setPendingMessages(current => current.filter(item => item.requestId !== requestId));
       setComposerDrafts(current => {
@@ -1779,6 +1781,10 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     <SessionTranscript messages={[item.message]} onActionFeedback={reportLocalFeedback} logoUri={props.logoUri} />
     <div class="cli-new-session-status" role={item.failed ? 'alert' : 'status'}><span>{item.failed ? 'Unconfirmed' : 'Sent'}</span>{item.failed ? <><small>{item.error ?? 'Session creation was not confirmed. Check sessions before resending; the prompt may have been accepted.'}</small><button type="button" disabled={props.connected === false} onClick={() => resendNewMessage(item.requestId)}>Resend message</button><button type="button" onClick={() => editNewMessage(item.requestId)}>Edit message</button></> : null}</div>
   </div>);
+  const pendingFirstMessage = props.selectedSession ? visiblePendingMessages[0]?.message : undefined;
+  const transcriptMessages = withAcceptedQueuedMessages(props.messages, messageQueue.items).filter(message =>
+    (message.kind !== 'error' || isInlineSessionNotice(message)) && (!pendingFirstMessage || message.id !== `initial-${props.selectedSession?.id}`));
+  if (pendingFirstMessage) transcriptMessages.unshift(pendingFirstMessage);
   const addAttachments = async (files: File[]): Promise<void> => {
     if (attachmentReadRef.current) return;
     if (!files.length) return;
@@ -2044,7 +2050,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                   </div> : props.olderMessagesLoading ? <p role="status">Loading older messages…</p> : null}
                   {props.historyWarnings?.map(warning => <p key={warning} role="status">{warning}</p>)}
                 </div> : null}
-                {!pendingNewChat && !props.messagesLoading && !props.messagesError && props.messages.length === 0 ? <ConversationEmpty archived={selectedArchived} logoUri={props.logoUri} /> : null}
+                {!pendingNewChat && !transcriptRunning && !props.messagesLoading && !props.messagesError && props.messages.length === 0 && transcriptMessages.length === 0 ? <ConversationEmpty archived={selectedArchived} logoUri={props.logoUri} /> : null}
                 <div ref={messagesContentRef} class="cli-session-messages" onPointerDownCapture={(event) => { if ((event.target as Element).closest("summary,button,img")) followLatestRef.current = false; }} onClick={(event) => { if ((event.target as Element).closest("summary,button,img")) followLatestRef.current = false; }}>
                   <SessionLinkContext.Provider value={sessionLinkActions}><SessionTranscript hiddenQuestionId={composerQuestion?.id} hiddenPlanId={composerPlan?.message.id} quotaRecoveryMessageId={quotaError?.id} agentSessions={relatedAgents} onOpenAgent={id => {
                     if (!id) { openContextTab('agents'); return; }
@@ -2052,8 +2058,8 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                     const agent = relatedAgents.find(session => session.id === id);
                     if (!agent) { props.onActionFeedback({ level: 'warning', message: 'This agent is not in the saved session list. Refresh sessions and try again.' }); return; }
                     openContextTab('agents', id);
-                  }} messages={withAcceptedQueuedMessages(props.messages, messageQueue.items).filter(message => message.kind !== 'error' || isInlineSessionNotice(message))} openQuestionId={props.openQuestionId} onQuestionOpened={props.onQuestionOpened} onQuestionReply={!selectedArchived ? text => messageQueue.enqueue({ text, attachments: [] }) : undefined} questionDisabled={!messageQueue.ready} questionScope={draftKey} queuedAnswers={messageQueue.items.filter(item => item.state !== 'failed').map(queuedMessageView)} running={transcriptRunning} logoUri={props.officeUser?undefined:props.logoUri} onActionFeedback={reportLocalFeedback} onRetryPrompt={!props.sending && !currentTurnRunning && !props.selectedSession?.archived ? retryMessage : undefined} onDraftMessage={!props.sending && !currentTurnRunning && !props.selectedSession?.archived ? draftFromMessage : undefined} onOpenFile={openDeliverable} onOpenReviews={filePath => openContextTab('reviews', filePath)} /></SessionLinkContext.Provider>
-                   {renderPendingMessages()}
+                  }} messages={transcriptMessages} openQuestionId={props.openQuestionId} onQuestionOpened={props.onQuestionOpened} onQuestionReply={!selectedArchived ? text => messageQueue.enqueue({ text, attachments: [] }) : undefined} questionDisabled={!messageQueue.ready} questionScope={draftKey} queuedAnswers={messageQueue.items.filter(item => item.state !== 'failed').map(queuedMessageView)} running={transcriptRunning} logoUri={props.officeUser?undefined:props.logoUri} onActionFeedback={reportLocalFeedback} onRetryPrompt={!props.sending && !currentTurnRunning && !props.selectedSession?.archived ? retryMessage : undefined} onDraftMessage={!props.sending && !currentTurnRunning && !props.selectedSession?.archived ? draftFromMessage : undefined} onOpenFile={openDeliverable} onOpenReviews={filePath => openContextTab('reviews', filePath)} /></SessionLinkContext.Provider>
+                  {pendingNewChat ? renderPendingMessages() : null}
                   {showWorking ? <WorkingMessage startedAt={props.selectedSession?.runningSince} retry={responseRetry}
                     lastActivityAt={Math.max(Date.parse(props.selectedSession?.updatedAt ?? "") || 0,
                       isCliLiveStateCurrent(props.selectedSession, props.liveState) ? props.liveState?.updatedAt ?? 0 : 0)} /> : null}

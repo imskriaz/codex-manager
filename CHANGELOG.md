@@ -1,4 +1,7 @@
 # Changelog
+## 5.0.6
+- Show the first message as soon as it is sent. Keep it visible while the session starts, then replace it with the transcript copy without showing an empty conversation.
+
 ## 5.0.5
 - Add compact All, Active, MCP, and Archive session filters. Keep externally managed MCP sessions out of the composer.
 - Put the session filter icon inside the search field. The menu shows session counts and the selected filter, and opening a session keeps that filter. Move Archive into the filter menu.
