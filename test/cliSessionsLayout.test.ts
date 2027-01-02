@@ -1163,7 +1163,7 @@ describe("sessions sidebar layout", () => {
     expect(source).toContain("props.selectedSession.startedBy?.name");
     expect(source).toContain('class="cli-text-link"');
     expect(source).toContain('>Release</button>');
-    expect(source).toContain('>Stop</button>');
+    expect(source).not.toContain('class="cli-text-link cli-text-link-danger"');
   });
 
   it("treats an unresolved selected peer as the local workspace", () => {

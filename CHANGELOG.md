@@ -3,6 +3,7 @@
 - Keep composer status notices on one line. Long MCP session details end with an ellipsis while Release and Stop stay visible.
 
 ## 5.1.0
+- Keep only Release in the managed MCP footer.\r
 - Fit account cards to their own quota bars to remove excess blank space, including on phones.
 - Compact the MCP session footer and keep the Release and Stop controls alongside the session details.
 

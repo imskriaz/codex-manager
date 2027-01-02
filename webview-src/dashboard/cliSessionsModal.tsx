@@ -2124,7 +2124,6 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                    <span class="cli-composer-status-text" role="status" title={mcpLockNotice.title}>{mcpLockNotice.text}</span>
                    <span class="cli-external-session-actions">
                      <button type="button" class="cli-text-link" disabled={!props.onReleaseMcp || props.connected === false || props.mutating || props.stopping || currentTurnRunning || props.selectedSession.status !== 'idle' || props.selectedSession.locked || props.selectedSession.writerLocked} onClick={() => props.selectedSession && props.onReleaseMcp?.(props.selectedSession)}>Release</button>
-                     <button type="button" class="cli-text-link cli-text-link-danger" disabled={props.connected === false || props.mutating || props.stopping || !currentTurnRunning || !props.selectedSession.canStop && !ownedLiveTurn} onClick={() => props.selectedSession && props.onStop(props.selectedSession)}>Stop</button>
                    </span>
                  </div>
                ) : <>

@@ -1403,14 +1403,12 @@ try {
       if (width <= 390) assert.ok(textLayout.clipped, 'Long settings truncate on phones');
       const bounds = await lock.boundingBox();
       const releaseBounds = await lock.getByRole('button', { name: 'Release', exact: true }).boundingBox();
-      const stopBounds = await lock.getByRole('button', { name: 'Stop', exact: true }).boundingBox();
-      assert.equal(releaseBounds.y, stopBounds.y, 'Release and Stop share a row');
-      assert.ok(releaseBounds.y >= bounds.y && stopBounds.y + stopBounds.height <= bounds.y + bounds.height,
-        'Both controls fit inside the footer');
+      assert.ok(releaseBounds.y >= bounds.y && releaseBounds.y + releaseBounds.height <= bounds.y + bounds.height,
+        'Release fits inside the footer');
       const summaryBounds = await summary.boundingBox();
       assert.ok(Math.abs(summaryBounds.y + summaryBounds.height / 2 - (releaseBounds.y + releaseBounds.height / 2)) <= 1,
-        'The status and both controls are vertically centered in the same row');
-      assert.ok(await lock.getByRole('button', { name: 'Stop', exact: true }).isDisabled());
+        'The status and Release are vertically centered in the same row');
+      assert.equal(await lock.getByRole('button', { name: 'Stop', exact: true }).count(), 0);
       await lock.getByRole('button', { name: 'Release', exact: true }).click();
       await lock.waitFor({ state: 'hidden' });
       await page.locator('textarea[name="codex-message"]').waitFor({ state: 'visible' });
