@@ -14,8 +14,9 @@ describe("Team management routes", () => {
     const clearAudit = vi.spyOn(audit, 'clearOfficeAudit').mockReturnValue([]);
     const clearProxy = vi.spyOn(proxyHistory, 'clearApiProxyHistory').mockReturnValue({ capturedAt: 1, requests: [] });
     let teamWorkspaceEnabled = false;
-    const server = new WebDashboardServer({ extensionUri: { fsPath: 'extension' }, secrets: { get: vi.fn(async () => undefined) } } as never, { getDashboardSettings: () => ({ teamWorkspaceEnabled }) } as never);
+    const server = new WebDashboardServer({ extensionUri: { fsPath: 'extension' }, secrets: { get: vi.fn(async () => undefined) } } as never, {} as never);
     const internal = server as any;
+    vi.spyOn(internal.settingsStore, 'getDashboardSettings').mockImplementation(() => ({ teamWorkspaceEnabled }));
     vi.spyOn(internal, 'isAuthorized').mockResolvedValue(true);
     const user = vi.spyOn(internal, 'officeUserForRequest');
     const send = async (actor: unknown, origin = 'http://127.0.0.1:39875') => {
@@ -35,7 +36,7 @@ describe("Team management routes", () => {
       expect((await send(master, 'https://external.example')).statusCode).toBe(403);
       expect(clearAudit).not.toHaveBeenCalled(); expect(clearProxy).not.toHaveBeenCalled();
       const completed = await send(master);
-      expect(completed.statusCode).toBe(200);
+      expect(completed.statusCode, String(completed.end.mock.calls[0]?.[0])).toBe(200);
       expect(JSON.parse(completed.end.mock.calls[0][0])).toMatchObject(path.endsWith('/logs') ? { entries: [], message: 'User audit logs cleared.' } : { requests: [], message: 'Proxy request logs cleared.' });
       const clear = path.endsWith('/logs') ? clearAudit : clearProxy;
       expect(clear).toHaveBeenCalledOnce();
