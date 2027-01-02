@@ -9,8 +9,7 @@ import type {
   DashboardSettings,
   DashboardState
 } from "../../src/domain/dashboard/types";
-import { antigravityPool } from "../../src/domain/antigravityQuota";
-import { formatPercent, formatResetLabel, formatTimestamp, getSensitiveDisplayValue, isAccountAttention } from "./helpers";
+import { formatTimestamp, getSensitiveDisplayValue, isAccountAttention } from "./helpers";
 import {
   renderDetailsIcon,
   DownloadIcon,
@@ -23,7 +22,7 @@ import {
   ResetCreditIcon,
   EditTagsIcon
 } from "./icons";
-import { ActionButton, ModalShell } from "./primitives";
+import { ActionButton } from "./primitives";
 import { ApiAccountCard } from "./apiAccountCard";
 import { MetricRow, renderHealthPill } from "./accountMetricPrimitives";
 import { canRunAccountOnThisPc } from "./accountRunPolicy";
@@ -237,14 +236,13 @@ export function SavedAccountCard(props: {
   const backEmailDisplay = emailDisplay;
   const selectionLabel = props.selected ? copy.deselectAccount : copy.selectAccount;
   const showReauthorizeButton = resolvePrimaryAccountControl(account) === "reauthorize";
-  const [quotaOpen, setQuotaOpen] = useState(false);
   const [flipped, setFlipped] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   const [claimPopoverOpen, setClaimPopoverOpen] = useState(false);
   const issues = useAccountIssueTooltip({
     email: emailDisplay, history: props.issueHistory,
     available: Boolean(props.issueHistoryAvailable), status: account.healthLabel
-  }, flipped || actionsOpen || claimPopoverOpen || quotaOpen);
+  }, flipped || actionsOpen || claimPopoverOpen);
   const actionsMenuRef = useRef<HTMLDivElement>(null);
   const actionsAnchor = useRef<HTMLElement>();
   const editTags = (): void => {
@@ -355,24 +353,24 @@ export function SavedAccountCard(props: {
     };
     return priority(left.key) - priority(right.key);
   });
-  // Pair short and weekly windows from the same model family.
+  // Keep every card compact and reveal the remaining capacity on hover.
   const windows = visibleMetrics.filter(metric => ["hourly", "weekly", "five_hour", "seven_day"].includes(metric.key));
   const primary = windows.length ? windows : visibleMetrics;
-  const pool = antigravityPool(primary[0]?.scope);
-  const cardMetrics = primary.filter(metric => antigravityPool(metric.scope) === pool).slice(0, 2);
-  const extraCount = visibleMetrics.length - cardMetrics.length;
-  const detailsLabel = zh ? "查看全部配额" : hant ? "查看全部配額" : "Show all quota limits";
-  const quotaDetails = extraCount > 0 ? <>
-    <button type="button" class="saved-quota-more" aria-haspopup="dialog" aria-expanded={quotaOpen}
-      aria-label={detailsLabel + ' (' + visibleMetrics.length + ')'}
-      title={visibleMetrics.map(metric => [metric.label, formatPercent(metric.percentage), formatResetLabel(metric.resetAt, copy.resetUnknown, now, props.lang)].join(' · ')).join('\n')}
-      onClick={event => { event.stopPropagation(); setQuotaOpen(true); }}>+{extraCount}</button>
-    {quotaOpen ? <ModalShell open title={emailDisplay} closeLabel={zh ? '关闭' : hant ? '關閉' : 'Close'} className="dashboard-modal-compact saved-quota-dialog" onClose={() => setQuotaOpen(false)}>
-      <div class="saved-quota-limits">{visibleMetrics.map((metric, index) =>
-        <MetricRow key={index} metric={metric} lang={props.lang} settings={settings} copy={copy} now={now} />
-      )}</div>
-    </ModalShell> : null}
-  </> : null;
+  const firstScope = primary[0]?.scope;
+  const cardMetrics = firstScope
+    ? primary.filter(metric => metric.scope === firstScope).slice(0, 2)
+    : primary.slice(0, 2);
+  const capacityLabel = zh ? "查看全部容量" : hant ? "查看全部容量" : "View all capacity limits";
+  const quotaDetails = visibleMetrics.length > 0 ? (
+    <span class="saved-quota-hover" tabIndex={0} aria-label={capacityLabel}>
+      <span class="saved-quota-popover" role="tooltip">
+        <span class="saved-quota-popover-title">{capacityLabel}</span>
+        <span class="saved-quota-limits">{visibleMetrics.map((metric, index) =>
+          <MetricRow key={index} metric={metric} lang={props.lang} settings={settings} copy={copy} now={now} />
+        )}</span>
+      </span>
+    </span>
+  ) : null;
   // A newly switched-in account keeps its previous quota summary until the
   // first refresh for the new session. Do not style that stale snapshot as a
   // live low-quota warning.

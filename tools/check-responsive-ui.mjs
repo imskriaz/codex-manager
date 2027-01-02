@@ -1233,22 +1233,20 @@ try {
       for (const mode of ['cards', 'list']) {
         if (mode === 'list') await page.locator('.dashboard-view-toggle').click();
         const rows = page.locator(mode === 'list' ? '.saved-table-row' : '.saved-card-front');
-        const button = rows.locator('.saved-quota-more').filter({ hasText: '+2' }).first();
-        await button.waitFor();
-        const row = rows.filter({ has: page.locator('.saved-quota-more', { hasText: '+2' }) }).first();
+        const marker = rows.locator('.saved-quota-hover').first();
+        await marker.waitFor();
+        const row = rows.filter({ has: page.locator('.saved-quota-hover') }).first();
         const heights = await rows.evaluateAll(items => items.map(item => item.getBoundingClientRect().height));
         assert.ok(heights.length > 1 && Math.max(...heights) - Math.min(...heights) <= 1, JSON.stringify(heights));
-        assert.deepEqual((await row.locator('.metric-label').allTextContents()).sort(), ['Gemini 5h', 'Gemini Weekly']);
-        assert.match(await button.getAttribute('title'), /Claude\/GPT Weekly/);
-        assert.ok(await button.evaluate(el => el.getBoundingClientRect().right <= el.parentElement.getBoundingClientRect().right + 1));
-        if (width <= 760) await button.tap(); else await button.click();
-        const dialog = page.locator('.saved-quota-dialog');
-        await dialog.waitFor();
-        assert.equal(await dialog.locator('.row').count(), 4);
-        assert.equal(await dialog.locator('.metric-reset-inline').count(), 4);
-        assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
-        await page.keyboard.press('Escape');
-        await dialog.waitFor({ state: 'hidden' });
+        const compactMetrics = row.locator(mode === 'list' ? '.saved-table-metrics .metric-label' : '.saved-progress .metric-label');
+        assert.deepEqual((await compactMetrics.allTextContents()).sort(), ['Gemini 5h', 'Gemini Weekly']);
+        assert.ok(await marker.evaluate(el => el.getBoundingClientRect().right <= el.parentElement.getBoundingClientRect().right + 1));
+        await marker.hover();
+        const popover = row.locator('.saved-quota-popover');
+        await popover.waitFor();
+        assert.equal(await popover.locator('.row').count(), 4);
+        assert.equal(await popover.locator('.metric-reset-inline').count(), 4);
+        assert.ok(await popover.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
         assert.deepEqual(errors, []);
         results.push({ width, mode, height: heights[0], accounts: heights.length });
       }
