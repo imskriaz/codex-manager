@@ -82,6 +82,10 @@ const sessions = [
   { id: "01a04882-d037-7a42-ad24-9afb61901191", title: "Archived task", status: "idle", projectPath: "D:/demo", archived: true }
 ];
 sessions.push(sessions[0]);
+if (process.argv.includes('--mcp-archive')) sessions.push({
+  id: '01a04882-d037-7a42-ad24-9afb61901192', title: 'MCP archive check', status: 'idle', projectPath: 'D:/demo',
+  startedBy: { id: 'local-mcp', name: 'Local Codex Manager MCP' }
+});
 if (process.argv.includes('--conversation-history')) sessions[0].status = 'running';
 const previewImage = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
 const longArguments = JSON.stringify({ cmd: `rg ${"preserved-whitespace ".repeat(80)}`, workdir: "D:/demo" });
@@ -498,6 +502,13 @@ const mockHost = `(() => {
         if(message.action === 'archiveCodexCliSession') {
           window.__heldArchiveResult = {...result,status:'completed',error:undefined,payload:{notice:{level:'info',message:'Original chat archived.'}}};
           return;
+        }
+        if (message.action === 'unarchiveCodexCliSession') {
+          const session = sessions.find(row => row.id === message.payload.sessionId && row.startedBy?.id === 'local-mcp');
+          if (session) {
+            session.archived = false;
+            result.payload = { notice: { level: 'info', message: 'Session restored.' } };
+          }
         }
         if(message.action === 'getCodexCliSessionMessages' && (window.__holdNextMessageRead || window.__holdNextOlderHistoryRead && message.payload.sessionHistory?.before)) {
           window.__holdNextMessageRead = false;
@@ -1276,6 +1287,39 @@ try {
       await checkTaskUi(page,{origin,width,height,output,sessionOnly:process.argv.includes('--task-send')});
       assert.deepEqual(errors,[],'Task UI runtime errors');
       results.push({width,height,checks:'Compact context header, four views, Agents, Overview, details and sharing'});
+      await context.close(); continue;
+    }
+    if (process.argv.includes('--mcp-archive')) {
+      await page.goto(`${origin}/workspace`);
+      if (width <= 760) await page.getByRole('button', { name: 'Show sessions sidebar', exact: true }).click();
+      const filter = async name => {
+        await page.locator('.cli-session-filter').click();
+        await page.getByRole('menuitemradio', { name: new RegExp(`^${name} `) }).click();
+      };
+      const title = 'MCP archive check';
+      const row = page.locator('.cli-session-row').filter({ hasText: title });
+      await filter('MCP');
+      await row.waitFor();
+      await page.evaluate(title => {
+        window.__uiSessions.find(session => session.title === title).archived = true;
+        window.dispatchEvent(new MessageEvent('message', { data: {
+          type: 'dashboard:action-result', action: 'listCodexCliSessions', requestId: 'realtime-mcp-archive', status: 'completed',
+          payload: { cliSessions: window.__uiSessions, realtimeRevision: Date.now() }
+        } }));
+      }, title);
+      await row.waitFor({ state: 'hidden' });
+      await page.locator('.cli-session-filter').click();
+      await page.getByRole('menuitemradio', { name: /^Archive 2$/ }).click();
+      await row.waitFor();
+      assert.match(await row.getAttribute('class'), /is-archived/);
+      const actions = row.getByRole('button', { name: `Actions for ${title}`, exact: true });
+      if (width <= 760) await actions.tap(); else await actions.click();
+      await page.getByRole('menuitem', { name: 'Restore', exact: true }).click();
+      await row.waitFor({ state: 'hidden' });
+      await filter('MCP');
+      await row.waitFor();
+      assert.deepEqual(errors, []);
+      results.push({ width, height, checks: 'MCP archive and restore move the same row, update the Archive count and show Restore' });
       await context.close(); continue;
     }
     if (process.argv.includes('--session-lists')) {

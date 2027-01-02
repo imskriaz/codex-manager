@@ -29,7 +29,11 @@ function messageText(item: CliQueuedMessage) {
 type QueueNotice = { text: string; tone: 'neutral' | 'success' | 'warning' | 'error' };
 
 function QueueGlyph() {
-  return <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M7 5h9M7 10h9M7 15h6M4 5h.01M4 10h.01M4 15h.01" /></svg>;
+  return <svg class="cli-account-menu-glyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M7 5h9M7 10h9M7 15h6M4 5h.01M4 10h.01M4 15h.01" /></svg>;
+}
+
+function ArtifactGlyph() {
+  return <svg class="cli-account-menu-glyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h5l2 2h7v9H3z" /><path d="M10 12h4m-2-2v4" stroke-linecap="round" /></svg>;
 }
 
 export function QueueToolsMenuItem(props: { artifactRequest?: ArtifactManagerRequest } = {}) {
@@ -127,14 +131,14 @@ export function QueueToolsMenuItem(props: { artifactRequest?: ArtifactManagerReq
   const attention = rows?.filter(({ state }) => state.tone === 'warning').length ?? 0;
 
   return <>
-    <button type="button" role="menuitem" onClick={() => {
+    <button type="button" role="menuitem" class="cli-account-tool-item" onClick={() => {
       setQueues(undefined);
       setLoadError(undefined);
       setNotice(undefined);
       setView('queues');
-    }}><QueueGlyph />Queue Manager</button>
-    {props.artifactRequest ? <button type="button" role="menuitem" onClick={() => setView('artifacts')}>
-      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 5h5l2 2h7v9H3zM10 12h4m-2-2v4" /></svg>Artifacts Manager
+    }}><QueueGlyph /><span>Queue Manager</span></button>
+    {props.artifactRequest ? <button type="button" role="menuitem" class="cli-account-tool-item" onClick={() => setView('artifacts')}>
+      <ArtifactGlyph /><span>Artifacts Manager</span>
     </button> : null}
     <ModalShell
       open={view === 'queues'}

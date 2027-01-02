@@ -1,3 +1,4 @@
+import { matchesQuotaScope } from './antigravityQuota';
 import type { DashboardAccountViewModel, WorkspaceSessionProvider } from './dashboard/types';
 import { formatResetRelativeTime } from '../utils/resetTime';
 
@@ -26,16 +27,20 @@ export function quotaAvailability(accounts: DashboardAccountViewModel[], now = D
 }
 
 /** Estimate return time for the account lane of a session that has hit a limit. */
-export function sessionQuotaAvailability(accounts: DashboardAccountViewModel[], provider: WorkspaceSessionProvider, model?: string, now = Date.now()): QuotaAvailability {
-  const lane = accounts.filter(account => (account.provider ?? 'codex') === provider && account.enabled);
+export function sessionQuotaAvailability(accounts: DashboardAccountViewModel[], provider: WorkspaceSessionProvider, model?: string, now = Date.now(), rejectedLoginId?: string): QuotaAvailability {
+  const lane = accounts.filter(account => (account.provider ?? 'codex') === provider && account.enabled)
+    .map(account => provider !== 'antigravity' ? account : { ...account, metrics: account.metrics.filter(metric => matchesQuotaScope(metric, model)) });
   if (lane.some(account => account.authMode === 'apiKey' && account.isActive)) return { status: 'checking' };
   const keys = ['hourly', 'weekly'];
   if (provider !== 'codex') keys.push('usage');
   const claudeFamily = provider === 'claude' ? model?.match(/(?:^|[/-])(sonnet|opus)(?:$|[-.:])/)?.[1] : undefined;
   if (claudeFamily) keys.push(`seven_day_${claudeFamily}`);
-  // The rejected account's own reset is deliberately excluded. This is a shared
-  // next-account estimate, so only other enabled accounts contribute.
-  const candidates = lane.filter(account => !account.isActive && account.authMode !== 'apiKey' && account.healthKind !== 'reauthorize' && account.healthKind !== 'disabled');
+  // Another session can switch the shared login before the client polls again.
+  // A replacement can confirm availability, but never publish the active login's reset.
+  if (provider === 'antigravity' && !rejectedLoginId) return { status: 'checking' };
+  const eligible = lane.filter(account => (!rejectedLoginId || account.id !== rejectedLoginId) && account.authMode !== 'apiKey' && account.healthKind !== 'reauthorize' && account.healthKind !== 'disabled' && account.healthKind !== 'refresh_failed');
+  if (rejectedLoginId && eligible.some(account => account.isActive && quotaAvailability([account], now, keys).status === 'available')) return { status: 'available' };
+  const candidates = eligible.filter(account => !account.isActive);
   const availability = quotaAvailability(candidates, now, keys);
   if (availability.status === 'available' || availability.availableAt !== undefined) return availability;
   // An unverified account might reset sooner, but a verified account still gives an expected return time.

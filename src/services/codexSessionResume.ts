@@ -1132,7 +1132,7 @@ async function readCliComposerConfig(codexHome: string, codexEnabled: boolean, r
     if (live.length) {
       models = live;
 
-    } else modelDiscoveryWarning = models.length ? 'Live model discovery is unavailable. Showing the saved catalog; refresh to retry.' : 'Models could not be discovered. Check provider sign-in and refresh to retry.';
+    } else modelDiscoveryWarning = models.length ? 'Live Codex model discovery is unavailable. Showing the saved catalog; refresh to retry.' : 'Codex models could not be discovered. Check provider sign-in and refresh to retry.';
     if(openai && !live.length) {
         let hidden:string[]=[];
         try{const cached=JSON.parse(modelsRaw??'{}') as {models?:Array<{slug?:string;id?:string;visibility?:string;hidden?:boolean}>};hidden=(cached.models??[]).filter(model=>model.hidden===true||model.visibility==='hide'||model.visibility==='hidden').map(model=>model.slug??model.id??'');}catch{/* An unreadable cache still permits the bundled fallback. */}
@@ -1343,7 +1343,7 @@ export async function resumeNativeProviderSessions(signal?: AbortSignal): Promis
       if (session.status !== 'idle' || session.interrupted !== true || session.autoResumeEnabled === false || session.archived || session.locked || session.stopped || session.queueEnabled) return false;
       if (session.provider !== 'antigravity') return true;
       const lastError = [...antigravity.readAntigravityHistory(session.id).messages].reverse().find(message => message.kind === 'error')?.text ?? '';
-      return !isCodexQuotaInterruption(lastError);
+      return !isCodexQuotaInterruption(lastError) && !antigravity.invalidAntigravityMedia.test(lastError);
     });
   let resumed = 0;
   for (const session of sessions) {
@@ -2288,6 +2288,7 @@ async function observedNativeTurn(home: string, sessionId: string): Promise<stri
 export async function steerCodexCliSessionTurn(options: { sessionId: string; text: string; attachments?: ChatAttachment[]; expectedTurnId: string; projectPath?: string }): Promise<void> {
   options = { ...options, sessionId: routedSessionId(options.sessionId) };
   if (claude.isClaudeSession(options.sessionId)) return claude.steerClaudeSession(options.sessionId, options, options.expectedTurnId);
+  if (antigravity.isAntigravitySession(options.sessionId)) return antigravity.steerAntigravityMessage(options.sessionId, options);
   assertRuntimeModuleEnabled('codex');
   return sendCodexQuestionReply(resolveCodexHome(), options.sessionId, options.text, () => readCodexCliSessionMessages(options.sessionId), onAttempt => steerCodexCliSessionTurnOnce(options, onAttempt));
 }

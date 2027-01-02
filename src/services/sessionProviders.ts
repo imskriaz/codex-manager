@@ -68,7 +68,8 @@ export function presentProviderLive(state: DashboardCodexSessionLiveState): Dash
 export function presentProviderRequest(request: DashboardCodexServerRequest): DashboardCodexServerRequest {
   if (request.deviceId || !request.threadId) return request;
   const threadId = providerConversation(request.threadId)?.id ?? request.threadId;
-  const mcpDelegated = request.mcpDelegated || readSessionInitiator(threadId)?.startedBy.id === 'local-mcp';
+  const actor = readSessionInitiator(threadId)?.startedBy;
+  const mcpDelegated = request.mcpDelegated || actor?.id === 'local-mcp' || actor?.mcp === true;
   return { ...request, threadId, ...(mcpDelegated ? { mcpDelegated } : {}) };
 }
 

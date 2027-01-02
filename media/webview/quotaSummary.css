@@ -13608,6 +13608,9 @@ body.is-dashboard-workspace-route #dashboard-main {
 .cli-workspace .cli-account-footer .cli-account-actions button:focus-visible { background: var(--bg-elevated); }
 .cli-workspace .cli-account-footer .cli-account-actions button:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: -2px; }
 .cli-account-footer .cli-account-actions button > svg { flex: none; width: 16px; height: 16px; color: var(--text-muted); }
+.cli-workspace .cli-account-footer .cli-account-actions .cli-account-tool-item { min-height: 32px; padding-block: 5px; }
+.cli-workspace .cli-account-footer .cli-account-actions .cli-account-menu-glyph { display: block; flex: 0 0 16px; width: 16px; height: 16px; overflow: visible; color: var(--text-muted); }
+.cli-workspace .cli-account-footer .cli-account-actions .cli-account-tool-item > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cli-account-actions-signout { margin: 6px 0 0; padding: 6px 0 0; border-top: 1px solid var(--border-default); }
 @media (pointer: coarse) { .cli-workspace .cli-account-footer .cli-account-actions button { min-height: 40px; } }
 .cli-account-quota-track { display: block; height: 3px; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--border-default) 65%, transparent); }
@@ -14220,6 +14223,16 @@ html[data-theme] :is(.saved-card, .saved-table-row).quota-exhausted:is(:hover, :
 html[data-theme="auto"] body.vscode-light .saved-card-container:hover .saved-card.quota-exhausted,
 html[data-theme="auto"] body.vscode-light :is(.saved-card, .saved-table-row).quota-exhausted:is(:hover, :focus-within, .selected) {
   border-color: var(--danger);
+}
+
+/* Current account identity wins over quota severity. Quota remains visible in its metric and health label. */
+html[data-theme] .saved-card.active,
+html[data-theme] .saved-card.active:is(:hover, :focus-within, .selected),
+html[data-theme] .saved-table-row.active,
+html[data-theme="auto"] body.vscode-light .saved-card.active,
+html[data-theme="auto"] body.vscode-light .saved-card.active:is(:hover, :focus-within, .selected),
+html[data-theme="auto"] body.vscode-light .saved-table-row.active {
+  border-color: var(--accent-blue);
 }
 
 /* App-server prompts use the same restrained workbench language as the
@@ -17082,6 +17095,7 @@ button.saved-lock-badge { min-height: 0; padding: 1px 4px; font-size: calc(9px *
 /* Keep the compact row menu in the status slot; the spinner is its idle state. */
 .cli-workspace .cli-session-row-status { position:relative; width:24px; min-width:24px; height:26px; }
 .cli-workspace .cli-session-row-menu-wrap { position:absolute; inset:0; opacity:0; pointer-events:none; }
+.cli-workspace .cli-session-row.is-archived .cli-session-row-menu-wrap,
 .cli-workspace .cli-session-row:hover .cli-session-row-menu-wrap,
 .cli-workspace .cli-session-row:focus-within .cli-session-row-menu-wrap,
 .cli-workspace .cli-session-row-menu-wrap[data-open="true"] { opacity:1; pointer-events:auto; }

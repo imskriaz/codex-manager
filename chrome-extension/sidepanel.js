@@ -26,7 +26,6 @@ let failed = false;
 let updateChecked = false;
 let timer;
 let revision = 0;
-const accountCenterKey = currentWindowId.then(id => `accountCenter:${id}`);
 const pageToolsKey = currentWindowId.then(id => `pageTools:${id}`);
 
 async function addBrowserContext(text, image) {
@@ -62,17 +61,6 @@ async function showPendingTabTools() {
   if (!pending) return;
   await chrome.storage.session.remove(key);
   if (pending.expiresAt >= Date.now()) tabTools(pending.tabId);
-}
-
-async function showAccountCenter() {
-  if (!ready || !origin) return;
-  const key = await accountCenterKey;
-  const pending = (await chrome.storage.session.get(key))[key];
-  if (!ready || !pending || pending.origin !== origin || pending.expiresAt < Date.now()) return;
-  await chrome.storage.session.remove(key);
-  if (!ready || pending.origin !== origin) return;
-  toggleSettings(false);
-  frame.contentWindow.postMessage({ type: 'codex-manager:open-account-center' }, origin);
 }
 
 function render() {
@@ -161,7 +149,6 @@ window.addEventListener('message', event => {
   failed = false;
   ready = true;
   render();
-  if (event.data.type === 'codex-manager:sidebar-ready') void showAccountCenter();
 });
 
 form.addEventListener('submit', async event => {
@@ -189,9 +176,6 @@ document.querySelector('#open-page-tools').addEventListener('click', () => tabTo
 back.addEventListener('click', () => toggleSettings(false));
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.dashboardOrigin && !save.disabled) void loadWorkspace();
-  if (area === 'session') void accountCenterKey.then(key => {
-    if (changes[key]?.newValue) return showAccountCenter();
-  });
   if (area === 'session') void pageToolsKey.then(key => {
     if (changes[key]?.newValue) return showPendingTabTools();
   });

@@ -90,7 +90,7 @@ async function api(path, signal, body) {
       method: body ? "POST" : "GET",
       redirect: "error",
       signal: combined,
-      headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+      headers: { "X-Codex-Manager-Client": "mcp", Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {})
     });
     if (!response.body) throw new Error("Manager returned no response body.");
@@ -281,7 +281,7 @@ const tools = [
   },
   {
     name: "delegate_to_codex",
-    description: "Start a Codex child session for a focused subtask and return its session identity in payload.cliSession.id. It returns once the turn starts, not when it finishes. Then use manager_session with that sessionId: wait returns the result, steer guides the running turn, send continues an idle session and stop ends the turn. The child uses the selected Codex account. Set sandboxMode: without it the child has full access to this PC.",
+    description: "Start a Codex child session for a focused subtask and return its session identity in payload.cliSession.id. It returns once the turn starts, not when it finishes. Then use manager_session with that sessionId: wait returns the result, steer guides the running turn, send continues an idle session and stop ends the turn. The child uses the selected Codex account. Access defaults to workspace-write.",
     inputSchema: {
       type: "object",
       required: ["projectPath", "prompt"],
@@ -290,7 +290,7 @@ const tools = [
         prompt: { type: "string", minLength: 1, maxLength: 64000 },
         model: { type: "string", description: "Codex model ID, for example gpt-6.2-sol. Defaults to the Codex configuration." },
         reasoningEffort: { type: "string", description: "For example low, medium, high or xhigh, as the model supports." },
-        sandboxMode: { type: "string", enum: sandboxModes, description: "Codex sandbox, kept for every later turn. Defaults to danger-full-access." },
+        sandboxMode: { type: "string", enum: sandboxModes, description: "Codex sandbox, kept for every later turn. Defaults to workspace-write." },
         parentSessionId: { type: "string", description: "Accepted for compatibility. The child is an independent session and is not linked to a parent." }
       },
       additionalProperties: false
@@ -298,7 +298,7 @@ const tools = [
   },
   {
     name: "delegate_to_claude",
-    description: "Start a Claude Code child session for a focused subtask and return its session identity in payload.cliSession.id. Follow it with manager_session. Set sandboxMode: without it the child has full access to this PC.",
+    description: "Start a Claude Code child session for a focused subtask and return its session identity in payload.cliSession.id. Follow it with manager_session. Access defaults to workspace-write.",
     inputSchema: {
       type: "object",
       required: ["projectPath", "prompt"],
@@ -307,14 +307,14 @@ const tools = [
         prompt: { type: "string", minLength: 1, maxLength: 64000 },
         model: { type: "string", description: "Claude model, for example claude-code/sonnet or sonnet. Defaults to claude-code/sonnet; manager_session models lists what this PC offers." },
         reasoningEffort: { type: "string" },
-        sandboxMode: { type: "string", enum: sandboxModes, description: "Access, kept for every later turn. Defaults to danger-full-access." }
+        sandboxMode: { type: "string", enum: sandboxModes, description: "Access, kept for every later turn. Defaults to workspace-write." }
       },
       additionalProperties: false
     }
   },
   {
     name: "manager_session",
-    description: "Follow one Codex, Claude or Antigravity session. list/models discover, read/wait inspect, start/send/steer/stop/respond act, and the rest manage it. Report quota limits to the user promptly with the affected model, session ID, recovery state and any known reset time. Ask the user before changing the model, account or recovery settings. Verify state before cleanup. Delete only this MCP client's sessions when no longer needed or referenced, including incomplete tasks. Other deletions require confirmed:true after user approval. Active or locked turns must settle first.",
+    description: "Follow one Codex, Claude or Antigravity session. list/models discover, read/wait inspect, start/send/steer/stop/respond act, and the rest manage it. Use archive to keep a session in Archive, list with archived:true to find it, and unarchive to restore it. Report quota limits to the user promptly with the affected model, session ID, recovery state and only combined same-lane availability. Ask the user before changing the model, account or recovery settings. Verify state before cleanup. Delete only this MCP client's sessions when no longer needed or referenced, including incomplete tasks. Other deletions require confirmed:true after user approval. Active or locked turns must settle first.",
     inputSchema: {
       type: "object",
       required: ["operation"],
@@ -331,6 +331,7 @@ const tools = [
         waitSeconds: { type: "integer", minimum: 0, maximum: 600, description: "wait, start and send. Defaults to 45, or 0 for start." },
         messages: { type: "integer", minimum: 0, maximum: 100, description: "read and wait: also return this many recent messages." },
         status: { type: "string", enum: ["running", "idle", "unknown"], description: "Filters list." },
+        archived: { type: "boolean", description: "Filters list. true shows archived sessions; false shows unarchived sessions. Omit to include both." },
         limit: { type: "integer", minimum: 1, maximum: 500, description: "list. Defaults to 50." },
         requestId: { type: "string", description: "respond: ID from requests." },
         decision: { type: "string", enum: ["approve", "decline"] },
@@ -343,7 +344,7 @@ const tools = [
   },
   {
     name: "delegate_to_antigravity",
-    description: "Start an Antigravity child session and return its session identity. Set autoApprove false to receive review requests in Manager and in manager_session read/wait. A user can review the dashboard link or authorize a response by request ID.",
+    description: "Start an Antigravity session. Use manager_session models for available IDs including Neon, Hydrogen, Carbon and Helium. Steering queues a follow-up after this turn. Set autoApprove false to receive review requests in Manager and in manager_session read/wait. A user can review the dashboard link or authorize a response by request ID.",
     inputSchema: {
       type: "object",
       required: ["projectPath", "prompt"],
@@ -411,7 +412,8 @@ async function run(name, payload, signal, returnQuotaFailure = false) {
 }
 function compactSession(session) {
   const { id, title, provider, model, reasoningEffort, status, projectPath, updatedAt, steerTurnId, access, sandboxMode, archived, deviceId, statusError, interrupted, goal, quotaRecovery, autoResumeEnabled } = session;
-  return { id, title, provider: provider ?? 'codex', model, reasoningEffort, status, projectPath, updatedAt, sandboxMode: access?.mode ?? sandboxMode, approvalPolicy: access?.approvalPolicy,
+  return { id, title, ...(session.parentSessionId ? { parentSessionId: session.parentSessionId } : {}),
+    ...(session.agentName ? { agentName: session.agentName } : {}), ...(session.subAgent ? { subAgent: true } : {}), provider: provider ?? 'codex', model, reasoningEffort, status, projectPath, updatedAt, sandboxMode: access?.mode ?? sandboxMode, approvalPolicy: access?.approvalPolicy,
     ...(steerTurnId ? { steerTurnId } : {}), ...(archived ? { archived } : {}), ...(deviceId ? { deviceId } : {}), ...(statusError ? { statusError } : {}), ...(interrupted ? { interrupted } : {}), ...(goal ? { goalStatus: goal.status } : {}), quotaRecovery, autoResumeEnabled };
 }
 function quotaBlocked(state, limit) {
@@ -423,6 +425,9 @@ function quotaBlocked(state, limit) {
   const nextAccount = availability?.status === 'available' ? 'An eligible account in the same lane reports quota available now. ' :
     Number.isFinite(availableBy.getTime()) ? `Expected available by ${availableBy.toISOString()} in the same account lane. ` :
       'The next account reset time is currently unknown. ';
+  delete pending.statusError;
+  if (pending.session) pending.session = { ...pending.session, statusError: undefined,
+    quotaRecovery: pending.session.quotaRecovery ? { status: recoveryStatus } : undefined };
   return { ...pending, finished: false, ...(error ? { error: 'Provider usage limit reached.' } : {}),
     ...(messages ? { messages: messages.filter(message => message.kind !== 'error') } : {}),
     ...(partialResult ? { partialResult } : {}), quotaLimit: { ...limit, recoveryStatus },
@@ -447,11 +452,19 @@ async function readSession(sessionId, count, signal) {
   // The result belongs to the latest request; an older answer is never presented as the new one.
   const turn = messages.slice(messages.findLastIndex(message => message.role === 'user') + 1);
   const result = turn.findLast(message => message.role === 'assistant' && (message.kind ?? 'message') === 'message' && message.text)?.text;
-  const error = live?.error ?? turn.findLast(message => message.kind === 'error')?.text;
+  const session = compactSession(payload.cliSession);
+  const running = session.status === 'running';
+  const stopped = payload.cliSession.stopped || live?.status === 'cancelled';
+  const error = stopped || running ? undefined : live?.error ?? turn.findLast(message => message.kind === 'error')?.text;
+  if (session.subAgent && session.title === 'Untitled conversation') {
+    session.title = messages.find(message => message.role === 'user')?.text?.trim().split(/\r?\n/)[0]?.slice(0, 160) || session.agentName || session.title;
+  }
   const requests = payload.codexRequests ?? [];
   // Live progress can start a moment before the saved status changes.
   const active = ['starting', 'running'].includes(live?.status) && Date.now() - live.updatedAt < 120_000;
-  const state = { session: compactSession(payload.cliSession), finished: payload.cliSession.status === 'idle' && !active && !requests.length, ...(result ? { result } : {}), ...(error ? { error } : {}), ...(requests.length ? { requests } : {}),
+  if (active || running) Object.assign(session, { status: 'running', interrupted: undefined, statusError: undefined });
+  if (stopped) delete session.statusError;
+  const state = { session, finished: payload.cliSession.status === 'idle' && !active && !requests.length, ...(result && !stopped && !running ? { result } : {}), ...(error ? { error } : {}), ...(requests.length ? { requests } : {}),
     ...(requests.length ? { reviewUrl: new URL('/workspace/' + encodeURIComponent(sessionId), base).href, next: 'Tell the owner in this client that the session needs their input. They can open this session in Manager or explicitly authorize manager_session respond with the request ID.' } : {}),
     ...(count ? { messages: messages.slice(-count).map(({ role, kind, text, title, command, status, exitCode, output, result: saved }) => ({ role, kind, text: text?.slice(0, 8000), title, command, status, exitCode, output: (output ?? saved)?.slice(0, 2000) })) } : {}) };
   return payload.sessionQuotaLimit ? quotaBlocked(state, payload.sessionQuotaLimit) : state;
@@ -472,7 +485,7 @@ async function waitForSession(sessionId, seconds, count, signal) {
 }
 /** Each operation accepts only its own options, so a misplaced one is reported instead of ignored. */
 const sessionOperations = {
-  list: 'projectPath status limit', models: '', read: 'sessionId! messages', wait: 'sessionId! waitSeconds messages',
+  list: 'projectPath status archived limit', models: '', read: 'sessionId! messages', wait: 'sessionId! waitSeconds messages',
   start: 'projectPath! text! model reasoningEffort sandboxMode autoApprove waitSeconds', send: 'sessionId! text! model reasoningEffort sandboxMode waitSeconds',
   steer: 'sessionId! text!', stop: 'sessionId!', respond: 'requestId! decision! answers', access: 'sessionId! sandboxMode autoApprove', goal: 'sessionId! goalStatus! confirmed',
   autoResume: 'sessionId! enabled!', queue: 'sessionId! enabled!', rename: 'sessionId! text!', fork: 'sessionId!', archive: 'sessionId!', unarchive: 'sessionId!', delete: 'sessionId! confirmed!'
@@ -494,13 +507,16 @@ async function session(args, signal) {
     const payload = await run('listCodexCliSessions', {}, signal);
     if (operation === 'models') return content({ defaultModel: payload.cliComposerConfig?.defaultModel, models: (payload.cliComposerConfig?.models ?? []).map(({ id, label, provider, reasoningEfforts, defaultReasoningEffort }) => ({ id, label, provider: provider ?? 'codex', reasoningEfforts, defaultReasoningEffort })), warning: payload.cliComposerConfig?.modelDiscoveryWarning });
     const folder = value => String(value ?? '').replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
-    const rows = (payload.cliSessions ?? []).filter(row => (!projectPath || folder(row.projectPath) === folder(projectPath)) && (!args.status || row.status === args.status));
+    const rows = (payload.cliSessions ?? []).filter(row =>
+      (!projectPath || folder(row.projectPath) === folder(projectPath)) &&
+      (!args.status || row.status === args.status) &&
+      (args.archived === undefined || (row.archived === true) === args.archived));
     return content({ total: rows.length, sessions: rows.slice(0, args.limit ?? 50).map(compactSession), notice: payload.notice?.message });
   }
   if (operation === 'read') return content(await readSession(sessionId, messages, signal));
   if (operation === 'wait') return content(await waitForSession(sessionId, waitSeconds ?? 45, messages, signal));
   if (operation === 'start') {
-    const payload = await run('startCodexCliSession', { projectPath, text, model, reasoningEffort, sandboxMode, autoApprove }, signal, true);
+    const payload = await run('startCodexCliSession', { projectPath, text, model, reasoningEffort, sandboxMode: sandboxMode ?? 'workspace-write', autoApprove }, signal, true);
     if (payload.sessionQuotaLimit) return content(quotaBlocked({ error: payload.quotaError }, payload.sessionQuotaLimit));
     const started = payload.cliSession;
     if (!started?.id) throw new Error('The session started without returning its ID. List sessions before retrying.');
@@ -514,7 +530,18 @@ async function session(args, signal) {
     if (first === pending) {
       work.catch(() => undefined);
       const state = await readSession(sessionId, messages, signal);
-      return content(state.quotaLimit || state.requests ? state : { ...state, finished: false, next: 'Still working. Call manager_session wait.' });
+      if (state.quotaLimit || state.requests) return content(state);
+      if (state.finished) {
+        // A short wait may have expired before the host started this send. Never report the previous turn.
+        const settled = await Promise.race([work, delay(100, signal).then(() => pending)]);
+        if (settled !== pending) {
+          if (settled.sessionQuotaLimit) return content(quotaBlocked({}, settled.sessionQuotaLimit));
+          return content(await readSession(sessionId, messages, signal));
+        }
+        return content({ session: { ...state.session, status: 'starting', interrupted: undefined, statusError: undefined },
+          finished: false, next: 'Waiting for the host to confirm this send. Call manager_session wait.' });
+      }
+      return content({ ...state, finished: false, next: 'Still working. Call manager_session wait.' });
     }
     if (first.sessionQuotaLimit) {
       const state = await readSession(sessionId, messages, signal).catch(error => { signal.throwIfAborted(); return { statusError: error.message }; });
@@ -564,7 +591,7 @@ function delegation(name, args) {
   if (!args.projectPath?.trim() || !args.prompt?.trim()) throw new Error('Provide projectPath and a non-empty prompt.');
   if (args.sandboxMode !== undefined && !sandboxModes.includes(args.sandboxMode)) throw new Error(`sandboxMode must be ${sandboxModes.join(', ')}. No session was started.`);
   const { prompt, projectPath, ...options } = args;
-  return { text: prompt, projectPath, ...Object.fromEntries(Object.entries(options).map(([key, value]) => [key, value.trim()]).filter(([, value]) => value)) };
+  return { text: prompt, projectPath, sandboxMode: 'workspace-write', ...Object.fromEntries(Object.entries(options).map(([key, value]) => [key, value.trim()]).filter(([, value]) => value)) };
 }
 async function tool(name, args, signal) {
   if (!object(args)) throw new Error("Tool arguments must be an object.");

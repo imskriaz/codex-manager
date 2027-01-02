@@ -398,6 +398,7 @@ export interface DashboardCopy {
 type DashboardMetricKey = string;
 
 export interface DashboardMetricViewModel {
+  scope?: string;
   key: DashboardMetricKey;
   label: string;
   period?: "hourly" | "weekly" | "monthly";
@@ -895,7 +896,7 @@ export interface DashboardCodexSessionGoal {
 export interface DashboardCliSessionSummary {
   recommendedSkills?:string[];
   provider?: WorkspaceSessionProvider;
-  nativeQuota?: { checkedAt: number; accountKey?: string; limits: Array<{ kind: string; status: string; usedPercent?: number; resetsAt?: number }> };
+  nativeQuota?: { checkedAt: number; accountKey?: string; limits: Array<{ kind: string; status: string; usedPercent?: number; resetsAt?: number; scope?: string }> };
   modelProfile?: import('../officeModels').OfficeProfile;
   modelSelection?: 'auto' | import('../officeModels').OfficeProfile;
   startedBy?: import("../../services/officeAudit").OfficeActor;

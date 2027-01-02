@@ -1,3 +1,4 @@
+import { matchesQuotaScope } from '../../src/domain/antigravityQuota';
 import { FeedbackText } from './feedbackText';
 import type { AccountFilter } from './preferences';
 import type { UserWorkspaceNavigation } from './userWorkspacePages';
@@ -99,7 +100,7 @@ import { createDashboardToastController, scheduleDashboardToastDismiss, type Das
 import { DashboardToastContext, DashboardToastView } from './toastView';
 import { NOTIFICATION_TITLE_LIMIT, notificationSummary, shortenNotificationText } from '../../src/domain/dashboard/notificationText';
 import { BrowserNotifications } from './browserNotifications';
-import { isChromeSidebar, openChromeSidebarSettings, sidebarOrigin, useChromeSidebarToolbar } from './browserExtensionOffer';
+import { openChromeSidebarSettings, useChromeSidebarToolbar } from './browserExtensionOffer';
 import { useSessionQuestionNotifications } from './sessionQuestionNotifications';
 import { BrowserActionModal, type BrowserActionRequest } from "./browserActionModal";
 import { OnboardingModal } from "./onboardingModal";
@@ -1894,16 +1895,6 @@ function App() {
   }, [isBrowserDashboard, browserPath, selectedPeerId, selectedPeer?.local]);
 
   const { supported: sidebarDashboardToolbar } = useChromeSidebarToolbar(isBrowserDashboard && browserPath === '/');
-  useLayoutEffect(() => {
-    if (!isBrowserDashboard || !isChromeSidebar()) return;
-    const openAccountCenter = (event: MessageEvent<{ type?: unknown }>) => {
-      if (event.origin === sidebarOrigin && event.source === window.parent &&
-          event.data?.type === 'codex-manager:open-account-center') navigateDashboardPath('/', setBrowserPath);
-    };
-    window.addEventListener('message', openAccountCenter);
-    return () => window.removeEventListener('message', openAccountCenter);
-  }, [isBrowserDashboard]);
-
   const workspaceShellVisible = !isBrowserDashboard || hasBrowserWorkspaceShell(browserPath);
   useLayoutEffect(() => {
     if (!snapshot?.settings.cliIntegrationEnabled) return;
@@ -2161,9 +2152,12 @@ function App() {
   const displayedAccounts =
     selectedPeer && !selectedPeer.local ? (snapshot.peerAccounts?.[selectedPeer.id] ?? []) : snapshot.accounts;
   const overviewAccount = resolveOverviewAccount(displayedAccounts);
-  const workspaceAccount = selectedCliSession?.provider
-    ? displayedAccounts.find(account => account.provider === selectedCliSession.provider) ?? overviewAccount
+  const laneAccount = selectedCliSession
+    ? displayedAccounts.find(account => (account.provider ?? 'codex') === (selectedCliSession.provider ?? 'codex') && account.isActive)
     : overviewAccount;
+  const workspaceAccount = laneAccount?.provider === 'antigravity'
+    ? { ...laneAccount, metrics: laneAccount.metrics.filter(metric => matchesQuotaScope(metric, selectedCliSession?.model)) }
+    : laneAccount;
   const accountInfoAccounts = accountInfo?.deviceId ? snapshot.peerAccounts?.[accountInfo.deviceId] : snapshot.accounts;
   const accountInfoAccount = accountInfoAccounts?.find(account => account.id === accountInfo?.id);
   const capacityHistory = snapshot.capacityHistory;
@@ -2398,7 +2392,8 @@ function App() {
         accountId,
         targetDeviceId,
         title: "Remove account",
-        message: `Remove ${getSensitiveDisplayValue(account?.email, state.privacyMode, "email", "this account")} from Codex Manager?`,
+        message: `Remove ${getSensitiveDisplayValue(account?.email, state.privacyMode, "email", "this account")} from Codex Manager?` +
+          (account?.provider === 'antigravity' && account.isActive ? ' This switches to another enabled saved login or signs Antigravity out if none is available.' : ''),
         confirmLabel: "Remove",
         danger: true
       });

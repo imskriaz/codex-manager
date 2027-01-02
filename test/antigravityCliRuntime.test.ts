@@ -27,6 +27,7 @@ it('discovers the tab-separated models returned by agy on Windows', () => {
 it('uses only advertised Antigravity effort variants when starting a turn', async () => {
   vi.stubEnv('ANTIGRAVITY_CLI_PATH', process.execPath);
   try {
+    await expect(resolveAntigravityTurnModel('antigravity/gemini-4-hydrogen')).resolves.toBe('gemini-4-hydrogen-medium');
     await expect(resolveAntigravityTurnModel('antigravity/gemini-pro-orchestrator-neon', 'high')).resolves.toBe('gemini-pro-orchestrator-neon');
     await expect(resolveAntigravityTurnModel('antigravity/gemini-4-hydrogen', 'high')).resolves.toBe('gemini-4-hydrogen-high');
     await expect(resolveAntigravityTurnModel('antigravity/gemini-4-hydrogen', 'max')).resolves.toBe('gemini-4-hydrogen-medium');

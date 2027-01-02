@@ -2032,7 +2032,7 @@ async function handleBatchRemove(
   for (const id of targetIds) {
     try {
       const provider = nativeAccountProvider(id);
-      if (provider) await removeProviderAccount(provider, id);
+      if (provider) await removeProviderAccount(provider, id, () => isProviderBusy(provider));
       else if (isApiAccountId(id)) removeApiAccount(id);
       else await repo.removeAccount(id);
       removed += 1;
@@ -2162,7 +2162,7 @@ async function runProviderAccountAction(provider: NativeProvider, id: string, ac
     }
     case 'remove':
       if (payload?.confirmed !== true) throw new Error('Confirm removal in the account list before retrying.');
-      return done(`Removed ${(await removeProviderAccount(provider, id)).email}.`);
+      return done(`Removed ${(await removeProviderAccount(provider, id, () => isProviderBusy(provider))).email}.`);
     default: throw new Error(`${label} accounts support switch, unload, refresh, enable, star, tags and remove.`);
   }
 }
@@ -2374,7 +2374,7 @@ async function handleStartCodexCliSession(
     cliSessionMessages: [{ id: `initial-${sessionId}`, kind: 'message' as const, role: 'user' as const, text: payload?.text?.trim() || 'Please review the attached files.',
       images: input.attachments?.filter(file => file.kind === 'image').map(file => ({ src: file.data, alt: file.name })), textAttachments: chatAttachmentPreviews(input.attachments ?? []) }],
     cliSessionLive: getCodexSessionLiveState(sessionId),
-    notice: { level: "info" as const, message: existingSession?.provider === "claude" ? "New Claude chat is ready." : "New Codex chat is ready." }
+    notice: { level: "info" as const, message: existingSession?.provider === "antigravity" ? "New Antigravity chat is ready." : existingSession?.provider === "claude" ? "New Claude chat is ready." : "New Codex chat is ready." }
   };
 }
 
@@ -2426,7 +2426,7 @@ async function handleGetCodexCliSessionMessages(sessionId: string | undefined, r
     (cliSession.quotaLimited || cliSession.goal?.status === 'usage_limited' || savedQuotaFailure)) {
     sessionQuotaLimit = { sessionId, provider, model: cliSession.model };
   }
-  return { cliSession, cliSessionMessages, cliSessionLive, sessionQuotaLimit, ...(codexRequests.length ? { codexRequests } : {}), notice: getCodexSessionReadNotice([cliSession]), ...(page ? { cliSessionHistory: { olderThan: page.olderThan, warnings: page.warnings } } : {}) };
+  return { cliSession, cliSessionMessages, cliSessionLive: currentLive, sessionQuotaLimit, ...(codexRequests.length ? { codexRequests } : {}), notice: getCodexSessionReadNotice([cliSession]), ...(page ? { cliSessionHistory: { olderThan: page.olderThan, warnings: page.warnings } } : {}) };
 }
 
 async function canonicalProjectPath(projectPath: string): Promise<string> {
@@ -2516,7 +2516,7 @@ async function handleSteerCodexCliSessionTurn(payload: DashboardActionPayload | 
   await steerCodexCliSessionTurn({ sessionId: payload.sessionId, expectedTurnId,
     text: payload.text ?? "", attachments: payload.attachments, projectPath: session.projectPath });
   return { cliSessionLive: getCodexSessionLiveState(payload.sessionId),
-    notice: { level: "info" as const, message: "Follow-up sent to the active session." } };
+    notice: { level: "info" as const, message: session.provider === "antigravity" ? "Follow-up queued for the next Antigravity turn." : "Follow-up sent to the active session." } };
 }
 
 async function handleCancelCodexCliSessionTurn(sessionId: string | undefined) {
@@ -2528,7 +2528,7 @@ async function handleCancelCodexCliSessionTurn(sessionId: string | undefined) {
   return {
     notice: {
       level: "warning" as const,
-      message: "Stop requested. Waiting for Codex to end the turn."
+      message: "Stop requested. Waiting for the turn to end."
     }
   };
 }
@@ -2702,11 +2702,11 @@ async function handleArchiveCodexCliSession(sessionId: string | undefined) {
   if (!sessionId) throw new Error("Choose a session first.");
   const current = await readCodexArchiveMaintenanceState(sessionId, resolveCodexHome(), true);
   if (!current) throw new Error('This session was not found. Refresh sessions before retrying.');
-  if (current.archived) return { notice: { level: 'info' as const, message: 'Codex session is already archived.' } };
-    if (current.status !== 'idle' && !isAppServerTurnSettling(resolveCodexHome(), sessionId)) throw new Error('Stop the active turn and refresh its running state before archiving.');
+  if (current.archived) return { notice: { level: 'info' as const, message: 'Session is already in Archive.' } };
+  if (current.status !== 'idle' && !isAppServerTurnSettling(resolveCodexHome(), sessionId)) throw new Error('Stop the active turn and refresh its running state before archiving.');
   await archiveCodexCliSession(sessionId);
   return {
-    notice: { level: "info" as const, message: "Codex session archived." }
+    notice: { level: "info" as const, message: "Session moved to Archive." }
   };
 }
 
@@ -2715,10 +2715,10 @@ async function handleUnarchiveCodexCliSession(sessionId: string | undefined) {
   if (!sessionId) throw new Error("Choose a session first.");
   const session = await readCodexArchiveMaintenanceState(sessionId);
   if (!session) throw new Error('This session was not found. Refresh sessions before retrying.');
-  if (!session.archived) return { notice: { level: 'info' as const, message: 'This session is already active.' } };
+  if (!session.archived) return { notice: { level: 'info' as const, message: 'Session is already restored.' } };
   await unarchiveCodexCliSession(sessionId);
   return {
-    notice: { level: "info" as const, message: "Codex session restored to Active." }
+    notice: { level: "info" as const, message: "Session restored." }
   };
 }
 

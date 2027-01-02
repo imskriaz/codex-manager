@@ -61,6 +61,19 @@ const { saveSessionLive } = require('../out/storage/sqliteSessions.js');
 const resetsAt = Math.floor(Date.now() / 1000) + 3600;
 saveSessionLive(store, root, { sessionId: quotaSessionId, streamId: randomUUID(), sequence: 1, turnId: 'quota', status: 'failed', updatedAt: Date.now(),
   messages: [], error: 'Usage limit reached', rateLimits: { primary: { usedPercent: 100, resetsAt } } });
+const archiveSessionId = randomUUID();
+const archiveScope = 'antigravity-sessions:' + createHash('sha256').update(root).digest('hex');
+const archiveReply = 'Saved reply before archiving';
+const mcpActor = { id: 'local-mcp', name: 'Local Codex Manager MCP' };
+store.set('master-session-actors', archiveSessionId, { startedBy: mcpActor, lastRunBy: mcpActor });
+store.set(archiveScope, archiveSessionId, {
+  summary: { id: archiveSessionId, title: 'MCP archive check', provider: 'antigravity', status: 'idle', projectPath: project },
+  firstPrompt: 'Keep this transcript', turns: 1
+});
+store.set(`${archiveScope}:${archiveSessionId}`, '1', [
+  { id: 'archive-user', role: 'user', text: 'Keep this transcript' },
+  { id: 'archive-assistant', role: 'assistant', text: archiveReply }
+]);
 store.close?.();
 const reservation = createServer(); await new Promise(resolve => reservation.listen(0, '127.0.0.1', resolve));
 const port = reservation.address().port; await new Promise(resolve => reservation.close(resolve));
@@ -186,6 +199,26 @@ try {
     await refuses(call('manager_session', { operation: 'start', projectPath: path.join(root, 'missing'), text: 'Hi', sandboxMode: 'read-only' }), /project|folder/i);
     await refuses(call('delegate_to_codex', { projectPath: project, prompt: 'Hi', reasoningEffort: 'extreme' }), /effort|reasoning/i);
     await refuses(act('respondCodexServerRequest', { codexRequestId: id, codexDecision: 'approve' }), /request|prompt|answer/i);
+  });
+  await check('sessions: archive from MCP, read preserved history, restore', async () => {
+    const sessionAction = (operation, options = {}) => call('manager_session', { operation, sessionId: archiveSessionId, ...options });
+    const listed = async archived => (await call('manager_session', { operation: 'list', archived })).sessions.find(row => row.id === archiveSessionId);
+    const dashboardRow = async () => (await act('listCodexCliSessions')).cliSessions.find(row => row.id === archiveSessionId);
+    assert.ok(await listed(false));
+    assert.equal(await listed(true), undefined);
+    const before = await sessionAction('read', { messages: 10 });
+    assert.equal(before.messages.find(message => message.role === 'assistant')?.text, archiveReply);
+    assert.equal((await sessionAction('archive')).message, 'Session moved to Archive.');
+    assert.equal((await sessionAction('archive')).message, 'Session is already in Archive.');
+    assert.equal((await listed(true)).archived, true);
+    assert.equal(await listed(false), undefined);
+    assert.deepEqual(await dashboardRow().then(row => [row.archived, row.startedBy.id]), [true, mcpActor.id]);
+    await refuses(sessionAction('read', { messages: 10 }), /archived|restore/i);
+    assert.equal((await sessionAction('unarchive')).message, 'Session restored.');
+    assert.equal(await listed(true), undefined);
+    assert.ok(await listed(false));
+    assert.deepEqual(await dashboardRow().then(row => [row.archived, row.startedBy.id]), [false, mcpActor.id]);
+    assert.deepEqual((await sessionAction('read', { messages: 10 })).messages, before.messages);
   });
   await check('sessions: saved quota pause and resumed work through MCP', async () => {
     const checkSession = operation => call('manager_session', { operation, sessionId: quotaSessionId, ...(operation === 'wait' ? { waitSeconds: 0 } : {}) });

@@ -70,7 +70,7 @@ export async function runAntigravityAcpTurn(options: AcpTurn | (AcpConnection & 
         await write({ id: request.id, result: prompt.reply(antigravityObject(response)) });
         clearTimeout(prompt.timer);
         prompts.delete(request.id);
-      }, turn?.autoApprove);
+      }, turn?.mode === 'read-only' ? () => false : turn?.autoApprove);
   };
   const cancelPrompt = (id: string | number) => {
     const prompt = prompts.get(id);
@@ -90,12 +90,12 @@ export async function runAntigravityAcpTurn(options: AcpTurn | (AcpConnection & 
     const allow = choices.find(choice => choice['kind'] === 'allow_once' && typeof choice['optionId'] === 'string');
     const reject = choices.find(choice => choice['kind'] === 'reject_once' && typeof choice['optionId'] === 'string');
     const cancelled = method === 'elicitation/create' ? { action: 'cancel' } : { outcome: { outcome: 'cancelled' } };
-    // Plan mode cannot authorize edit or execution through an approval prompt.
-    if (method === 'session/request_permission' && (turn.mode === 'read-only' && !['read', 'search'].includes(toolKind) || !allow)) {
+    // Never silently elevate a read-only command through the shared auto-approval path.
+    if (method === 'session/request_permission' && (!allow || turn.mode === 'read-only' && ['edit', 'delete', 'move'].includes(toolKind))) {
       await write({ id, result: cancelled });
       return;
     }
-    if (method === 'session/request_permission' && allow && turn.autoApprove()) {
+    if (method === 'session/request_permission' && allow && turn.autoApprove() && !(turn.mode === 'read-only' && !['read', 'search'].includes(toolKind))) {
       await write({ id, result: { outcome: { outcome: 'selected', optionId: allow['optionId'] } } });
       return;
     }
@@ -194,7 +194,12 @@ export async function runAntigravityAcpTurn(options: AcpTurn | (AcpConnection & 
     }
     options.ready(nativeId);
     prompting = true;
-    const images = (options.images ?? []).map(file => ({ type: 'image', mimeType: file.mimeType, data: file.data.slice(file.data.indexOf(',') + 1) }));
+    const images = (options.images ?? []).map(file => {
+      const comma = file.data.indexOf(',');
+      const data = comma > 0 ? file.data.slice(comma + 1).trim() : '';
+      if (!data || !/^data:[^,]+;base64,/.test(file.data)) throw new Error(`${file.name || 'Attachment'} contains empty or malformed image data. Remove it and attach the file again.`);
+      return { type: 'image', mimeType: file.mimeType, data };
+    });
     return await request('session/prompt', { sessionId: nativeId, prompt: [{ type: 'text', text: options.text }, ...images] });
   } finally {
     for (const prompt of prompts.values()) clearTimeout(prompt.timer);

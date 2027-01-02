@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { getSqliteStateStore } from "../storage/sqliteState";
 import type { DashboardCliSessionSummary } from "../domain/dashboard/types";
 
-export type OfficeActor = { id: string; name: string; email?: string };
+export type OfficeActor = { mcp?: boolean; id: string; name: string; email?: string };
 export type OfficeAuditEntry = { id: string; at: number; actor: OfficeActor; action: string; status: string; sessionId?: string };
 const context = new AsyncLocalStorage<OfficeActor>();
 export const localMasterActor: OfficeActor = { id: "master", name: "Master" };

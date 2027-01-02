@@ -81,7 +81,7 @@ import type { DashboardAccountViewModel } from "../../src/domain/dashboard/types
 import { chatAttachmentPreviews, validateChatAttachments, prepareChatInput, type ChatAttachment } from "../../src/domain/chatAttachments";
 import { presentAgentName, readSubAgentMetadata } from "../../src/domain/sessionSource";
 import { BrowserWorkWindow } from './browserWorkWindow';
-import { isChromeSidebar, openChromeSidebarAccountCenter, openChromeSidebarSettings, openChromeTabTools, useChromeSidebarToolbar, useChromeTabContext } from './browserExtensionOffer';
+import { openChromeSidebarSettings, openChromeTabTools, useChromeSidebarToolbar, useChromeTabContext } from './browserExtensionOffer';
 import { buildCliSessionPath, cliSessionTargetKey, sameCliSessionTarget } from "./cliSessionRoute";
 import { isCliTurnActive, isCliLiveStateCurrent, isCliTranscriptRunning, reconcileCliSessionStatuses } from "./cliSessionLiveState";
 import { handleTabKeyDown, ModalShell, useModalAccessibility } from "./primitives";
@@ -1885,13 +1885,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
   }, [toolsCollapsed, layout.railWidth, layout.terminalWidth, railCollapsed]);
 
   const { supported: chromeSidebarToolbar, tabTools: chromeTabTools } = useChromeSidebarToolbar(Boolean(props.browser && !props.dashboardMode && !props.nativeWorkspace));
-  const openAccountCenter = () => {
-    if (isChromeSidebar()) {
-      if (mobileLayout) setRailCollapsed(true);
-      props.onDashboard();
-    } else if (props.browser) openChromeSidebarAccountCenter(() => openContextTab('accounts'));
-    else openContextTab('accounts');
-  };
+  const openAccountCenter = () => openContextTab('accounts');
   const chromeSidebarSettings = chromeSidebarToolbar ? <IconButton label="Sidebar settings" className="cli-chrome-sidebar-settings" onClick={openChromeSidebarSettings}><MoreIcon /></IconButton> : null;
   const sidebarToggle = <button ref={sidebarToggleRef} type="button" class="cli-rail-toggle" aria-expanded={!railCollapsed} aria-controls="cli-session-sidebar" aria-label={railCollapsed ? "Show sessions sidebar" : "Hide sessions sidebar"} title={railCollapsed ? "Show sessions sidebar" : "Hide sessions sidebar"} onClick={() => setRailCollapsed((collapsed) => !collapsed)}><SidebarIcon /></button>;
   return (
@@ -2070,7 +2064,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
               </section>
               {showLatestButton ? <button type="button" class={"cli-scroll-latest" + (currentTurnRunning ? " is-running" : "")} aria-label="Scroll to latest message" title="Scroll to latest message" onClick={scrollToLatest}>{currentTurnRunning ? <span class="cli-scroll-dots" aria-hidden="true"><i /><i /><i /></span> : <ChevronIcon />}</button> : null}</div>
               {props.requestPanel}
-              {props.officeUser ? <TurnUsageStrip privacyMode={props.privacyMode} status={officeOffline ? quotaOfflineMessage(props.officeUser.availability!) : props.selectedSession?.queueRetryAt ? officeCapacityMessage(props.selectedSession.queueRetryAt)+(props.selectedSession.queuePosition?` Queue position ${props.selectedSession.queuePosition}.`:'') : props.selectedSession?.queueError || (currentTurnRunning ? "Working on your request…" : undefined)} changedFiles={officeFeatures?.has('files') ? turnChanges?.files : undefined} additions={turnChanges?.additions} deletions={turnChanges?.deletions} onOpenChanges={() => { if (hasUserProjectContext) openContextTab('files'); else setUserView('library'); }} /> : <TurnUsageStrip nativeSession={props.selectedSession?.provider === 'claude' ? props.selectedSession : undefined} nativeLive={props.liveState} account={props.selectedSession?.provider === 'claude' ? undefined : props.account} quotaWarningSettings={props.quotaWarningSettings} privacyMode={props.privacyMode} saved={props.connected === false} changedFiles={turnChanges?.files} additions={turnChanges?.additions} deletions={turnChanges?.deletions} onOpenChanges={() => openContextTab('reviews')} onOpenAccountCenter={openAccountCenter} />}
+              {props.officeUser ? <TurnUsageStrip privacyMode={props.privacyMode} status={officeOffline ? quotaOfflineMessage(props.officeUser.availability!) : props.selectedSession?.queueRetryAt ? officeCapacityMessage(props.selectedSession.queueRetryAt)+(props.selectedSession.queuePosition?` Queue position ${props.selectedSession.queuePosition}.`:'') : props.selectedSession?.queueError || (currentTurnRunning ? "Working on your request…" : undefined)} changedFiles={officeFeatures?.has('files') ? turnChanges?.files : undefined} additions={turnChanges?.additions} deletions={turnChanges?.deletions} onOpenChanges={() => { if (hasUserProjectContext) openContextTab('files'); else setUserView('library'); }} /> : <TurnUsageStrip nativeSession={props.selectedSession?.provider === 'claude' && !props.account ? props.selectedSession : undefined} nativeLive={props.liveState} account={props.account} quotaWarningSettings={props.quotaWarningSettings} privacyMode={props.privacyMode} saved={props.connected === false} changedFiles={turnChanges?.files} additions={turnChanges?.additions} deletions={turnChanges?.deletions} onOpenChanges={() => openContextTab('reviews')} onOpenAccountCenter={openAccountCenter} />}
 
               {goal ? <details class={"cli-goal-strip is-" + goal.status}>
                 <summary>
@@ -2111,8 +2105,8 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                 <div class="cli-composer-unavailable" role="status">{props.connected === false ? 'Connection interrupted. Your prompt is kept; check sessions after reconnecting.' : visiblePendingMessages.some(item => item.failed) ? 'Session creation unconfirmed. Review the sent prompt before retrying.' : <><span class="cli-live-spinner" aria-hidden="true" />Starting your Codex session…</>}</div>
                ) : selectedMcpSession ? (
                  <div class="cli-composer-unavailable cli-external-session-notice" role="status">{props.selectedSession.provider === 'antigravity' ?
-                   'This session is running in another MCP client. You can review and answer its requests here.' :
-                   'This session is running in another MCP client. Continue it from that client.'}</div>
+                   'This session belongs to another MCP client. You can review and answer its requests here.' :
+                   'This session belongs to another MCP client. Continue it from that client.'}</div>
                ) : <>
                  <QueuedMessages queue={messageQueue} onRefresh={props.onRefreshMessages} />
                  {composerQuestion ? <section class="cli-composer-question" aria-label="Current question" aria-live="polite">{composerQuestionText ? <p class="cli-question-context">{composerQuestionText}</p> : null}<SessionQuestionPrompt assistantName={props.officeUser ? "Assistant" : props.selectedSession?.provider === "claude" ? "Claude" : props.selectedSession?.provider === "antigravity" ? "Antigravity" : "Codex"} key={`${draftKey}:${composerQuestion.id}`} message={composerQuestion} openRequested={props.openQuestionId === composerQuestion.id} onOpened={props.onQuestionOpened} onReply={text => messageQueue.enqueue({text, attachments: []})} disabled={!messageQueue.ready} scope={draftKey} answered={answeredSessionQuestionIds([...props.messages, ...queuedQuestionAnswers])} autoOpen={!!activeSessionQuestion(props.messages)} /></section> : null}
@@ -4049,11 +4043,11 @@ function WorkingMessage({ startedAt, lastActivityAt, retry }: {
     <strong>{retry.capacity ? "Model at capacity" : "Response interrupted"}</strong>
     <span aria-live="off">{retry.retryAt > now
       ? `Retry ${retry.attempt} of ${retry.maxAttempts} in ${formatElapsed(retry.retryAt - now)}`
-      : `Retry ${retry.attempt} of ${retry.maxAttempts} due. Waiting for Codex.`}</span>
+      : `Retry ${retry.attempt} of ${retry.maxAttempts} due. Waiting for the provider.`}</span>
   </div>;
   return <div class="cli-live-activity" role="status" aria-live="polite">
     {!quiet ? <span class="cli-live-spinner" aria-hidden="true" /> : null}
-    <strong>{quiet ? "Waiting for Codex activity" : "Thinking"}</strong>
+    <strong>{quiet ? "Waiting for activity" : "Thinking"}</strong>
     <span aria-live="off">{quietSince > 0
       ? `Last update ${formatElapsed(Math.max(0, now - quietSince))} ago` : null}</span>
   </div>;

@@ -8,6 +8,17 @@ const metric = (key: string, percentage: number | undefined, minutes?: number): 
 const account = (...metrics: DashboardMetricViewModel[]) => ({ enabled: true, metrics }) as DashboardAccountViewModel;
 
 describe('workspace quota availability', () => {
+  it('excludes the rejected Antigravity login after a switch and never reports the active reset', () => {
+    const rejected = { ...account(metric('hourly', 0, 10)), id: 'old', provider: 'antigravity' as const, isActive: true };
+    const backup = { ...account(metric('hourly', 0, 120)), id: 'new', provider: 'antigravity' as const, isActive: false };
+    const check = (...accounts: DashboardAccountViewModel[]) => sessionQuotaAvailability(accounts, 'antigravity', undefined, now, rejected.id);
+    expect(check(rejected, backup, { ...account(metric('hourly', 90)), provider: 'claude' })).toEqual({ status: 'offline', availableAt: reset(120) });
+    const previous = { ...rejected, isActive: false }, current = { ...backup, isActive: true };
+    expect(check(previous, current)).toEqual({ status: 'checking' });
+    expect(check(previous, { ...current, metrics: [metric('hourly', 30)] })).toEqual({ status: 'available' });
+    expect(check(previous, { ...current, metrics: [metric('hourly', 30)], healthKind: 'refresh_failed' })).toEqual({ status: 'checking' });
+    expect(sessionQuotaAvailability([previous, current], 'antigravity', undefined, now)).toEqual({ status: 'checking' });
+  });
   it('uses only the combined next-account availability for a rejected current account', () => {
     const current = { ...account(metric('hourly', 95, 30)), provider: 'codex' as const, isActive: true };
     const next = { ...account(metric('hourly', 0, 120)), provider: 'codex' as const, isActive: false };

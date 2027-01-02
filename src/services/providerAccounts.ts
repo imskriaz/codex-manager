@@ -1,3 +1,4 @@
+import { matchesQuotaScope } from '../domain/antigravityQuota';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
@@ -158,16 +159,24 @@ export async function readProviderAccounts(provider: NativeProvider, refresh = f
 export const providerAccountHasLogin = (account: ProviderAccount, currentId?: string) => account.id === currentId || readProviderAccountSecret(storage(), account) !== undefined;
 
 const UNKNOWN_RESET_MS = 30 * 60_000;
-/** Only the account-wide windows block an account; a per-model limit leaves its other models usable. */
-export function providerQuotaExhausted(account: Pick<ProviderAccount, 'quota'>, now = Date.now()): boolean {
-  return (account.quota?.limits ?? []).some(limit => ['five_hour', 'seven_day', 'usage'].includes(limit.kind) &&
+export function providerQuotaExhausted(account: Pick<ProviderAccount, 'quota'>, now = Date.now(), model?: string): boolean {
+  return (account.quota?.limits ?? []).some(limit => ['five_hour', 'seven_day', 'usage'].includes(limit.kind) && matchesQuotaScope(limit, model) &&
     (limit.status === 'rejected' || (limit.usedPercent ?? 0) >= 100) &&
     (limit.resetsAt ? limit.resetsAt * 1000 > now : now - account.quota!.checkedAt < UNKNOWN_RESET_MS));
 }
 /** Starred accounts first, then the most quota left, as in the ChatGPT auto queue. */
-export function nextProviderAccount({ accounts, currentId }: ProviderAccountState): ProviderAccount | undefined {
-  const left = (account: ProviderAccount) => Math.min(100, ...(account.quota?.limits ?? []).filter(limit => !limit.resetsAt || limit.resetsAt * 1000 > Date.now()).map(limit => 100 - (limit.usedPercent ?? 0)));
-  return accounts.filter(account => account.id !== currentId && account.enabled && !account.error && !providerQuotaExhausted(account) && providerAccountHasLogin(account, currentId))
+export function nextProviderAccount({ accounts, currentId }: ProviderAccountState, model?: string): ProviderAccount | undefined {
+  const now = Date.now();
+  const windows = (account: ProviderAccount) => (account.quota?.limits ?? []).filter(limit =>
+    ['five_hour', 'seven_day', 'usage'].includes(limit.kind) && matchesQuotaScope(limit, model));
+  const left = (account: ProviderAccount) => Math.min(100, ...windows(account).map(limit => 100 - (limit.usedPercent ?? 100)));
+  const quotaKnown = (account: ProviderAccount) => {
+    if (account.provider !== 'antigravity') return true;
+    const limits = windows(account);
+    return limits.length > 0 && limits.every(limit => Number.isFinite(limit.usedPercent) &&
+      ['allowed', 'near_limit'].includes(limit.status) && (!limit.resetsAt || limit.resetsAt * 1000 > now));
+  };
+  return accounts.filter(account => account.id !== currentId && account.enabled && quotaKnown(account) && !account.error && !providerQuotaExhausted(account, Date.now(), model) && providerAccountHasLogin(account, currentId))
     .sort((a, b) => Number(b.queuePriority) - Number(a.queuePriority) || left(b) - left(a))[0];
 }
 export function recordProviderQuota(provider: NativeProvider, id: string | undefined, quota: ProviderAccountQuota | undefined): void {
@@ -175,10 +184,11 @@ export function recordProviderQuota(provider: NativeProvider, id: string | undef
   edit(provider, id, { quota: { checkedAt: quota.checkedAt, limits: quota.limits }, error: undefined });
 }
 /** A turn was refused for quota without a usable report; keep the account out of rotation until it is checked again. */
-export function markProviderQuotaRejected(provider: NativeProvider, id: string | undefined): void {
+export function markProviderQuotaRejected(provider: NativeProvider, id: string | undefined, model?: string): void {
   const account = id ? readProviderAccount(storage(), provider, id) : undefined;
-  if (!account || providerQuotaExhausted(account)) return;
-  recordProviderQuota(provider, id, { checkedAt: Date.now(), limits: [...(account.quota?.limits ?? []).filter(limit => limit.kind !== 'usage'), { kind: 'usage', status: 'rejected' }] });
+  if (!account || providerQuotaExhausted(account, Date.now(), model)) return;
+  const rejection = { kind: 'usage', status: 'rejected', ...(provider === 'antigravity' && model ? { scope: model } : {}) };
+  recordProviderQuota(provider, id, { checkedAt: Date.now(), limits: [...(account.quota?.limits ?? []).filter(limit => limit.kind !== 'usage' || !matchesQuotaScope(limit, model)), rejection] });
 }
 
 function keepLogin(provider: NativeProvider, login: NativeLogin | undefined): ProviderAccount | undefined {
@@ -241,19 +251,23 @@ export async function unloadProviderAccount(provider: NativeProvider, id: string
 }
 
 /** Chooses the login for a new turn. With Auto Switch on, a disabled or exhausted account is replaced first. */
-export async function prepareProviderTurn(provider: NativeProvider, busy: () => boolean): Promise<string | undefined> {
+export async function prepareProviderTurn(provider: NativeProvider, busy: () => boolean, model?: string): Promise<string | undefined> {
   if (!getSqliteStateStore()) return undefined;
   const label = nativeProviderLabels[provider], state = await readProviderAccounts(provider);
   if (storage().get<string>(PENDING, provider)) throw new Error(`${label} is signing in to another account. Finish or cancel it, then retry.`);
   const current = state.accounts.find(account => account.id === state.currentId);
-  if (current?.enabled && !providerQuotaExhausted(current)) return current.id;
-  const next = getCodexManagerConfiguration().get<boolean>('autoSwitchEnabled', true) ? nextProviderAccount(state) : undefined;
+  if (current?.enabled && !providerQuotaExhausted(current, Date.now(), model)) return current.id;
+  const next = getCodexManagerConfiguration().get<boolean>('autoSwitchEnabled', true) ? nextProviderAccount(state, model) : undefined;
   if (next && !busy()) {
     const account = await switchProviderAccount(provider, next.id, busy);
     publishDashboardRealtime({ type: 'dashboard:notice', level: 'info', message: `${label} switched to ${account.email}${current?.enabled ? ' because the previous account reached its limit' : ''}.` });
     return account.id;
   }
   if (current && !current.enabled) throw new Error(`The ${label} account ${current.email} is disabled. Enable it or switch to another account on the dashboard.`);
+  if (current && provider === 'antigravity' && providerQuotaExhausted(current, Date.now(), model)) {
+    if (next) throw new Error(`The ${label} usage limit reached while another ${label} turn is running. Wait for that turn to finish, then retry.`);
+    throw new Error(`The ${label} usage limit reached. Check the combined availability of other enabled accounts.`);
+  }
   return current?.id;
 }
 export async function providerCanContinue(provider: NativeProvider): Promise<boolean> {
@@ -272,13 +286,47 @@ export function setProviderAccountEnabled(provider: NativeProvider, id: string, 
 export function setProviderAccountPriority(provider: NativeProvider, id: string, queuePriority: boolean): ProviderAccount { return edit(provider, id, { queuePriority }); }
 export function setProviderAccountTags(provider: NativeProvider, id: string, tags: string[]): ProviderAccount { return edit(provider, id, { tags }); }
 
-export async function removeProviderAccount(provider: NativeProvider, id: string): Promise<ProviderAccount> {
+export async function removeProviderAccount(provider: NativeProvider, id: string, busy: () => boolean = () => false): Promise<ProviderAccount> {
+  const label = nativeProviderLabels[provider];
+  if (drivers[provider].sharedLogin && signIns.get(provider)?.state.status === 'waiting') {
+    throw new Error(`Finish or cancel the ${label} sign-in before removing an account.`);
+  }
+  // Background usage and credential reads can hold the same lease for over a minute.
+  // Keep deletion serialized with switches and check the live identity after waiting.
   return lock(provider, 'account removal', async () => {
-    const account = requireAccount(provider, id), { currentId } = await readProviderAccounts(provider, true);
-    if (id === currentId) throw new Error(`${account.email} is the active ${nativeProviderLabels[provider]} login on this PC. Unload it or switch to another account first.`);
+    const account = requireAccount(provider, id), state = await readProviderAccounts(provider, true);
+    if (id === state.currentId) {
+      if (busy()) throw new Error(`A ${label} turn is running. Wait for it to finish before removing the active account.`);
+      if (provider !== 'antigravity') throw new Error(`The active ${label} login cannot be removed. Switch to another account first.`);
+      const replacement = state.accounts.filter(item => item.id !== id && item.enabled && providerAccountHasLogin(item))
+        .sort((a, b) => Number(b.queuePriority) - Number(a.queuePriority) || (b.lastSelectedAt ?? 0) - (a.lastSelectedAt ?? 0))[0];
+      if (!replacement) {
+        // A confirmed removal of the last login must also sign out, or the next refresh imports it again.
+        const previous = await drivers[provider].capture();
+        if (!previous || identityId(provider, previous.identity) !== id) throw new Error('Could not verify the active Antigravity login.');
+        try {
+          await drivers[provider].apply(undefined);
+          if (!(await drivers[provider].current(true)).signedOut) throw new Error('Antigravity did not confirm sign-out.');
+        } catch (error) {
+          await drivers[provider].apply(previous.secret);
+          throw error;
+        }
+        deleteProviderAccount(storage(), account);
+        return account;
+      }
+      await overrideLogin(provider, replacement);
+      edit(provider, replacement.id, { enabled: true, lastSelectedAt: Date.now(), error: undefined });
+      const confirmed = await readProviderAccounts(provider, true);
+      if (confirmed.currentId !== replacement.id) throw new Error(`The ${label} login changed while removing ${account.email}. Refresh and retry.`);
+    }
+    const { currentId, signedOut } = await readProviderAccounts(provider, true);
+    if (currentId === id) throw new Error('The active login changed during removal. Refresh and retry.');
+    if (provider === 'antigravity' && !currentId && !signedOut) {
+      throw new Error('Could not verify the active Antigravity login. Check the CLI sign-in status and retry removal.');
+    }
     deleteProviderAccount(storage(), account);
     return account;
-  });
+  }, 90_000);
 }
 
 export async function refreshProviderAccount(provider: NativeProvider, id: string): Promise<ProviderAccount> {

@@ -1,3 +1,4 @@
+import { antigravityPool } from '../../domain/antigravityQuota';
 import type { DashboardAccountViewModel, DashboardState } from '../../domain/dashboard/types';
 import { isRuntimeModuleEnabled } from '../../infrastructure/config/extensionSettings';
 import { activeApiAccount } from '../../services/apiAccounts';
@@ -15,7 +16,8 @@ const presenceByStore = new WeakMap<SqliteStateStore, Map<NativeProvider, Provid
 
 function viewModel(provider: NativeProvider, state: ProviderAccountState, account: ProviderAccountState['accounts'][number]): DashboardAccountViewModel {
   const label = nativeProviderLabels[provider], now = Date.now(), current = account.id === state.currentId;
-  const signedOut = !providerAccountHasLogin(account, state.currentId), exhausted = providerQuotaExhausted(account, now);
+  const unverified = provider === 'antigravity' && !state.currentId && !state.signedOut;
+  const signedOut = !unverified && !providerAccountHasLogin(account, state.currentId), exhausted = providerQuotaExhausted(account, now);
   const active = current && !(provider === 'claude' && activeApiAccount('anthropic'));
   const plan = account.subscriptionType ? account.subscriptionType.charAt(0).toUpperCase() + account.subscriptionType.slice(1) : label;
   return {
@@ -24,11 +26,14 @@ function viewModel(provider: NativeProvider, state: ProviderAccountState, accoun
     subscriptionText: plan, subscriptionTitle: plan, planTypeLabel: plan, addMethodLabel: label, addedAt: account.createdAt, addedAtLabel: new Date(account.createdAt).toLocaleDateString(),
     lastSelectedAt: account.lastSelectedAt, isActive: active, switchQueued: false, isCurrentWindowAccount: active, enabled: account.enabled, queuePriority: account.queuePriority,
     tokenRefreshEnabled: false, canRefreshToken: false, showInStatusBar: false, canToggleStatusBar: false, statusToggleTitle: `${label} account`, hasQuota402: false,
-    healthKind: signedOut ? 'reauthorize' : account.error ? 'refresh_failed' : exhausted ? 'quota' : 'healthy',
-    healthLabel: signedOut ? 'Sign in again' : account.error ? 'Check failed' : exhausted ? 'Quota exhausted' : current ? 'Signed in on this PC' : 'Login saved',
-    healthMessage: signedOut ? `Sign in to ${account.email} again to use it.` : account.error, dismissedHealth: false, lastQuotaAt: account.quota?.checkedAt,
+    hasQuotaError: unverified || !!account.error,
+    healthKind: signedOut ? 'reauthorize' : unverified || account.error ? 'refresh_failed' : exhausted ? 'quota' : 'healthy',
+    healthLabel: unverified ? 'Login unverified' : signedOut ? 'Sign in again' : account.error ? 'Check failed' : exhausted ? 'Quota exhausted' : current ? 'Signed in on this PC' : 'Login saved',
+    healthMessage: unverified ? 'Waiting for Antigravity to confirm the active login.' : signedOut ? `Sign in to ${account.email} again to use it.` : account.error, dismissedHealth: false, lastQuotaAt: account.quota?.checkedAt,
     metrics: (account.quota?.limits ?? []).filter(limit => limit.usedPercent !== undefined || limit.status === 'rejected' || metricLabels[limit.kind] && limit.kind !== 'usage').map(limit => ({
-      key: metricKeys[limit.kind] ?? limit.kind, label: metricLabels[limit.kind] ?? limit.kind.replace(/^seven_day_/, 'Weekly ').replace(/_/g, ' '),
+      key: metricKeys[limit.kind] ?? limit.kind, scope: limit.scope,
+      label: (antigravityPool(limit.scope) === 'gemini' ? 'Gemini ' : antigravityPool(limit.scope) === '3p' ? 'Claude/GPT ' : '') +
+        (metricLabels[limit.kind] ?? limit.kind.replace(/^seven_day_/, 'Weekly ').replace(/_/g, ' ')),
       percentage: limit.resetsAt && limit.resetsAt * 1000 <= now ? undefined :
         limit.status === 'rejected' ? 0 : limit.usedPercent === undefined ? undefined : Math.max(0, 100 - limit.usedPercent), resetAt: limit.resetsAt, visible: true }))
   };

@@ -12,7 +12,7 @@ export function isCodexSessionInspectionNotice(message: string): boolean {
 }
 
 export function isCodexQuotaInterruption(message: string): boolean {
-  return /usage[_ -]?limit(?:[_ -]?(?:reached|exceeded)|ed)|usageLimitReached|hit (?:your |the )?usage limit|(?:quota|usage limit) (?:has been )?(?:exceeded|exhausted|reached)|insufficient_quota|quota_exceeded|out of quota/i.test(message);
+  return /usage[_ -]?limit(?:[_ -]?(?:reached|exceeded)|ed)|usageLimitReached|(?:hit|reached) (?:your |the )?usage limit|(?:quota|usage limit) (?:has been )?(?:exceeded|exhausted|reached)|insufficient_quota|quota_exceeded|out of quota/i.test(message);
 }
 
 export function isCodexStreamRateLimit(message: string): boolean {
@@ -85,9 +85,10 @@ export function canResumeCodexSession(session: DashboardCliSessionSummary | unde
     !session.subAgent && !session.parentSessionId && (!session.goal || ['active','paused','usage_limited'].includes(session.goal.status)));
 }
 
-/** Sessions started through the local Codex Manager MCP transport belong in the System view. */
+/** Identifies sessions started through the local Codex Manager MCP transport. */
 export function isMcpSession(session: Pick<DashboardCliSessionSummary, "startedBy">): boolean {
-  return session.startedBy?.id === "local-mcp";
+  const actor = session.startedBy;
+  return actor?.id === 'local-mcp' || actor?.mcp === true;
 }
 
 export function canConfigureCodexSessionAutoResume(session: Pick<DashboardCliSessionSummary, "provider" | "archived" | "subAgent" | "parentSessionId">): boolean {
@@ -116,10 +117,13 @@ export function filterCliSessionsByView(
   return sessions.filter((session) => {
     const key = `${session.deviceId ?? "local"}:${session.id}`;
     if (readSubAgentMetadata(session).subAgent || seen.has(key)) return false;
+    // MCP has its own tab. Keep the ordinary counts and rows disjoint so the
+    // All badge cannot undercount or double-count sessions from that lane.
+    // All is the combined non-archived view. Active keeps the MCP lane separate.
+    if (view === "active" && isMcpSession(session)) return false;
+    if (view === "system" && session.archived === true) return false;
+    if ((view === "archived") !== (session.archived === true)) return false;
     if (view === "system" && !isMcpSession(session)) return false;
-    if ((view === "active" || view === "archived") && isMcpSession(session)) return false;
-    if (view === "archived" && session.archived !== true) return false;
-    if ((view === "active" || view === "all") && session.archived === true) return false;
     seen.add(key);
     return true;
   });

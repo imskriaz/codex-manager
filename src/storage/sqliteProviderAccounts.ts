@@ -1,6 +1,6 @@
 import type { SqliteStateStore } from './sqliteState';
 
-export type ProviderAccountQuota = { checkedAt: number; limits: Array<{ kind: string; status: string; usedPercent?: number; resetsAt?: number }> };
+export type ProviderAccountQuota = { checkedAt: number; limits: Array<{ kind: string; status: string; usedPercent?: number; resetsAt?: number; scope?: string }> };
 /** One saved login of a provider other than OpenAI. Its credentials live in the `secrets` namespace, as ChatGPT tokens do. */
 export type ProviderAccount = {
   id: string; provider: string; email: string; organization?: string; subscriptionType?: string;

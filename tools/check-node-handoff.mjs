@@ -245,17 +245,15 @@ async function checkChromeSidebar() {
     await tab.getByRole('button', { name: 'Account menu' }).click();
     await tab.getByRole('menuitem', { name: 'Open account center' }).click();
     try {
-      await workspace.locator('#settingsOpenButton').waitFor({ timeout: 10_000 });
+      await tab.locator('.workspace-dashboard').waitFor({ timeout: 10_000 });
     } catch (error) {
-      console.error('Sidebar account center', await worker.evaluate(async () => ({
-        native: (await chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'] })).length,
-        intents: Object.keys(await chrome.storage.session.get(null))
-      })), sidebar.frames().map(frame => frame.url()), context.pages().map(page => page.url()));
+      console.error('Workspace account center', context.pages().map(page => page.url()));
       throw error;
     }
-    assert.equal((await worker.evaluate(() => chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'] }))).length, 1);
+    assert.equal((await worker.evaluate(() => chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'] }))).length, 0);
     assert.equal(new URL(tab.url()).pathname, '/workspace');
-    assert.equal(await workspace.locator('.account-count-badges').count(), 0);
+    assert.ok(await tab.locator('#settingsOpenButton').count());
+    assert.equal(await tab.locator('.cli-account-center').count(), 0);
     await sidebar.locator('.sidebar-toolbar').waitFor({ state: 'hidden' });
     if (await tab.getByRole('button', { name: 'Show sessions sidebar' }).isVisible()) {
       await tab.getByRole('button', { name: 'Show sessions sidebar' }).click();

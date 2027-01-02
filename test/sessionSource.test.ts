@@ -20,7 +20,7 @@ describe("sub-agent session identity", () => {
     const parent = { id: "parent", title: "Evaluate", status: "running" as const };
     expect(filterCliSessionsBySection([parent, parent, { ...parent, id: "other" }, { ...parent, id: "child", subAgent: true }, { ...parent, id: "peer-child", parentSessionId: "parent" }, { ...parent, id: "old", archived: true }], "active").map((item) => item.id)).toEqual(["parent", "other"]);
   });
-  it("keeps MCP sessions in the System view and out of Active and Archive", () => {
+  it("moves MCP sessions between MCP and Archive without changing their identity", () => {
     const mcp = { id: "mcp", title: "MCP task", status: "idle" as const, startedBy: { id: "local-mcp", name: "Local Codex Manager MCP" } };
     const active = { id: "active", title: "Chat", status: "idle" as const };
     const archived = { id: "archived", title: "Old chat", status: "idle" as const, archived: true };
@@ -28,5 +28,13 @@ describe("sub-agent session identity", () => {
     expect(filterCliSessionsByView([mcp, active, archived], "active").map(item => item.id)).toEqual(["active"]);
     expect(filterCliSessionsByView([mcp, active, archived], "archived").map(item => item.id)).toEqual(["archived"]);
     expect(filterCliSessionsByView([mcp, active, archived], "all").map(item => item.id)).toEqual(["mcp", "active"]);
+    const archivedMcp = { ...mcp, archived: true };
+    const archivedRows = [archivedMcp, active, archived];
+    expect(filterCliSessionsByView(archivedRows, "archived")).toEqual([archivedMcp, archived]);
+    expect(filterCliSessionsByView(archivedRows, "system")).toEqual([]);
+    expect(filterCliSessionsByView(archivedRows, "all")).toEqual([active]);
+    const restoredRows = [{ ...archivedMcp, archived: false }, active, archived];
+    expect(filterCliSessionsByView(restoredRows, "system").map(item => item.id)).toEqual([mcp.id]);
+    expect(filterCliSessionsByView(restoredRows, "archived")).toEqual([archived]);
   });
 });

@@ -8,14 +8,14 @@ vi.mock('../src/utils/storageRoot', async original => ({ ...await original<objec
 vi.mock('../src/infrastructure/config/extensionSettings', async original => ({ ...await original<object>(), getAutoRefreshMinutes: () => 0, isRuntimeModuleEnabled: () => true,
   getCodexManagerConfiguration: () => ({ get: (key: string, fallback: unknown) => key === 'autoSwitchEnabled' ? fake.autoSwitch : fallback }) }));
 vi.mock('../src/services/claudeCliRuntime', () => ({ cachedClaudeConnection: () => ({ signedOut: fake.signedOut }), discoverClaudeAuthStatus: async () => ({ email: fake.nativeClaude, signedOut: fake.signedOut }), discoverClaudeModels: vi.fn(async () => ({ models: [] })), readClaudeUsage: vi.fn(async (env?: NodeJS.ProcessEnv) => { fake.onUsage?.(env); return fake.usage; }), resolveClaudeCliExecutable: async () => fake.script }));
-vi.mock('../src/services/antigravityCliRuntime', () => ({ discoverAntigravityAccount: async () => ({ email: fake.google }), discoverAntigravityModels: vi.fn(async () => ({ models: [] })), discoverAntigravityQuota: async () => undefined, resolveAntigravityCli: async () => process.execPath, restartAntigravityServer: vi.fn(async () => undefined) }));
+vi.mock('../src/services/antigravityCliRuntime', () => ({ discoverAntigravityAccount: vi.fn(async () => ({ email: fake.google, signedOut: fake.signedOut })), discoverAntigravityModels: vi.fn(async () => ({ models: [] })), discoverAntigravityQuota: vi.fn(async () => undefined), resolveAntigravityCli: async () => process.execPath, restartAntigravityServer: vi.fn(async () => undefined) }));
 vi.mock('../src/services/nativeLogins', async original => {
   const real = await original<typeof import('../src/services/nativeLogins')>();
   const files = () => real.claudeLoginFiles(fake.profile);
   return { ...real, readClaudeLogin: (target = files()) => real.readClaudeLogin(target), readClaudeIdentity: (email: string) => real.readClaudeIdentity(email, files()),
     writeClaudeLogin: (secret: string | undefined, target = files()) => real.writeClaudeLogin(secret, target),
     readAntigravitySecret: async () => fake.google && `secret:${fake.google}`,
-    writeAntigravitySecret: async (secret: string | undefined) => { fake.applied.push(secret); fake.google = fake.rejectApply && secret ? 'someone@else.test' : secret?.replace('secret:', ''); } };
+    writeAntigravitySecret: async (secret: string | undefined) => { fake.applied.push(secret); fake.signedOut = secret === undefined; fake.google = fake.rejectApply && secret ? 'someone@else.test' : secret?.replace('secret:', ''); } };
 });
 
 import { importProviderLogin, keepCurrentProviderLogin, unloadProviderAccount, cancelProviderSignIn, markProviderQuotaRejected, nativeAccountProvider, nextProviderAccount, prepareProviderTurn, providerCanContinue, providerModelsAvailable, providerQuotaExhausted, providerSignIn, readProviderAccounts, recordProviderQuota, refreshProviderAccount, removeProviderAccount, setProviderAccountEnabled, setProviderAccountPriority, startProviderSignIn, submitProviderSignInCode, switchProviderAccount } from '../src/services/providerAccounts';
@@ -135,6 +135,50 @@ it('hides models only when every account is disabled or the provider is signed o
   expect(await providerModelsAvailable('claude')).toBe(true);
   setProviderAccountEnabled('claude', first, false);
   expect(await providerModelsAvailable('claude')).toBe(false);
+});
+
+it('removes only the confirmed Antigravity login after a slow quota refresh releases the login lock', async () => {
+  const { executeDashboardActionMessage } = await import('../src/presentation/dashboard/actionHandlers');
+  const { discoverAntigravityQuota } = await import('../src/services/antigravityCliRuntime');
+  fake.google = 'old@example.test';
+  const old = (await readProviderAccounts('antigravity')).currentId!;
+  saveProviderAccountSecret(store, { provider: 'antigravity', id: old }, 'secret:old@example.test');
+  fake.google = 'current@example.test';
+  const current = (await readProviderAccounts('antigravity')).currentId!;
+  let started!: () => void;
+  const reading = new Promise<void>(resolve => { started = resolve; });
+  vi.mocked(discoverAntigravityQuota).mockImplementationOnce(async () => {
+    started();
+    await new Promise(resolve => setTimeout(resolve, 2400));
+    return undefined;
+  });
+  const refresh = refreshProviderAccount('antigravity', current);
+  await reading;
+  const schedulePublishState = vi.fn();
+  const removal = executeDashboardActionMessage(
+    { hostKind: 'browser', schedulePublishState } as unknown as Parameters<typeof executeDashboardActionMessage>[0],
+    { type: 'dashboard:action', action: 'remove', accountId: old, requestId: 'remove-old', payload: { confirmed: true } }
+  );
+  const [, result] = await Promise.all([refresh, removal]);
+  expect(result.status).toBe('completed');
+  expect(schedulePublishState).toHaveBeenCalled();
+  expect((await readProviderAccounts('antigravity', true)).accounts.map(account => account.id)).toEqual([current]);
+  expect(readProviderAccountSecret(store, { provider: 'antigravity', id: old })).toBeUndefined();
+  expect(fake.applied).toEqual([]);
+  await expect(removeProviderAccount('antigravity', current, () => true)).rejects.toThrow(/running/);
+  await removeProviderAccount('antigravity', current);
+  expect((await readProviderAccounts('antigravity', true)).accounts).toHaveLength(0);
+  expect(fake.google).toBeUndefined();
+}, 30_000);
+
+it('keeps an Antigravity login on a failed identity check and permits removal after sign-out', async () => {
+  fake.google = 'old@example.test';
+  const id = (await readProviderAccounts('antigravity')).currentId!;
+  fake.google = undefined;
+  await expect(removeProviderAccount('antigravity', id)).rejects.toThrow(/verify the active/);
+  fake.signedOut = true;
+  await removeProviderAccount('antigravity', id);
+  expect((await readProviderAccounts('antigravity')).accounts).toHaveLength(0);
 });
 
 it('removes a saved account with its login but never the active one', async () => {
@@ -257,6 +301,25 @@ it('imports a login on request, enables it, and reports when there is none', asy
   expect(readProviderAccountSecret(store, { provider: 'claude', id })).toContain('existing@example.test');
 });
 
+it('keeps saved Antigravity accounts visible without advertising quota when login status times out', async () => {
+  const { providerDashboardAccounts } = await import('../src/application/dashboard/providerAccounts');
+  const { discoverAntigravityAccount } = await import('../src/services/antigravityCliRuntime');
+  const { sessionQuotaAvailability } = await import('../src/domain/quotaAvailability');
+  fake.google = 'slow@example.test';
+  const id = (await readProviderAccounts('antigravity')).currentId!;
+  saveProviderAccountSecret(store, { provider: 'antigravity', id }, 'secret:slow@example.test');
+  recordProviderQuota('antigravity', id, { checkedAt: Date.now(), limits: [{ kind: 'five_hour', status: 'allowed', usedPercent: 10 }] });
+  vi.mocked(discoverAntigravityAccount).mockImplementationOnce(() => new Promise(() => {}));
+  const pending = await providerDashboardAccounts();
+  expect(pending.accounts.find(a => a.id === id)).toMatchObject({ isActive: false, healthLabel: 'Login unverified', hasQuotaError: true });
+  expect(sessionQuotaAvailability(pending.accounts, 'antigravity')).toEqual({ status: 'checking' });
+  expect(pending.needsSignIn).not.toContain('antigravity');
+  fake.google = 'other@example.test';
+  await removeProviderAccount('antigravity', id);
+  vi.mocked(discoverAntigravityAccount).mockRejectedValueOnce(new Error('status unavailable'));
+  expect((await providerDashboardAccounts()).accounts.map(a => a.id)).not.toContain(id);
+}, 15_000);
+
 it('imports the Claude account confirmed by the CLI when the shared token file has no login', async () => {
   const { providerDashboardAccounts } = await import('../src/application/dashboard/providerAccounts');
   fake.nativeClaude = 'native@example.test';
@@ -290,4 +353,24 @@ it('restores an Antigravity login that an interrupted sign-in left out', async (
   store.set('provider-sign-in-pending', 'antigravity', id); fake.google = undefined;
   expect((await readProviderAccounts('antigravity')).currentId).toBe(id);
   expect(store.get('provider-sign-in-pending', 'antigravity')).toBeUndefined();
+});
+
+it('isolates Gemini from third party quotas and blocks a busy switch or unverified standby', async () => {
+  fake.google = 'standby@example.test';
+  const backup = (await readProviderAccounts('antigravity')).currentId!;
+  saveProviderAccountSecret(store, { provider: 'antigravity', id: backup }, 'secret:standby@example.test');
+  fake.google = 'active@example.test';
+  const current = (await readProviderAccounts('antigravity')).currentId!;
+  const gemini = 'antigravity/gemini-4-neon', other = 'antigravity/claude-sonnet';
+  markProviderQuotaRejected('antigravity', current, gemini);
+  expect(await prepareProviderTurn('antigravity', idle, other)).toBe(current);
+  await expect(prepareProviderTurn('antigravity', idle, gemini)).rejects.toThrow(/usage limit/);
+  const available = { kind: 'five_hour', status: 'allowed', usedPercent: 32 };
+  recordProviderQuota('antigravity', backup, { checkedAt: Date.now(), limits: [{ ...available, scope: 'Claude and GPT models 3p' }] });
+  await expect(prepareProviderTurn('antigravity', idle, gemini)).rejects.toThrow(/usage limit/);
+  recordProviderQuota('antigravity', backup, { checkedAt: Date.now(), limits: [{ ...available, scope: 'Gemini Models' }, { ...available, scope: '3p-weekly', status: 'rejected', usedPercent: 100 }] });
+  await expect(prepareProviderTurn('antigravity', () => true, gemini)).rejects.toThrow(/another Antigravity turn/);
+  expect(fake.applied).toEqual([]);
+  expect(await prepareProviderTurn('antigravity', idle, gemini)).toBe(backup);
+  expect(fake.google).toBe('standby@example.test');
 });

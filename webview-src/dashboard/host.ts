@@ -72,6 +72,7 @@ export function getActionTimeoutMs(action: DashboardActionName, accountCount = 1
     case "reauthorize":
     case "dismissHealthIssue":
     case "switch":
+    case "remove":
     case "refreshToken":
     case "getDailyUsage":
       return 120_000;
@@ -79,7 +80,8 @@ export function getActionTimeoutMs(action: DashboardActionName, accountCount = 1
       return 240_000;
     case "resyncProfile":
       return 300_000;
-    case "remove":
+    case "batchRemove":
+      return 120_000 * Math.max(1, accountCount);
     case "toggleAccountEnabled":
     case "enableAllValid":
     case "disableAll":

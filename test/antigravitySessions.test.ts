@@ -5,18 +5,18 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { expect, it, vi } from 'vitest';
 import { configureSqliteStateStore, SqliteStateStore } from '../src/storage/sqliteState';
-import { readAntigravityHistory, readAntigravitySession, setAntigravityAccess, startAntigravitySession, stopAntigravitySession } from '../src/services/antigravitySessions';
+import { antigravityQuotaRejectedLogin, steerAntigravityMessage, sendAntigravityMessage, readAntigravityHistory, readAntigravitySession, setAntigravityAccess, startAntigravitySession, stopAntigravitySession } from '../src/services/antigravitySessions';
 import { listPendingCodexAppServerPrompts, respondCodexAppServerPrompt } from '../src/services/codexAppServerPrompts';
 import { subscribeDashboardRealtime } from '../src/services/dashboardRealtime';
 
 const mock = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock('node:child_process', async original => ({ ...await original<typeof import('node:child_process')>(), spawn: mock.spawn }));
 vi.mock('../src/services/antigravityCliRuntime', () => ({ resolveAntigravityCli: async () => 'agy.exe', nativeAntigravityModel: () => 'gemini-helium-high', resolveAntigravityTurnModel: async () => 'gemini-helium-high', discoverAntigravityQuota: async () => undefined }));
-vi.mock('../src/services/providerAccounts', () => ({ prepareProviderTurn: async () => undefined, recordProviderQuota: vi.fn(), markProviderQuotaRejected: vi.fn() }));
+vi.mock('../src/services/providerAccounts', () => ({ prepareProviderTurn: async () => 'private-login', recordProviderQuota: vi.fn(), markProviderQuotaRejected: vi.fn() }));
 vi.mock('../src/utils/relayStartup', () => ({ resolveNodeExecutable: async () => process.execPath }));
 vi.mock('../tools/mcp-setup.cjs', () => ({ setupMcpClient: async () => undefined }));
 
-it.each(['no-progress', 'empty-result', 'rejected-start'] as const)('records an Antigravity failure for %s', async scenario => {
+it.each(['no-progress', 'empty-result', 'rejected-start', 'quota'] as const)('records an Antigravity failure for %s', async scenario => {
   const root = await mkdtemp(path.join(tmpdir(), 'antigravity-turn-test-'));
   const store = await SqliteStateStore.open(path.join(root, 'manager.sqlite'));
   configureSqliteStateStore(store);
@@ -46,14 +46,19 @@ it.each(['no-progress', 'empty-result', 'rejected-start'] as const)('records an 
     } else {
       child.stdout.write(JSON.stringify({ event: 'step_update', conversation_id: nativeId, step_update: { step_type: 'user_input', state: 'DONE' } }) + '\n');
       await vi.waitFor(() => expect(readAntigravityHistory(sessionId!).messages[0]?.turnId).toBeDefined());
-      if (scenario === 'empty-result') {
+      if (scenario === 'quota') {
+        child.stdout.write(JSON.stringify({ event: 'result', conversation_id: nativeId, result: { status: 'ERROR', error: 'You have reached your usage limit' } }) + '\n');
+        exit(1);
+      } else if (scenario === 'empty-result') {
         child.stdout.write(JSON.stringify({ event: 'result', conversation_id: nativeId, result: { status: 'SUCCESS' } }) + '\n');
         exit(0);
       } else await vi.advanceTimersByTimeAsync(5 * 60_000);
     }
-    const error = { 'no-progress': 'no turn progress', 'empty-result': 'without an assistant response', 'rejected-start': 'Provider rejected the request' }[scenario];
+    const error = { 'no-progress': 'no turn progress', 'empty-result': 'without an assistant response', 'rejected-start': 'Provider rejected the request', quota: 'usage limit' }[scenario];
     await vi.waitFor(() => {
       expect(readAntigravitySession(sessionId!)).toMatchObject({ status: 'idle', interrupted: true });
+      expect(antigravityQuotaRejectedLogin(sessionId!)).toBe(scenario === 'quota' ? 'private-login' : undefined);
+      expect(JSON.stringify([readAntigravitySession(sessionId!), readAntigravityHistory(sessionId!)])).not.toContain('private-login');
       expect(readAntigravityHistory(sessionId!).messages).toEqual([
         expect.objectContaining({ role: 'user', text: 'Reply with OK' }),
         expect.objectContaining({ kind: 'error', text: expect.stringContaining(error) })
@@ -164,6 +169,50 @@ it.each(['stream', 'acp'] as const)('renders and saves Antigravity %s activity, 
     mock.spawn.mockReset();
     configureSqliteStateStore(undefined);
     store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('queues during initialization, resumes once, then recovers text after a provider media error without replaying the failed turn', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'antigravity-steer-'));
+  const store = await SqliteStateStore.open(path.join(root, 'manager.sqlite'));
+  configureSqliteStateStore(store);
+  vi.stubEnv('CODEX_HOME', root);
+  const inputs: string[] = [];
+  const native = '75023b60-af78-4283-bb94-cc10a0790aaf';
+  mock.spawn.mockImplementation((_file, args: string[]) => {
+    const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), stdin: new PassThrough(), exitCode: null as number | null, signalCode: null });
+    child.stdin.on('data', chunk => inputs.push(JSON.parse(String(chunk)).message.content));
+    child.stdin.on('end', () => {
+      const n = inputs.length;
+      const conversation_id = n === 3 ? '85023b60-af78-4283-bb94-cc10a0790aaf' : native;
+      const frame = (value: object) => child.stdout.write(JSON.stringify({ conversation_id, ...value }) + '\n');
+      frame({ event: 'step_update', step_update: { step_type: 'user_input', state: 'DONE' } });
+      frame({ event: 'result', result: n === 2 ? { status: 'ERROR', error: 'INVALID_ARGUMENT (code 400): Unable to process input: the file or media data is empty, corrupted, or malformed.' } : { status: 'SUCCESS', response: 'Done' } });
+      child.exitCode = n === 2 ? 1 : 0;
+      child.stdout.end(); child.stderr.end(); child.emit('close', child.exitCode);
+    });
+    return child;
+  });
+  try {
+    const id = await startAntigravitySession({ projectPath: root, text: 'Original task', model: 'antigravity/gemini-4-neon' });
+    const expectedTurnId = readAntigravitySession(id)!.steerTurnId!;
+    expect(expectedTurnId).toBeTruthy();
+    await expect(steerAntigravityMessage(id, { text: 'Stale', expectedTurnId: 'stale' })).rejects.toThrow(/changed/);
+    await steerAntigravityMessage(id, { text: 'Follow up', expectedTurnId });
+    await vi.waitFor(() => expect(readAntigravitySession(id)).toMatchObject({ status: 'idle', interrupted: true }));
+    expect(inputs).toEqual(['Original task', 'Follow up']);
+    expect(mock.spawn.mock.calls[1]![1]).toContain(native);
+    expect(readAntigravityHistory(id).messages.at(-1)?.text).toContain('saved text');
+    const work = sendAntigravityMessage(id, { text: 'Continue' });
+    expect(readAntigravitySession(id)).toMatchObject({ status: 'running', interrupted: false });
+    await work;
+    expect(mock.spawn.mock.calls[2]![1]).not.toContain('--conversation');
+    expect(inputs[2]).toContain('Original task');
+    expect(inputs[2]).toContain('Continue');
+    expect(readAntigravityHistory(id).messages.filter(m => m.role === 'user').map(m => m.text)).toEqual(['Original task', 'Follow up', 'Continue']);
+  } finally {
+    vi.unstubAllEnvs(); mock.spawn.mockReset(); configureSqliteStateStore(undefined); store.close();
     await rm(root, { recursive: true, force: true });
   }
 });

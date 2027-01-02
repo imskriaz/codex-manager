@@ -656,7 +656,7 @@ describe("executeDashboardActionMessage", () => {
     readCodexCliSessionSummaryMock.mockResolvedValueOnce(session);
     archiveSessionMock.mockResolvedValueOnce(undefined);
     const result = await executeDashboardActionMessage(createContext(), { type: "dashboard:action", action: "archiveCodexCliSession", requestId: "archive-discovery-failure", payload: { sessionId: session.id } });
-    expect(result).toMatchObject({ status: "completed", payload: { notice: { level: "info", message: "Codex session archived." } } });
+    expect(result).toMatchObject({ status: "completed", payload: { notice: { level: "info", message: "Session moved to Archive." } } });
     expect(archiveSessionMock).toHaveBeenCalledWith(session.id);
     expect(readCodexCliSessionsMock).not.toHaveBeenCalled();
   });

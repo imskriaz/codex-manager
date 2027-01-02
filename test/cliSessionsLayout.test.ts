@@ -549,7 +549,7 @@ describe("sessions sidebar layout", () => {
     expect(source.slice(sessionRowStart, sessionRowEnd)).not.toContain('label={`Archive ${session.title}`}');
     expect(source).toContain("props.onArchive?.()");
     expect(source).toContain('startedAt={props.selectedSession?.runningSince}');
-    expect(source).toContain('"Waiting for Codex activity" : "Thinking"');
+    expect(source).toContain('"Waiting for activity" : "Thinking"');
     expect(source).toContain('Retry ${retry.attempt} of ${retry.maxAttempts} in');
     expect(source).toContain('label: "My Workspace"');
     expect(source).not.toContain('class="cli-session-project"');
@@ -660,7 +660,7 @@ describe("sessions sidebar layout", () => {
     expect(source).not.toContain('<strong>Running elsewhere</strong>');
     expect(source).not.toContain('class="cli-account-footer-type"');
     expect(source).not.toContain('class="cli-running-quota-inline"');
-    expect(source).toContain('account={props.selectedSession?.provider === \'claude\' ? undefined : props.account}');
+    expect(source).toContain('nativeLive={props.liveState} account={props.account}');
     expect(source).not.toContain("Running elsewhere · wait to send");
     expect(css).toContain("content-visibility: auto");
     expect(css).toContain("contain-intrinsic-size");

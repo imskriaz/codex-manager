@@ -197,6 +197,8 @@ function sendDashboardSocketMessage(socket: WebSocket | UndiciWebSocket, message
 export function getPeerActionTimeoutMs(action: DashboardActionName, accountCount = 1): number {
   if (action === 'manageWorkspaceRuntime') return 600_000;
   if (action === 'manageProviderAccount') return 60_000;
+  if (action === 'remove') return 120_000;
+  if (action === 'batchRemove') return 120_000 * Math.max(1, accountCount);
   if (action === 'manageCodexModels') return 35_000;
   if (action === "batchSetAccountAutoResetAllowed") return 30_000 * Math.max(1, accountCount);
   if (action === "refreshAll" || action === "batchRefresh") return 240_000 * Math.max(1, accountCount);
@@ -2757,7 +2759,8 @@ export class WebDashboardServer implements vscode.Disposable {
       else this.sendJson(response, { messages: [{ type: "dashboard:notice", level: "warning", message: "This setting is managed by your office administrator." }] });
       return;
     }
-    const processed = officeUser?.role === "user" ? await this.processOfficeMessage(officeUser,message) : await this.processClientMessage(message, !apiToken && isLocalWebDashboardRequest(request) && officeUser?.id === "master", officeUser ? officeActor(officeUser) : apiToken ? { id: apiToken.id, name: apiToken.name } : undefined, !apiToken && officeUser?.id === "master" && officeUser.enabled);
+    const processed = officeUser?.role === "user" ? await this.processOfficeMessage(officeUser,message) : await this.processClientMessage(message, !apiToken && isLocalWebDashboardRequest(request) && officeUser?.id === "master", officeUser ? officeActor(officeUser) : apiToken ? { id: apiToken.id, name: apiToken.name,
+      ...(request.headers['x-codex-manager-client'] === 'mcp' ? { mcp: true } : {}) } : undefined, !apiToken && officeUser?.id === "master" && officeUser.enabled);
     const messages = officeUser?.role === "user" ? this.sanitizeOfficeMessages(processed.messages) : processed.messages;
     const reloadAfterResponse = processed.reloadAfterResponse;
     this.sendJson(response, { messages: apiToken ? scopeApiResults(apiToken, messages) : messages });
@@ -2958,6 +2961,7 @@ export class WebDashboardServer implements vscode.Disposable {
       });
       const result = collected.result;
       if ((message.action === 'setAccountTags' || message.action === 'manageAccountTag') && result.status === 'completed') this.publishLocalPeerState();
+      if ((message.action === 'archiveCodexCliSession' || message.action === 'unarchiveCodexCliSession') && result.status === 'completed') this.scheduleCliSessionRefresh();
       const payload = await this.withSessionQuotaAvailability(collected.actionPrompts.length
         ? { ...(result.payload ?? {}), actionPrompts: collected.actionPrompts.map(prompt => ({ ...prompt, targetDeviceId: "local" })) }
         : result.payload);
@@ -4946,7 +4950,9 @@ export class WebDashboardServer implements vscode.Disposable {
     const limit = payload?.sessionQuotaLimit;
     if (!limit) return payload;
     const accounts = await waitWithin(this.buildState(), 1_500, 'Account quota is still loading.').then(state => state.accounts).catch(() => []);
-    return { ...payload, sessionQuotaLimit: { ...limit, availability: sessionQuotaAvailability(accounts, limit.provider, limit.model) } };
+    const rejectedLoginId = limit.provider === 'antigravity' && limit.sessionId
+      ? (await import('./antigravitySessions')).antigravityQuotaRejectedLogin(limit.sessionId) : undefined;
+    return { ...payload, sessionQuotaLimit: { ...limit, availability: sessionQuotaAvailability(accounts, limit.provider, limit.model, Date.now(), rejectedLoginId) } };
   }
 
   private async buildState() {

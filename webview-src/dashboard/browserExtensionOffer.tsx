@@ -3,10 +3,6 @@ import { useEffect, useState } from 'preact/hooks';
 export const extensionDownloadUrl = '/downloads/codex-manager-chrome.zip';
 const extensionId = 'jmhanhkmiocbhjkikhmnobcbmokfjldm';
 export const sidebarOrigin = `chrome-extension://${extensionId}`;
-type ExtensionRuntime = {
-  lastError?: { message?: string };
-  sendMessage?: (id: string, message: { type: string }, response: (result?: { version?: string; opened?: boolean }) => void) => void;
-};
 
 export function useChromeTabContext(onContext: (text: string, image?: string) => boolean): void {
   useEffect(() => {
@@ -35,18 +31,6 @@ export function openChromeSidebarSettings(): void {
 
 export function openChromeTabTools(): void {
   window.parent.postMessage({ type: 'codex-manager:open-tab-tools' }, sidebarOrigin);
-}
-
-export function openChromeSidebarAccountCenter(fallback: () => void): void {
-  const runtime = (window as Window & { chrome?: { runtime?: ExtensionRuntime } }).chrome?.runtime;
-  if (window.parent !== window || !runtime?.sendMessage) return fallback();
-  try {
-    runtime.sendMessage(extensionId, { type: 'codex-manager:open-account-center' }, response => {
-      if (runtime.lastError || !response?.opened) fallback();
-    });
-  } catch {
-    fallback();
-  }
 }
 
 export function useChromeSidebarToolbar(enabled: boolean) {

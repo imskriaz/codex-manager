@@ -143,7 +143,7 @@ function groupAntigravityModels(models: DashboardCliModelOption[]): DashboardCli
 
 type Discovery = { models: DashboardCliModelOption[]; warning?: string };
 type AntigravityConnection = { email?: string; signedOut?: boolean; warning?: string };
-export type AntigravityQuota = { checkedAt: number; accountKey?: string; limits: Array<{ kind: string; status: string; usedPercent?: number; resetsAt?: number }> };
+export type AntigravityQuota = { checkedAt: number; accountKey?: string; limits: Array<{ kind: string; status: string; usedPercent?: number; resetsAt?: number; scope?: string }> };
 let discovery: { executable: string; until: number; result: Promise<Discovery> } | undefined;
 let accountCache: { executable: string; until: number; result: Promise<AntigravityConnection> } | undefined;
 let quotaCache: { executable: string; accountKey: string; until: number; result: Promise<AntigravityQuota | undefined> } | undefined;
@@ -156,14 +156,17 @@ export async function discoverAntigravityQuota(refresh = false): Promise<Antigra
   const accountKey = createHash('sha256').update(email.toLowerCase()).digest('hex');
   if (!refresh && quotaCache?.executable === executable && quotaCache.accountKey === accountKey && quotaCache.until > Date.now()) return quotaCache.result;
   const result = runFile(executable, ['usage', '--json'], { timeout: 30_000, windowsHide: true, maxBuffer: 512 * 1024 }).then(({ stdout }) => {
-    const raw = JSON.parse(stdout) as { command?: { data?: { groups?: Array<{ buckets?: Array<{ window?: string; remaining_fraction?: number; reset_time?: string }> }> } } };
-    const limits = (raw.command?.data?.groups ?? []).flatMap(group => group.buckets ?? []).flatMap(bucket => {
-      if (typeof bucket.remaining_fraction !== 'number' || !Number.isFinite(bucket.remaining_fraction)) return [];
-      const kind = bucket.window === '5h' ? 'five_hour' : bucket.window === 'weekly' ? 'seven_day' : String(bucket.window || 'usage');
-      const reset = bucket.reset_time ? Date.parse(bucket.reset_time) : NaN;
-      const remaining = Math.max(0, Math.min(1, bucket.remaining_fraction));
-      return [{ kind, status: remaining <= 0 ? 'rejected' : remaining < 0.1 ? 'near_limit' : 'allowed', usedPercent: Math.round((1 - remaining) * 100), ...(Number.isFinite(reset) ? { resetsAt: Math.floor(reset / 1000) } : {}) }];
-    });
+    const raw = JSON.parse(stdout) as { command?: { data?: { groups?: Array<{ name?: string; id?: string; buckets?: Array<{ id?: string; name?: string; window?: string; remaining_fraction?: number; reset_time?: string }> }> } } };
+    const limits = (raw.command?.data?.groups ?? []).flatMap(group =>
+      (group.buckets ?? []).flatMap(bucket => {
+        if (typeof bucket.remaining_fraction !== 'number' || !Number.isFinite(bucket.remaining_fraction)) return [];
+        const kind = bucket.window === '5h' ? 'five_hour' : bucket.window === 'weekly' ? 'seven_day' : String(bucket.window || 'usage');
+        const reset = bucket.reset_time ? Date.parse(bucket.reset_time) : NaN;
+        const remaining = Math.max(0, Math.min(1, bucket.remaining_fraction));
+        const scope = [group.name, group.id, bucket.id, bucket.name].filter(Boolean).join(' ').trim().slice(0, 160);
+        return [{ kind, status: remaining <= 0 ? 'rejected' : remaining < 0.1 ? 'near_limit' : 'allowed', usedPercent: remaining > 0 ? Math.min(99, Math.round((1 - remaining) * 100)) : 100, ...(scope ? { scope } : {}), ...(Number.isFinite(reset) ? { resetsAt: Math.floor(reset / 1000) } : {}) }];
+      })
+    );
     return limits.length ? { checkedAt: Date.now(), accountKey, limits } : undefined;
   }).catch(() => undefined);
   quotaCache = { executable, accountKey, until: Date.now() + 60_000, result };
@@ -205,8 +208,7 @@ export async function discoverAntigravityModels(refresh = false): Promise<Discov
 
 export async function resolveAntigravityTurnModel(id?: string, reasoningEffort?: string): Promise<string> {
   const slug = nativeAntigravityModel(id);
-  const requested = nativeAntigravityModel(id, reasoningEffort);
-  if (requested === slug) return slug;
+  if (/-(?:low|medium|high|xhigh|max)$/i.test(slug)) return slug;
 
   const { models } = await discoverAntigravityModels();
   const model = models.find(option => option.id === id);

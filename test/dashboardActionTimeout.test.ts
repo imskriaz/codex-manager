@@ -5,6 +5,12 @@ import path from "node:path";
 import { getPeerActionTimeoutMs } from "../src/services/webDashboardServer";
 
 describe("dashboard action timeouts", () => {
+  it('allows serialized account removal to finish locally and on a peer', () => {
+    for (const timeout of [getActionTimeoutMs, getPeerActionTimeoutMs]) {
+      expect(timeout('remove')).toBe(120_000);
+      expect(timeout('batchRemove', 2)).toBe(240_000);
+    }
+  });
   it('leaves room for runtime detection, download, linking and verification locally and remotely', () => {
     expect(getActionTimeoutMs('manageWorkspaceRuntime')).toBe(600_000);
     expect(getPeerActionTimeoutMs('manageWorkspaceRuntime')).toBe(600_000);
