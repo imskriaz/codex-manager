@@ -1088,9 +1088,9 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     const owner = props.selectedSession.startedBy?.name || props.selectedSession.startedBy?.id || 'another MCP client';
     const sessionModel = props.selectedSession.model;
     const modelName = props.composerConfig?.models.find(option => option.id === sessionModel)?.label || sessionModel || 'model unavailable';
-    const effort = props.selectedSession.reasoningEffort || 'default reasoning';
-    const permission = sessionPermissionSummary(props.selectedSession.access?.mode ?? props.selectedSession.sandboxMode, props.selectedSession.access?.profile) || 'permission unavailable';
-    return `Managed by ${owner} · Using ${modelName} - ${effort} - ${permission}`;
+    const effort = props.selectedSession.reasoningEffort || 'Default reasoning';
+    const permission = sessionPermissionSummary(props.selectedSession.access?.mode ?? props.selectedSession.sandboxMode, props.selectedSession.access?.profile) || 'Unknown access';
+    return { owner, shortOwner: owner === 'Local Codex Manager MCP' ? 'MCP' : owner, modelName, effort, permission };
   })() : undefined;
   const reasoningOptions = selectedModel?.reasoningEfforts.length
     ? selectedModel.reasoningEfforts
@@ -2114,9 +2114,14 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                 <div class="cli-archived-lock"><ArchiveIcon /><span><strong>This session is archived.</strong> Restore it to open or continue the conversation.</span><button type="button" class="cli-primary-button" disabled={props.mutating} onClick={() => props.onUnarchive(props.selectedSession!)}>Restore session</button></div>
               ) : !props.selectedSession ? (
                 <div class="cli-composer-unavailable" role="status">{props.connected === false ? 'Connection interrupted. Your prompt is kept; check sessions after reconnecting.' : visiblePendingMessages.some(item => item.failed) ? 'Session creation unconfirmed. Review the sent prompt before retrying.' : <><span class="cli-live-spinner" aria-hidden="true" />Starting your Codex session…</>}</div>
-               ) : selectedMcpSession ? (
-                 <div class="cli-composer-unavailable cli-external-session-notice" role="status">
-                   <span>{mcpLockNotice}</span>
+               ) : mcpLockNotice ? (
+                 <div class="cli-composer-unavailable cli-external-session-notice">
+                   <div class="cli-external-session-details" role="status">
+                     <span title={`Managed by ${mcpLockNotice.owner}`}>Managed by {mcpLockNotice.shortOwner}</span>
+                     <span>{mcpLockNotice.modelName}</span>
+                     <span>{mcpLockNotice.effort}</span>
+                     <span>{mcpLockNotice.permission}</span>
+                   </div>
                    <span class="cli-external-session-actions">
                      <button type="button" class="cli-text-link" disabled={!props.onReleaseMcp || props.connected === false || props.mutating || props.stopping || currentTurnRunning || props.selectedSession.status !== 'idle' || props.selectedSession.locked || props.selectedSession.writerLocked} onClick={() => props.selectedSession && props.onReleaseMcp?.(props.selectedSession)}>Release</button>
                      <button type="button" class="cli-text-link cli-text-link-danger" disabled={props.connected === false || props.mutating || props.stopping || !currentTurnRunning || !props.selectedSession.canStop && !ownedLiveTurn} onClick={() => props.selectedSession && props.onStop(props.selectedSession)}>Stop</button>

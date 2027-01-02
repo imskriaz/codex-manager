@@ -1,4 +1,8 @@
 # Changelog
+## 5.1.0
+- Fit account cards to their own quota bars to remove excess blank space, including on phones.
+- Compact the MCP session footer and keep the Release and Stop controls alongside the session details.
+
 ## 5.0.10
 - Keep the workspace logo aligned beside the left sidebar toggle on mobile and desktop.
 - Show the MCP client, model, reasoning and permissions on managed conversations. Release an idle session to open its composer without sending a message, or Stop a running turn.

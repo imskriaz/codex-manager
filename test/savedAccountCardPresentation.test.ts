@@ -110,7 +110,7 @@ describe("saved account card presentation", () => {
     const table = source.slice(source.indexOf("if (props.compactRow)"), cardStart);
     expect(table).not.toContain('<span class="pill active">{copy.current}</span>');
     expect(table).toContain("{cardPlanBadge}");
-    expect(styles).toContain("grid-auto-rows: 1fr;");
+    expect(styles).toContain("grid-auto-rows: auto;\n  align-items: start;");
     expect(table).toContain("{...issues.trigger}");
     expect(source).toContain("saved-quota-limits");
     expect(source).not.toContain("saved-quota-more");

@@ -84,7 +84,7 @@ const sessions = [
 sessions.push(sessions[0]);
 if (process.argv.includes('--mcp-archive')) sessions.push({
   id: '01a04882-d037-7a42-ad24-9afb61901192', title: 'MCP archive check', status: 'idle', projectPath: 'D:/demo',
-  model: 'gpt-5', reasoningEffort: 'high', sandboxMode: 'workspace-write',
+  model: 'GPT-6.2-Sol', reasoningEffort: 'medium', sandboxMode: 'workspace-write',
   startedBy: { id: 'local-mcp', name: 'Local Codex Manager MCP' }
 });
 if (process.argv.includes('--conversation-history')) sessions[0].status = 'running';
@@ -1242,8 +1242,13 @@ try {
         const row = rows.filter({ has: page.locator('.metric-label', { hasText: 'Gemini' }) }).first();
         await row.waitFor();
         assert.equal(await page.locator('.saved-quota-more, .saved-quota-hover').count(), 0);
-        const heights = await rows.evaluateAll(items => items.map(item => item.getBoundingClientRect().height));
-        assert.ok(heights.length > 1 && Math.max(...heights) - Math.min(...heights) <= 1, JSON.stringify(heights));
+        const heights = await rows.evaluateAll(items => items.map(item => ({
+          height: item.getBoundingClientRect().height,
+          metrics: item.querySelectorAll('.metric-label').length
+        })));
+        const shorter = heights.find(item => item.metrics === 2);
+        const taller = heights.find(item => item.metrics === 4);
+        assert.ok(shorter && taller && shorter.height < taller.height, JSON.stringify(heights));
         const compactMetrics = row.locator(mode === 'list' ? '.saved-table-metrics .metric-label' : '.saved-progress .metric-label');
         assert.deepEqual((await compactMetrics.allTextContents()).sort(), ['Claude/GPT 5h', 'Claude/GPT Weekly', 'Gemini 5h', 'Gemini Weekly']);
         const target = row.locator(mode === 'list' ? '.saved-table-metrics' : '.saved-progress');
@@ -1267,7 +1272,7 @@ try {
         await popover.waitFor({ timeout: 3000 });
         await page.keyboard.press('Escape');
         assert.deepEqual(errors, []);
-        results.push({ width, mode, height: heights[0], accounts: heights.length });
+        results.push({ width, mode, twoBars: shorter.height, fourBars: taller.height, accounts: heights.length });
       }
       await context.close(); continue;
     }
@@ -1383,7 +1388,17 @@ try {
       await row.waitFor();
       await row.getByRole('button', { name: new RegExp(title) }).filter({ hasText: title }).first().click();
       const lock = page.locator('.cli-external-session-notice');
-      await lock.getByText(/Managed by Local Codex Manager MCP.*Using.*high/i).waitFor();
+      await lock.getByText('Managed by MCP', { exact: true }).waitFor();
+      for (const detail of ['GPT-6.2-Sol', 'medium', 'Workspace write']) {
+        assert.ok(await lock.getByText(detail, { exact: true }).isVisible(), `${detail} stays visible`);
+      }
+      const bounds = await lock.boundingBox();
+      const releaseBounds = await lock.getByRole('button', { name: 'Release', exact: true }).boundingBox();
+      const stopBounds = await lock.getByRole('button', { name: 'Stop', exact: true }).boundingBox();
+      assert.equal(releaseBounds.y, stopBounds.y, 'Release and Stop share a row');
+      assert.ok(releaseBounds.y >= bounds.y && stopBounds.y + stopBounds.height <= bounds.y + bounds.height,
+        'Both controls fit inside the footer');
+      assert.ok(bounds.height <= 44, 'The footer fits in two lines at normal text size');
       assert.ok(await lock.getByRole('button', { name: 'Stop', exact: true }).isDisabled());
       await lock.getByRole('button', { name: 'Release', exact: true }).click();
       await lock.waitFor({ state: 'hidden' });

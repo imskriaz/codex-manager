@@ -1159,7 +1159,7 @@ describe("sessions sidebar layout", () => {
   });
   it("shows the MCP owner and locked session settings", () => {
     const source = readFileSync("webview-src/dashboard/cliSessionsModal.tsx", "utf8");
-    expect(source).toContain("Managed by ${owner} · Using ${modelName} - ${effort} - ${permission}");
+    expect(source).toContain("Managed by {mcpLockNotice.shortOwner}");
     expect(source).toContain("props.selectedSession.startedBy?.name");
     expect(source).toContain('class="cli-text-link"');
     expect(source).toContain('>Release</button>');
