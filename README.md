@@ -58,6 +58,14 @@ After pulling source updates, apply them to a running host with `npm run standal
 ![Project workspace with a session conversation and the source editor open to a project file](media/docs-workspace.png)
 
 The **Workspace tools** icon in the conversation header opens the right sidebar in both the browser and VS Code.
+Open **Info** to see the selected session’s artifacts, file access, and Auto approve setting. Auto approve starts On for new Antigravity sessions. Switch it off to review tool permissions as they arrive. Use the workspace menu to open **Artifacts Manager**, **Queue Manager**, and privacy controls.
+
+<details>
+<summary>See session artifacts and approval settings</summary>
+
+![Workspace Info with session artifacts and the Auto approve setting](media/docs-info.png)
+
+</details>
 
 <details>
 <summary>See the VS Code Workspace view</summary>

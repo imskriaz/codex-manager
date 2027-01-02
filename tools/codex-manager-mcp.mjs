@@ -449,11 +449,10 @@ async function readSession(sessionId, count, signal) {
   const result = turn.findLast(message => message.role === 'assistant' && (message.kind ?? 'message') === 'message' && message.text)?.text;
   const error = live?.error ?? turn.findLast(message => message.kind === 'error')?.text;
   const requests = payload.codexRequests ?? [];
-  const antigravityRequest = requests.some(request => request.provider === 'antigravity');
   // Live progress can start a moment before the saved status changes.
   const active = ['starting', 'running'].includes(live?.status) && Date.now() - live.updatedAt < 120_000;
   const state = { session: compactSession(payload.cliSession), finished: payload.cliSession.status === 'idle' && !active && !requests.length, ...(result ? { result } : {}), ...(error ? { error } : {}), ...(requests.length ? { requests } : {}),
-    ...(antigravityRequest ? { reviewUrl: new URL('/workspace/' + encodeURIComponent(sessionId), base).href, next: 'Show the request to the user. They can answer in Manager or authorize manager_session respond with this request ID.' } : {}),
+    ...(requests.length ? { reviewUrl: new URL('/workspace/' + encodeURIComponent(sessionId), base).href, next: 'Tell the owner in this client that the session needs their input. They can open this session in Manager or explicitly authorize manager_session respond with the request ID.' } : {}),
     ...(count ? { messages: messages.slice(-count).map(({ role, kind, text, title, command, status, exitCode, output, result: saved }) => ({ role, kind, text: text?.slice(0, 8000), title, command, status, exitCode, output: (output ?? saved)?.slice(0, 2000) })) } : {}) };
   return payload.sessionQuotaLimit ? quotaBlocked(state, payload.sessionQuotaLimit) : state;
 }

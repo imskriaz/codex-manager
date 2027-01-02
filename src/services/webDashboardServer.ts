@@ -1387,6 +1387,11 @@ export class WebDashboardServer implements vscode.Disposable {
       return;
     }
     if (path === "/api/office/logs" || path === "/api/office/proxy") {
+      if (!this.settingsStore.getDashboardSettings().teamWorkspaceEnabled) {
+        response.statusCode = 403;
+        this.sendJson(response, { error: "Team workspace is currently unavailable." });
+        return;
+      }
       if (!["GET", "DELETE"].includes(method) || !officeUser || !officeUser.enabled || officeUser.role === "user") { response.statusCode = 403; this.sendJson(response, { error: "Management logs are restricted to administrators." }); return; }
       try {
         const audit = path.endsWith("/logs");
@@ -3447,6 +3452,7 @@ export class WebDashboardServer implements vscode.Disposable {
   }
 
   private notifyCodexRequest(request: Extract<DashboardHostMessage, { type: "dashboard:codex-request" }>["request"]): void {
+    if (request.mcpDelegated) return;
     if (request.kind === 'question' && request.createdAt !== undefined && (!Number.isFinite(request.createdAt) || Date.now() - request.createdAt >= 120_000 || request.createdAt > Date.now())) return;
     const targetDeviceId = request.deviceId;
     const questionId = request.sourceMessageId ? crypto.createHash('sha256').update(JSON.stringify([request.sourceMessageId, request.questions])).digest('hex').slice(0, 32) : request.id;

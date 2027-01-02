@@ -13,7 +13,8 @@ describe("Team management routes", () => {
   it.each(['/api/office/logs', '/api/office/proxy'])('clears %s only for an authorized administrator and reports storage failures', async path => {
     const clearAudit = vi.spyOn(audit, 'clearOfficeAudit').mockReturnValue([]);
     const clearProxy = vi.spyOn(proxyHistory, 'clearApiProxyHistory').mockReturnValue({ capturedAt: 1, requests: [] });
-    const server = new WebDashboardServer({ extensionUri: { fsPath: 'extension' }, secrets: { get: vi.fn(async () => undefined) } } as never, { getDashboardSettings: () => ({ teamWorkspaceEnabled: true }) } as never);
+    let teamWorkspaceEnabled = false;
+    const server = new WebDashboardServer({ extensionUri: { fsPath: 'extension' }, secrets: { get: vi.fn(async () => undefined) } } as never, { getDashboardSettings: () => ({ teamWorkspaceEnabled }) } as never);
     const internal = server as any;
     vi.spyOn(internal, 'isAuthorized').mockResolvedValue(true);
     const user = vi.spyOn(internal, 'officeUserForRequest');
@@ -24,6 +25,10 @@ describe("Team management routes", () => {
       return response;
     };
     const master = { id: 'master', role: 'unrestricted-admin', enabled: true };
+    const disabled = await send(master);
+    expect(disabled.statusCode).toBe(403);
+    expect(JSON.parse(disabled.end.mock.calls[0][0])).toEqual({ error: 'Team workspace is currently unavailable.' });
+    teamWorkspaceEnabled = true;
     try {
       expect((await send({ id: 'user', role: 'user', enabled: true })).statusCode).toBe(403);
       expect((await send({ ...master, enabled: false })).statusCode).toBe(401);

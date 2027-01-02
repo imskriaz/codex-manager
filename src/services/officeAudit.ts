@@ -60,11 +60,15 @@ export function recordSessionInitiator(sessionId: string, actor = currentOfficeA
     store.set(namespace, sessionId, { startedBy: previous?.startedBy ?? actor, lastRunBy: actor });
   });
 }
-export function withSessionInitiator(session: DashboardCliSessionSummary): DashboardCliSessionSummary {
-  if (session.remote || session.deviceId) return session;
+export function readSessionInitiator(sessionId: string) {
   const store = getSqliteStateStore();
   let actor: { startedBy: OfficeActor; lastRunBy: OfficeActor } | undefined;
-  try { actor = store?.get('master-session-actors', session.id); } catch { /* Read available attribution from the other namespace. */ }
-  try { actor ??= store?.get("office-session-actors", session.id); } catch { /* Optional attribution must not block master conversations. */ }
+  try { actor = store?.get('master-session-actors', sessionId); } catch { /* Read available attribution from the other namespace. */ }
+  try { actor ??= store?.get("office-session-actors", sessionId); } catch { /* Optional attribution must not block master conversations. */ }
+  return actor;
+}
+export function withSessionInitiator(session: DashboardCliSessionSummary): DashboardCliSessionSummary {
+  if (session.remote || session.deviceId) return session;
+  const actor = readSessionInitiator(session.id);
   return actor ? { ...session, startedBy: actor.startedBy, lastRunBy: actor.lastRunBy } : session;
 }

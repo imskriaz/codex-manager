@@ -36,6 +36,8 @@ export function registerCodexSessionQueue(context: vscode.ExtensionContext): voi
   let fingerprint = '';
   const controller = new AbortController();
   let activeRun: AbortController | undefined;
+  const enabled = () => getCodexManagerConfiguration().get<boolean>('cliIntegrationEnabled', false) &&
+    (isRuntimeModuleEnabled('codex') || isRuntimeModuleEnabled('antigravity'));
 
   const wake = (): void => {
     if (disposed) return;
@@ -48,7 +50,7 @@ export function registerCodexSessionQueue(context: vscode.ExtensionContext): voi
     running = true;
     dirty = false;
     try {
-      if ((!getCodexManagerConfiguration().get<boolean>('cliIntegrationEnabled', false) || !isRuntimeModuleEnabled('codex'))) return;
+      if (!enabled()) return;
       const home = resolveCodexHome();
       const initial = readQueuedCodexSessionPreferences(home);
       if (!initial.size) return;
@@ -58,16 +60,17 @@ export function registerCodexSessionQueue(context: vscode.ExtensionContext): voi
         const launchSignal = AbortSignal.any([controller.signal, signal, launch.signal]);
         try {
           const sessions = await waitWithin(readCodexCliSessions(home, 10000, true), 10000, 'Session queue is waiting for verified running state.', launchSignal);
-          if (disposed || launchSignal.aborted || resolveCodexHome() !== home || (!getCodexManagerConfiguration().get<boolean>('cliIntegrationEnabled', false) || !isRuntimeModuleEnabled('codex'))) return;
+          if (disposed || launchSignal.aborted || resolveCodexHome() !== home || !enabled()) return;
           const statusFingerprint = sessions.filter(session => !session.archived).map(session => `${session.id}:${session.status}:${session.locked ? 1 : 0}:${session.goal?.status ?? ''}`).sort().join('|');
           const capacity = availableCodexSessionLiveSlots();
           const nextFingerprint = `${preferenceFingerprint}\n${statusFingerprint}\n${capacity}`;
           if (nextFingerprint === fingerprint) return;
           fingerprint = nextFingerprint;
-          const eligible = new Map([...readQueuedCodexSessionPreferences(home)].filter(([id]) => !isExplicitSessionGoalPause(home, id)));
+          const supported = new Set(sessions.filter(session => session.provider !== 'claude' && isRuntimeModuleEnabled(session.provider ?? 'codex')).map(session => session.id));
+          const eligible = new Map([...readQueuedCodexSessionPreferences(home)].filter(([id]) => supported.has(id) && !isExplicitSessionGoalPause(home, id)));
           const group = nextQueuedSessions(sessions, eligible);
           await runWithConcurrencyLimit(group.slice(0, capacity), Math.min(2, capacity), async session => {
-            if (disposed || launchSignal.aborted || resolveCodexHome() !== home || (!getCodexManagerConfiguration().get<boolean>('cliIntegrationEnabled', false) || !isRuntimeModuleEnabled('codex'))) return;
+            if (disposed || launchSignal.aborted || resolveCodexHome() !== home || !enabled()) return;
             if (availableCodexSessionLiveSlots() === 0) return;
             const preference = eligible.get(session.id);
             if (!preference?.queue || isExplicitSessionGoalPause(home, session.id)) return;
@@ -105,9 +108,9 @@ export function registerCodexSessionQueue(context: vscode.ExtensionContext): voi
   const stopCapacity = onDidReleaseCodexSessionLiveSlot(wake);
   const stopStorage = store?.subscribe(['sessions', 'session-status', 'session-preferences', 'state'], () => wake());
   const stopConfiguration = onDidChangeConfiguration(event => {
-    if (event.affectsConfiguration('codexManager.codexModuleEnabled') || event.affectsConfiguration('codexManager.cliIntegrationEnabled') || event.affectsConfiguration('codexManager.codexHome')) {
-      if ((!getCodexManagerConfiguration().get<boolean>('cliIntegrationEnabled', false) || !isRuntimeModuleEnabled('codex')) || event.affectsConfiguration('codexManager.codexHome'))
-        activeRun?.abort(new Error('Session queue configuration changed before startup was confirmed.'));
+    if (event.affectsConfiguration('codexManager.codexModuleEnabled') || event.affectsConfiguration('codexManager.antigravityModuleEnabled') || event.affectsConfiguration('codexManager.cliIntegrationEnabled') || event.affectsConfiguration('codexManager.codexHome')) {
+      activeRun?.abort(new Error('Session queue configuration changed before startup was confirmed.'));
+      fingerprint = '';
       wake();
     }
   });

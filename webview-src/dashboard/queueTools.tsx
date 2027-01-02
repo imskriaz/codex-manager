@@ -1,5 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import type { ComponentChildren } from 'preact';
+import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import { ModalShell } from './primitives';
 import { copyWorkspaceText } from './clipboard';
 import { maintainCliQueues, readCliQueueStatuses, type CliQueuedMessage, type CliQueueStatus } from './cliMessageQueue';
@@ -33,8 +32,8 @@ function QueueGlyph() {
   return <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M7 5h9M7 10h9M7 15h6M4 5h.01M4 10h.01M4 15h.01" /></svg>;
 }
 
-export function QueueToolsMenuItem(props: { icon?: ComponentChildren; artifactRequest?: ArtifactManagerRequest } = {}) {
-  const [view, setView] = useState<'tools' | 'queues' | 'artifacts'>();
+export function QueueToolsMenuItem(props: { artifactRequest?: ArtifactManagerRequest } = {}) {
+  const [view, setView] = useState<'queues' | 'artifacts'>();
   const [queues, setQueues] = useState<CliQueueStatus[]>();
   const [loadError, setLoadError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -42,15 +41,8 @@ export function QueueToolsMenuItem(props: { icon?: ComponentChildren; artifactRe
   const [clearTarget, setClearTarget] = useState<'all' | { scope: string; preview: string }>();
   const generation = useRef(0);
   const working = useRef(false);
-  const toolsEntry = useRef<HTMLButtonElement>(null);
-  const backButton = useRef<HTMLButtonElement>(null);
   const clearDescriptionId = useId();
   const selectedQueue = typeof clearTarget === 'object' ? clearTarget : undefined;
-
-  useLayoutEffect(() => {
-    if (view === 'queues') backButton.current?.focus();
-    if (view === 'tools') toolsEntry.current?.focus();
-  }, [view]);
 
   useEffect(() => {
     if (view !== 'queues') {
@@ -140,9 +132,9 @@ export function QueueToolsMenuItem(props: { icon?: ComponentChildren; artifactRe
       setLoadError(undefined);
       setNotice(undefined);
       setView('queues');
-    }}>{props.icon}<QueueGlyph />Queue Manager</button>
+    }}><QueueGlyph />Queue Manager</button>
     {props.artifactRequest ? <button type="button" role="menuitem" onClick={() => setView('artifacts')}>
-      <span class="queue-tools-glyph" aria-hidden="true">↗</span>Artifact Manager
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 5h5l2 2h7v9H3zM10 12h4m-2-2v4" /></svg>Artifacts Manager
     </button> : null}
     <ModalShell
       open={view === 'queues'}
@@ -209,7 +201,7 @@ export function QueueToolsMenuItem(props: { icon?: ComponentChildren; artifactRe
             <div><strong>No saved message queues</strong><p>Messages waiting to send will appear here.</p></div>
           </div> : null}
           <footer class="queue-tools-footer">
-            <button ref={backButton} type="button" class="modal-secondary-btn queue-tools-back" disabled={busy} onClick={() => { setNotice(undefined); setView(undefined); }}>Close</button>
+            <button type="button" class="modal-secondary-btn queue-tools-back" disabled={busy} onClick={() => { setNotice(undefined); setView(undefined); }}>Close</button>
             <div class="queue-tools-actions">
               <button type="button" class="modal-secondary-btn queue-tools-clear" disabled={busy || !!loadError || !rows?.length} onClick={() => setClearTarget('all')}>Clear all</button>
               <button type="button" class="modal-primary-btn" disabled={busy || (!loadError && !rows?.length)} onClick={() => { void maintain(false); }}>{busy ? 'Working…' : 'Fix queues'}</button>
@@ -218,7 +210,7 @@ export function QueueToolsMenuItem(props: { icon?: ComponentChildren; artifactRe
         </div>
       ) : null}
     </ModalShell>
-    {view === 'artifacts' && props.artifactRequest ? <SessionArtifactsModal request={props.artifactRequest} onClose={() => setView(undefined)} onBack={() => setView(undefined)} /> : null}
+    {view === 'artifacts' && props.artifactRequest ? <SessionArtifactsModal request={props.artifactRequest} onClose={() => setView(undefined)} /> : null}
     <ModalShell
       open={!!view && !!clearTarget}
       title={selectedQueue ? 'Delete this queue?' : 'Clear all saved queues?'}

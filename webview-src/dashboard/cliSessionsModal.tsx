@@ -296,6 +296,8 @@ export type CliSessionsPageProps = {
   logoUri?: string;
   onDashboard: () => void;
   onSettings: () => void;
+  onDonate?: () => void;
+  onTogglePrivacy?: () => void;
   account?: DashboardAccountViewModel;
   localAccounts?: DashboardAccountViewModel[];
   onDashboardTarget?: (target: HTMLElement | null) => void;
@@ -1094,6 +1096,10 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
   const projects = props.composerConfig?.projects ?? [];
   const composerProjects = projects;
   const railFiles = useMemo(() => props.messages.flatMap((message) => message.changes ?? []).filter((change, index, all) => all.findIndex((item) => item.path === change.path) === index), [props.messages]);
+  const sessionArtifactPaths = useMemo(() => [...new Set(props.messages.flatMap(message => [
+    ...(message.changes ?? []).filter(change => change.kind !== 'delete').map(change => change.path),
+    ...(message.role === 'assistant' ? generatedWorkspaceFiles(message.text).map(file => file.path) : [])
+  ]))], [props.messages]);
   const retryMessage = (id: string): void => {
     const prompt = getMessagePrompt(props.messages, id);
     if (prompt !== undefined) draftFromMessage(prompt, false);
@@ -1974,6 +1980,8 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
             selectedPeerId={props.selectedPeerId}
             onDashboard={() => { if (mobileLayout) setRailCollapsed(true); props.onDashboard(); }}
             onSettings={() => { if (mobileLayout) setRailCollapsed(true); props.onSettings(); }}
+            onDonate={props.onDonate}
+            onTogglePrivacy={props.onTogglePrivacy}
           />}
         </aside>
         <PanelResizeHandle
@@ -2120,7 +2128,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                   permissionProfile={access.profile}
                   autoApprove={access.autoApprove} onAutoApprove={enabled => access.change(undefined, enabled)}
                   followUpMode={followUpMode} onFollowUpMode={mode => updateDraftSettings({ followUpMode: mode })}
-                  sessionSettings={!props.officeUser && props.selectedSession?.provider !== 'claude' && props.selectedSession?.provider !== 'antigravity' ? <ComposerSessionSettings session={props.selectedSession} autoResume={props.autoResumeEnabled ? props.selectedSession.autoResumeEnabled !== false : props.selectedSession.autoResumeEnabled === true} disabled={props.connected === false || (props.isSessionPending?.(props.selectedSession) ?? props.mutating)} running={currentTurnRunning} onAutoResume={props.onAutoResume} onQueue={props.onQueue} /> : undefined}
+                  sessionSettings={!props.officeUser && props.selectedSession?.provider !== 'claude' ? <ComposerSessionSettings session={props.selectedSession} autoResume={props.autoResumeEnabled ? props.selectedSession.autoResumeEnabled !== false : props.selectedSession.autoResumeEnabled === true} disabled={props.connected === false || (props.isSessionPending?.(props.selectedSession) ?? props.mutating)} running={currentTurnRunning} onAutoResume={props.onAutoResume} onQueue={props.onQueue} /> : undefined}
                   accessDisabled={props.connected === false || access.pending || props.selectedSession.status === "unknown"}
                   accessStatus={access.pending ? access.status : undefined}
                   projectPath={props.selectedSession.projectPath ?? projectPath}
@@ -2247,6 +2255,10 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
           files={currentWorkspaceData ? props.workspaceFiles : []}
           filesByPath={currentWorkspaceData ? props.workspaceFilesByPath : {}}
           fileChanges={railFiles}
+          artifactPaths={sessionArtifactPaths}
+          onOpenArtifact={openDeliverable}
+          approvalPolicy={access.approvalPolicy}
+          onApprovalChange={!props.officeUser && props.connected !== false && !access.pending && props.onAccess && props.selectedSession?.status !== 'unknown' ? enabled => access.change(undefined, enabled) : undefined}
           branchReview={branchReview}
           branchEnvironment={currentWorkspaceData && props.environment && toolProjectPath && canonicalWebPath(props.environment.projectPath) === canonicalWebPath(toolProjectPath) ? props.environment : undefined}
           comparisonLoading={props.environmentLoading}
@@ -3167,6 +3179,10 @@ export function WorkspaceEnvironmentView(props: {
   autoResumeEnabled: boolean;
   connected: boolean; loading: boolean; terminals: DashboardWorkspaceTerminalInfo[]; agents: DashboardCliSessionSummary[];
   editedFiles: number; dirtyFiles: number;
+  artifactPaths?: string[];
+  onOpenArtifact?: (path: string) => void;
+  approvalPolicy?: string;
+  onApprovalChange?: (enabled: boolean) => void;
   onRefresh: () => void; onOpen: (tab: WorkspaceToolTab, path?: string) => void;
 }) {
   const presentation=props.presentation??DEFAULT_OFFICE_PRESENTATION;
@@ -3188,6 +3204,9 @@ export function WorkspaceEnvironmentView(props: {
     : props.session?.sessionSurface === 'cli' ? 'CLI'
     : props.session?.sessionSurface === 'app-server' ? 'App Server' : undefined;
   const permissions = sessionPermissionSummary(props.session?.access?.mode ?? props.session?.sandboxMode, props.session?.access?.profile);
+  const approvalPolicy = props.approvalPolicy ?? props.session?.access?.approvalPolicy;
+  const autoApprove = approvalPolicy === 'never' ? 'On' : approvalPolicy ? 'Off' : 'Unknown';
+  const artifacts = props.session ? props.artifactPaths ?? [] : [];
   const usage=props.liveState?.tokenUsage??props.session?.tokenUsage,context=cliContextUsage(usage);
   const contextSummary=context?<section class="environment-context" aria-label="Context usage"><header><span>Context</span><strong>{context.percent}% used</strong></header><progress aria-label="Context used" max={context.limit} value={context.used}/><small>{formatTokenCount(context.used)} / {formatTokenCount(context.limit)} tokens</small></section>:null;
   if (props.officeFeatures) return <section class="cli-inspector-view cli-environment-view user-environment compact-environment" aria-label="Environment"><div class="cli-inspector-body">
@@ -3209,12 +3228,21 @@ export function WorkspaceEnvironmentView(props: {
           {iconDetail('Status', !props.session ? 'No session selected' : props.session.archived ? 'Archived' : props.session.status === 'unknown' && !liveStateCurrent ? 'Not verified' : activity, <WorkspaceToolIcon kind="play" />)}
           {iconDetail('Model', props.session?.model, <SparkIcon />)}{iconDetail('Reasoning', props.session?.reasoningEffort, <ReasoningIcon />)}{iconDetail('Surface', surface, <CodexSessionIcon />)}{iconDetail('Updated', props.session?.updatedAt ? formatTime(props.session.updatedAt) : undefined, <StatusIcon kind="uptime" />)}{iconDetail('Goal', props.session?.goal?.status ?? 'None', <GoalIcon />)}{iconDetail('Auto Resume', props.autoResumeEnabled ? 'Enabled' : 'Disabled', <AutoResumeIcon enabled={props.autoResumeEnabled} goal={!!props.session?.goal} />)}{iconDetail('Queue', props.session?.queueEnabled ? `Priority ${props.session.queuePriority ?? 3}` : 'Not queued', <QueueIcon />)}
           {props.session ? iconDetail('Permissions', permissions, <ShieldIcon />) : null}
+          {props.session ? <div><dt>Auto approve</dt><dd><label class="cli-approval-control">
+            <input type="checkbox" aria-label="Session auto approve" checked={autoApprove === 'On'} disabled={!props.onApprovalChange || props.session.archived} onChange={event => props.onApprovalChange?.(event.currentTarget.checked)} />
+            <span>{autoApprove}</span>
+          </label></dd></div> : null}
         </dl></EnvironmentSection>
         <EnvironmentSection title="Repository" label="Repository information" className="cli-information-group" defaultExpanded><dl>
           {iconDetail('Repository', environment?.availability ? 'Not verified' : environment ? environment.isGitRepository ? 'Git' : 'No Git repository' : props.loading ? 'Loading…' : 'Not verified', <WorkspaceToolIcon kind="branch" />)}
           {environment?.isGitRepository && !environment.availability ? <>{iconDetail('Branch', environment.branch, <WorkspaceToolIcon kind="branch" />)}{iconDetail('Tracking', environment.upstream ?? 'No upstream', <LinkIcon />)}{iconDetail('Changes', environment.changes, <PencilIcon />)}{iconDetail('Ahead / behind', `${environment.ahead} / ${environment.behind}`, <ForkIcon />)}</> : null}
         </dl></EnvironmentSection>
       </section>
+      {artifacts.length ? <EnvironmentSection title={`Artifacts (${artifacts.length})`} label="Session artifacts" defaultExpanded>
+        <div class="cli-inspector-shortcuts">{artifacts.map(path => <button type="button" key={path} title={path} onClick={() => props.onOpenArtifact?.(path)}>
+          <FileIcon /><span>{path}</span>
+        </button>)}</div>
+      </EnvironmentSection> : null}
       <EnvironmentSection key="Tools overview" title="Tools overview"><div class="cli-inspector-shortcuts"><button type="button" aria-label="Open Git" disabled={Boolean(environment?.availability)} onClick={() => props.onOpen('git')}><WorkspaceToolIcon kind="branch" /><span>Git</span><small>{environment?.availability ? 'Folder unavailable' : environment ? environment.isGitRepository ? `${environment.changes} changed` : 'No repository' : 'Not verified'}</small></button><button type="button" disabled={Boolean(environment?.availability)} onClick={() => props.onOpen('files')}><FileIcon /><span>Files</span><small>{props.editedFiles} recorded edits{props.dirtyFiles ? ` · ${props.dirtyFiles} unsaved` : ''}</small></button>{!props.hideTerminal ? <button type="button" disabled={Boolean(environment?.availability)} onClick={() => props.onOpen('terminal')}><TerminalIcon /><span>Terminals</span><small>{projectTerminals.length} project · {props.terminals.length} observed</small></button> : null}<button type="button" onClick={() => props.onOpen('agents')}><WorkspaceToolIcon kind="agents" /><span>Agents</span><small>{props.agents.length} recorded · {runningAgents} running{unknownAgents ? ` · ${unknownAgents} unknown` : ''}</small></button><button type="button" onClick={() => props.onOpen('reviews')}><ReviewIcon /><span>Reviews</span><small>{props.editedFiles} recorded files</small></button></div></EnvironmentSection>
       {props.agents.length ? <EnvironmentSection key="Agents" title="Agents"><div class="cli-inspector-shortcuts">{props.agents.slice(0, 3).map(agent => <button type="button" key={cliSessionTargetKey(agent)} title={agent.title} onClick={() => props.onOpen('agents', agent.id)}><WorkspaceToolIcon kind="agents" /><span>{agent.agentName ? presentAgentName(agent.agentName) : agent.title}</span><small>{agent.status === 'running' ? 'Running' : agent.status === 'unknown' ? 'Not verified' : 'Ready'}</small></button>)}{props.agents.length > 3 ? <button type="button" onClick={() => props.onOpen('agents')}>View all {props.agents.length} agents</button> : null}</div></EnvironmentSection> : null}
       <EnvironmentSection key="Session usage" title="Session usage" label="Session usage details">{props.liveState?.tokenUsage || props.session?.tokenUsage || props.liveState?.rateLimits ? <LiveTurnDetails state={props.liveState} usage={props.liveState?.tokenUsage ?? props.session?.tokenUsage} /> : <p class="settings-note">Usage has not been reported for this session.</p>}</EnvironmentSection>
@@ -3499,6 +3527,10 @@ function WorkspaceContextPanel(props: {
   onBrowserPagesChange: (pages: BrowserWorkspacePage[]) => void;
   onBrowserPageSelected: (pageId: string) => void;
   session?: DashboardCliSessionSummary;
+  artifactPaths: string[];
+  onOpenArtifact: (path: string) => void;
+  approvalPolicy?: string;
+  onApprovalChange?: (enabled: boolean) => void;
   systemName: string;
   systemInfoEnabled?: boolean;
   systemStatus?: import("../../src/domain/systemStatus").SystemStatus;
@@ -3628,7 +3660,7 @@ function WorkspaceContextPanel(props: {
     <div class="cli-context-body" id={`${panelId}-body`} role="tabpanel" aria-labelledby={`${panelId}-tab-${props.tabs.indexOf(props.activeTab)}`}>
     {!props.collapsed && props.activeTab === 'accounts' ? <section class="workspace-dashboard" aria-label="Dashboard" ref={props.onDashboardTarget} /> : null}
     <div hidden={props.collapsed || activeKind !== 'browser'} style={{ height: '100%' }}>{props.browserSessionActive ? <WorkspaceBrowser privateWorkspace={!!props.officeFeatures} key={props.scopeKey} sessionId={props.session?.id} active={!props.collapsed && activeKind === 'browser'} onInstruction={props.onBrowserInstruction} projectPath={props.projectPath} targetDeviceId={props.targetDeviceId} initialPageId={activeKind === 'browser' ? activePath ?? '' : undefined} closePageId={props.browserClosePageId} initialUrl={props.officeFeatures ? props.browserPreviewPath || props.browserUrl : props.browserUrl} downloadUrl={props.browserDownloadUrl} actionNonce={props.browserActionNonce} onUrlHandled={props.onBrowserUrlHandled} openPageNonce={props.browserOpenNonce} onOpenPageHandled={props.onBrowserOpenHandled} connected={props.connected !== false} onClosePageHandled={() => props.onBrowserCloseHandled()} onPagesChange={props.onBrowserPagesChange} onPageSelected={props.onBrowserPageSelected} onFeedback={props.onFeedback} /> : null}</div>
-    {!props.collapsed && props.activeTab === 'env' ? <WorkspaceEnvironmentView presentation={props.presentation} officeFeatures={props.officeFeatures} hideTerminal={props.hideTerminal} standalone={props.standalone} targetDeviceId={props.targetDeviceId} liveState={props.liveState} autoResumeEnabled={props.autoResumeEnabled} systemName={props.systemName} systemInfoEnabled={props.systemInfoEnabled} systemStatus={props.systemStatus} environment={props.environment} session={props.session} projectPath={props.projectPath} connected={props.connected !== false} loading={props.environmentLoading} terminals={props.terminals} agents={props.agentSessions} editedFiles={props.fileChanges.length} dirtyFiles={Object.entries(props.fileDrafts).filter(([path, draft]) => draft.text !== props.filesByPath[path]?.content).length} onRefresh={() => props.onRefreshEnvironment()} onOpen={props.onAdd} /> : !props.collapsed && props.activeTab === 'git' ? <WorkspaceGit onFeedback={props.onFeedback} key={props.scopeKey} draft={props.commitDraft} onDraft={props.onCommitDraft} pending={props.workspaceGitPending} notice={props.workspaceGitNotice} onPending={props.onWorkspaceGitPending} projectPath={props.projectPath} targetDeviceId={props.targetDeviceId} connected={props.connected !== false} onOpenFile={path => props.onAdd('files', path)} renderDiff={diff => <DiffPreview diff={diff} />} /> : null}
+    {!props.collapsed && props.activeTab === 'env' ? <WorkspaceEnvironmentView presentation={props.presentation} officeFeatures={props.officeFeatures} hideTerminal={props.hideTerminal} standalone={props.standalone} targetDeviceId={props.targetDeviceId} liveState={props.liveState} autoResumeEnabled={props.autoResumeEnabled} systemName={props.systemName} systemInfoEnabled={props.systemInfoEnabled} systemStatus={props.systemStatus} environment={props.environment} session={props.session} artifactPaths={props.artifactPaths} onOpenArtifact={props.onOpenArtifact} approvalPolicy={props.approvalPolicy} onApprovalChange={props.onApprovalChange} projectPath={props.projectPath} connected={props.connected !== false} loading={props.environmentLoading} terminals={props.terminals} agents={props.agentSessions} editedFiles={props.fileChanges.length} dirtyFiles={Object.entries(props.fileDrafts).filter(([path, draft]) => draft.text !== props.filesByPath[path]?.content).length} onRefresh={() => props.onRefreshEnvironment()} onOpen={props.onAdd} /> : !props.collapsed && props.activeTab === 'git' ? <WorkspaceGit onFeedback={props.onFeedback} key={props.scopeKey} draft={props.commitDraft} onDraft={props.onCommitDraft} pending={props.workspaceGitPending} notice={props.workspaceGitNotice} onPending={props.onWorkspaceGitPending} projectPath={props.projectPath} targetDeviceId={props.targetDeviceId} connected={props.connected !== false} onOpenFile={path => props.onAdd('files', path)} renderDiff={diff => <DiffPreview diff={diff} />} /> : null}
     <div hidden={props.collapsed || activeKind !== 'agents'} class="cli-agent-panel">{props.tabs.some(tab => workspaceTabKind(tab) === 'agents') ? <AgentWorkspace key={props.scopeKey} active={!props.collapsed && activeKind === 'agents'} connected={props.connected} sessions={props.agentSessions} data={props.agentMessages} activeId={props.activeAgentId} selectionNonce={props.activeAgentNonce} onRefresh={props.onReadAgent} onFeedback={props.onFeedback} /> : null}</div>
     {!props.collapsed && props.tabs.includes(props.activeTab) && props.activeTab === "terminal" ? <WorkspaceTerminal key={props.scopeKey} standalone={props.standalone && !props.targetDeviceId} projectPath={props.projectPath} targetDeviceId={props.targetDeviceId} connected={props.connected !== false} terminals={props.terminals} onList={props.onListTerminals} onFocus={props.onFocusTerminal} /> : !props.collapsed && props.tabs.includes(props.activeTab) && activeKind === "files" ? <WorkspaceFilesView targetDeviceId={props.targetDeviceId} projectPath={props.projectPath} key={props.scopeKey} drafts={props.fileDrafts} notice={props.fileNotice} onDraft={props.onFileDraft} connected={props.connected} files={props.files} filesByPath={props.filesByPath} file={activePath ? Object.values(props.filesByPath).find((candidate) => canonicalWebPath(candidate.path) === canonicalWebPath(activePath)) : undefined} activePath={activePath} readError={props.readError} loading={props.filesLoading} fileLoading={props.fileLoading} saving={props.fileSaving} onRefresh={props.onListFiles} onOpenFile={(filePath) => props.onAdd("files", filePath)} onDeleteFile={props.onDeleteFile} onClearFile={props.onClearFile} onFeedback={props.onFeedback} onSave={props.onSaveFile} /> : !props.collapsed && props.tabs.includes(props.activeTab) && activeKind === "reviews" ? props.branchReview && !activePath ? <BranchComparison environment={props.branchEnvironment} loading={props.comparisonLoading} onRefresh={props.onCompareBranch} onShowTurnReview={props.onShowTurnReview} /> : <WorkspaceReviewsView changes={props.fileChanges} activePath={activePath} onOpenFile={(filePath) => props.onAdd("files", filePath)} onOpenReview={(filePath) => props.onAdd("reviews", filePath)} onFeedback={props.onFeedback} /> : null}
     </div>
@@ -3922,6 +3954,8 @@ function SessionAccountFooter(props: {
   selectedPeerId?: string;
   onDashboard: () => void;
   onSettings: () => void;
+  onDonate?: () => void;
+  onTogglePrivacy?: () => void;
 }) {
   const peers = props.peers?.length ? props.peers : [{ id: "local", name: "This PC", connected: true, local: true }];
   const peer = peers.find(item => item.id === props.selectedPeerId) ?? peers.find(item => item.local) ?? peers[0]!;
@@ -3941,7 +3975,13 @@ function SessionAccountFooter(props: {
       <div role="group" aria-label="Workspace navigation">
       <button type="button" role="menuitem" onClick={props.onDashboard}><DashboardIcon /><span>Dashboard</span></button>
       <button type="button" role="menuitem" onClick={props.onSettings}><Icon><path d="m9 3-.5 2-1.7 1L5 5.5 3 9l1.5 1.5v2L3 14l2 3.5 1.8-.5 1.7 1L9 20h4l.5-2 1.7-1 1.8.5 2-3.5-1.5-1.5v-2L19 9l-2-3.5-1.8.5-1.7-1L13 3Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /><circle cx="11" cy="11.5" r="3" stroke="currentColor" stroke-width="1.6" /></Icon>Settings</button>
-      <QueueToolsMenuItem artifactRequest={props.artifactRequest} icon={<Icon><path d="M14.5 6.5 18 10l3-3a6 6 0 0 1-7.5 7.5l-6.8 6.8a2.1 2.1 0 0 1-3-3l6.8-6.8A6 6 0 0 1 18 4Z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></Icon>} />
+      <QueueToolsMenuItem artifactRequest={props.artifactRequest} />
+      <button type="button" role="menuitem" disabled={!props.onTogglePrivacy} onClick={props.onTogglePrivacy}>
+        <ShieldIcon />{props.privacyMode ? 'Show sensitive info' : 'Hide sensitive info'}
+      </button>
+      <button type="button" role="menuitem" onClick={props.onDonate}>
+        <Icon><path d="M12 20 4.7 12.7a4.5 4.5 0 0 1 6.4-6.4l.9.8.9-.8a4.5 4.5 0 0 1 6.4 6.4Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" /></Icon>Donate
+      </button>
       </div>
       {props.showLogout ? <form method="post" action="/logout" class="cli-account-actions-signout"><button type="submit" role="menuitem"><SignOutIcon />Sign out</button></form> : null}
     </WorkspaceMenu>

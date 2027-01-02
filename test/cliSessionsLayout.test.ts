@@ -538,7 +538,7 @@ describe("sessions sidebar layout", () => {
     const main = readFileSync("webview-src/dashboard/main.tsx", "utf8");
     const css = readFileSync("media/webview/quotaSummary.css", "utf8");
 
-    expect(source).toContain('onOpenPanel={openAccountCenter}');
+    expect(source).not.toContain('onOpenPanel={openAccountCenter}');
     expect(source).toContain("openContextTab('accounts')");
     expect(source).not.toContain('class="cli-pc-group-heading"');
     expect(source).toContain("onOpenInCodex={props.nativeWorkspace || props.standalone || props.selectedSession?.provider === 'claude' || props.selectedSession?.provider === 'antigravity' ? undefined : () => props.onOpenInCodex(props.selectedSession!)}");

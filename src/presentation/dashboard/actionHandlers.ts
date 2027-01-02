@@ -2570,7 +2570,7 @@ async function handleResumeCodexSessions(context: vscode.ExtensionContext, sessi
     if (Date.now() >= deadline) { failures.push("Remaining sessions timed out"); break; }
     const controller = new AbortController();
     try {
-      if (vscode.env.appHost === "node" || !vscode.extensions.getExtension('openai.chatgpt') || session.provider === 'claude') {
+      if (vscode.env.appHost === "node" || !vscode.extensions.getExtension('openai.chatgpt') || session.provider === 'claude' || session.provider === 'antigravity') {
         // Standalone owns the private app-server; opening a VS Code webview
         // would fail even though the saved session can still be recovered.
         const result = await waitWithin(

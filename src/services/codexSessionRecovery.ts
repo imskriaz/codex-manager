@@ -13,6 +13,8 @@ import { pendingCodexAppRestart } from '../utils/codexApp';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { DashboardCliSessionSummary } from '../domain/dashboard/types';
 import { hasPendingStandaloneQuotaRecovery } from './standaloneQuotaState';
+import { readAntigravitySession, sendAntigravityMessage } from './antigravitySessions';
+import { nativeSessionId } from './sessionProviders';
 
 const recovering = new Map<string, Promise<"running" | "continued" | "goal" | "idle">>();
 const manualRecovery = new WeakMap<Promise<"running" | "continued" | "goal" | "idle">, (connection: 'native' | 'private') => boolean>();
@@ -32,9 +34,24 @@ export class CodexRecoveryHeldError extends Error {
 /** Recheck after the native editor loads; never replace an active writer or resend after acceptance. */
 export function resumeCodexSessionWork(sessionId: string, signal?: AbortSignal, origin: "user" | "automatic" | "queue" = "automatic", connection: "native" | "private" = vscode.env.appHost === "node" ? "private" : "native", preferredSurface?: DashboardCliSessionSummary['sessionSurface'], verifyRecoveredQuota?: () => Promise<boolean>): Promise<"running" | "continued" | "goal" | "idle"> {
   return runWithDebugOperation("session-resume", "Resume conversation",
-    () => resumeCodexSessionWorkInternal(sessionId, signal, origin, connection, preferredSurface, verifyRecoveredQuota),
+    () => {
+      const session = readAntigravitySession(nativeSessionId(sessionId));
+      return session ? resumeAntigravityWork(session, origin, signal) : resumeCodexSessionWorkInternal(sessionId, signal, origin, connection, preferredSurface, verifyRecoveredQuota);
+    },
     { sessionRef: toSessionLogRef(sessionId), origin, requestedConnection: connection, originalRuntime: preferredSurface ?? "unknown" },
     outcome => ({ outcome }));
+}
+
+async function resumeAntigravityWork(session: DashboardCliSessionSummary, origin: 'user' | 'automatic' | 'queue', signal?: AbortSignal): Promise<'running' | 'continued' | 'idle'> {
+  if (session.archived) throw new Error('Restore this Antigravity session before resuming.');
+  if (session.status === 'running') return 'running';
+  if (!session.interrupted || origin !== 'user' && session.stopped) return 'idle';
+  let accept!: () => void;
+  const accepted = new Promise<void>(resolve => { accept = resolve; });
+  const turn = sendAntigravityMessage(session.id, { text: 'Continue the interrupted request. Preserve completed work and avoid repeating actions already confirmed.',
+    projectPath: session.projectPath, signal, onStarted: accept });
+  await Promise.race([accepted, turn]);
+  return 'continued';
 }
 
 function resumeCodexSessionWorkInternal(sessionId: string, signal: AbortSignal | undefined, origin: "user" | "automatic" | "queue", connection: "native" | "private", preferredSurface?: DashboardCliSessionSummary['sessionSurface'], verifyRecoveredQuota?: () => Promise<boolean>): Promise<"running" | "continued" | "goal" | "idle"> {

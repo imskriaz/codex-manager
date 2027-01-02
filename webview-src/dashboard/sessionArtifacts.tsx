@@ -42,7 +42,7 @@ function readFileBase64(file: File): Promise<string> {
   });
 }
 
-export function SessionArtifactsModal(props: { request: ArtifactManagerRequest; onClose: () => void; onBack: () => void }) {
+export function SessionArtifactsModal(props: { request: ArtifactManagerRequest; onClose: () => void }) {
   const [items, setItems] = useState<SessionArtifact[]>([]);
   const [creating, setCreating] = useState(false);
   const [kind, setKind] = useState<SessionArtifactKind>('file');
@@ -116,7 +116,7 @@ export function SessionArtifactsModal(props: { request: ArtifactManagerRequest; 
   const selected = sources[kind];
   const canCreate = confirmed && !!title.trim() && (kind === 'file' ? !!file : !!source.trim());
   const status = notice ? <p class={`artifact-feedback is-${notice.level}`} role={notice.level === 'error' ? 'alert' : 'status'}><FeedbackText message={notice.message} /></p> : null;
-  return <ModalShell open title="Artifact Manager" closeLabel="Close Artifact Manager" className="dashboard-modal-compact share-dialog artifact-dialog" closeDisabled={busy} onClose={props.onClose}>
+  return <ModalShell open title="Artifacts Manager" closeLabel="Close Artifacts Manager" className="dashboard-modal-compact share-dialog artifact-dialog" closeDisabled={busy} onClose={props.onClose}>
     {creating ? <form class="artifact-form" onSubmit={event => {
       event.preventDefault();
       if (canCreate) void change({ operation: 'create' });
@@ -193,7 +193,6 @@ export function SessionArtifactsModal(props: { request: ArtifactManagerRequest; 
           </div>
         </div>
       </li>)}</ul> : null}
-      <footer class="artifact-footer"><button type="button" class="artifact-quiet" disabled={busy} onClick={props.onBack}><span aria-hidden="true">←</span> Back to Tools</button></footer>
     </section>}
   </ModalShell>;
 }

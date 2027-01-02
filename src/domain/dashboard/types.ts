@@ -1270,6 +1270,7 @@ export interface DashboardWorkspaceTerminalOutput {
 export interface DashboardCodexServerRequest {
   id: string;
   provider?: WorkspaceSessionProvider;
+  mcpDelegated?: boolean;
   createdAt?: number;
   sourceMessageId?: string;
   threadId: string;

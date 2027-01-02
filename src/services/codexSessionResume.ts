@@ -62,7 +62,6 @@ import { bundledCodexCli, discoverBundledCodexCli, managedCodexCli, resolveCodex
 import { discoverClaudeModels } from './claudeCliRuntime';
 import { CodexGoalStartUnconfirmedError } from '../domain/codexGoalStart';
 import { isRuntimeModuleEnabled, assertRuntimeModuleEnabled } from '../infrastructure/config/extensionSettings';
-import { isClaudeModel } from '../domain/dashboard/claudeModels';
 import { discoverAntigravityModels } from './antigravityCliRuntime';
 import * as antigravity from './antigravitySessions';
 import { providerForWorkspaceModel } from '../domain/dashboard/workspaceSessionProviders';
@@ -1341,7 +1340,7 @@ export async function autoSwitchSessionProviderForQuota(sessionId: string): Prom
 export async function resumeNativeProviderSessions(signal?: AbortSignal): Promise<number> {
   const sessions = [...claude.listClaudeSessions(), ...antigravity.listAntigravitySessions()]
     .filter(session => {
-      if (session.status !== 'idle' || session.interrupted !== true || session.autoResumeEnabled === false || session.archived || session.locked) return false;
+      if (session.status !== 'idle' || session.interrupted !== true || session.autoResumeEnabled === false || session.archived || session.locked || session.stopped || session.queueEnabled) return false;
       if (session.provider !== 'antigravity') return true;
       const lastError = [...antigravity.readAntigravityHistory(session.id).messages].reverse().find(message => message.kind === 'error')?.text ?? '';
       return !isCodexQuotaInterruption(lastError);
@@ -1411,14 +1410,23 @@ export function startCodexCliSession(options: Parameters<typeof runNewCodexCliSe
   if (!hasApiAccountRuntime()) return withApiAccountRuntime(() => startCodexCliSession(options));
   const provider = providerForWorkspaceModel(options.model);
   return runWithDebugOperation("session-start", "Start conversation", () => startCodexCliSessionInternal(options), {
-    provider, runtime: provider === "claude" ? "claude-cli" : "codex-app-server", source: "new-conversation"
+    provider, runtime: provider === "claude" ? "claude-cli" : provider === "antigravity" ? "antigravity-cli" : "codex-app-server", source: "new-conversation"
   }, id => ({ outcome: "started", sessionRef: toSessionLogRef(id) }));
 }
 
-function startCodexCliSessionInternal(options: Parameters<typeof runNewCodexCliSession>[0]): Promise<string> {
+async function startCodexCliSessionInternal(options: Parameters<typeof runNewCodexCliSession>[0]): Promise<string> {
   const home = path.resolve(resolveCodexHome());
-  if (providerForWorkspaceModel(options.model) === 'antigravity') return antigravity.startAntigravitySession({ ...options, projectPath: resolveCliProjectPath(options.projectPath) });
-  if (isClaudeModel(options.model)) return claude.startClaudeSession({ ...options, projectPath: resolveCliProjectPath(options.projectPath) });
+  const provider = providerForWorkspaceModel(options.model);
+  if (provider === 'antigravity' || provider === 'claude') {
+    let projectPath: string;
+    try { projectPath = resolveCliProjectPath(options.projectPath); }
+    catch {
+      await readKnownProjectRoots(home, true);
+      projectPath = resolveCliProjectPath(options.projectPath);
+    }
+    const start = provider === 'antigravity' ? antigravity.startAntigravitySession : claude.startClaudeSession;
+    return start({ ...options, projectPath });
+  }
   try { assertRuntimeModuleEnabled('codex'); } catch (error) { return Promise.reject(error instanceof Error ? error : new Error(String(error))); }
   return new Promise((resolve, reject) => {
     let createdId: string | undefined;
@@ -5551,9 +5559,9 @@ export async function renameCodexCliSession(id: string, name: string): Promise<v
   if (conversation) saveProviderConversation({ ...conversation, title: name.trim().replace(/\s+/g, ' ') });
 }
 export async function forkCodexCliSession(id: string): Promise<string> {
-  if (antigravity.isAntigravitySession(id)) throw new Error('Forking Antigravity sessions is not supported by the CLI. Start a new chat instead.');
   const conversation = !providerRoutingSuppressed() && providerConversation(id);
   const nativeId = routedSessionId(id);
+  if (antigravity.isAntigravitySession(nativeId)) return antigravity.forkAntigravitySession(nativeId);
   const fork = await withNativeSession(() => forkCodexCliSessionNative(nativeId));
   if (conversation) saveProviderConversation({ ...conversation, id: fork, activeId: fork, nativeIds: [fork], title: conversation.title + ' (fork)' });
   return fork;

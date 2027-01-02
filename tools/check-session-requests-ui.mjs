@@ -150,4 +150,26 @@ export async function checkSessionRequestsUi(page, width, height, output, thread
   const approved = await page.evaluate(() => window.__uiActions.filter(item => item.action === "respondCodexServerRequest").at(-1));
   assert.equal(approved.payload.codexDecision, "approve");
   assert.equal(approved.payload.codexAnswers, undefined, "Command approval carries no question answers or persistent permission choice");
+
+  const crossChat = { id: 'cross-chat-permission', threadId: otherId, kind: 'file-change', title: 'Approve file changes?' };
+  const emitRequest = request => page.evaluate(request => {
+    window.__uiCodexRequests = [...(window.__uiCodexRequests || []), request];
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'dashboard:codex-request', request } }));
+  }, request);
+  await emitRequest(crossChat);
+  await banner.getByText('Approval needed in another chat', { exact: true }).waitFor();
+  await page.getByRole('button',{name:'Dismiss notification',exact:true}).click();
+  await page.evaluate(requestId => {
+    window.__uiCodexRequests = (window.__uiCodexRequests || []).filter(request => request.id !== requestId);
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'dashboard:codex-request-resolved', requestId } }));
+  }, crossChat.id);
+  const delegated = { ...crossChat, id: 'delegated-permission', title: 'Approve delegated edit?', mcpDelegated: true };
+  await emitRequest(delegated);
+  await banner.waitFor({ state: 'hidden' });
+  await page.evaluate(id => { history.pushState({}, '', '/workspace/' + id); dispatchEvent(new PopStateEvent('popstate')); }, otherId);
+  await panel.getByText('Approve delegated edit?', { exact: true }).waitFor();
+  await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', {
+    data: { type: 'dashboard:notice', level: 'warning', message: 'Session is stale. Refresh to verify it.' }
+  })));
+  assert.equal(await page.getByText('Session is stale. Refresh to verify it.', { exact: true }).count(), 0);
 }

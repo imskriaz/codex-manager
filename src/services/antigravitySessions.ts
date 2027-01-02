@@ -14,19 +14,20 @@ import { runCrossWindowExclusive } from '../utils/crossWindowOperations';
 import { discoverAntigravityQuota, nativeAntigravityModel, resolveAntigravityCli, resolveAntigravityTurnModel } from './antigravityCliRuntime';
 import { materializeChatAttachments } from './codexChatAttachments';
 import { reserveCodexSessionLive } from './codexSessionLive';
-import { publishDashboardRealtime } from './dashboardRealtime';
+import { recordPersistentEvent } from '../utils/persistentLog';
 import { getCodexManagerStorageRoot } from '../utils/storageRoot';
 import { isCodexQuotaInterruption } from '../domain/codexSessionState';
 import { markProviderQuotaRejected, prepareProviderTurn, recordProviderQuota } from './providerAccounts';
 import { resolveNodeExecutable } from '../utils/relayStartup';
 import { setupMcpClient } from '../../tools/mcp-setup.cjs';
-import { antigravityAcpActivity, antigravityDetails, antigravityObject as record, antigravityString as string, runAntigravityAcpTurn } from './antigravityAcp';
-import { listPendingCodexAppServerPrompts } from './codexAppServerPrompts';
+import { antigravityAcpActivity, antigravityDetails, antigravityObject as record, antigravityString as string, antigravityUsage, runAntigravityAcpTurn } from './antigravityAcp';
+import { autoApprovePendingCodexPrompts, listPendingCodexAppServerPrompts } from './codexAppServerPrompts';
 import { providerConversation } from './sessionProviders';
+import { readCodexSessionPreferences } from './codexSessionPreferences';
 
 type SavedSession = { summary: DashboardCliSessionSummary; nativeId?: string; firstPrompt: string; turns: number; ownerPid?: number };
 type TurnOptions = { text: string; attachments?: ChatAttachment[]; model?: string; reasoningEffort?: string; sandboxMode?: DashboardCliSandboxMode; autoApprove?: boolean; projectPath?: string; signal?: AbortSignal; onCreated?: (id: string) => void; onStarted?: () => void };
-type ActiveTurn = { id: string; controller: AbortController; done: Promise<void> };
+type ActiveTurn = { id: string; controller: AbortController; done: Promise<void>; updateApproval?: (enabled: boolean) => CodexSessionAccess };
 
 /** Antigravity's stream-json protocol is forward-compatible. */
 export type AntigravityStepType = 'user_input' | 'checkpoint' | 'agent_response' | 'tool' | (string & {});
@@ -146,10 +147,13 @@ export function readAntigravitySession(id: string): DashboardCliSessionSummary |
   if (!entry) return undefined;
   const running = active.has(sessionKey(entry.summary.id)) || starting.has(entry.summary.id);
   const elsewhere = entry.ownerPid !== process.pid && alive(entry.ownerPid);
+  const preference = readCodexSessionPreferences(getCodexHome(), [entry.summary.id]).get(entry.summary.id);
   return { ...entry.summary, status: running || elsewhere ? 'running' : 'idle', locked: elsewhere,
     canStop: running, runningBy: running ? 'Codex Manager' : elsewhere ? 'another Manager process' : undefined,
     interrupted: entry.summary.interrupted || (!running && !elsewhere && entry.summary.status === 'running'),
-    autoResumeEnabled: entry.summary.autoResumeEnabled !== false };
+    autoResumeEnabled: preference?.autoResume ?? entry.summary.autoResumeEnabled !== false,
+    queueEnabled: preference?.queue === true, queuePriority: preference?.queue ? preference.priority ?? 3 : undefined,
+    queueError: preference?.queue ? preference.queueError : undefined };
 }
 
 export function listAntigravitySessions(): DashboardCliSessionSummary[] {
@@ -165,7 +169,17 @@ export function readAntigravityHistory(id: string, before?: string) {
     ? [{ id: `initial-${id}`, role: 'user', text: session.firstPrompt }, ...(store().get<DashboardCliSessionMessage[]>(sessionKey(session.summary.id), '0') ?? [])]
     : [];
   for (let turn = start + 1; turn <= end; turn++) {
-    messages.push(...(store().get<DashboardCliSessionMessage[]>(sessionKey(session.summary.id), String(turn)) ?? []));
+    const stored = store().get<DashboardCliSessionMessage[]>(sessionKey(session.summary.id), String(turn)) ?? [];
+    for (const message of stored) {
+      if (!message.debug?.includes('"sessionUpdate"')) { messages.push(message); continue; }
+      let update: Record<string, unknown>;
+      try { update = record(JSON.parse(message.debug)); } catch { messages.push(message); continue; }
+      if (update['sessionUpdate'] === 'usage_update') continue;
+      if (message.kind === 'tool-call' || message.kind === 'file-change') {
+        const activity = antigravityAcpActivity(message.id, message.turnId ?? '', update);
+        messages.push({ ...message, ...activity, arguments: undefined });
+      } else messages.push(message);
+    }
   }
   return { messages, olderThan: start ? String(start) : undefined, warnings: [] as string[] };
 }
@@ -196,13 +210,54 @@ export async function mutateAntigravitySession(id: string, action: 'rename' | 'a
   });
 }
 
+export async function forkAntigravitySession(id: string): Promise<string> {
+  assertRuntimeModuleEnabled('antigravity');
+  return withIdleAntigravitySession(id, async lease => {
+    const source = requireSession(id);
+    if (source.summary.archived || !source.nativeId || !source.summary.projectPath) throw new Error('Open a saved Antigravity session before forking.');
+    const executable = await resolveAntigravityCli();
+    if (!executable) throw new Error('Install the Antigravity CLI on this host before forking.');
+    const signal = AbortSignal.any([lease, AbortSignal.timeout(55_000)]);
+    const cwd = source.summary.projectPath;
+    const child = spawn(executable, ['acp'], { cwd, signal, windowsHide: true, stdio: 'pipe', ...(executable.toLowerCase().endsWith('.cmd') ? { shell: true } : {}) });
+    child.stderr.resume();
+    child.on('error', () => undefined);
+    child.stdin.on('error', () => undefined);
+    try {
+      const result = await runAntigravityAcpTurn({ child, signal, cwd, fork: source.nativeId });
+      const nativeId = string(result['sessionId']);
+      if (!validId(nativeId) || nativeId === source.nativeId) throw new Error('Antigravity did not confirm a new fork.');
+      const fork = randomUUID();
+      const summary: DashboardCliSessionSummary = { ...source.summary, id: fork, title: source.summary.title.slice(0, 153) + ' (fork)',
+        status: 'idle', runningSince: undefined, interrupted: false, stopped: false, updatedAt: new Date().toISOString() };
+      store().transaction(() => {
+        for (const key of store().keys(sessionKey(source.summary.id))) {
+          store().set(sessionKey(fork), key, store().get(sessionKey(source.summary.id), key));
+        }
+        store().set(scope(), fork, { summary, nativeId, firstPrompt: source.firstPrompt, turns: source.turns } satisfies SavedSession);
+      });
+      return fork;
+    } finally { if (child.exitCode === null && child.signalCode === null) child.kill(); }
+  });
+}
+
 export async function setAntigravityAccess(id: string, mode?: import('../domain/dashboard/types').DashboardCliSandboxMode, autoApprove?: boolean) {
   if (mode !== undefined && !['read-only', 'workspace-write', 'danger-full-access'].includes(mode)) throw new Error('Choose a valid Antigravity access mode.');
   if (autoApprove !== undefined && typeof autoApprove !== 'boolean') throw new Error('Choose a valid Antigravity approval setting.');
   if (mode === undefined && autoApprove === undefined) throw new Error('Choose permissions or an approval policy.');
+  const turn = active.get(sessionKey(id.toLowerCase()));
+  if (turn && !mode && autoApprove !== undefined && turn.updateApproval) {
+    const access = turn.updateApproval(autoApprove);
+    autoApprovePendingCodexPrompts(id);
+    return access;
+  }
+  if (turn) throw new Error('Stop the current Antigravity turn before changing these permissions.');
   await withIdleAntigravitySession(id, () => {
     const entry = requireSession(id);
-    entry.summary = { ...entry.summary, ...(mode ? { sandboxMode: mode, access: { ...(entry.summary.access ?? { updatedAt: Date.now(), mode, approvalPolicy: 'on-request' }), mode, updatedAt: Date.now() } } : {}), ...(autoApprove !== undefined ? { access: { ...(entry.summary.access ?? { updatedAt: Date.now(), mode: 'danger-full-access', approvalPolicy: 'on-request' }), approvalPolicy: autoApprove ? 'never' : 'on-request', updatedAt: Date.now() } } : {}) };
+    const saved = entry.summary.access;
+    const sandboxMode = mode ?? saved?.mode ?? entry.summary.sandboxMode ?? 'danger-full-access';
+    const approvalPolicy = autoApprove === undefined ? saved?.approvalPolicy ?? 'never' : autoApprove ? 'never' : 'on-request';
+    entry.summary = { ...entry.summary, sandboxMode, access: { ...saved, mode: sandboxMode, approvalPolicy, updatedAt: Date.now() } };
     store().set(scope(), id, entry);
     return Promise.resolve();
   });
@@ -229,7 +284,7 @@ export async function startAntigravitySession(options: TurnOptions): Promise<str
       store().set(scope(), id, entry);
       store().set(sessionKey(id), '0', [{ id: `${id}-startup-error`, kind: 'error', status: 'failed', text: message }]);
     });
-    publishDashboardRealtime({ type: 'dashboard:notice', level: 'error', message: `Antigravity failed to start: ${message}` });
+    recordPersistentEvent('error', 'antigravity', 'Antigravity turn failed to start', undefined, error);
   }).finally(() => starting.delete(id));
   return id;
 }
@@ -257,11 +312,11 @@ async function runTurn(initial: SavedSession, options: TurnOptions, onAccepted: 
     const model = options.model ?? entry.summary.model;
     const reasoningEffort = options.reasoningEffort ?? entry.summary.reasoningEffort;
     const sandboxMode = options.sandboxMode ?? entry.summary.sandboxMode ?? 'danger-full-access';
-    const autoApprove = options.autoApprove ?? (entry.summary.access?.approvalPolicy ? entry.summary.access.approvalPolicy === 'never' : true);
+    let autoApprove = options.autoApprove ?? (entry.summary.access?.approvalPolicy ? entry.summary.access.approvalPolicy === 'never' : true);
     nativeAntigravityModel(model);
     const prepared = prepareChatInput(options.text, options.attachments);
     if (!prepared.text || prepared.text.length > 64_000) throw new Error('Write an Antigravity message of 1–64,000 characters.');
-    if (prepared.attachments.some(file => file.kind === 'image')) throw new Error('Antigravity CLI workspace chats accept text and text files. Remove the images before sending.');
+    const images = prepared.attachments.filter(file => file.kind === 'image');
     const executable = await resolveAntigravityCli();
     if (!executable) throw new Error('Install the Antigravity CLI (agy) on this host, then sign in with agy login.');
     const loginId = await prepareProviderTurn('antigravity', () => listAntigravitySessions().some(session => session.id !== id && session.status === 'running'));
@@ -309,6 +364,14 @@ async function runTurn(initial: SavedSession, options: TurnOptions, onAccepted: 
       store().set(key, String(entry.turns), messages);
       store().set(scope(), id, entry);
     });
+    const updateUsage = (usage: ReturnType<typeof antigravityUsage>) => {
+      const values = Object.fromEntries(Object.entries(usage).filter(([, value]) => value !== undefined));
+      if (!Object.keys(values).length) return;
+      const tokenUsage = entry.summary.tokenUsage = { ...entry.summary.tokenUsage, ...values };
+      emit('thread/tokenUsage/updated', { tokenUsage: { modelContextWindow: tokenUsage.contextWindow,
+        last: { totalTokens: tokenUsage.contextTokens }, total: { inputTokens: tokenUsage.input, cachedInputTokens: tokenUsage.cachedInput,
+          outputTokens: tokenUsage.output, reasoningOutputTokens: tokenUsage.reasoningOutput, totalTokens: tokenUsage.total } } });
+    };
     const accept = () => {
       if (accepted || !nativeId) return;
       entry.nativeId = nativeId;
@@ -334,7 +397,7 @@ async function runTurn(initial: SavedSession, options: TurnOptions, onAccepted: 
       store();
       const text = await materializeChatAttachments(prepared.text, prepared.attachments, cwd, signal, { home: getCodexHome(), sessionId: id });
       signal.throwIfAborted();
-      const useAcp = !autoApprove || sandboxMode === 'read-only';
+      const useAcp = !autoApprove || sandboxMode === 'read-only' || images.length > 0;
       const mode = sandboxMode === 'read-only' ? 'plan' : sandboxMode === 'workspace-write' ? 'accept-edits' : undefined;
       const args = useAcp ? ['acp'] : ['--input-format', 'stream-json', '--output-format', 'stream-json', '--print-timeout', '30m', '--disable-slash-commands', '--model', slug, ...(mode ? ['--mode', mode] : [])];
       if (sandboxMode === 'read-only') args.push('--sandbox');
@@ -347,18 +410,26 @@ async function runTurn(initial: SavedSession, options: TurnOptions, onAccepted: 
         processHandle.on('error', reason => { error = reason; });
         processHandle.once('close', code => resolve({ code, error }));
       });
-      active.set(key, { id: turnId, controller, done });
+      active.set(key, { id: turnId, controller, done, updateApproval: useAcp ? enabled => {
+        const access: CodexSessionAccess = { mode: sandboxMode, approvalPolicy: enabled ? 'never' : 'on-request', updatedAt: Date.now() };
+        entry.summary = { ...entry.summary, access };
+        store().set(scope(), id, entry);
+        autoApprove = enabled;
+        return access;
+      } : undefined });
       timer = setTimeout(() => startup.abort(new Error('Antigravity did not confirm the message. Check the provider before retrying.')), 60_000);
       turnTimer = setTimeout(() => startup.abort(new Error('Antigravity reached the 30-minute turn limit. Check the saved conversation before retrying.')), 30 * 60_000);
       child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-4000); });
       child.stdin.on('error', () => { /* The process exit or result reports a rejected request. */ });
       if (useAcp) {
-        const final = await runAntigravityAcpTurn({ child, signal, threadId: id, nativeId, cwd, model: slug, mode: sandboxMode, text,
+        const final = await runAntigravityAcpTurn({ child, signal, threadId: id, nativeId, cwd, model: slug, mode: sandboxMode, autoApprove: () => autoApprove, text, images,
           ready: reportedId => { nativeId = reportedId; accept(); },
           update: update => {
             armResponseTimeout();
             const type = string(update['sessionUpdate']);
             if (type === 'user_message_chunk') return;
+            if (type === 'usage_update') { updateUsage(antigravityUsage(update)); return; }
+            if (['available_commands_update', 'current_mode_update', 'config_option_update', 'session_info_update'].includes(type)) return;
             const content = record(update['content']);
             if (type === 'agent_message_chunk' && typeof content['text'] === 'string') {
               response.text = (response.text + content['text']).slice(0, 200_000);
@@ -438,16 +509,9 @@ async function runTurn(initial: SavedSession, options: TurnOptions, onAccepted: 
         : '~~~~json\n' + JSON.stringify(structured, undefined, 2).slice(0, 199_980) + '\n~~~~';
       if (!response.text.trim()) throw new Error('Antigravity finished without an assistant response. Check the saved conversation before retrying.');
       publish(response);
-      const usage = record(result['usage']);
-      const tokens = (key: string) => typeof usage[key] === 'number' && Number.isSafeInteger(usage[key]) && Number(usage[key]) >= 0 ? Number(usage[key]) : undefined;
-      const input = tokens('input_tokens'), cachedInput = tokens('cache_read_tokens');
-      entry.summary.tokenUsage = { input: input === undefined ? undefined : input + (cachedInput ?? 0), cachedInput,
-        output: tokens('output_tokens'), reasoningOutput: tokens('thinking_tokens'), total: tokens('total_tokens') };
-      const tokenUsage = entry.summary.tokenUsage;
+      updateUsage(antigravityUsage(result));
       entry.summary.nativeQuota = await discoverAntigravityQuota();
       recordProviderQuota('antigravity', loginId, entry.summary.nativeQuota);
-      emit('thread/tokenUsage/updated', { tokenUsage: { total: { inputTokens: tokenUsage.input, cachedInputTokens: tokenUsage.cachedInput,
-        outputTokens: tokenUsage.output, reasoningOutputTokens: tokenUsage.reasoningOutput, totalTokens: tokenUsage.total } } });
       blockedNotice = stderr.split(/\r?\n/).filter(line => /denied|requires approval/i.test(line)).join('\n').slice(0, 1600);
     } catch (error) {
       failure = signal.aborted && signal.reason instanceof Error ? signal.reason : error instanceof Error ? error : new Error(String(error));
@@ -473,8 +537,8 @@ async function runTurn(initial: SavedSession, options: TurnOptions, onAccepted: 
           persist(messages);
           live.finish(stopped ? 'cancelled' : failure ? 'failed' : 'completed', stopped ? undefined : failure?.message);
           if (notice && !failure) publish(messages[messages.length - 1]!);
-          publishDashboardRealtime({ type: 'dashboard:notice', level: stopped || blockedNotice ? 'warning' : failure ? 'error' : 'info',
-            message: stopped ? failure!.message : failure ? `Antigravity failed: ${failure.message}` : blockedNotice ? 'Antigravity skipped tools that required approval.' : 'Antigravity completed the turn.' });
+          if (failure && !stopped) recordPersistentEvent('error', 'antigravity', 'Antigravity turn failed', undefined, failure);
+          else if (blockedNotice) recordPersistentEvent('warning', 'antigravity', 'Antigravity skipped tools requiring approval');
         }
       } finally { live.dispose(); markDone(); }
     }

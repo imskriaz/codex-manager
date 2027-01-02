@@ -1,4 +1,4 @@
-import { installRelayStartup, removeRelayStartup, resolveNodeExecutable } from "../utils/relayStartup";
+import { installRelayStartup, resolveNodeExecutable } from "../utils/relayStartup";
 import { getCodexManagerConfiguration } from "../infrastructure/config/extensionSettings";
 import * as crypto from "crypto";
 import * as fs from "fs/promises";
@@ -141,12 +141,12 @@ export class AlwaysOnlineServer implements vscode.Disposable {
         }
         return;
       }
-      await this.prepareRelay(await this.getLocalHostKey(true), true);
+      await this.prepareRelay(await this.getLocalHostKey(true), 'boot');
     });
   }
 
   async enableWindowsStartup(): Promise<void> {
-    if (process.platform !== 'win32' && process.platform !== 'darwin') throw new Error('Start with Windows currently requires Windows or macOS.');
+    if (process.platform !== 'win32') throw new Error('Start with Windows requires Windows.');
     if (!getCodexManagerConfiguration().get<boolean>('webDashboardEnabled', false)) throw new Error('Enable Web Dashboard before setting up startup.');
     await runCrossWindowExclusive(STARTUP_OPERATION, 'Windows startup setup', async () => {
       if (vscode.env.appHost === 'node') {
@@ -161,13 +161,7 @@ export class AlwaysOnlineServer implements vscode.Disposable {
         await getCodexManagerConfiguration().update('alwaysActiveStartWithWindows', true, vscode.ConfigurationTarget.Global);
         return;
       }
-      const config = getCodexManagerConfiguration();
-      await config.update('alwaysActiveStartWithWindows', true, vscode.ConfigurationTarget.Global);
-      try { await this.prepareRelay(await this.getLocalHostKey(true), true); }
-      catch (error) {
-        try { await config.update('alwaysActiveStartWithWindows', false, vscode.ConfigurationTarget.Global); } catch { /* Keep the registration error as the user-facing result. */ }
-        throw formatSystemStartupRegistrationError(error);
-      }
+      await this.prepareRelay(await this.getLocalHostKey(true), 'login');
     });
   }
 
@@ -246,7 +240,6 @@ export class AlwaysOnlineServer implements vscode.Disposable {
     }
     this.child = undefined;
     this.preparedRelay = undefined;
-    await removeStartupLauncher(this.context);
   }
 
   dispose(): void {
@@ -297,7 +290,7 @@ export class AlwaysOnlineServer implements vscode.Disposable {
     return key;
   }
 
-  private async prepareRelay(preparedHostKey?: string, enableStartup = false): Promise<PreparedRelay> {
+  private async prepareRelay(preparedHostKey?: string, enableStartup?: 'boot' | 'login'): Promise<PreparedRelay> {
     const hostKey = preparedHostKey ?? (await this.encryptedSync?.getRealtimeRelayKey());
     if (!hostKey) {
       throw new Error("Configure the shared dashboard password and enable WS Cross System before starting the relay.");
@@ -370,39 +363,36 @@ export class AlwaysOnlineServer implements vscode.Disposable {
     // prepared host first so a slow or unavailable scheduler cannot prevent
     // the normal VS Code shutdown handoff.
     this.preparedRelay = prepared;
-    let startWithSystem = enableStartup;
+    let startWithSystem = enableStartup === 'boot';
     let startWithWindows = false;
+    let registering: 'boot' | 'login' = enableStartup ?? 'boot';
     try {
       await runCrossWindowExclusive(STARTUP_OPERATION, 'System startup setup', async () => {
         const config = getCodexManagerConfiguration();
-        startWithSystem = enableStartup || config.get<boolean>('alwaysActiveStartWithSystem', false);
-        startWithWindows = config.get<boolean>('alwaysActiveStartWithWindows', false);
-        await installRelayStartup(configPath, scriptTarget, executable, startWithSystem);
-        if (startWithWindows) await installRelayStartup(configPath, scriptTarget, executable, true, 'login');
-        else await removeRelayStartup(configPath, 'login');
-        if (enableStartup) await config.update('alwaysActiveStartWithSystem', true, vscode.ConfigurationTarget.Global);
+        startWithSystem = enableStartup === 'boot' || config.get<boolean>('alwaysActiveStartWithSystem', false);
+        startWithWindows = process.platform === 'win32' && (enableStartup === 'login' || config.get<boolean>('alwaysActiveStartWithWindows', false));
+        if (startWithSystem && enableStartup !== 'login') {
+          registering = 'boot';
+          await installRelayStartup(configPath, scriptTarget, executable);
+        }
+        if (startWithWindows && enableStartup !== 'boot') {
+          registering = 'login';
+          await installRelayStartup(configPath, scriptTarget, executable, true, 'login');
+        }
+        if (enableStartup) await config.update(enableStartup === 'boot' ? 'alwaysActiveStartWithSystem' : 'alwaysActiveStartWithWindows', true, vscode.ConfigurationTarget.Global);
       }, { background: !enableStartup });
       this.startupWarning = undefined;
-      recordPersistentEvent("info", "node-host", startWithSystem || startWithWindows ? "System startup registration saved" : "System startup registration removed", {
+      if (startWithSystem || startWithWindows) recordPersistentEvent("info", "node-host", "System startup registration saved", {
         configPath, scriptTarget, executable, startWithSystem, startWithWindows
       });
     } catch (error) {
       if (!enableStartup && error instanceof CrossWindowOperationBusyError) return prepared;
-      if (!enableStartup && !startWithSystem && !startWithWindows) {
-        this.startupWarning = undefined;
-        recordPersistentEvent('warning', 'node-host', 'Startup removal could not inspect an older registration; startup remains disabled', undefined, error);
-        return prepared;
-      }
-      if (startWithSystem && !enableStartup) {
-        try { await getCodexManagerConfiguration().update('alwaysActiveStartWithSystem', false, vscode.ConfigurationTarget.Global); }
-        catch (updateError) { recordPersistentEvent('error', 'node-host', 'Failed to reset unverified system startup setting', undefined, updateError); }
-      }
       recordPersistentEvent("error", "node-host", "System startup registration failed", {
         configPath, scriptTarget, executable, startWithSystem, startWithWindows
       }, error);
       const displayError = formatSystemStartupRegistrationError(error);
       if (enableStartup) throw displayError;
-      const message = `Start with system could not ${startWithSystem ? "register startup. On Windows, run the Manager host (VS Code or standalone Node.js) as administrator; on macOS, use your signed-in user account without sudo, then retry" : "remove startup; it may still start at boot or sign-in"}. Always Active can still keep the host running after VS Code closes. ${displayError.message}`;
+      const message = `${registering === 'boot' ? 'Start with system' : 'Start with Windows'} could not register startup. Always Active can still keep the host running after VS Code closes. ${displayError.message}`;
       if (message !== this.startupWarning) {
         this.startupWarning = message;
         void vscode.window.showWarningMessage(message);
@@ -591,13 +581,6 @@ function requestShutdown(port: number, token: string): Promise<void> {
     });
     request.end();
   });
-}
-
-async function removeStartupLauncher(context: vscode.ExtensionContext): Promise<void> {
-  await runCrossWindowExclusive(STARTUP_OPERATION, 'System startup setup', async () => {
-    if (!getCodexManagerConfiguration().get<boolean>('alwaysActiveStartWithSystem', false)) await removeRelayStartup();
-  }, { background: true });
-  void context;
 }
 
 async function clearStalePid(pidPath: string, expected: number): Promise<void> {

@@ -523,6 +523,7 @@ function App() {
   const noticeRoute = useRef(browserPath); noticeRoute.current = browserPath;
   const showNotice = useCallback(
     (next: DashboardLocalNotice, showInfo = false) => {
+      if (/\bsession(?: status)? (?:is|was|became) stale\b/i.test(next.message)) return;
       if (next.level === 'error' || /private app-server process/i.test(next.message)) next = { ...next, message: sessionFailureMessage(next.message, noticeRoute.current === '/tasks' ? 'Task management' : isCliSessionsPath(noticeRoute.current) ? 'Workspace' : 'Dashboard') };
       if (isCodexSessionInspectionNotice(next.message) || /^Quota recovery paused \(\d+ tries?\)\. Review chat\.$/i.test(next.message)) return;
       noticeControllerRef.current?.show(next, showInfo);
@@ -3108,8 +3109,10 @@ function App() {
   const requestNotice: DashboardLocalNotice | undefined = isCliSessionsPath(browserPath) && backgroundCodexRequest
     && (backgroundCodexRequest.kind === 'question' || !activeCodexRequest) ? {
       level: 'warning',
-      message: sameCliSessionTarget({ id: backgroundCodexRequest.threadId, deviceId: backgroundCodexRequest.deviceId }, currentSessionTarget())
-        ? 'Your answer is needed' : 'Question in another chat',
+      message: backgroundCodexRequest.kind === 'question'
+        ? sameCliSessionTarget({ id: backgroundCodexRequest.threadId, deviceId: backgroundCodexRequest.deviceId }, currentSessionTarget())
+          ? 'Your answer is needed' : 'Question in another chat'
+        : 'Approval needed in another chat',
       toastAction: { label: backgroundCodexRequest.kind === 'question' ? 'Answer' : 'Review', run: reviewBackgroundCodexRequest }
     } : undefined;
   const dismissRequest = () => {
@@ -3426,6 +3429,8 @@ function App() {
               localAccounts={snapshot.accounts}
               onDashboardTarget={setDashboardTarget}
               onSettings={() => dispatch({ type: "open-settings" })}
+              onDonate={() => setDonationOpen(true)}
+              onTogglePrivacy={isActionPending('setPrivacyMode') ? undefined : handlePrivacyToggle}
               peers={pcOptions}
               selectedPeerId={selectedPeer?.id ?? selectedPeerId}
               peerAccounts={snapshot.peerAccounts}

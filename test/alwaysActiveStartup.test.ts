@@ -45,14 +45,23 @@ function server(alwaysActive: boolean, startWithSystem: boolean) {
   return { host, spawn, settings };
 }
 
-it.each([false, true])('keeps shutdown handoff usable when boot-task setup fails (boot=%s)', async boot => {
-  const error = new Error(boot ? 'Access is denied' : 'Task removal denied');
+it('keeps shutdown handoff usable when enabled boot-task setup fails', async () => {
+  const error = new Error('Access is denied');
   vi.mocked(installRelayStartup).mockRejectedValueOnce(error);
-  const { host, spawn } = server(true, boot);
+  const { host, spawn } = server(true, true);
   await expect(host.applyConfiguration()).resolves.toBe('paused');
-  expect(installRelayStartup).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('start-node.cjs'), process.execPath, boot);
+  expect(installRelayStartup).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('start-node.cjs'), process.execPath);
   expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(expect.stringContaining(error.message));
   await host.prepareForShutdown();
+  host.dispose();
+  expect(spawn).toHaveBeenCalledOnce();
+});
+
+it('prepares Always Active without touching Task Scheduler or warning when startup is off', async () => {
+  const { host, spawn } = server(true, false);
+  await expect(host.applyConfiguration()).resolves.toBe('paused');
+  expect(installRelayStartup).not.toHaveBeenCalled();
+  expect(vscode.window.showWarningMessage).not.toHaveBeenCalled();
   host.dispose();
   expect(spawn).toHaveBeenCalledOnce();
 });
@@ -60,7 +69,7 @@ it.each([false, true])('keeps shutdown handoff usable when boot-task setup fails
 it('prepares Windows boot with Always Active off without launching a shutdown host', async () => {
   const { host, spawn } = server(false, true);
   await expect(host.applyConfiguration()).resolves.toBe('paused');
-  expect(installRelayStartup).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('start-node.cjs'), process.execPath, true);
+  expect(installRelayStartup).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('start-node.cjs'), process.execPath);
   host.dispose();
   expect(spawn).not.toHaveBeenCalled();
 });
@@ -93,7 +102,7 @@ it('applies the latest boot toggle without disarming an existing Always Active h
   finish();
   await expect(preparation).resolves.toBe('paused');
   await expect(changed).resolves.toBe('paused');
-  expect(installRelayStartup).toHaveBeenLastCalledWith(expect.any(String), expect.any(String), process.execPath, false);
+  expect(installRelayStartup).toHaveBeenCalledOnce();
   expect(stop).not.toHaveBeenCalled();
   host.dispose();
   expect(spawn).toHaveBeenCalledOnce();
@@ -124,11 +133,11 @@ it.each(['win32', 'darwin'])('preserves the registration error and leaves startu
   expect(settings.alwaysActive).toBe(true);
 });
 
-it('resets an old enabled flag when boot registration fails, preserving Always Active', async () => {
+it('keeps the boot preference for retry when verification fails, preserving Always Active', async () => {
   vi.mocked(installRelayStartup).mockRejectedValueOnce(new Error('Access is denied'));
   const { host, settings, spawn } = server(true, true);
   await host.applyConfiguration();
-  expect(settings.alwaysActiveStartWithSystem).toBe(false);
+  expect(settings.alwaysActiveStartWithSystem).toBe(true);
   host.dispose();
   expect(spawn).toHaveBeenCalledOnce();
 });

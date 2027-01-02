@@ -10,7 +10,7 @@ export const questionNotificationKey = (request: QuestionNotification): string =
 function notification(value: unknown): QuestionNotification | undefined {
   if (!value || typeof value !== 'object') return;
   const request = value as Partial<DashboardCodexServerRequest>;
-  if (request.kind !== 'question' || typeof request.id !== 'string' || !request.id || request.id.length > 256 || typeof request.threadId !== 'string' || !request.threadId || request.threadId.length > 256 ||
+  if (request.mcpDelegated || request.kind !== 'question' || typeof request.id !== 'string' || !request.id || request.id.length > 256 || typeof request.threadId !== 'string' || !request.threadId || request.threadId.length > 256 ||
     request.deviceId !== undefined && (typeof request.deviceId !== 'string' || !request.deviceId || request.deviceId.length > 128) ||
     request.sourceMessageId !== undefined && (typeof request.sourceMessageId !== 'string' || !request.sourceMessageId || request.sourceMessageId.length > 256)) return;
   return { id: request.id, threadId: request.threadId, deviceId: request.deviceId, sourceMessageId: request.sourceMessageId, kind: 'question', title: 'Codex has a question' };
@@ -68,6 +68,7 @@ export function useSessionQuestionNotifications(onNotice: (notice: DashboardNoti
       if (!requests.length) return;
       const next = new Map(current.current.map(request => [questionNotificationKey(request), request]));
       for (const raw of requests) {
+        if (raw.mcpDelegated && raw.kind === 'question') next.delete(questionNotificationKey({ ...raw, kind: 'question' }));
         const request = notification(raw);
         if (request && !hidden(request)) next.set(questionNotificationKey(request), request);
       }

@@ -4,6 +4,7 @@ import type { DashboardCodexServerRequest } from "../domain/dashboard/types";
 import { publishDashboardRealtime } from "./dashboardRealtime";
 import type { AppServerRequest, CodexAppServerRpc } from "./codexAppServerRpc";
 import { mcpElicitationContent, mcpElicitationRequest } from "../domain/codexMcpElicitation";
+import { currentOfficeActor } from "./officeAudit";
 
 type PendingPrompt = {
   rpc?: CodexAppServerRpc;
@@ -53,6 +54,7 @@ export function attachCodexAppServerPrompts(rpc: CodexAppServerRpc, threadId: st
       return;
     }
     const request = toDashboardRequest(serverRequest, threadId);
+    if (request && currentOfficeActor()?.id === 'local-mcp') request.mcpDelegated = true;
     if (serverRequest.method === "currentTime/read" && serverRequest.params && typeof serverRequest.params === "object" && (serverRequest.params as Record<string, unknown>)["threadId"] === threadId) {
       rpc.answerServerRequest(serverRequest.id, { currentTimeAt: Math.floor(Date.now() / 1000) });
       return;
@@ -106,6 +108,7 @@ export function syncNativeCodexPrompts(source: object, threadId: string, request
     if ([...pendingPrompts.values()].some(pending => pending.nativeSource === source && pending.serverId === serverRequest.id)) continue;
     if (pendingPrompts.size >= MAX_PENDING_PROMPTS || Buffer.byteLength(JSON.stringify(serverRequest.params ?? {}), "utf8") > 32 * 1024) continue;
     const request = toDashboardRequest(serverRequest, threadId);
+    if (request && currentOfficeActor()?.id === 'local-mcp') request.mcpDelegated = true;
     if (!request || request.threadId !== threadId) continue;
     if (request.kind === 'question') {
       const signature = JSON.stringify(serverRequest);
@@ -125,6 +128,7 @@ export function syncNativeCodexPrompts(source: object, threadId: string, request
 /** Only a confirmed approval choice authorizes permission responses, never question answers. */
 export function autoApprovePendingCodexPrompts(threadId: string): void {
   for (const [id, pending] of pendingPrompts) {
+    if (pending.request.provider === 'antigravity' && pending.request.kind === 'mcp') continue;
     if (pending.request.threadId !== threadId || pending.request.kind === 'question' || pending.request.approvalWarning || pending.params['kind'] === 'humanCommand' || pending.request.kind === 'mcp' && (pending.request.mcp?.mode !== 'form' || pending.request.questions?.length) || pending.responding || pending.autoAttempted || !pending.autoApprove?.()) continue;
     pending.autoAttempted = true;
     void Promise.resolve().then(() => {

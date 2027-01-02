@@ -35,8 +35,8 @@ describe("relay startup without generated files", () => {
     await installRelayStartup("C:\\test home\\.codex\\always-online-relay.json", "C:\\extension\\tools\\always-online-server.js");
     expect(boot.run).toHaveBeenCalledWith('register', 'C:\\test home\\.codex');
     expect(fixture.writeFile).toHaveBeenCalledWith(expect.stringContaining(WINDOWS_BOOT_LAUNCHER), expect.stringContaining("Windows boot task triggered"), expect.any(Object));
-    expect(fixture.unlink).toHaveBeenCalledTimes(2);
-    expect(fixture.unlink).toHaveBeenCalledTimes(2);
+    expect(fixture.unlink).toHaveBeenCalledTimes(1);
+    expect(fixture.unlink).not.toHaveBeenCalledWith(expect.stringContaining('.vbs'));
   });
   it("registers a per-user sign-in launcher without requiring the boot task", async () => {
     await installRelayStartup("C:\\test home\\.codex\\always-online-relay.json", "C:\\extension\\tools\\start-node.cjs", "C:\\node path\\node.exe", true, 'login');
@@ -54,13 +54,19 @@ describe("relay startup without generated files", () => {
     await expect(removeRelayStartup()).rejects.toThrow("timeout");
     expect(fixture.unlink).toHaveBeenCalledWith(expect.stringContaining('always-online-relay-start.cmd'));
   });
-  it("removes login startup when system startup is disabled", async () => {
+  it("removes only boot startup when system startup is disabled", async () => {
+    boot.run.mockResolvedValue({ elevated: false, registration: 'inaccessible' });
     await installRelayStartup("config", "script", "node", false);
     expect(boot.run).toHaveBeenCalledWith('remove', expect.any(String));
+    expect(fixture.unlink).toHaveBeenCalledWith(expect.stringContaining(WINDOWS_BOOT_LAUNCHER));
+    expect(fixture.unlink).not.toHaveBeenCalledWith(expect.stringContaining('.vbs'));
   });
   it("migrates an existing startup launcher and does not arm a previously disabled host", async () => {
+    fixture.exec.mockImplementation((command, _args, _options, callback) =>
+      callback(null, command === 'where.exe' ? '' : JSON.stringify({ version: '24.18.0', executable: 'C:\\node\\node.exe' })));
     await migrateRelayStartup("new-storage", "extension");
-    expect(boot.run).toHaveBeenCalledWith('register', expect.any(String));
+    expect(boot.run).not.toHaveBeenCalled();
+    expect(fixture.writeFile).toHaveBeenCalledWith(expect.stringContaining('.vbs'), expect.any(String), expect.any(Object));
     fixture.exec.mockClear();
     fixture.stat.mockRejectedValueOnce(Object.assign(new Error("missing"),{code:"ENOENT"}));
     fixture.stat.mockRejectedValueOnce(Object.assign(new Error("missing"),{code:"ENOENT"}));

@@ -66,7 +66,7 @@ export async function handleDashboardSettingUpdate(
       if (typeof value !== "boolean") return false;
       if (value) throw new Error('Open Start with system setup and choose Verify and enable before enabling system startup.');
       await runCrossWindowExclusive('host:windows-startup', 'System startup setup', async () => {
-        await removeRelayStartup(vscode.env.appHost === 'node' ? process.env['CODEX_MANAGER_CONFIG_PATH'] : undefined, 'boot').catch(() => undefined);
+        await removeRelayStartup(vscode.env.appHost === 'node' ? process.env['CODEX_MANAGER_CONFIG_PATH'] : undefined, 'boot');
         await updateDashboardConfiguration(config, key, value, vscode.ConfigurationTarget.Global);
       });
       return config.get<boolean>(key, !value) === value;
@@ -74,7 +74,7 @@ export async function handleDashboardSettingUpdate(
       if (typeof value !== "boolean") return false;
       if (value) throw new Error('Use Start with Windows setup to verify startup before enabling it.');
       await runCrossWindowExclusive('host:windows-startup', 'System startup setup', async () => {
-        await removeRelayStartup(vscode.env.appHost === 'node' ? process.env['CODEX_MANAGER_CONFIG_PATH'] : undefined, 'login').catch(() => undefined);
+        await removeRelayStartup(vscode.env.appHost === 'node' ? process.env['CODEX_MANAGER_CONFIG_PATH'] : undefined, 'login');
         await updateDashboardConfiguration(config, key, value, vscode.ConfigurationTarget.Global);
       });
       return config.get<boolean>(key, !value) === value;

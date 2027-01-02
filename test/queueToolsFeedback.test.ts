@@ -19,8 +19,7 @@ afterEach(() => { for (const slot of harness.slots) slot?.cleanup?.(); vi.useRea
 it('shows incomplete enumeration as an error rather than an empty or successful queue result', async () => {
   const error = new Error('Saved queues could not be fully inspected.');
   harness.read.mockRejectedValue(error); harness.maintain.mockRejectedValue(error);
-  render().find(node => node.type === 'button' && text(node.props.children) === 'Tools')!.props.onClick();
-  render().find(node => node.type === 'button' && text(node.props.children).includes('Queue status'))!.props.onClick();
+  render().find(node => node.type === 'button' && text(node.props.children) === 'Queue Manager')!.props.onClick();
   render(); await flush();
   let view = render();
   expect(view.some(node => node.props.role === 'alert' && text(node.props.children).includes('could not be fully inspected'))).toBe(true);

@@ -121,7 +121,7 @@ export function useCodexSessionPrompts(props: {
   const visible = state.entries.filter(entry => !entry.request.sourceMessageId && !entry.responseId);
   const active = visible.find(matches);
   return {
-    active, background: visible.find(entry => entry !== active && !dismissed.includes(codexPromptKey(entry.request))), dismiss, entries: state.entries,
+    active, background: visible.find(entry => entry !== active && !entry.request.mcpDelegated && !dismissed.includes(codexPromptKey(entry.request))), dismiss, entries: state.entries,
     connectedTo, checking, check, respond,
     answer: (key: string, questionId: string, answer: string) => update({ type: "answer", key, questionId, answer }),
     timeout: (responseId: string) => update({ type: "timeout", responseId })

@@ -4,6 +4,11 @@
 - Keep saved Antigravity and Claude account cards visible when a sign-in check is slow.
 - Show the workspace tools button and right panel in VS Code, with the same in-panel file, Git, terminal, and browser tools as the browser workspace.
 - Update the setup guide with current desktop and mobile screenshots, a narrated demo, and Windows Claude Code MCP setup instructions.
+- Show session artifacts and approval status in Info. Open Artifacts Manager, Queue Manager, privacy controls, and Donate directly from the workspace menu.
+- Show Antigravity file edits, approval requests, tool activity, and usage in their matching workspace views. Keep automatic approval on by default and preserve explicit opt-outs.
+- Label approval reminders separately from questions. Return delegated requests to the originating MCP client and show them inside the matching session.
+- Keep Antigravity turn failures in the affected session, the MCP result, and System Log. Hide stale-session toasts.
+- Separate Windows sign-in startup, boot startup, and the Always Active handoff. With boot startup off, Manager no longer calls Task Scheduler during background preparation.
 
 ## 5.0.8
 - Render Antigravity tool calls, subagents, checkpoints, errors, and structured results as session activity and formatted answers.

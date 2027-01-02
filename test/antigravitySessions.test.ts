@@ -5,8 +5,9 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { expect, it, vi } from 'vitest';
 import { configureSqliteStateStore, SqliteStateStore } from '../src/storage/sqliteState';
-import { readAntigravityHistory, readAntigravitySession, startAntigravitySession, stopAntigravitySession } from '../src/services/antigravitySessions';
+import { readAntigravityHistory, readAntigravitySession, setAntigravityAccess, startAntigravitySession, stopAntigravitySession } from '../src/services/antigravitySessions';
 import { listPendingCodexAppServerPrompts, respondCodexAppServerPrompt } from '../src/services/codexAppServerPrompts';
+import { subscribeDashboardRealtime } from '../src/services/dashboardRealtime';
 
 const mock = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock('node:child_process', async original => ({ ...await original<typeof import('node:child_process')>(), spawn: mock.spawn }));
@@ -19,6 +20,8 @@ it.each(['no-progress', 'empty-result', 'rejected-start'] as const)('records an 
   const root = await mkdtemp(path.join(tmpdir(), 'antigravity-turn-test-'));
   const store = await SqliteStateStore.open(path.join(root, 'manager.sqlite'));
   configureSqliteStateStore(store);
+  const broadcast = vi.fn();
+  const unsubscribe = subscribeDashboardRealtime(event => { if (event.type === 'dashboard:notice') broadcast(event); });
   vi.stubEnv('CODEX_HOME', root);
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), stdin: new PassThrough(), exitCode: null as number | null, signalCode: null });
@@ -56,7 +59,9 @@ it.each(['no-progress', 'empty-result', 'rejected-start'] as const)('records an 
         expect.objectContaining({ kind: 'error', text: expect.stringContaining(error) })
       ]);
     });
+    expect(broadcast).not.toHaveBeenCalled();
   } finally {
+    unsubscribe();
     if (sessionId && child.exitCode === null && mock.spawn.mock.calls.length) await stopAntigravitySession(sessionId).catch(() => undefined);
     vi.useRealTimers();
     vi.unstubAllEnvs();
@@ -89,7 +94,7 @@ it.each(['stream', 'acp'] as const)('renders and saves Antigravity %s activity, 
       await vi.waitFor(() => expect(currentInput().some(message => message.method === method)).toBe(true));
       frame({ jsonrpc: '2.0', id: currentInput().find(message => message.method === method).id, result });
     };
-    sessionId = await startAntigravitySession({ projectPath: root, text: 'Use a tool and ask me first', model: 'antigravity/gemini-helium', autoApprove: transport === 'stream' });
+    sessionId = await startAntigravitySession({ projectPath: root, text: 'Use a tool', model: 'antigravity/gemini-helium', ...(transport === 'acp' ? { autoApprove: false } : {}) });
     await vi.waitFor(() => expect(mock.spawn).toHaveBeenCalled());
     if (transport === 'acp') {
       expect(mock.spawn.mock.calls[0]?.[1]).toEqual(['acp']);
@@ -105,6 +110,15 @@ it.each(['stream', 'acp'] as const)('renders and saves Antigravity %s activity, 
       await vi.waitFor(() => expect(listPendingCodexAppServerPrompts()).toEqual([expect.objectContaining({ provider: 'antigravity', kind: 'command', threadId: sessionId })]));
       await respondCodexAppServerPrompt(listPendingCodexAppServerPrompts()[0]!.id, 'approve');
       expect(currentInput()).toContainEqual({ jsonrpc: '2.0', id: 100, result: { outcome: { outcome: 'selected', optionId: 'once' } } });
+      const edit = { toolCallId: 'edit-1', kind: 'edit', name: 'edit_file', title: 'File app.ts',
+        locations: [{ path: '/C:/demo/app.ts' }], rawInput: { Path: 'C:/demo/app.ts', Target: 'const p = 1;', Replacement: 'const p = 2;' } };
+      frame({ jsonrpc: '2.0', id: 102, method: 'session/request_permission', params: { sessionId: nativeId, toolCall: edit,
+        options: [{ kind: 'allow_once', optionId: 'edit-once' }] } });
+      await vi.waitFor(() => expect(listPendingCodexAppServerPrompts()).toEqual([expect.objectContaining({
+        kind: 'file-change', title: 'Approve Antigravity file changes?', detail: expect.stringContaining('+const p = 2;')
+      })]));
+      await expect(setAntigravityAccess(sessionId!, undefined, true)).resolves.toMatchObject({ approvalPolicy: 'never' });
+      await vi.waitFor(() => expect(currentInput()).toContainEqual({ jsonrpc: '2.0', id: 102, result: { outcome: { outcome: 'selected', optionId: 'edit-once' } } }));
       frame({ jsonrpc: '2.0', id: 101, method: 'elicitation/create', params: { sessionId: nativeId, mode: 'form', message: 'Pick a format',
         requestedSchema: { type: 'object', properties: { format: { type: 'string', enum: ['json', 'csv'] } }, required: ['format'] } } });
       await vi.waitFor(() => expect(listPendingCodexAppServerPrompts()).toEqual([expect.objectContaining({ provider: 'antigravity', kind: 'mcp', threadId: sessionId })]));
@@ -112,9 +126,12 @@ it.each(['stream', 'acp'] as const)('renders and saves Antigravity %s activity, 
       expect(currentInput()).toContainEqual({ jsonrpc: '2.0', id: 101, result: { action: 'accept', content: { format: 'csv' } } });
       notify({ ...tool, sessionUpdate: 'tool_call', status: 'in_progress' });
       notify({ toolCallId: 'tool-1', sessionUpdate: 'tool_call_update', status: 'completed', rawOutput: 'hi' });
+      notify({ ...edit, sessionUpdate: 'tool_call_update', status: 'completed' });
+      notify({ sessionUpdate: 'usage_update', used: 40, size: 100, _meta: { antigravity: { turnUsage: { totalTokens: 60, thoughtTokens: 12 } } } });
       notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done' } });
       await rpc('session/prompt', { stopReason: 'end_turn' });
     } else {
+      expect(mock.spawn.mock.calls[0]?.[1]).toContain('--dangerously-skip-permissions');
       frame({ event: 'init', conversation_id: nativeId, init: { permission_mode: 'always-proceed' } });
       frame({ event: 'step_update', conversation_id: nativeId, step_update: { step_type: 'user_input', state: 'DONE' } });
       frame({ event: 'step_update', step_update: { step_type: 'tool', state: 'ACTIVE', step_index: 1, tool_name: 'run_command', tool_info: { parameters: { CommandLine: 'echo hi' } } } });
@@ -132,6 +149,14 @@ it.each(['stream', 'acp'] as const)('renders and saves Antigravity %s activity, 
     if (transport === 'stream') expect(readAntigravityHistory(sessionId).messages).toEqual(expect.arrayContaining([
       expect.objectContaining({ title: 'Checkpoint' }), expect.objectContaining({ kind: 'collaboration' }), expect.objectContaining({ text: 'Still working' })
     ]));
+    if (transport === 'acp') {
+      expect(readAntigravitySession(sessionId)).toMatchObject({ access: { approvalPolicy: 'never' },
+        tokenUsage: { contextTokens: 40, contextWindow: 100, total: 60, reasoningOutput: 12 } });
+      const history = readAntigravityHistory(sessionId).messages;
+      expect(history).toContainEqual(expect.objectContaining({ kind: 'file-change',
+        changes: [{ path: 'C:/demo/app.ts', kind: 'update', diff: '-const p = 1;\n+const p = 2;' }] }));
+      expect(history.some(message => message.title === 'usage update')).toBe(false);
+    }
     expect(listPendingCodexAppServerPrompts()).toHaveLength(0);
   } finally {
     if (sessionId && child.exitCode === null && mock.spawn.mock.calls.length) await stopAntigravitySession(sessionId).catch(() => undefined);

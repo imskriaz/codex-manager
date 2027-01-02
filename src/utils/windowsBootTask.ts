@@ -22,7 +22,7 @@ $scheduler.Connect()
 $root = $scheduler.GetFolder('\')
 $name = 'CodexManagerAlwaysOnline'
 $command = Join-Path $env:SystemRoot 'System32\cmd.exe'
-$arguments = '/d /v:off /c .\${WINDOWS_BOOT_LAUNCHER}'
+$arguments = '/d /v:off /c .\' + '${WINDOWS_BOOT_LAUNCHER}'
 
 function Get-Registration {
   try { $task = $root.GetTask($name) }
@@ -53,7 +53,7 @@ function Get-Registration {
 }
 
 $registration = Get-Registration
-if ($request.operation -eq 'remove' -and $registration -ne 'missing') {
+if ($request.operation -eq 'remove' -and $registration -in @('boot','legacy')) {
   $root.DeleteTask($name, 0)
   $registration = Get-Registration
 }
@@ -86,11 +86,12 @@ if ($request.operation -eq 'register' -and $registration -ne 'boot') {
 export function windowsBootTask(operation: 'check' | 'register' | 'remove', directory: string): Promise<WindowsBootTaskStatus> {
   return new Promise((resolve, reject) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
     windowsHide: true,
-    timeout: 5_000,
+    timeout: 15_000,
     env: { ...process.env, CODEX_MANAGER_BOOT_TASK_REQUEST: JSON.stringify({ operation, directory }) }
   }, (error, stdout, stderr) => {
     if (error) {
-      reject(new Error(`Windows Task Scheduler ${operation} failed. ${stderr?.trim() || error.message}`));
+      const detail = stderr?.trim() || (error.killed ? 'Task Scheduler did not respond within 15 seconds.' : String(error.code ?? 'PowerShell could not be started.'));
+      reject(new Error(`Windows Task Scheduler ${operation} failed. ${detail}`));
       return;
     }
     try {

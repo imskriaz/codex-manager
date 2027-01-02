@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { getCodexHome } from '../codex/authFile';
 import { getSqliteStateStore } from '../storage/sqliteState';
+import { readSessionInitiator } from './officeAudit';
 import type { DashboardCliSessionMessage, DashboardCliSessionSummary, DashboardCodexSessionLiveState, DashboardCodexServerRequest } from '../domain/dashboard/types';
 
 export type ProviderConversation = {
@@ -66,7 +67,9 @@ export function presentProviderLive(state: DashboardCodexSessionLiveState): Dash
 }
 export function presentProviderRequest(request: DashboardCodexServerRequest): DashboardCodexServerRequest {
   if (request.deviceId || !request.threadId) return request;
-  return { ...request, threadId: providerConversation(request.threadId)?.id ?? request.threadId };
+  const threadId = providerConversation(request.threadId)?.id ?? request.threadId;
+  const mcpDelegated = request.mcpDelegated || readSessionInitiator(threadId)?.startedBy.id === 'local-mcp';
+  return { ...request, threadId, ...(mcpDelegated ? { mcpDelegated } : {}) };
 }
 
 /** Native cursors remain opaque; only the saved prefix uses a Manager cursor. */

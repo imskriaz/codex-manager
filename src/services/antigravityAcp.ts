@@ -1,11 +1,13 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
 import type { DashboardCliSandboxMode, DashboardCliSessionMessage } from '../domain/dashboard/types';
 import { redactDebugText } from '../utils/debug';
 import { waitWithin } from '../utils/concurrency';
 import { clearNativeCodexPrompts, listPendingCodexAppServerPrompts, syncNativeCodexPrompts } from './codexAppServerPrompts';
 import { providerConversation } from './sessionProviders';
 import { readSessionPlan, sessionPlanMessage } from '../domain/sessionPlan';
+import type { ChatAttachment } from '../domain/chatAttachments';
 
 export const antigravityObject = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -14,28 +16,34 @@ export function antigravityDetails(value: unknown, max = 12_000): string {
   return redactDebugText(typeof value === 'string' ? value : JSON.stringify(value) ?? '').slice(0, max);
 }
 
-type AcpTurn = {
+type AcpConnection = {
   child: ChildProcessWithoutNullStreams;
   signal: AbortSignal;
+  cwd: string;
+};
+type AcpTurn = AcpConnection & {
   threadId: string;
   nativeId?: string;
-  cwd: string;
   model: string;
   mode: DashboardCliSandboxMode;
+  autoApprove: () => boolean;
   text: string;
+  images?: ChatAttachment[];
   ready: (nativeId: string) => void;
   update: (update: Record<string, unknown>) => void;
 };
 
-export async function runAntigravityAcpTurn(options: AcpTurn): Promise<Record<string, unknown>> {
-  const { child, signal, cwd, threadId } = options;
+export async function runAntigravityAcpTurn(options: AcpTurn | (AcpConnection & { fork: string })): Promise<Record<string, unknown>> {
+  const { child, signal, cwd } = options;
+  const turn = 'fork' in options ? undefined : options;
+  const threadId = turn?.threadId ?? '';
   const source = {};
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
   const pending = new Map<number, { resolve: (value: Record<string, unknown>) => void; reject: (error: Error) => void }>();
   const prompts = new Map<string | number, { id: string | number; method: string; params: Record<string, unknown>;
     reply: (value: Record<string, unknown>) => Record<string, unknown>; timer: NodeJS.Timeout }>();
   let sequence = 0;
-  let nativeId = options.nativeId;
+  let nativeId = turn?.nativeId;
   let prompting = false;
   const write = (body: object) => new Promise<void>((resolve, reject) => {
     if (signal.aborted || child.stdin.destroyed || child.stdin.writableEnded) {
@@ -62,7 +70,7 @@ export async function runAntigravityAcpTurn(options: AcpTurn): Promise<Record<st
         await write({ id: request.id, result: prompt.reply(antigravityObject(response)) });
         clearTimeout(prompt.timer);
         prompts.delete(request.id);
-      });
+      }, turn?.autoApprove);
   };
   const cancelPrompt = (id: string | number) => {
     const prompt = prompts.get(id);
@@ -71,7 +79,7 @@ export async function runAntigravityAcpTurn(options: AcpTurn): Promise<Record<st
     syncPrompts();
   };
   const receiveRequest = async (id: string | number, method: string, params: Record<string, unknown>) => {
-    if (!prompting || params['sessionId'] !== nativeId || !['session/request_permission', 'elicitation/create'].includes(method)) {
+    if (!turn || !prompting || params['sessionId'] !== nativeId || !['session/request_permission', 'elicitation/create'].includes(method)) {
       await write({ id, error: { code: -32601, message: 'This Antigravity client request is unavailable.' } });
       return;
     }
@@ -83,22 +91,33 @@ export async function runAntigravityAcpTurn(options: AcpTurn): Promise<Record<st
     const reject = choices.find(choice => choice['kind'] === 'reject_once' && typeof choice['optionId'] === 'string');
     const cancelled = method === 'elicitation/create' ? { action: 'cancel' } : { outcome: { outcome: 'cancelled' } };
     // Plan mode cannot authorize edit or execution through an approval prompt.
-    if (method === 'session/request_permission' && (options.mode === 'read-only' && !['read', 'search'].includes(toolKind) || !allow)) {
+    if (method === 'session/request_permission' && (turn.mode === 'read-only' && !['read', 'search'].includes(toolKind) || !allow)) {
       await write({ id, result: cancelled });
       return;
     }
-    const locations = Array.isArray(tool['locations']) ? tool['locations'].slice(0, 20).map(value => antigravityObject(value)['path']) : [];
-    const detail = [antigravityDetails(tool['title']), antigravityDetails(tool['rawInput'] ?? tool['content']), locations.join('\n')].filter(Boolean).join('\n\n').slice(0, 7500);
+    if (method === 'session/request_permission' && allow && turn.autoApprove()) {
+      await write({ id, result: { outcome: { outcome: 'selected', optionId: allow['optionId'] } } });
+      return;
+    }
+    const input = antigravityObject(tool['rawInput'] ?? tool['args']);
+    const locations = antigravityToolPaths(tool, input);
+    const fileChange = ['edit', 'delete', 'move'].includes(toolKind);
+    const command = antigravityString(input['command'] ?? input['CommandLine']);
+    const title = antigravityDetails(tool['title'], 500);
+    const edits = Array.isArray(input['Edits']) ? input['Edits'].map(antigravityObject) : [input];
+    const patch = fileChange ? edits.slice(0, 20).map(edit => editPreview(edit['Target'], edit['Replacement'])).filter(Boolean).join('\n\n').slice(0, 6000) : undefined;
     const timer = setTimeout(() => {
       cancelPrompt(id);
       void write({ id, result: cancelled }).catch(() => undefined);
     }, 5 * 60_000);
-    const managerMethod = method === 'elicitation/create' ? 'mcpServer/elicitation/request' : 'item/commandExecution/requestApproval';
+    const managerMethod = method === 'elicitation/create' ? 'mcpServer/elicitation/request' :
+      fileChange ? 'item/fileChange/requestApproval' : 'item/commandExecution/requestApproval';
     prompts.set(id, { id, method: managerMethod, timer,
       params: method === 'elicitation/create' ? {
         threadId, provider: 'antigravity', serverName: 'Antigravity', message: params['message'], mode: params['mode'],
         url: params['url'], requestedSchema: params['requestedSchema']
-      } : { threadId, provider: 'antigravity', command: detail || 'Review the requested tool in Antigravity.', cwd, availableDecisions: ['accept', 'decline'] },
+      } : fileChange ? { threadId, provider: 'antigravity', reason: patch || title, fileChanges: Object.fromEntries(locations.map(path => [path, true])) }
+        : { threadId, provider: 'antigravity', command: command || title || 'Review the requested Antigravity tool.', cwd, availableDecisions: ['accept', 'decline'] },
       reply: value => {
         if (method === 'elicitation/create') return value;
         const choice = value['decision'] === 'accept' ? allow : reject;
@@ -133,7 +152,7 @@ export async function runAntigravityAcpTurn(options: AcpTurn): Promise<Record<st
           const cancelledId = params['requestId'];
           if (typeof cancelledId === 'number' || typeof cancelledId === 'string') cancelPrompt(cancelledId);
         } else if (prompting && method === 'session/update' && params['sessionId'] === nativeId) {
-          options.update(antigravityObject(params['update']));
+          turn?.update(antigravityObject(params['update']));
         }
       } else if (typeof id === 'number') {
         const entry = pending.get(id);
@@ -151,6 +170,16 @@ export async function runAntigravityAcpTurn(options: AcpTurn): Promise<Record<st
     });
     if (initialized['protocolVersion'] !== 1) throw new Error('This Antigravity version does not support ACP version 1.');
     const setupParams = { cwd, mcpServers: [] };
+    const capabilities = antigravityObject(initialized['agentCapabilities']);
+    if ('fork' in options) {
+      if (!('fork' in antigravityObject(capabilities['sessionCapabilities'] ?? capabilities['session_capabilities']))) {
+        throw new Error('Update the Antigravity CLI to a version that supports session forking.');
+      }
+      return await request('session/fork', { ...setupParams, sessionId: options.fork });
+    }
+    if (options.images?.length && antigravityObject(capabilities['promptCapabilities'])['image'] !== true) {
+      throw new Error('This Antigravity CLI version does not accept images. Update the CLI or remove the images.');
+    }
     const setup = nativeId
       ? await request('session/resume', { ...setupParams, sessionId: nativeId })
       : await request('session/new', setupParams);
@@ -165,7 +194,8 @@ export async function runAntigravityAcpTurn(options: AcpTurn): Promise<Record<st
     }
     options.ready(nativeId);
     prompting = true;
-    return await request('session/prompt', { sessionId: nativeId, prompt: [{ type: 'text', text: options.text }] });
+    const images = (options.images ?? []).map(file => ({ type: 'image', mimeType: file.mimeType, data: file.data.slice(file.data.indexOf(',') + 1) }));
+    return await request('session/prompt', { sessionId: nativeId, prompt: [{ type: 'text', text: options.text }, ...images] });
   } finally {
     for (const prompt of prompts.values()) clearTimeout(prompt.timer);
     clearNativeCodexPrompts(source);
@@ -184,23 +214,63 @@ export function antigravityAcpActivity(id: string, turnId: string, update: Recor
     if (plan) return { ...sessionPlanMessage(id, plan), turnId };
   }
   const kind = antigravityString(update['kind']);
+  const name = antigravityString(update['name']);
+  const input = antigravityObject(update['rawInput'] ?? update['args']);
   const content = antigravityObject(update['content']);
-  const command = antigravityString(antigravityObject(update['rawInput'])['command'] ?? antigravityObject(update['rawInput'])['CommandLine']);
+  const command = antigravityString(input['command'] ?? input['CommandLine']);
   const status = update['status'] === 'failed' ? 'failed' : ['pending', 'in_progress'].includes(String(update['status'])) ? 'inProgress' : 'completed';
   const title = antigravityString(update['title']) || type.replace(/_/g, ' ') || 'Antigravity update';
   const items = Array.isArray(update['content']) ? update['content'].map(antigravityObject) : [];
   const changes = items.filter(item => item['type'] === 'diff' && typeof item['path'] === 'string').slice(0, 50).map(item => ({
-    path: antigravityDetails(item['path'], 1000), kind: item['oldText'] == null ? 'add' : 'update',
-    ...(typeof item['newText'] === 'string' ? { diff: antigravityDetails(item['newText']) } : {})
+    path: antigravityFilePath(item['path']), kind: item['oldText'] == null ? 'add' : item['newText'] == null ? 'delete' : 'update',
+    diff: editPreview(item['oldText'], item['newText'])
   }));
-  const output = antigravityDetails(update['rawOutput'] ?? (items.length ? items.map(item => antigravityObject(item['content'])['text'] ?? item) : undefined));
+  const fileChange = ['edit', 'delete', 'move'].includes(kind);
+  const paths = antigravityToolPaths(update, input);
+  const edits = Array.isArray(input['Edits']) ? input['Edits'].map(antigravityObject) : [input];
+  const diff = edits.slice(0, 20).map(edit => editPreview(edit['Target'], edit['Replacement'])).filter(Boolean).join('\n').slice(0, 12_000);
+  if (fileChange && !changes.length) for (const path of paths) changes.push({ path, kind: kind === 'delete' ? 'delete' : 'update', diff: paths.length === 1 ? diff : '' });
+  const output = antigravityDetails(antigravityString(update['rawOutput']) || items.map(item => antigravityString(antigravityObject(item['content'])['text'])).filter(Boolean).join('\n'));
+  const activityTitle = kind === 'read' && paths[0] ? 'Read ' + paths[0].split(/[\\/]/).at(-1) : title;
   return { id, turnId, title: title.slice(0, 160), status,
-    kind: changes.length || ['edit', 'delete', 'move'].includes(kind) ? 'file-change' : kind === 'execute' || command ? 'command' :
-      kind === 'search' || kind === 'fetch' ? 'web-search' : type.includes('subagent') ? 'collaboration' : type.includes('compaction') ? 'compaction' :
+    kind: changes.length ? 'file-change' : kind === 'execute' || command ? 'command' :
+      /subagent/.test(type + ' ' + name) ? 'collaboration' : /compaction|compact_context/.test(type + ' ' + name) ? 'compaction' :
+      kind === 'fetch' || kind === 'search' && /web|url/.test(name) ? 'web-search' :
       type.includes('plan') ? 'plan' : type === 'agent_thought_chunk' ? 'reasoning' : 'tool-call',
-    text: antigravityDetails(content['text'] ?? update['message'] ?? update['title'] ?? title),
+    text: antigravityDetails(content['text'] ?? update['message'] ?? activityTitle),
     ...(changes.length ? { changes } : {}), ...(command ? { command } : {}),
-    ...(update['rawInput'] !== undefined ? { arguments: antigravityDetails(update['rawInput']) } : {}),
     ...(output ? { output } : {}), debug: antigravityDetails(update)
+  };
+}
+
+function editPreview(before: unknown, after: unknown): string {
+  const lines = (value: unknown, sign: string) => typeof value === 'string' && value.length
+    ? value.slice(0, 6000).split('\n').map(line => sign + line).join('\n') : '';
+  return [lines(before, '-'), lines(after, '+')].filter(Boolean).join('\n');
+}
+
+function antigravityFilePath(value: unknown): string {
+  const raw = antigravityString(value);
+  try { if (raw.startsWith('file:')) return fileURLToPath(raw).slice(0, 1000); } catch { return ''; }
+  return raw.replace(/^\/(?=[a-z]:[/\\])/i, '').slice(0, 1000);
+}
+
+function antigravityToolPaths(tool: Record<string, unknown>, input: Record<string, unknown>): string[] {
+  const locations = Array.isArray(tool['locations']) ? tool['locations'].slice(0, 20).map(value => antigravityObject(value)['path']) : [];
+  return [...new Set([...locations, input['Path'] ?? input['path'] ?? input['TargetFile']].map(antigravityFilePath).filter(Boolean))];
+}
+
+export function antigravityUsage(update: Record<string, unknown>) {
+  const native = antigravityObject(antigravityObject(update['_meta'])['antigravity']);
+  const usage = antigravityObject(native['turnUsage'] ?? update['usage']);
+  const counter = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+  const input = counter(usage['inputTokens'] ?? usage['input_tokens']);
+  const cachedInput = counter(usage['cachedReadTokens'] ?? usage['cache_read_tokens']);
+  return {
+    input: input === undefined ? undefined : input + (cachedInput ?? 0),
+    cachedInput, output: counter(usage['outputTokens'] ?? usage['output_tokens']),
+    reasoningOutput: counter(usage['thoughtTokens'] ?? usage['thinking_tokens']),
+    total: counter(usage['totalTokens'] ?? usage['total_tokens']),
+    contextTokens: counter(update['used']), contextWindow: counter(update['size'])
   };
 }

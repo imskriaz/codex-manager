@@ -28,6 +28,7 @@ export function prepareDocsSnapshot(state, sessions, messages, showAllProviders 
   }
   state.peerAccounts={'fixture-system':[{...state.accounts[1],id:'remote-account',displayName:'Build',isActive:true,isCurrentWindowAccount:true,runningDeviceName:'Build laptop',runningOnThisDevice:true,runningDeviceOnline:true}]};
   sessions[0].title='Prepare the release';sessions[0].goal.objective='Complete the release checklist';sessions[1].title='Verify the desktop build';
+  sessions[0].access={mode:'danger-full-access',approvalPolicy:'never',updatedAt:Date.now()};
   messages.splice(0,messages.length,
     {id:'docs-request',kind:'message',role:'user',text:'Review the changes and prepare the release checklist.'},
     {id:'docs-check',kind:'command',command:'npm run verify',text:'npm run verify',output:'Type checks and lint completed.',status:'completed',durationMs:2400},
@@ -90,6 +91,21 @@ export async function captureDocsScreenshots(page,{origin,width,parentId,version
   const hide=page.getByRole('button',{name:'Hide sessions sidebar',exact:true});if(width<760&&await hide.isVisible())await hide.click();
   if(width<760)await shot('session-mobile');
   else{
+    await tool('Info');
+    const artifacts=page.locator('details[aria-label="Session artifacts"]');
+    await artifacts.getByRole('button',{name:'src/app.ts',exact:true}).waitFor();
+    assert.equal(await page.getByRole('checkbox',{name:'Session auto approve',exact:true}).isChecked(),true);
+    await shot('info');
+    await rail();
+    const accountMenu=page.getByRole('button',{name:'Account menu',exact:true});
+    for (const name of ['Artifacts Manager','Queue Manager']) {
+      await accountMenu.click();
+      const menu=page.getByRole('menu',{name:'Account menu',exact:true});
+      assert.equal(await menu.getByRole('menuitem',{name:'Account center',exact:true}).count(),0);
+      await menu.getByRole('menuitem',{name,exact:true}).click();
+      await page.getByRole('dialog',{name,exact:true}).waitFor();
+      await page.getByRole('button',{name:`Close ${name}`,exact:true}).click();
+    }
     await page.getByRole('link',{name:'Source file',exact:true}).click();
     await page.locator('.cli-file-editor .cm-content').waitFor();
     assert.equal(await page.getByRole('tab',{name:'app.ts',exact:true}).count(),1);

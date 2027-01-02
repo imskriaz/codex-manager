@@ -150,7 +150,8 @@ export async function installRelayStartup(configPath: string, scriptPath: string
     throw error;
   }
   await removeLegacyRegistryEntry();
-  await removeLegacyLauncher();
+  const legacy = legacyLauncher();
+  if (legacy) await fs.unlink(legacy).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; });
 }
 
 export async function removeRelayStartup(configPath = path.join(getCodexManagerStorageRoot(), "always-online-relay.json"), mode?: RelayStartupMode): Promise<void> {
@@ -161,10 +162,6 @@ export async function removeRelayStartup(configPath = path.join(getCodexManagerS
     ...(mode === undefined || mode === 'login' ? [removeLegacyRegistryEntry(), removeLegacyLauncher()] : [])
   ]);
   const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason as Error] : []);
-  // Removal is best effort. A task created by an older elevated Manager can be
-  // unreadable to the current VS Code token, while the setting is already off.
-  // Do not turn disabling startup into a user-facing failure or toast.
-  if (errors.length && mode !== undefined) return;
   if (errors.length) throw new AggregateError(errors, errors.map(error => error.message).join(' '));
 }
 
@@ -173,7 +170,7 @@ export async function migrateRelayStartup(storageRoot: string, extensionRoot: st
   for (const file of [legacyLauncher(), loginLauncher()]) {
     const exists = file && await fs.stat(file).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; return undefined; });
     if (exists) {
-      await installRelayStartup(path.join(storageRoot, "always-online-relay.json"), path.join(extensionRoot, "tools", "start-node.cjs"));
+      await installRelayStartup(path.join(storageRoot, "always-online-relay.json"), path.join(extensionRoot, "tools", "start-node.cjs"), await resolveNodeExecutable(), true, 'login');
       return;
     }
   }
