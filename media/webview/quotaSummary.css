@@ -20690,9 +20690,8 @@ html[data-theme] body .dashboard-content .saved-card.active { border-color: var(
 .cli-workspace .cli-rail-header { justify-content: flex-start; }
 .cli-workspace:not(.office-user-theme) .cli-rail-header > .cli-settings-shortcut { margin-inline-start: auto; }
 
-.cli-workspace .cli-composer-unavailable.cli-external-session-notice {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+.cli-workspace .cli-composer-unavailable.cli-composer-status-line {
+  display: flex;
   align-items: center;
   box-sizing: border-box;
   gap: 8px;
@@ -20700,18 +20699,16 @@ html[data-theme] body .dashboard-content .saved-card.active { border-color: var(
   padding: 0 8px;
   text-align: start;
 }
-.cli-external-session-details {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1px 5px;
+.cli-composer-status-text {
+  flex: 1 1 auto;
   min-width: 0;
   padding-block: 4px;
   line-height: 1.25;
-  overflow-wrap: anywhere;
 }
-.cli-external-session-details > span + span::before {
-  content: "·" / "";
-  margin-inline-end: 5px;
+.cli-workspace .cli-composer-status-line > .cli-external-session-actions {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  overflow: visible;
 }
-.cli-external-session-actions { display: flex; gap: 6px; }
 .cli-external-session-actions > button { min-height: 28px; padding-inline: 2px; }

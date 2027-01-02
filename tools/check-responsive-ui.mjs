@@ -84,7 +84,7 @@ const sessions = [
 sessions.push(sessions[0]);
 if (process.argv.includes('--mcp-archive')) sessions.push({
   id: '01a04882-d037-7a42-ad24-9afb61901192', title: 'MCP archive check', status: 'idle', projectPath: 'D:/demo',
-  model: 'GPT-6.2-Sol', reasoningEffort: 'medium', sandboxMode: 'workspace-write',
+  model: 'GPT-6.2-Sol with an extended model label', reasoningEffort: 'medium', sandboxMode: 'workspace-write',
   startedBy: { id: 'local-mcp', name: 'Local Codex Manager MCP' }
 });
 if (process.argv.includes('--conversation-history')) sessions[0].status = 'running';
@@ -1388,24 +1388,35 @@ try {
       await row.waitFor();
       await row.getByRole('button', { name: new RegExp(title) }).filter({ hasText: title }).first().click();
       const lock = page.locator('.cli-external-session-notice');
-      await lock.getByText('Managed by MCP', { exact: true }).waitFor();
-      for (const detail of ['GPT-6.2-Sol', 'medium', 'Workspace write']) {
-        assert.ok(await lock.getByText(detail, { exact: true }).isVisible(), `${detail} stays visible`);
-      }
+      const summary = lock.getByRole('status');
+      await summary.waitFor();
+      assert.match(await summary.textContent(), /^Managed by MCP · GPT-6\.2-Sol.* · medium · Workspace write$/);
+      assert.match(await summary.getAttribute('title'), /^Managed by Local Codex Manager MCP · /);
+      const textLayout = await summary.evaluate(element => {
+        const style = getComputedStyle(element);
+        const contentHeight = element.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+        return { ellipsis: style.textOverflow, nowrap: style.whiteSpace, lines: contentHeight / parseFloat(style.lineHeight), clipped: element.scrollWidth > element.clientWidth };
+      });
+      assert.equal(textLayout.ellipsis, 'ellipsis');
+      assert.equal(textLayout.nowrap, 'nowrap');
+      assert.ok(textLayout.lines < 1.15, 'Session details fit on a single line');
+      if (width <= 390) assert.ok(textLayout.clipped, 'Long settings truncate on phones');
       const bounds = await lock.boundingBox();
       const releaseBounds = await lock.getByRole('button', { name: 'Release', exact: true }).boundingBox();
       const stopBounds = await lock.getByRole('button', { name: 'Stop', exact: true }).boundingBox();
       assert.equal(releaseBounds.y, stopBounds.y, 'Release and Stop share a row');
       assert.ok(releaseBounds.y >= bounds.y && stopBounds.y + stopBounds.height <= bounds.y + bounds.height,
         'Both controls fit inside the footer');
-      assert.ok(bounds.height <= 44, 'The footer fits in two lines at normal text size');
+      const summaryBounds = await summary.boundingBox();
+      assert.ok(Math.abs(summaryBounds.y + summaryBounds.height / 2 - (releaseBounds.y + releaseBounds.height / 2)) <= 1,
+        'The status and both controls are vertically centered in the same row');
       assert.ok(await lock.getByRole('button', { name: 'Stop', exact: true }).isDisabled());
       await lock.getByRole('button', { name: 'Release', exact: true }).click();
       await lock.waitFor({ state: 'hidden' });
       await page.locator('textarea[name="codex-message"]').waitFor({ state: 'visible' });
       assert.ok(await page.evaluate(() => window.__uiActions.some(message => message.action === 'releaseMcpSession') && !window.__uiActions.some(message => message.action === 'resumeCodexSessions' || message.action === 'sendCodexCliSessionMessage')));
       assert.deepEqual(errors, []);
-      results.push({ width, height, checks: 'MCP archive, restore, owner notice and composer release without sending a turn' });
+      results.push({ width, height, checks: 'MCP archive, restore, single-line footer and composer release without sending a turn' });
       await context.close(); continue;
     }
     if (process.argv.includes('--session-lists')) {
