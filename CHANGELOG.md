@@ -1,6 +1,6 @@
 # Changelog
 ## 5.0.10
-- Keep the Codex Manager wordmark and CM badge aligned to the left of the workspace sidebar on mobile and desktop.
+- Keep the workspace logo aligned beside the left sidebar toggle on mobile and desktop.
 - Show the MCP client, model, reasoning and permissions on managed conversations. Release an idle session to open its composer without sending a message, or Stop a running turn.
 - Refresh the active Claude or Antigravity login on the one-minute current-account cadence instead of the all-account interval.
 - Retry a failed current-account refresh after a doubled delay and keep the failure out of the workspace toast stream.

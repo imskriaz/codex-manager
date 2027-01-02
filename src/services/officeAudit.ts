@@ -57,7 +57,9 @@ export function recordSessionInitiator(sessionId: string, actor = currentOfficeA
   store.transaction(() => {
     const namespace = actor.id === 'master' ? 'master-session-actors' : 'office-session-actors';
     const previous = store.get<{ startedBy: OfficeActor }>(namespace, sessionId);
-    store.set(namespace, sessionId, { startedBy: previous?.startedBy ?? actor, lastRunBy: actor });
+    const releasedCreator = !previous && store.get<boolean>('released-mcp-sessions', sessionId)
+      ? readSessionInitiator(sessionId)?.startedBy : undefined;
+    store.set(namespace, sessionId, { startedBy: previous?.startedBy ?? releasedCreator ?? actor, lastRunBy: actor });
   });
 }
 export function readSessionInitiator(sessionId: string) {

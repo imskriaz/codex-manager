@@ -52,6 +52,8 @@ it('persists release separately from MCP attribution across a host restart', asy
   store = await SqliteStateStore.open(path.join(root, 'manager.sqlite'));
   configureSqliteStateStore(store);
   expect(withSessionInitiator(session)).toMatchObject({ mcpReleased: true, startedBy: { id: 'local-mcp' } });
+  recordSessionInitiator(session.id, { id: 'master', name: 'Master' });
+  expect(withSessionInitiator(session)).toMatchObject({ mcpReleased: true, startedBy: { id: 'local-mcp' }, lastRunBy: { id: 'master' } });
 });
 
 it('clears master and team audit entries durably and retains subsequent activity', async () => {
