@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import type { ProviderSignIn } from '../domain/dashboard/types';
-import { getAutoRefreshMinutes, getCodexManagerConfiguration, isRuntimeModuleEnabled } from '../infrastructure/config/extensionSettings';
+import { getAutoRefreshCurrentMinutes, getAutoRefreshMinutes, getCodexManagerConfiguration, isRuntimeModuleEnabled } from '../infrastructure/config/extensionSettings';
 import { deleteProviderAccount, listProviderAccounts, readProviderAccount, readProviderAccountSecret, saveProviderAccountSecret, updateProviderAccount, type ProviderAccount, type ProviderAccountQuota } from '../storage/sqliteProviderAccounts';
 import { getSqliteStateStore } from '../storage/sqliteState';
 import { waitWithin } from '../utils/concurrency';
@@ -342,19 +342,33 @@ export async function keepCurrentProviderLogin(provider: NativeProvider, current
 
 const refreshing = new Set<NativeProvider>();
 const lastAttempt = new Map<string, number>();
+const refreshFailures = new Map<string, number>();
 /** Refreshes one due account at a time in the background: a check briefly starts the provider's CLI. */
 export function refreshDueProviderQuotas(provider: NativeProvider): void {
-  const interval = getAutoRefreshMinutes() * 60_000;
-  if (interval <= 0 || refreshing.has(provider)) return;
+  const allInterval = getAutoRefreshMinutes() * 60_000;
+  const currentInterval = getAutoRefreshCurrentMinutes() * 60_000;
+  if (allInterval <= 0 && currentInterval <= 0 || refreshing.has(provider)) return;
   refreshing.add(provider);
   void (async () => {
     const { accounts, currentId } = await readProviderAccounts(provider);
     for (const account of accounts) {
-      const active = account.id === currentId, every = active ? interval : Math.max(interval, UNKNOWN_RESET_MS);
+      const active = account.id === currentId;
+      const failureCount = refreshFailures.get(`${provider}:${account.id}`) ?? 0;
+      const every = active
+        ? currentInterval * 2 ** Math.min(failureCount, 4)
+        : Math.max(allInterval, UNKNOWN_RESET_MS);
       if (!account.enabled || !active && (provider !== 'claude' || !providerAccountHasLogin(account)) ||
+        every <= 0 ||
         Date.now() - Math.max(account.quota?.checkedAt ?? 0, lastAttempt.get(account.id) ?? 0) < every) continue;
       lastAttempt.set(account.id, Date.now());
-      await refreshProviderAccount(provider, account.id).catch(error => { if (!(error instanceof CrossWindowOperationBusyError)) console.warn(`[codexManager] ${nativeProviderLabels[provider]} quota refresh deferred`, error); });
+      await refreshProviderAccount(provider, account.id).then(() => {
+        refreshFailures.delete(`${provider}:${account.id}`);
+      }).catch(error => {
+        if (error instanceof CrossWindowOperationBusyError) return;
+        const key = `${provider}:${account.id}`;
+        refreshFailures.set(key, (refreshFailures.get(key) ?? 0) + 1);
+        console.warn(`[codexManager] ${nativeProviderLabels[provider]} quota refresh deferred`, error);
+      });
     }
   })().catch(error => console.warn('[codexManager] provider accounts could not be read', error)).finally(() => refreshing.delete(provider));
 }

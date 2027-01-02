@@ -33,7 +33,7 @@ import {
 } from "../../utils/crossWindowOperations";
 import { isUserFacingAdditionalQuotaLimit } from "../../utils/quotaLabels";
 
-const CURRENT_REFRESH_FAILURE_BACKOFF_MULTIPLIER = 5;
+const CURRENT_REFRESH_FAILURE_BACKOFF_MULTIPLIER = 2;
 
 export function registerAutoRefreshScheduler(params: {
   context: vscode.ExtensionContext;

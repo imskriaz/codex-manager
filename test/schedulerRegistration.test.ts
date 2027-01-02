@@ -860,7 +860,7 @@ describe("auto refresh scheduler", () => {
     disposable.dispose();
   });
 
-  it("uses a five-times delay after failure and resets it after success", async () => {
+  it("doubles the delay after failure and resets it after success", async () => {
     const callTimes: number[] = [];
     refreshSingleQuotaSafelyMock.mockReset().mockImplementation(async () => {
       callTimes.push(Date.now());
@@ -880,7 +880,7 @@ describe("auto refresh scheduler", () => {
     await vi.waitFor(() => expect(callTimes).toHaveLength(1));
     await vi.advanceTimersByTimeAsync(0);
 
-    await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+    await vi.advanceTimersByTimeAsync(2 * 60 * 1000);
     expect(callTimes).toHaveLength(2);
 
     await vi.advanceTimersByTimeAsync(60 * 1000);

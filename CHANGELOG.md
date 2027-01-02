@@ -1,4 +1,8 @@
 # Changelog
+## 5.0.10
+- Refresh the active Claude or Antigravity login on the one-minute current-account cadence instead of the all-account interval.
+- Retry a failed current-account refresh after a doubled delay and keep the failure out of the workspace toast stream.
+
 ## 5.0.9
 - Use the effort variants advertised by Antigravity when starting a turn. Orchestrator models keep their native IDs when a session carries an unsupported effort.
 - Keep saved Antigravity and Claude account cards visible when a sign-in check is slow.
