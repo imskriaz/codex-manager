@@ -1,9 +1,15 @@
 # Changelog
+## 5.1.2
+- Keep message refresh failures and provider quota recovery out of workspace pop-ups. Refresh remains available in the conversation.
+- See the latest GitHub release notes and check for updates in Settings → Updates.
+- Choose automatic updates separately for standalone and VS Code. Manager verifies the matching GitHub package and waits for idle sessions.
+- Release opens the MCP composer for the current view only. Reopening the chat restores its one-line notice.
+
 ## 5.1.1
 - Keep composer status notices on one line. Long MCP session details end with an ellipsis while Release and Stop stay visible.
 
 ## 5.1.0
-- Keep only Release in the managed MCP footer.\r
+- Keep only Release in the managed MCP footer.
 - Fit account cards to their own quota bars to remove excess blank space, including on phones.
 - Compact the MCP session footer and keep the Release and Stop controls alongside the session details.
 

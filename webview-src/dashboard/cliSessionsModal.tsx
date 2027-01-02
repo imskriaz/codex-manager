@@ -339,7 +339,6 @@ export type CliSessionsPageProps = {
   }) => string | undefined;
   onStop: (session: DashboardCliSessionSummary) => void;
   onResume: (session: DashboardCliSessionSummary) => string | undefined;
-  onReleaseMcp?: (session: DashboardCliSessionSummary) => void;
   onAutoResume: (session: DashboardCliSessionSummary, enabled: boolean) => void;
   onQueue: (session: DashboardCliSessionSummary, enabled: boolean, priority?: number) => void;
   onRename: (name: string) => void;
@@ -768,20 +767,8 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
     props.onActionFeedback(props.officeUser ? { ...notice, message: userWorkspaceNotice(notice.message) } : notice);
   };
   const [workWindowButtonTarget, setWorkWindowButtonTarget] = useState<HTMLElement | null>(null);
-  const unavailableCli = /CLI is not available/i.test(props.messagesError ?? '');
   const sessionReadError = props.selectedSession?.status === 'unknown' && !isCodexSessionInspectionNotice(props.selectedSession.statusError ?? '') ? props.selectedSession.statusError : undefined;
-  const historyFeedback = !unavailableCli ? props.messagesError : undefined;
-  const readFeedback = historyFeedback ?? (props.connected === false ? undefined : sessionReadError);
-  const retryMessages = useRef(props.onRefreshMessages);
-  retryMessages.current = props.onRefreshMessages;
-  useEffect(() => {
-    if (!readFeedback) return;
-    props.onActionFeedback({
-      level: historyFeedback ? 'error' : 'warning',
-      message: readFeedback,
-      toastAction: { label: 'Refresh', ariaLabel: 'Refresh conversation', run: () => { if (currentDraftKey.current === draftKey) retryMessages.current(); } }
-    });
-  }, [readFeedback, historyFeedback, draftKey]);
+  const readFeedback = props.messagesError ?? (props.connected === false ? undefined : sessionReadError);
   const [shareOpen, setShareOpen] = useState(false);
   const messageViewportRef = useRef<HTMLElement>(null);
   const requestedHistory = useRef<string>();
@@ -1083,7 +1070,9 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
       : source;
   }, [activeSessions, allSessions, archivedSessions, search, section, systemSessions]);
   const selectedModel = props.composerConfig?.models.find((option) => option.id === model);
-  const selectedMcpSession = props.selectedSession ? isMcpSession(props.selectedSession) && !props.selectedSession.mcpReleased : false;
+  const [releasedView, setReleasedView] = useState<string>();
+  useLayoutEffect(() => setReleasedView(undefined), [draftKey]);
+  const selectedMcpSession = !props.officeUser && props.selectedSession && isMcpSession(props.selectedSession) && releasedView !== draftKey;
   const mcpLockNotice = selectedMcpSession && props.selectedSession ? (() => {
     const owner = props.selectedSession.startedBy?.name || props.selectedSession.startedBy?.id || 'another MCP client';
     const sessionModel = props.selectedSession.model;
@@ -2045,7 +2034,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                   : props.selectedSession?.quotaRecovery?.status === 'waiting' || props.selectedSession?.quotaRecovery?.status === 'switching' || props.selectedSession?.quotaRecovery?.status === 'starting'
                     ? sessionNotice('Standalone is checking quota or starting the continuation.') : null}
                 {props.messagesLoading && props.messages.length === 0 ? <MessageSkeleton /> : null}
-                {unavailableCli && props.messagesError ? <InlineError text={props.messagesError} retry={props.onRefreshMessages} /> : null}
+                {readFeedback && !props.messagesLoading ? <InlineError text={readFeedback} retry={props.onRefreshMessages} disabled={props.connected === false} /> : null}
                 {props.olderMessagesLoading && props.infiniteSessionScroll ? <div class="cli-history-loading" role="status">Loading older messages…</div> : null}
                 {!selectedArchived && (props.historyWarnings?.length || props.onLoadOlderMessages) ? <div class="cli-history-tools">
                   {props.onLoadOlderMessages ? <div class="cli-history-pagination">
@@ -2123,7 +2112,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                  <div class="cli-composer-unavailable cli-composer-status-line cli-external-session-notice">
                    <span class="cli-composer-status-text" role="status" title={mcpLockNotice.title}>{mcpLockNotice.text}</span>
                    <span class="cli-external-session-actions">
-                     <button type="button" class="cli-text-link" disabled={!props.onReleaseMcp || props.connected === false || props.mutating || props.stopping || currentTurnRunning || props.selectedSession.status !== 'idle' || props.selectedSession.locked || props.selectedSession.writerLocked} onClick={() => props.selectedSession && props.onReleaseMcp?.(props.selectedSession)}>Release</button>
+                     <button type="button" class="cli-text-link" onClick={() => setReleasedView(draftKey)}>Release</button>
                    </span>
                  </div>
                ) : <>
@@ -3054,7 +3043,7 @@ function isCapacityMessage(message: DashboardCliSessionMessage): boolean {
 }
 
 export function isInlineSessionNotice(message: DashboardCliSessionMessage): boolean {
-  return isCapacityMessage(message) || message.kind === 'error' && (message.status === 'inProgress' || message.title === 'Retry attempt');
+  return isCapacityMessage(message) || message.kind === 'error' && (isCodexQuotaInterruption(message.text) || message.status === 'inProgress' || message.title === 'Retry attempt');
 }
 
 function ActivityMessage({ message, onOpenFile, onOpenReviews }: { message: DashboardCliSessionMessage; onOpenFile?: (filePath: string) => void; onOpenReviews?: (filePath?: string) => void }) {
@@ -3083,6 +3072,7 @@ function ActivityMessage({ message, onOpenFile, onOpenReviews }: { message: Dash
     return sessionNotice(label, capacity || privateWorkspace ? undefined : message.debug);
   }
   if (message.id === quotaRecoveryMessageId) return null;
+  if (message.kind === 'error' && isCodexQuotaInterruption(message.text)) return sessionNotice('Usage limit reached for this turn.', undefined, 'cli-error-notice is-error');
   if (message.kind === 'error') return sessionNotice(<span class="is-error" title={message.text}>{sessionFailureMessage(message.text, page) || 'The activity could not be completed.'}</span>, privateWorkspace ? undefined : sessionErrorDiagnostics(message), 'cli-error-notice is-error');
   const plan = messageSessionPlan(message);
   if (plan) return <SessionPlanChecklist compact={!!privateWorkspace} plan={plan} status={message.status} />;
@@ -4107,14 +4097,14 @@ function DeleteConfirmation(props: { title: string; compact?: boolean; onCancel:
     document.body
   );
 }
-function InlineError(props: { text: string; retry: () => void }) {
+function InlineError(props: { text: string; retry: () => void; disabled?: boolean }) {
   const unavailable = /CLI is not available/i.test(props.text);
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const copyInstall = (): void => {
     void navigator.clipboard.writeText("npm install -g @openai/codex").then(() => setCopied(true), () => setCopyFailed(true));
   };
-  return <div class="cli-inline-state is-error" role="alert"><strong>{unavailable ? "Codex CLI not found" : "Something went wrong"}</strong><span>{props.text}</span>{unavailable ? <div class="cli-install-command"><code>npm install -g @openai/codex</code><button type="button" onClick={copyInstall}>{copied ? "Copied" : copyFailed ? "Copy failed; select command" : "Copy"}</button></div> : null}<button type="button" onClick={props.retry}>Try again</button></div>;
+  return <div class="cli-inline-state is-error" role="alert"><strong>{unavailable ? "Codex CLI not found" : "Something went wrong"}</strong><span>{props.text}</span>{unavailable ? <div class="cli-install-command"><code>npm install -g @openai/codex</code><button type="button" onClick={copyInstall}>{copied ? "Copied" : copyFailed ? "Copy failed; select command" : "Copy"}</button></div> : null}<button type="button" aria-label={unavailable ? "Try again" : "Refresh conversation"} disabled={props.disabled} onClick={props.retry}>{unavailable ? "Try again" : "Refresh"}</button></div>;
 }
 
 function activityLabel(message: DashboardCliSessionMessage): string {

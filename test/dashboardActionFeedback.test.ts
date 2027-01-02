@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatSessionReadError, noticeFromActionResult, noticeFromActionTimeout } from "../webview-src/dashboard/actionFeedback";
+import { isQuietWorkspaceFeedback, formatSessionReadError, noticeFromActionResult, noticeFromActionTimeout } from "../webview-src/dashboard/actionFeedback";
 
 describe("dashboard action feedback", () => {
   it.each(['completed', 'failed', 'cancelled'] as const)('delegates %s send, steer, stop and request feedback exactly once', status => {

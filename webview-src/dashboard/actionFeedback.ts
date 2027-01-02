@@ -1,13 +1,20 @@
+import { isCodexCapacityInterruption, isCodexQuotaInterruption, isCodexSessionInspectionNotice, isCodexStreamRateLimit } from '../../src/domain/codexSessionState';
 import type { DashboardActionName, DashboardHostMessage, DashboardNotice } from "../../src/domain/dashboard/types";
 import { sessionFailureMessage } from '../../src/domain/sessionFailure';
 import { notificationSummary } from '../../src/domain/dashboard/notificationText';
+
+/** Conversation refresh and provider recovery already have their own status surfaces. */
+export function isQuietWorkspaceFeedback(message: string): boolean {
+  return isCodexQuotaInterruption(message) || isCodexCapacityInterruption(message) || isCodexStreamRateLimit(message) ||
+    isCodexSessionInspectionNotice(message) || /upgrade to pro.*(?:chatgpt\.com|usage)|\b(?:messages|history) (?:did not refresh|(?:refresh )?timed out)|^Reconnecting(?:\.\.\.)?\s+\d+\/\d+$/i.test(message);
+}
 
 export function noticeFromActionResult(
   message: Extract<DashboardHostMessage, { type: "dashboard:action-result" }>,
   automatic = false
 ): DashboardNotice | undefined {
   if (automatic) return undefined;
-  if (message.action === 'saveApiAccount' || message.action === 'teamSettingsRequest') return undefined;
+  if (message.action === 'saveApiAccount' || message.action === 'teamSettingsRequest' || message.action === 'manageManagerUpdate') return undefined;
   if (message.action === 'refresh' && message.accountId?.startsWith('api:')) return undefined;
   if (['refreshAll', 'batchRefresh'].includes(message.action) && message.payload?.batchResult?.failedCount &&
     message.payload.batchResult.failures.every(failure => failure.accountId?.startsWith('api:'))) return undefined;

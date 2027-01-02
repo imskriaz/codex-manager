@@ -81,6 +81,7 @@ export class OfficeSessionService {
   private timer?: NodeJS.Timeout;
   private cleanupTimer?:NodeJS.Timeout;
   private running = new Map<string, AbortController>();
+  hasActiveRequests(): boolean { return this.running.size > 0; }
   private stopped = false;
   private nextCleanup = 0;
   private cleanupRunning = false;

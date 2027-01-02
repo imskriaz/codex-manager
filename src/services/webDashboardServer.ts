@@ -195,7 +195,7 @@ function sendDashboardSocketMessage(socket: WebSocket | UndiciWebSocket, message
 }
 
 export function getPeerActionTimeoutMs(action: DashboardActionName, accountCount = 1): number {
-  if (action === 'manageWorkspaceRuntime') return 600_000;
+  if (action === 'manageWorkspaceRuntime' || action === 'manageManagerUpdate') return 600_000;
   if (action === 'manageProviderAccount') return 60_000;
   if (action === 'remove') return 120_000;
   if (action === 'batchRemove') return 120_000 * Math.max(1, accountCount);
@@ -1115,6 +1115,9 @@ export class WebDashboardServer implements vscode.Disposable {
       if (!adminToken || request.headers["x-codex-admin"] !== adminToken) { response.statusCode = 403; response.end("Forbidden"); return; }
       const expectedPid = request.headers['x-codex-owner-pid'];
       if (expectedPid !== undefined && expectedPid !== String(process.pid)) { response.statusCode = 409; response.end('Standalone port owner changed'); return; }
+      if (request.headers['x-codex-idle-update'] === '1' && (this.officeConversations?.hasActiveRequests() || (await import('./managerUpdate')).managerUpdateBusy())) {
+        response.statusCode = 409; response.end('Active turns prevent update'); return;
+      }
       const requestedReason = request.headers['x-codex-shutdown-reason'];
       const reason = typeof requestedReason === 'string' && ['standalone-restart', 'extension-uninstall', 'vscode-host-control'].includes(requestedReason) ? requestedReason : 'external-admin';
       recordPersistentEvent('info', 'node-host', 'Authenticated standalone shutdown requested', { pid: process.pid, reason });
@@ -2722,7 +2725,7 @@ export class WebDashboardServer implements vscode.Disposable {
       message = parsed;
       if (message.type === 'dashboard:action' && !DASHBOARD_API_ACTIONS.includes(message.action) &&
           message.action !== 'sessionArtifact' && message.action !== 'clearCapacityHistory' &&
-          message.action !== 'stopManagerHost' && message.action !== 'releaseMcpSession') throw new Error('Unknown action.');
+          message.action !== 'stopManagerHost' && message.action !== 'manageManagerUpdate') throw new Error('Unknown action.');
     } catch (error) {
       if (error instanceof RequestBodyTooLargeError) {
         response.statusCode = 413;

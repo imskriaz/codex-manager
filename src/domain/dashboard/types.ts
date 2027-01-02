@@ -603,7 +603,11 @@ export interface DashboardPeerView {
   systemStatus?: import('../systemStatus').SystemStatus;
 }
 
+export type ManagerUpdateRequest = { operation: 'check' | 'status' } | { operation: 'configure'; enabled: boolean } | { operation: 'install'; version?: string };
+export type ManagerUpdateStatus = { host: 'standalone' | 'vsix'; current: string; enabled: boolean; latest?: string; notes?: string; available?: boolean; message?: string };
+
 export type DashboardActionName =
+  | "manageManagerUpdate"
   | "manageWorkspaceRuntime"
   | "manageProviderAccount"
   | "manageCodexModels"
@@ -713,7 +717,6 @@ export type DashboardActionName =
   | "clearCapacityHistory"
   | "openNewCodexWebview"
   | "resumeCodexSessions"
-  | "releaseMcpSession"
   | "setCodexSessionGoalStatus"
   | "setCodexSessionAutoResume"
   | "setCodexSessionQueue"
@@ -759,6 +762,7 @@ export interface DashboardOAuthSessionDescriptor {
 }
 
 export interface DashboardActionPayload {
+  managerUpdateRequest?: ManagerUpdateRequest;
   /** Sign in to a Claude or Antigravity account. `code` is the one-time code the sign-in page shows. */
   providerAccountRequest?: { provider: 'claude' | 'antigravity'; operation: 'signIn' | 'status' | 'submitCode' | 'cancel'; code?: string; /** Fills in the account on the provider's sign-in page. */ email?: string };
   runtimeRequest?: { provider: WorkspaceSessionProvider; operation: 'check' | 'checkUpdate' | 'enable' | 'update' };
@@ -902,8 +906,6 @@ export interface DashboardCliSessionSummary {
   modelSelection?: 'auto' | import('../officeModels').OfficeProfile;
   startedBy?: import("../../services/officeAudit").OfficeActor;
   lastRunBy?: import("../../services/officeAudit").OfficeActor;
-  /** Manager can compose in this MCP-created conversation after an explicit release. */
-  mcpReleased?: boolean;
   access?: import("../codexSessionAccess").CodexSessionAccess;
   id: string;
   title: string;
@@ -1322,6 +1324,7 @@ export interface DashboardActionResultPayload {
   /** Account whose new-turn selection was committed by this switch. */
   selectedAccountId?: string;
   systemStartupCheck?: import('../systemStartup').SystemStartupCheck;
+  managerUpdate?: ManagerUpdateStatus;
   workspaceRuntime?: WorkspaceRuntime;
   providerSignIn?: ProviderSignIn;
   codexModels?: { ids?: string; message: string };

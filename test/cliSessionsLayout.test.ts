@@ -139,7 +139,7 @@ describe("sessions sidebar layout", () => {
   });
   it('keeps usage-limit failures inside the originating conversation', () => {
     const source = readFileSync('webview-src/dashboard/main.tsx', 'utf8');
-    expect(source).toContain('if (isCodexQuotaInterruption(feedback.message) ||');
+    expect(source).toContain('isQuietWorkspaceFeedback(next.message)');
   });
   it('shares task actions across every view and keeps task details docked with a single-line header', () => {
     const source = readFileSync('webview-src/dashboard/taskBoard.tsx', 'utf8');
@@ -208,7 +208,7 @@ describe("sessions sidebar layout", () => {
     expect(source).toContain("Running state will be checked when sending");
     expect(source).toContain('placeholder={props.simple ? presentation.composerPlaceholder : `Message ${runtimeName}…`}');
     expect(source).toContain('onRetryFeedback={messageQueue.error ? messageQueue.retryLoad : undefined}');
-    expect(source).toContain("toastAction: { label: 'Refresh', ariaLabel: 'Refresh conversation'");
+    expect(source).toContain('<InlineError text={readFeedback} retry={props.onRefreshMessages}');
     expect(source).not.toContain('class="cli-workspace-feedback is-warning"');
     expect(source).toContain('accessDisabled={props.connected === false || access.pending || props.selectedSession.status === "unknown"}');
     expect(source).toContain('stopDisabled={props.connected === false}');

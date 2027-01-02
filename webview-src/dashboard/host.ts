@@ -18,6 +18,7 @@ if ("setState" in vscodeApi) vscodeApi.setState?.({ dashboardOpen: true });
 
 export function getActionTimeoutMs(action: DashboardActionName, accountCount = 1): number {
   switch (action) {
+    case "manageManagerUpdate":
     case "manageWorkspaceRuntime": return 600_000;
     case "manageProviderAccount": return 60_000;
     case "manageCodexModels": return 35_000;

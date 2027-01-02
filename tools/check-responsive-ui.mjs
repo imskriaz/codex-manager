@@ -251,11 +251,6 @@ const mockHost = `(() => {
           if(window.__failHistoryClear) error='Quota storage full. History was kept.';
           else {state.usageSummary={revision:2,count:0};dispatch({type:'dashboard:snapshot',state});payload={notice:{level:'info',message:'Quota graph history cleared. New snapshots continue recording.'}};}
         }
-        else if(message.action==='releaseMcpSession') {
-          const session = sessions.find(item => item.id === message.payload.sessionId);
-          if (!session || session.status !== 'idle') error = 'The active turn must finish first.';
-          else { payload = { cliSession: { ...session, mcpReleased: true } }; }
-        }
         else if(message.action==='setPrivacyMode') {state.settings.privacyMode=message.payload.privacyMode;}
         else if(message.action==='getProjectBoard') {
           const result={type:'dashboard:action-result',requestId:message.requestId,action:message.action,status:'completed',payload:{projectBoard:projectBoard()}};
@@ -1412,9 +1407,12 @@ try {
       await lock.getByRole('button', { name: 'Release', exact: true }).click();
       await lock.waitFor({ state: 'hidden' });
       await page.locator('textarea[name="codex-message"]').waitFor({ state: 'visible' });
-      assert.ok(await page.evaluate(() => window.__uiActions.some(message => message.action === 'releaseMcpSession') && !window.__uiActions.some(message => message.action === 'resumeCodexSessions' || message.action === 'sendCodexCliSessionMessage')));
+      assert.ok(await page.evaluate(() => !window.__uiActions.some(message => message.action === 'releaseMcpSession') && !window.__uiActions.some(message => message.action === 'resumeCodexSessions' || message.action === 'sendCodexCliSessionMessage')));
       assert.deepEqual(errors, []);
-      results.push({ width, height, checks: 'MCP archive, restore, single-line footer and composer release without sending a turn' });
+      await page.reload();
+      await summary.waitFor({ timeout: 12000 });
+      assert.equal(await lock.getByRole('button', { name: 'Release', exact: true }).count(), 1);
+      results.push({ width, height, checks: 'MCP archive, restore, one-line notice, view-only release and reopen' });
       await context.close(); continue;
     }
     if (process.argv.includes('--session-lists')) {

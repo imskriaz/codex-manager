@@ -178,19 +178,21 @@ async function restart() {
   if (!config?.adminToken || config.mode !== 'node') throw new Error(`Port ${port} is configured for another host. Its configuration was left untouched.`);
   const currentPort = config.port ?? port;
   if (currentPort !== port && await portIsOpen(currentPort)) throw new Error(`The configured host is running on port ${currentPort}. Stop it before changing ports.`);
+  const owner = process.env.CODEX_MANAGER_UPDATE_OWNER;
   const next = candidate ?? root;
   fs.accessSync(path.join(next, 'out', 'node.js'));
   await preflight(next);
   let previous, storageShape;
   if (await portIsOpen(port)) {
     const current = await readHostStatus(port, config.adminToken);
+    if (owner && String(current?.pid) !== owner) throw new Error('Manager update cancelled because the host changed.');
     if (!current) throw new Error(`The running host on port ${port} could not provide a verified rollback build and was left running. Stop it from its own controls before upgrading.`);
     const activeRoot = fs.realpathSync(current.root);
     previous = path.dirname(activeRoot) === buildDir ? activeRoot : stageBuild(activeRoot, false);
     if (previous !== next) await preflight(previous);
     storageShape = readStorageShape(dataDir);
-    await stopHost(port, config.adminToken, current.pid);
-  }
+    await stopHost(port, config.adminToken, current.pid, !!owner);
+  } else if (owner) throw new Error('Manager update cancelled because the host stopped.');
   try {
     await launchBuild(next, configPath, port, config);
   } catch (error) {
@@ -222,11 +224,11 @@ async function readHostStatus(port, token) {
   } catch { /* Older endpoints do not provide an authenticated build identity. */ }
 }
 
-async function stopHost(port, token, pid) {
+async function stopHost(port, token, pid, idleUpdate = false) {
   let response, requestError;
   try {
     response = await fetch(`http://127.0.0.1:${port}/shutdown`, {
-      method: 'POST', headers: { 'X-Codex-Admin': token, 'X-Codex-Shutdown-Reason': 'standalone-restart', ...(pid ? { 'X-Codex-Owner-Pid': String(pid) } : {}) }, signal: AbortSignal.timeout(5_000), redirect: 'error'
+      method: 'POST', headers: { 'X-Codex-Admin': token, 'X-Codex-Shutdown-Reason': 'standalone-restart', ...(idleUpdate ? { 'X-Codex-Idle-Update': '1' } : {}), ...(pid ? { 'X-Codex-Owner-Pid': String(pid) } : {}) }, signal: AbortSignal.timeout(5_000), redirect: 'error'
     });
   } catch (error) {
     requestError = error;
@@ -264,6 +266,7 @@ function buildEnvironment(configuration, port, config, launch) {
   const storage = path.dirname(configuration);
   const env = { ...process.env, CODEX_MANAGER_STORAGE_ROOT: storage, CODEX_MANAGER_PORT: String(port), CODEX_MANAGER_ADMIN_TOKEN: config.adminToken,
     CODEX_MANAGER_PID_FILE: config.pidPath || path.join(storage, 'always-online-relay.pid'), CODEX_MANAGER_BUILD_LAUNCH: launch };
+  delete env.CODEX_MANAGER_UPDATE_OWNER;
   delete env.CODEX_MANAGER_BUILD_PREFLIGHT;
   return env;
 }

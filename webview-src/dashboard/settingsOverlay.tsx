@@ -1,3 +1,4 @@
+import { ManagerUpdates } from './managerUpdates';
 import {CodexModelsSetting} from './codexModelsSetting';
 import {WorkspaceRuntimeDetails, WorkspaceRuntimeSettings} from './workspaceRuntimeSettings';
 import {MobileSectionPicker} from './mobileSectionPicker';
@@ -84,7 +85,7 @@ const WARNING_VALUES = Array.from({ length: 91 }, (_, index) => index);
 const WARNING_SCALE_VALUES = [0, 20, 40, 60, 80, 90];
 const WEEKLY_WARNING_VALUES = WARNING_VALUES;
 const WEEKLY_WARNING_SCALE_VALUES = WARNING_SCALE_VALUES;
-type SettingsTabId = "general" | "system" | "automation" | "data" | "modules" | "dashboard" | "sessions" | "connections" | "desktop" | "sync" | "usage" | "system-log" | "tools" | TeamSettingsSection;
+type SettingsTabId = "updates" | "general" | "system" | "automation" | "data" | "modules" | "dashboard" | "sessions" | "connections" | "desktop" | "sync" | "usage" | "system-log" | "tools" | TeamSettingsSection;
 type SettingsSearchItem = { title: string; text: string; tab: SettingsTabId; element?: HTMLElement };
 const SEARCH_TEAM_OPTIONS: Array<[SettingsTabId, string, string]> = [
   ["users", "Add or edit user", "email display name password sign-in enabled suspend role permissions default prompt workspace folder files browser terminal git github environment"],
@@ -187,6 +188,7 @@ export function SettingsOverlay(props: {
   const webDashboardEnabled = props.settings.webDashboardEnabled === true;
   const canManageTeam = canShowTeamSettings(props.settings, props.office, browser, props.targetDeviceId);
   const allTabs = [...navigationCopy.tabs,
+    { id: "updates" as const, label: "Updates", heading: "Updates", description: "Manager releases and changelog from GitHub." },
     { id: "system" as const, label: "System", heading: "System", description: "Installed runtime versions, executable paths, and updates." },
     { id: "modules" as const, label: "Modules", heading: "Modules", description: "Turn features on or off. Options appear in the related settings sections when their module is enabled." },
     { id: "dashboard" as const, label: "Dashboard", heading: "Web Dashboard", description: "Browser hosting and startup." },
@@ -199,7 +201,7 @@ export function SettingsOverlay(props: {
     { id: "tools" as const, label: "Tools", heading: "Tools", description: "Review data, clean up, and troubleshoot this system." },
     ...TEAM_SETTINGS_SECTIONS.map(section => ({ id: section.id, label: section.title, heading: section.title, description: section.description }))];
   const enabledSections = allTabs.filter(tab => isSettingsSectionEnabled(tab.id, props.settings, canManageTeam));
-  const tabs = (['general', 'modules', 'automation', 'data', 'connections', 'sessions', 'system', 'users', 'tools'] as SettingsTabId[]).flatMap(id => {
+  const tabs = (['general', 'modules', 'automation', 'data', 'connections', 'sessions', 'system', 'updates', 'users', 'tools'] as SettingsTabId[]).flatMap(id => {
     if (!enabledSections.some(tab => settingsGroup(tab.id) === id)) return [];
     const tab = allTabs.find(tab => tab.id === id)!;
     return [{ ...tab, label: id === 'data' ? 'Data & logs' : id === 'sessions' ? 'Workspace' : id === 'users' ? 'User Workspace' : id === 'connections' ? 'Connections' : tab.label }];
@@ -382,6 +384,10 @@ export function SettingsOverlay(props: {
 
         </aside>
         <div class="settings-modal-body">
+          <div class="settings-tab-panel" id="settings-panel-updates" role="tabpanel" aria-labelledby="settings-tab-updates" hidden={panelHidden("updates")}>
+            <SettingsPanelIntro tab={allTabs.find(tab => tab.id === "updates")!} />
+            <ManagerUpdates active={props.open && !panelHidden("updates")} connected={props.connected !== false && props.targetConnected !== false} remote={!!props.targetDeviceId && props.targetDeviceId !== "local"} send={props.sendAction} />
+          </div>
           <div class="settings-tab-panel" id="settings-panel-system" role="tabpanel" aria-labelledby="settings-tab-system" hidden={panelHidden('system')}>
             <SettingsPanelIntro tab={allTabs.find(tab => tab.id === 'system')!} />
             {props.open && !panelHidden('system') ? <div class="settings-layout"><WorkspaceRuntimeDetails settings={props.settings} connected={props.connected !== false && props.targetConnected !== false} targetDeviceId={props.targetDeviceId} sendAction={props.sendAction} /></div> : null}
@@ -1034,6 +1040,7 @@ function SettingsPanelIntro(props: {
 
 function SettingsTabIcon(props: { tab: SettingsTabId }) {
   const paths: Partial<Record<SettingsTabId, string>> = {
+    updates: "M10 2v11m-5-5 5 5 5-5M3 13v4h14v-4",
     modules: "M3 3h5v5H3zM12 3h5v5h-5zM3 12h5v5H3zM12 12h5v5h-5z",
     dashboard: "M2 3h16v11H2zM7 18h6M10 14v4",
     sessions: "M3 3h14v11H8l-5 3zM6 7h8M6 10h5",

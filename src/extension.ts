@@ -1,3 +1,4 @@
+import { registerManagerUpdates } from './services/managerUpdate';
 import { prepareQuotaSummaryPanelForExtensionHostRestart } from "./presentation/dashboard/panel";
 import { waitWithin } from "./utils/concurrency";
 import { registerStorageMaintenance } from './services/storageMaintenance';
@@ -106,6 +107,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   }
   try {
     await workbench.activate();
+    registerManagerUpdates(context);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     workbench.showActivationFailure(error);

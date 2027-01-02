@@ -19,6 +19,7 @@ export async function authorizeApiMessage(token: DashboardApiToken, message: Das
     return message;
   }
   if (message.type !== 'dashboard:action' || !hasApiPermission(token, message.action)) throw new ApiPermissionError('This token does not permit that operation.');
+  if (message.action === 'manageManagerUpdate') throw new ApiPermissionError('Manage updates from dashboard Settings.');
   if (message.action === 'stopManagerHost') throw new ApiPermissionError('Stop the Manager host from dashboard Settings.');
   if (message.action === 'clearCapacityHistory') throw new ApiPermissionError('Clear the capacity log from dashboard Settings.');
   if (message.action === 'coordinateCodexSessions') {

@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/require-await -- Host adapters expose promise APIs over synchronous storage and cleanup. */
+import { registerManagerUpdates } from './services/managerUpdate';
 import { appendFileSync, readFileSync } from "node:fs";
 import * as path from "path";
 import * as vscode from "vscode";
@@ -140,6 +141,7 @@ export async function startNodeHost(): Promise<void> {
       let syncReady = false;
       void sync.start().then(() => { if (!closing) { syncReady = true; dashboard.publishLocalStateChange(); } })
         .catch(error => console.warn("[codexManager] standalone account claims could not initialize:", error));
+      registerManagerUpdates(context);
       registerNodeBackgroundServices(context, repo, dashboard, id =>
         !getCodexManagerConfiguration().get<boolean>("encryptedSyncEnabled", false) || syncReady && sync.canAutomateAccount(id));
       try { observeSavedDesktopRecovery(getCodexHome()); }

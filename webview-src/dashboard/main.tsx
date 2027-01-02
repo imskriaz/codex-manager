@@ -108,12 +108,12 @@ import { DonationDetails } from "./donationDetails";
 import { ModalShell } from "./primitives";
 import { onboardingFailureMessage } from "./onboardingFeedback";
 import { classifyCliSessionListResult } from "./cliSessionListResult";
-import { formatSessionReadError, noticeFromActionResult } from "./actionFeedback";
+import { formatSessionReadError, isQuietWorkspaceFeedback, noticeFromActionResult } from "./actionFeedback";
 import { buildCliSessionPath, cliSessionTargetFromLocation, cliSessionTargetKey, sameCliSessionTarget, type CliSessionTarget } from "./cliSessionRoute";
 import { canRunAccountOnThisPc } from "./accountRunPolicy";
 import { loadUiPreferences, saveUiPreferences, type UiPreferences } from "./preferences";
 import { AutoResumeIcon, formatElapsed, projectDisplayName, type CliSessionFeedback } from "./cliSessionsModal";
-import { interruptedMcpAntigravityModel, isCodexSessionInspectionNotice, isCodexQuotaInterruption, filterCliSessionsBySection, isCodexSessionRunningForDisplay, mergeDashboardPeers, showsCodexSessionAutoResume } from "../../src/domain/codexSessionState";
+import { interruptedMcpAntigravityModel, isCodexSessionInspectionNotice, filterCliSessionsBySection, isCodexSessionRunningForDisplay, mergeDashboardPeers, showsCodexSessionAutoResume } from "../../src/domain/codexSessionState";
 import type { CliSubmissionResult } from "./cliSessionComposerState";
 import { acceptCliLiveState, combineCliLiveMessages, hasCurrentCliLiveHistory, isCliTurnActive, reconcileCliSessionStatus, reconcileCliSessionStatuses } from "./cliSessionLiveState";
 import { dedupeAdjacentCliMessages, prependCliHistory, refreshCliHistory, type CliHistorySnapshot } from "./cliSessionHistory";
@@ -527,7 +527,7 @@ function App() {
   const showNotice = useCallback(
     (next: DashboardLocalNotice, showInfo = false) => {
       if (/\bsession(?: status)? (?:is|was|became) stale\b/i.test(next.message)) return;
-      if (isLegacyAntigravityModelNotice(next.message)) return;
+      if (isLegacyAntigravityModelNotice(next.message) || isQuietWorkspaceFeedback(next.message)) return;
       if (next.level === 'error' || /private app-server process/i.test(next.message)) next = { ...next, message: sessionFailureMessage(next.message, noticeRoute.current === '/tasks' ? 'Task management' : isCliSessionsPath(noticeRoute.current) ? 'Workspace' : 'Dashboard') };
       if (isCodexSessionInspectionNotice(next.message) || /^Quota recovery paused \(\d+ tries?\)\. Review chat\.$/i.test(next.message)) return;
       noticeControllerRef.current?.show(next, showInfo);
@@ -536,9 +536,6 @@ function App() {
     [pushBrowserNotification]
   );
   const showCliSessionFeedback = useCallback((feedback: CliSessionFeedback): void => {
-    // Quota failures belong to the originating conversation. A global toast can
-    // appear over whichever chat is open when a background turn finishes.
-    if (isCodexQuotaInterruption(feedback.message) || isLegacyAntigravityModelNotice(feedback.message) || /model.*(?:capacity|overload)|^Reconnecting(?:\.\.\.)?\s+\d+\/\d+$/i.test(feedback.message)) return;
     showNotice(feedback);
   }, [showNotice]);
   const lastTerminalNoticeAtRef = useRef<number>();
@@ -1728,7 +1725,6 @@ function App() {
         [
           "openNewCodexWebview",
           "resumeCodexSessions",
-          "releaseMcpSession",
           "setCodexSessionGoalStatus",
           "setCodexSessionAutoResume",
           "setCodexSessionQueue",
@@ -1761,6 +1757,17 @@ function App() {
           void writeCliSessionListCache({ sessions, composerConfig: cliComposerConfig }, selectedPeer?.local ? undefined : selectedPeer?.id);
         }
         if (message.status === "completed" && !message.payload?.cliSessions && target) {
+          // An archive acknowledgement may omit the list. Update the cached
+          // catalogue too, otherwise an old archive flag blocks history on reopen.
+          if (["archiveCodexCliSession", "unarchiveCodexCliSession", "deleteCodexCliSession"].includes(message.action)) {
+            const cached = peekCliSessionListCache(target.deviceId);
+            if (cached) {
+              const sessions = message.action === "deleteCodexCliSession"
+                ? cached.sessions.filter(row => !sameCliSessionTarget(row, target))
+                : cached.sessions.map(row => sameCliSessionTarget(row, target) ? { ...row, archived: message.action === "archiveCodexCliSession" } : row);
+              void writeCliSessionListCache({ ...cached, sessions }, target.deviceId);
+            }
+          }
           setCliSessions((current) => {
             if (message.action === "deleteCodexCliSession") return current.filter((session) => !sameCliSessionTarget(session, target));
             if (message.action === "archiveCodexCliSession" || message.action === "unarchiveCodexCliSession")
@@ -1769,7 +1776,7 @@ function App() {
             return updated ? [mergeConfirmedCliSession(updated, current.find(session => sameCliSessionTarget(session, updated)), message.action), ...current.filter((session) => !sameCliSessionTarget(session, updated))] : current;
           });
         }
-        if (applyToCurrentChat && message.status === "completed" && ["releaseMcpSession", "renameCodexCliSession", "moveCodexCliSession", "setCodexSessionGoalStatus", "setCodexSessionAutoResume", "setCodexSessionQueue"].includes(message.action) && message.payload?.cliSession)
+        if (applyToCurrentChat && message.status === "completed" && ["renameCodexCliSession", "moveCodexCliSession", "setCodexSessionGoalStatus", "setCodexSessionAutoResume", "setCodexSessionQueue"].includes(message.action) && message.payload?.cliSession)
           setSelectedCliSession(reconcileCliSessionStatus(mergeConfirmedCliSession(message.payload.cliSession, selectedCliSession, message.action), cliLiveStatesRef.current));
         if (
           isWorkspaceHost &&
@@ -3389,7 +3396,6 @@ function App() {
               goalUpdating={isActionPending("setCodexSessionGoalStatus")}
               onGoalStatus={(status) => selectedCliSession && requestSessionAction("setCodexSessionGoalStatus", selectedCliSession, { goalStatus: status, ...(status === 'clear' ? { confirmed: true } : {}) })}
               onResume={(session) => requestSessionAction("resumeCodexSessions", session)}
-              onReleaseMcp={snapshot.office?.role === 'user' ? undefined : (session) => { requestSessionAction('releaseMcpSession', session); }}
               onAutoResume={(session, enabled) => requestSessionAction("setCodexSessionAutoResume", session, { autoResumeEnabled: enabled })}
               onQueue={(session, enabled, priority) => requestSessionAction("setCodexSessionQueue", session, { queueEnabled: enabled, sessionQueuePriority: priority ?? 3 })}
               error={cliSessionsError}

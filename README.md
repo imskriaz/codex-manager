@@ -25,6 +25,10 @@ Open [the local dashboard](http://127.0.0.1:39875). To update, install the new p
 
 Requires VS Code 1.106 or newer. Install from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=imskriaz.codex-manager), or download the `.vsix` and run `code --install-extension ./codex-manager-<version>.vsix --force`. Open the Codex Manager dashboard. **Always Active** can hand off to the standalone Node.js host when VS Code closes.
 
+### Manager updates
+
+Open **Settings → Updates** to see the installed version and the latest stable GitHub release notes. Check manually or enable **Automatic updates** separately for each host. With automatic updates enabled, Manager checks every six hours when idle and verifies the package against GitHub’s SHA-256 digest. Standalone stages the new build with Node.js, npm and tar, then restarts on the same port. VS Code installs the VSIX and activates it when you reload the window.
+
 <details>
 <summary>Run from source</summary>
 

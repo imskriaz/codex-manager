@@ -1,3 +1,4 @@
+import { manageManagerUpdate } from '../../services/managerUpdate';
 import { checkSystemStartup } from '../../services/systemStartupCheck';
 import { clearModelCapacityTags } from '../../services/modelCapacitySwitch';
 import { ClaudeTurnCancelledError } from '../../services/claudeSessions';
@@ -251,8 +252,7 @@ export function executeDashboardActionMessage(
       catch { warn('The session action completed, but its user attribution could not be saved.'); }
     }
     if (result.payload?.cliSession) {
-      const releasedForView = result.payload.cliSession.mcpReleased === true;
-      result.payload.cliSession = { ...withSessionInitiator(result.payload.cliSession), ...(releasedForView ? { mcpReleased: true } : {}) };
+      result.payload.cliSession = withSessionInitiator(result.payload.cliSession);
     }
     if (result.payload?.cliSessions) result.payload.cliSessions = result.payload.cliSessions.map(withSessionInitiator);
     if (audit) {
@@ -530,6 +530,12 @@ async function runDashboardAction(
       await new AlwaysOnlineServer(ctx.context).enableWindowsStartup();
       ctx.schedulePublishState();
       return { notice: { level: 'info', message: 'Start with Windows sign-in was registered and verified.' } };
+    case 'manageManagerUpdate': {
+      if ((ctx.hostKind === 'browser' && !ctx.localMasterAccess && !ctx.authenticatedMasterAccess) ||
+        (payload?.targetDeviceId && payload.targetDeviceId !== 'local')) throw new Error('Open the local dashboard as master to manage updates.');
+      if (!payload?.managerUpdateRequest) throw new Error('Choose an update action.');
+      return { managerUpdate: await manageManagerUpdate(ctx.context, payload.managerUpdateRequest) };
+    }
     case 'restartManagerHost':
       await restartManagerHost(ctx.context);
       return { notice: { level: 'info', message: 'Manager host restart started. Reconnect when the dashboard returns.' } };
@@ -1256,14 +1262,6 @@ async function runDashboardAction(
       return handleOpenNewCodexWebview();
     case "resumeCodexSessions":
       return handleResumeCodexSessions(ctx.context, payload?.sessionId);
-    case "releaseMcpSession": {
-      ensureCliIntegrationEnabled();
-      if (!payload?.sessionId) throw new Error('Choose an MCP session first.');
-      const session = await ensureCliSessionIsActive(payload.sessionId, true);
-      if (session.status !== 'idle' || session.locked || session.writerLocked)
-        throw new Error('Wait for the active turn to finish before releasing the session.');
-      return { cliSession: { ...withSessionInitiator(session), mcpReleased: true }, notice: { level: 'info', message: 'Session released for this view. Reopening it will show the MCP notice again.' } };
-    }
     case "startCodexCliSession":
       return handleStartCodexCliSession(payload);
     case "listCodexCliSessions":
