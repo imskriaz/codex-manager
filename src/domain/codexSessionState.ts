@@ -1,3 +1,4 @@
+import { isAntigravityModel, isCodexSessionProvider, normalizeWorkspaceModel } from './dashboard/workspaceSessionProviders';
 import type { DashboardCliSessionSummary, DashboardCodexSessionLiveState, DashboardCodexSessionGoal, DashboardPeerView } from "./dashboard/types";
 import { readSubAgentMetadata } from "./sessionSource";
 
@@ -89,6 +90,12 @@ export function canResumeCodexSession(session: DashboardCliSessionSummary | unde
 export function isMcpSession(session: Pick<DashboardCliSessionSummary, "startedBy">): boolean {
   const actor = session.startedBy;
   return actor?.id === 'local-mcp' || actor?.mcp === true;
+}
+
+/** Older MCP requests could save a native Gemini slug on a rejected Codex thread. */
+export function interruptedMcpAntigravityModel(session: DashboardCliSessionSummary): string | undefined {
+  return session.interrupted && isCodexSessionProvider(session.provider) && isMcpSession(session) && isAntigravityModel(session.model)
+    ? normalizeWorkspaceModel(session.model) : undefined;
 }
 
 export function canConfigureCodexSessionAutoResume(session: Pick<DashboardCliSessionSummary, "provider" | "archived" | "subAgent" | "parentSessionId">): boolean {

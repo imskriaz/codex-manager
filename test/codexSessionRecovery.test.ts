@@ -363,3 +363,19 @@ describe("post-load session recovery", () => {
   });
 
 });
+
+it('holds a misrouted MCP Gemini session without replaying work or exporting its history', async () => {
+  mocks.summary.mockResolvedValue({ id: 'session', title: 'Pending task', model: 'gemini-helium', startedBy: { id: 'local-mcp' },
+    status: 'idle', interrupted: true, goal: null, projectPath: 'project' });
+  await expect(resumeCodexSessionWork('session', undefined, 'automatic', 'private')).rejects.toMatchObject({ reason: 'provider-mismatch' });
+  expect(mocks.send).not.toHaveBeenCalled();
+  expect(mocks.goal).not.toHaveBeenCalled();
+  expect(resumeDesktopConversation).not.toHaveBeenCalled();
+});
+
+it('routes an explicit Resume of a misrouted MCP Gemini session through Antigravity', async () => {
+  mocks.summary.mockResolvedValue({ id: 'session', title: 'Pending task', model: 'gemini-helium', provider: undefined,
+    startedBy: { id: 'local-mcp' }, status: 'idle', interrupted: true, goal: null, projectPath: 'project' });
+  await expect(resumeCodexSessionWork('session', undefined, 'user', 'private')).resolves.toBe('continued');
+  expect(mocks.send).toHaveBeenCalledWith(expect.objectContaining({ model: 'antigravity/gemini-helium', interruptedOnly: true }));
+});

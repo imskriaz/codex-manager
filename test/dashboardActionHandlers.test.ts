@@ -1110,6 +1110,15 @@ describe("executeDashboardActionMessage", () => {
     expect(steerCodexCliSessionTurnMock).toHaveBeenCalledWith(expect.objectContaining({sessionId, expectedTurnId: 'turn-1'}));
     expect(sendCodexCliSessionMessageMock).not.toHaveBeenCalled();
   });
+  it('hands an interrupted legacy Gemini session to Antigravity on an explicit model-less MCP follow-up', async () => {
+    vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({ get: (key: string, fallback?: unknown) => key === 'cliIntegrationEnabled' ? true : fallback } as unknown as vscode.WorkspaceConfiguration);
+    const sessionId = '11111111-1111-4111-8111-111111111111';
+    const session = { id: sessionId, title: 'Legacy', model: 'gemini-helium', status: 'idle', interrupted: true, startedBy: {id: 'local-mcp', name: 'MCP'} };
+    readCodexCliSessionSummaryMock.mockResolvedValueOnce(session).mockResolvedValueOnce({ ...session, provider: 'antigravity', model: 'antigravity/gemini-helium', status: 'running', interrupted: false });
+    const result = await executeDashboardActionMessage(createContext(), { type: 'dashboard:action', action: 'sendCodexCliSessionMessage', requestId: 'legacy-gemini', payload: { sessionId, text: 'Continue' } });
+    expect(sendCodexCliSessionMessageMock).toHaveBeenCalledWith(expect.objectContaining({ sessionId, model: 'antigravity/gemini-helium' }));
+    expect(result.payload?.cliSession).toMatchObject({id: sessionId, provider: 'antigravity', status: 'running', interrupted: false});
+  });
   it("routes a send from a truly running session to steer", async () => {
     vi.mocked(vscode.workspace.getConfiguration).mockReturnValueOnce({
       get: (key: string, fallback?: unknown) => (key === "cliIntegrationEnabled" ? true : fallback)

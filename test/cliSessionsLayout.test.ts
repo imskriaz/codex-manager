@@ -1137,14 +1137,13 @@ describe("sessions sidebar layout", () => {
   });
   it("keeps project navigation compact, populated, and collapsed with running counts", () => {
     const source = readFileSync("webview-src/dashboard/cliSessionsModal.tsx", "utf8");
-    expect(source).not.toContain("}).filter(({ sessions }) => sessions.length > 0);");
+    expect(source).toContain("}).filter(group => group.sessions.length > 0);");
     expect(source).toContain("const projectCollapsed = collapsedGroups[groupId] ?? true;");
     expect(source).toContain('runningSessions ? "cli-project-running"');
     expect(source).toContain('class="cli-compact-session-list"');
     expect(source).toContain('sessionView: parsed.sessionView === "projects" ? "projects" : "compact"');
     expect(source).not.toContain("PCs · Projects");
-    expect(source).toContain('class="cli-project-empty" role="status"');
-    expect(source).toContain("No sessions yet");
+    expect(source).toContain("for (const session of visibleSessions)");
     expect(source).toContain("draggable={canDrag}");
     expect(source).not.toContain("cli-session-drag");
   });
@@ -1195,9 +1194,10 @@ describe('session image gallery', () => {
   });
 });
 
-it('shows empty projects and keeps creation in the existing project picker', () => {
+it('hides empty projects and keeps creation in the existing project picker', () => {
   const source = readFileSync('webview-src/dashboard/cliSessionsModal.tsx', 'utf8');
   expect(source).toContain("const projectGroups = pcProjects.map((project) => {");
+  expect(source).toContain(".filter(group => group.sessions.length > 0)");
   expect(source).not.toContain('class="cli-create-project"');
   expect(source).toContain('onAdd={() => setCreateProject(true)}');
   expect(source).not.toContain('New chat in ${project.label}');

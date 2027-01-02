@@ -113,7 +113,7 @@ import { buildCliSessionPath, cliSessionTargetFromLocation, cliSessionTargetKey,
 import { canRunAccountOnThisPc } from "./accountRunPolicy";
 import { loadUiPreferences, saveUiPreferences, type UiPreferences } from "./preferences";
 import { AutoResumeIcon, formatElapsed, projectDisplayName, type CliSessionFeedback } from "./cliSessionsModal";
-import { isCodexSessionInspectionNotice, isCodexQuotaInterruption, filterCliSessionsBySection, isCodexSessionRunningForDisplay, mergeDashboardPeers, showsCodexSessionAutoResume } from "../../src/domain/codexSessionState";
+import { interruptedMcpAntigravityModel, isCodexSessionInspectionNotice, isCodexQuotaInterruption, filterCliSessionsBySection, isCodexSessionRunningForDisplay, mergeDashboardPeers, showsCodexSessionAutoResume } from "../../src/domain/codexSessionState";
 import type { CliSubmissionResult } from "./cliSessionComposerState";
 import { acceptCliLiveState, combineCliLiveMessages, hasCurrentCliLiveHistory, isCliTurnActive, reconcileCliSessionStatus, reconcileCliSessionStatuses } from "./cliSessionLiveState";
 import { dedupeAdjacentCliMessages, prependCliHistory, refreshCliHistory, type CliHistorySnapshot } from "./cliSessionHistory";
@@ -522,9 +522,12 @@ function App() {
     return () => window.clearInterval(timer);
   }, []);
   const noticeRoute = useRef(browserPath); noticeRoute.current = browserPath;
+  const isLegacyAntigravityModelNotice = (message: string) =>
+    /The ['\"][^'\"]+['\"] model is not supported when using Codex with a ChatGPT account/i.test(message);
   const showNotice = useCallback(
     (next: DashboardLocalNotice, showInfo = false) => {
       if (/\bsession(?: status)? (?:is|was|became) stale\b/i.test(next.message)) return;
+      if (isLegacyAntigravityModelNotice(next.message)) return;
       if (next.level === 'error' || /private app-server process/i.test(next.message)) next = { ...next, message: sessionFailureMessage(next.message, noticeRoute.current === '/tasks' ? 'Task management' : isCliSessionsPath(noticeRoute.current) ? 'Workspace' : 'Dashboard') };
       if (isCodexSessionInspectionNotice(next.message) || /^Quota recovery paused \(\d+ tries?\)\. Review chat\.$/i.test(next.message)) return;
       noticeControllerRef.current?.show(next, showInfo);
@@ -535,7 +538,7 @@ function App() {
   const showCliSessionFeedback = useCallback((feedback: CliSessionFeedback): void => {
     // Quota failures belong to the originating conversation. A global toast can
     // appear over whichever chat is open when a background turn finishes.
-    if (isCodexQuotaInterruption(feedback.message) || /model.*(?:capacity|overload)|^Reconnecting(?:\.\.\.)?\s+\d+\/\d+$/i.test(feedback.message)) return;
+    if (isCodexQuotaInterruption(feedback.message) || isLegacyAntigravityModelNotice(feedback.message) || /model.*(?:capacity|overload)|^Reconnecting(?:\.\.\.)?\s+\d+\/\d+$/i.test(feedback.message)) return;
     showNotice(feedback);
   }, [showNotice]);
   const lastTerminalNoticeAtRef = useRef<number>();
@@ -2152,8 +2155,10 @@ function App() {
   const displayedAccounts =
     selectedPeer && !selectedPeer.local ? (snapshot.peerAccounts?.[selectedPeer.id] ?? []) : snapshot.accounts;
   const overviewAccount = resolveOverviewAccount(displayedAccounts);
+  const selectedLane = selectedCliSession && interruptedMcpAntigravityModel(selectedCliSession)
+    ? 'antigravity' : selectedCliSession?.provider ?? 'codex';
   const laneAccount = selectedCliSession
-    ? displayedAccounts.find(account => (account.provider ?? 'codex') === (selectedCliSession.provider ?? 'codex') && account.isActive)
+    ? displayedAccounts.find(account => (account.provider ?? 'codex') === selectedLane && account.isActive)
     : overviewAccount;
   const workspaceAccount = laneAccount?.provider === 'antigravity'
     ? { ...laneAccount, metrics: laneAccount.metrics.filter(metric => matchesQuotaScope(metric, selectedCliSession?.model)) }

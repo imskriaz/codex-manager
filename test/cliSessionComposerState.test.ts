@@ -114,3 +114,11 @@ it('defaults browser sessions to Full despite a restrictive host default and per
   expect(normalizeCliComposerDraft(draft)).toEqual(draft);
   expect(resolveCliComposerSettings(draft, config, undefined, 'danger-full-access').sandboxMode).toBe('workspace-write');
 });
+
+it('resolves legacy Gemini sessions before considering a Codex default', () => {
+  const model = 'antigravity/gemini-helium';
+  const session = { model: 'gemini-helium' };
+  const models = ['gpt-test', model].map(id => ({ id, label: id, reasoningEfforts: ['medium'] }));
+  expect(resolveCliComposerSettings(undefined, { models, defaultModel: 'gpt-test', defaultSandboxMode: 'workspace-write' }, session).model).toBe(model);
+  expect(cliDraftChangesActiveTurnSettings({ text: 'Continue', attachments: [], model }, session)).toBe(false);
+});

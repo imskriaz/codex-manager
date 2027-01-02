@@ -116,7 +116,7 @@ describe("saved account card presentation", () => {
     expect(source).not.toContain("saved-quota-more");
     expect(source).not.toContain("saved-quota-hover");
     expect(cardView).toContain("cardMetrics.map");
-    expect(source).toContain(`["hourly", "weekly", "five_hour", "seven_day"].includes(metric.key)`);
+    expect(source).toContain("const cardMetrics = visibleMetrics;");
     expect(styles).toMatch(/\.saved-identity-line h3\s*{[^}]*flex-wrap:\s*nowrap/s);
     expect(styles).toMatch(/\.saved-identity-line h3\s*{[^}]*overflow:\s*hidden/s);
   });

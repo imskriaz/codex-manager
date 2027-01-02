@@ -27,7 +27,6 @@ import { ApiAccountCard } from "./apiAccountCard";
 import { MetricRow, renderHealthPill } from "./accountMetricPrimitives";
 import { canRunAccountOnThisPc } from "./accountRunPolicy";
 import { dashboardLastUsedAt, isDashboardMainQuotaExhausted, isDashboardAccountOutOfQuota } from "./accountSorting";
-import { antigravityPool } from '../../src/domain/antigravityQuota';
 import { useAccountIssueTooltip } from "./accountIssueTooltip";
 
 export function resolvePrimaryAccountControl(
@@ -350,13 +349,9 @@ export function SavedAccountCard(props: {
     };
     return priority(left.key) - priority(right.key);
   });
-  // Keep every card compact and reveal the remaining capacity on hover.
-  const windows = visibleMetrics.filter(metric => ["hourly", "weekly", "five_hour", "seven_day"].includes(metric.key));
-  const primary = windows.length ? windows : visibleMetrics;
-  // Bucket IDs differ between short and weekly windows in the same pool.
-  const group = (scope?: string) => antigravityPool(scope) ?? scope;
-  const firstGroup = group(primary[0]?.scope);
-  const cardMetrics = primary.filter(metric => group(metric.scope) === firstGroup).slice(0, 2);
+  // Keep the card generic across providers. The compact grid lays out all
+  // returned quota windows, while the tooltip repeats them for touch users.
+  const cardMetrics = visibleMetrics;
   const issues = useAccountIssueTooltip({
     email: emailDisplay, history: props.issueHistory,
     available: Boolean(props.issueHistoryAvailable), status: account.healthLabel,

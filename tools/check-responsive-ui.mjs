@@ -1239,7 +1239,7 @@ try {
         const heights = await rows.evaluateAll(items => items.map(item => item.getBoundingClientRect().height));
         assert.ok(heights.length > 1 && Math.max(...heights) - Math.min(...heights) <= 1, JSON.stringify(heights));
         const compactMetrics = row.locator(mode === 'list' ? '.saved-table-metrics .metric-label' : '.saved-progress .metric-label');
-        assert.deepEqual((await compactMetrics.allTextContents()).sort(), ['Gemini 5h', 'Gemini Weekly']);
+        assert.deepEqual((await compactMetrics.allTextContents()).sort(), ['Claude/GPT 5h', 'Claude/GPT Weekly', 'Gemini 5h', 'Gemini Weekly']);
         const target = row.locator(mode === 'list' ? '.saved-table-metrics' : '.saved-progress');
         if (width <= 760) await target.tap(); else await target.hover();
         const popover = page.locator('[role="tooltip"].capacity-graph-detail');

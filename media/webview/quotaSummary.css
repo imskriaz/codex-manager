@@ -2509,6 +2509,14 @@ html[data-theme="auto"] body.vscode-light .tag-pill.muted {
   min-height: 0;
   overflow: visible;
 }
+.saved-card-front .saved-progress {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 8px;
+  row-gap: 4px;
+}
+.saved-card-front .saved-progress .row {
+  min-width: 0;
+}
 .saved-credits-line {
   color: var(--text-secondary);
   font-size: calc(12px * var(--dashboard-text-scale, 1));

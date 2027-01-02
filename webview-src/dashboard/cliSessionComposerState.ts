@@ -1,3 +1,4 @@
+import { normalizeWorkspaceModel } from "../../src/domain/dashboard/workspaceSessionProviders";
 import type { DashboardCliComposerConfig, DashboardCliSandboxMode, DashboardCliSessionSummary, DashboardCliSessionMessage, DashboardCodexSessionLiveState } from "../../src/domain/dashboard/types";
 import { chatAttachmentPreviews, validateChatAttachments, type ChatAttachment } from "../../src/domain/chatAttachments";
 
@@ -60,7 +61,7 @@ export function normalizeCliComposerDraft(value: unknown): CliComposerDraft | un
 }
 
 export function resolveCliComposerSettings(draft: CliComposerDraft | undefined, config: DashboardCliComposerConfig | undefined, session?: Pick<DashboardCliSessionSummary, "model" | "reasoningEffort" | "sandboxMode">, defaultSandboxMode?: DashboardCliSandboxMode) {
-  const preferredModel = draft?.model ?? session?.model;
+  const preferredModel = normalizeWorkspaceModel(draft?.model ?? session?.model);
   const preferredEffort = draft?.reasoningEffort ?? session?.reasoningEffort;
   const model = config?.models.find((option) => option.id === preferredModel)
     ?? config?.models.find((option) => option.id === config.defaultModel) ?? config?.models[0];
@@ -75,7 +76,7 @@ export function resolveCliComposerSettings(draft: CliComposerDraft | undefined, 
 /** A queued message keeps the model settings captured when the current turn began. */
 export function cliDraftChangesActiveTurnSettings(draft: CliComposerDraft, session?: Pick<DashboardCliSessionSummary, "model" | "reasoningEffort">): boolean {
   if (!session) return false;
-  return (draft.model !== undefined && !!session.model && draft.model !== session.model)
+  return (draft.model !== undefined && !!session.model && normalizeWorkspaceModel(draft.model) !== normalizeWorkspaceModel(session.model))
     || (draft.reasoningEffort !== undefined && !!session.reasoningEffort && draft.reasoningEffort !== session.reasoningEffort);
 }
 

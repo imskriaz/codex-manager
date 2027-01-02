@@ -116,7 +116,7 @@ type BrowserWorkspacePage = { id: string; url: string; title: string; revision: 
 type WorkspaceProjectState = { tabs: WorkspaceTab[]; active: WorkspaceTab; activeAgentId?: string; activeAgentNonce?: number; draft?: string; browserPages?: BrowserWorkspacePage[]; browserClosePageId?: string; browserPreviewPath?: string; browserUrl?: string; browserDownloadUrl?: string; browserActionNonce?: number; browserOpenNonce?: number; fileNotice?: DashboardNotice; fileDrafts?: Record<string, WorkspaceFileDraft>; commitDraft?: string; workspaceGitPending?: boolean; workspaceGitNotice?: string; gitPending?: { requestId: string; kind: 'commit' | 'push' }; gitNotice?: DashboardNotice };
 const emptyWorkspaceProject = (): WorkspaceProjectState => ({ tabs: ['env'], active: 'env' });
 export type CliSessionSection = CliSessionListView;
-import { isCodexQuotaInterruption, canConfigureCodexSessionAutoResume, canResumeCodexSession, filterCliSessionsBySection, filterCliSessionsByView, isCodexSessionInspectionNotice, isCodexCapacityInterruption, isCodexSessionRunning, isCodexSessionRunningForDisplay, isMcpSession, codexGoalActivityLabel, normalizeCodexGoalStatus, normalizeCodexSessionGoal, stabilizeCliSessionOrder, type CliSessionListView } from "../../src/domain/codexSessionState";
+import { isCodexQuotaInterruption, canConfigureCodexSessionAutoResume, canResumeCodexSession, filterCliSessionsByView, isCodexSessionInspectionNotice, isCodexCapacityInterruption, isCodexSessionRunning, isCodexSessionRunningForDisplay, isMcpSession, codexGoalActivityLabel, normalizeCodexGoalStatus, normalizeCodexSessionGoal, stabilizeCliSessionOrder, type CliSessionListView } from "../../src/domain/codexSessionState";
 export { filterCliSessionsBySection, filterCliSessionsByView, countPeerSessions } from "../../src/domain/codexSessionState";
 
 const CLI_DUPLICATE_SUBMISSION_WINDOW_MS = 15_000;
@@ -1286,7 +1286,9 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
         allSessions: []
       });
     }
-    for (const session of [...filterCliSessionsBySection(orderedSessions, "active"), ...filterCliSessionsBySection(orderedSessions, "archived")]) {
+    // Folder view must use the same filtered source as compact view. Building
+    // groups from active and archived sessions reintroduced hidden sessions.
+    for (const session of visibleSessions) {
       const id = session.deviceId ?? localPeer?.id ?? "local";
       const existing = groups.get(id);
       if (existing) {
@@ -1934,7 +1936,7 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                   return matches;
                 });
                 return { project, sessions };
-               });
+               }).filter(group => group.sessions.length > 0);
               const unassigned = pc.sessions.filter((session) => !assigned.has(session.id));
                if (unassigned.length > 0) projectGroups.push({ project: { id: `${pc.id}:recents`, label: "My Workspace", path: "" }, sessions: unassigned });
                return <section class="cli-pc-group" key={pc.id}>

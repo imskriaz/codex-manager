@@ -2,7 +2,7 @@ import { checkSystemStartup } from '../../services/systemStartupCheck';
 import { clearModelCapacityTags } from '../../services/modelCapacitySwitch';
 import { ClaudeTurnCancelledError } from '../../services/claudeSessions';
 import { CodexAccountQuotaRejectedError } from '../../services/codexAppServerRpc';
-import { normalizeWorkspaceModel, providerForWorkspaceModel } from '../../domain/dashboard/workspaceSessionProviders';
+import { normalizeWorkspaceModel, providerForWorkspaceModel, workspaceSessionProviderLabels } from '../../domain/dashboard/workspaceSessionProviders';
 import { saveCodexFallbackCatalog } from '../../services/codexFallbackCatalog';
 import { loadCodexModels, testCodexModel } from '../../services/codexSessionResume';
 import { apiAccountValidation, clearApiAccountSelection, importCurrentApiAccounts, isApiAccountId, listApiAccounts, removeApiAccount, selectApiAccount, setApiAccountEnabled, setApiAccountQueuePriority, refreshApiAccounts, saveValidatedApiAccount } from '../../services/apiAccounts';
@@ -162,7 +162,7 @@ import { runWithPersistentOperation } from "../../utils/persistentLog";
 import { DailyUsageUnavailableError } from "../../domain/dailyUsage";
 import { markOnboardingCompleted } from "../../services/onboarding";
 import { cancelCodexSessionAutoResume, withCodexSessionRecovery } from "../../services/codexSessionAutoResume";
-import { filterCliSessionsBySection, isCodexQuotaInterruption } from "../../domain/codexSessionState";
+import { filterCliSessionsBySection, interruptedMcpAntigravityModel, isCodexQuotaInterruption } from "../../domain/codexSessionState";
 import {
   clearTokenAutomationError,
   markTokenAutomationRefreshFailure,
@@ -2459,11 +2459,14 @@ async function handleSendCodexCliSessionMessage(payload: DashboardActionPayload 
     await canonicalProjectPath(payload.projectPath) !== await canonicalProjectPath(currentSession.projectPath)
   ) throw new Error("This session belongs to a different project. Open it from that project’s workspace.");
   const sessionProjectPath = currentSession.projectPath ?? payload.projectPath;
+  const model = payload.model || (currentSession.interrupted ? interruptedMcpAntigravityModel(withSessionInitiator(currentSession)) : undefined);
+  const destination = model ? providerForWorkspaceModel(model) : currentSession.provider ?? 'codex';
+  const switching = destination !== (currentSession.provider ?? 'codex');
   const outcome = await sendCodexCliSessionMessage({
     sessionId: payload.sessionId,
     text: payload.text ?? "",
     attachments: payload.attachments,
-    model: payload.model,
+    model,
     reasoningEffort: payload.reasoningEffort,
     sandboxMode: payload.sandboxMode,
     projectPath: sessionProjectPath,
@@ -2475,7 +2478,8 @@ async function handleSendCodexCliSessionMessage(payload: DashboardActionPayload 
     notice: { level: 'info' as const, message: 'Follow-up sent to the active Codex turn.' }
   };
   let cliSessionMessages;
-  let notice: DashboardNotice = { level: "info", message: currentSession.provider === "claude" ? "Claude completed the turn." : "Codex completed the turn." };
+  const label = workspaceSessionProviderLabels[destination];
+  let notice: DashboardNotice = { level: "info", message: switching ? label + " accepted the handoff." : label + " completed the turn." };
   try {
     cliSessionMessages = await waitWithin(readCodexCliSessionMessages(payload.sessionId), 500, "Conversation history is still loading");
   } catch (error) {
@@ -2487,7 +2491,7 @@ async function handleSendCodexCliSessionMessage(payload: DashboardActionPayload 
     status: "idle" as const,
     locked: false,
     canStop: false,
-    ...(currentSession.provider === "claude" ? { ...await readCodexCliSessionSummary(payload.sessionId) } : {}),
+    ...(switching || destination !== 'codex' ? await readCodexCliSessionSummary(payload.sessionId) : {}),
     ...(sessionProjectPath?.trim() ? { projectPath: sessionProjectPath.trim() } : {})
   };
   return {

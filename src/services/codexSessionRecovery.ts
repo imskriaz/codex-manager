@@ -8,7 +8,8 @@ import { clearCodexSessionManualStop, readCodexSessionPreferences } from "./code
 import { assertRuntimeModuleEnabled } from '../infrastructure/config/extensionSettings';
 import { readNativeCodexSessionRunning } from './codexNativeSessionStatus';
 import { reconcileDesktopRecoveryDispatch, resumeDesktopConversation } from './codexDesktopRecovery';
-import { CODEX_GOAL_CONTINUE_PROMPT } from '../domain/codexSessionState';
+import { withSessionInitiator } from "./officeAudit";
+import { CODEX_GOAL_CONTINUE_PROMPT, interruptedMcpAntigravityModel } from '../domain/codexSessionState';
 import { pendingCodexAppRestart } from '../utils/codexApp';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { DashboardCliSessionSummary } from '../domain/dashboard/types';
@@ -23,8 +24,10 @@ export const ORIGINAL_RUNTIME_GRACE_MS = 5_000;
 export const RECOVERY_SESSION_INSPECTION_MS = 20_000;
 
 export class CodexRecoveryHeldError extends Error {
-  constructor(readonly reason: "original-runtime-required" | "dedicated-quota-recovery-pending") {
-    super(reason === "original-runtime-required"
+  constructor(readonly reason: "original-runtime-required" | "dedicated-quota-recovery-pending" | "provider-mismatch") {
+    super(reason === "provider-mismatch"
+      ? "This MCP conversation has an Antigravity model saved on a Codex thread. Send a follow-up from its original client to continue in Antigravity."
+      : reason === "original-runtime-required"
       ? "Resume this quota-interrupted conversation in its original runtime. Saved work was retained."
       : "Standalone quota recovery is still pending for this conversation.");
     this.name = "CodexRecoveryHeldError";
@@ -164,6 +167,9 @@ function resumeCodexSessionWorkInternal(sessionId: string, signal: AbortSignal |
       return "running" as const;
     }
     if (session.status === "unknown") throw new Error("Running state could not be verified. Recovery was kept; refresh before retrying.");
+    // A provider handoff transfers conversation context. Wait for a new explicit message.
+    if (origin !== "user" && session.interrupted && interruptedMcpAntigravityModel(withSessionInitiator(session)))
+      throw new CodexRecoveryHeldError("provider-mismatch");
     const stopped = origin !== 'user' ? await readManuallyStoppedCodexSessionIds(home, [sessionId], controller.signal) : [];
     if (origin === "user") clearCodexSessionManualStop(home, sessionId);
     else if (readCodexSessionPreferences(home, [sessionId]).get(sessionId)?.manualStop ||
@@ -279,9 +285,11 @@ function resumeCodexSessionWorkInternal(sessionId: string, signal: AbortSignal |
     };
     const startContinuation = async (current: DashboardCliSessionSummary, preferPrivate: boolean) => {
       if (verifyQuota && !await verifyQuota()) throw new Error("Quota is no longer verified. Recovery was retained.");
+      const legacyAntigravityModel = interruptedMcpAntigravityModel(withSessionInitiator(current));
       const turn = sendCodexCliSessionMessage({
         sessionId, text: "Continue if not completed", projectPath: current.projectPath,
         signal: controller.signal, onStarted: accepted, clearManualStop: origin === "user", interruptedOnly: true,
+        ...(legacyAntigravityModel ? { model: legacyAntigravityModel } : {}),
         ...(preferPrivate ? { preferPrivate: true } : originalNative ? { nativeOnly: true } : {})
       });
       void turn.catch(error => {
