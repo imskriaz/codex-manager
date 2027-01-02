@@ -1,4 +1,10 @@
 # Changelog
+## 5.0.10
+- Keep the Codex Manager wordmark and CM badge aligned to the left of the workspace sidebar on mobile and desktop.
+- Show the MCP client, model, reasoning and permissions on managed conversations. Release an idle session to open its composer without sending a message, or Stop a running turn.
+- Refresh the active Claude or Antigravity login on the one-minute current-account cadence instead of the all-account interval.
+- Retry a failed current-account refresh after a doubled delay and keep the failure out of the workspace toast stream.
+
 ## 5.0.9
 - Route native Gemini names such as gemini-helium to Antigravity. Keep delegated quota errors limited to shared availability.
 - Keep account cards and list rows aligned. Hover or focus a card, or tap the quota bars, to see all limits and reset times. Active accounts keep their blue border when quota runs out.
@@ -15,10 +21,6 @@
 - Label approval reminders separately from questions. Return delegated requests to the originating MCP client and show them inside the matching session.
 - Keep Antigravity turn failures in the affected session, the MCP result, and System Log. Hide stale-session toasts.
 - Separate Windows sign-in startup, boot startup, and the Always Active handoff. With boot startup off, Manager no longer calls Task Scheduler during background preparation.
-
-## 5.0.10
-- Refresh the active Claude or Antigravity login on the one-minute current-account cadence instead of the all-account interval.
-- Retry a failed current-account refresh after a doubled delay and keep the failure out of the workspace toast stream.
 
 ## 5.0.8
 - Render Antigravity tool calls, subagents, checkpoints, errors, and structured results as session activity and formatted answers.

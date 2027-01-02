@@ -713,6 +713,7 @@ export type DashboardActionName =
   | "clearCapacityHistory"
   | "openNewCodexWebview"
   | "resumeCodexSessions"
+  | "releaseMcpSession"
   | "setCodexSessionGoalStatus"
   | "setCodexSessionAutoResume"
   | "setCodexSessionQueue"
@@ -901,6 +902,8 @@ export interface DashboardCliSessionSummary {
   modelSelection?: 'auto' | import('../officeModels').OfficeProfile;
   startedBy?: import("../../services/officeAudit").OfficeActor;
   lastRunBy?: import("../../services/officeAudit").OfficeActor;
+  /** Manager can compose in this MCP-created conversation after an explicit release. */
+  mcpReleased?: boolean;
   access?: import("../codexSessionAccess").CodexSessionAccess;
   id: string;
   title: string;

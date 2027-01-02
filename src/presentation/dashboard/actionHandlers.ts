@@ -14,7 +14,7 @@ import { requestLocalTeamSettings } from '../../services/teamSettingsRequest';
 import { AlwaysOnlineServer } from '../../services/alwaysOnlineServer';
 import { MASTER_USERNAME_ENV, normalizeMasterOfficeUsername, resolveMasterOfficeUsername } from '../../services/officeUsers';
 import { runCrossWindowExclusive } from '../../utils/crossWindowOperations';
-import { localMasterActor, recordDashboardOfficeAudit, recordSessionInitiator, withOfficeActor, withSessionInitiator, type OfficeActor } from '../../services/officeAudit';
+import { localMasterActor, recordDashboardOfficeAudit, recordSessionInitiator, releaseMcpSession, withOfficeActor, withSessionInitiator, type OfficeActor } from '../../services/officeAudit';
 import { readNativeCodexSessionRunning } from "../../services/codexNativeSessionStatus";
 import { chatAttachmentPreviews, prepareChatInput } from '../../domain/chatAttachments';
 import { browseWorkspaceFolders, createWorkspaceFolder, createWorkspaceProject, readWorkspaceProjects, renameWorkspaceProject, removeWorkspaceProject } from '../../services/workspaceProjects';
@@ -1253,6 +1253,15 @@ async function runDashboardAction(
       return handleOpenNewCodexWebview();
     case "resumeCodexSessions":
       return handleResumeCodexSessions(ctx.context, payload?.sessionId);
+    case "releaseMcpSession": {
+      ensureCliIntegrationEnabled();
+      if (!payload?.sessionId) throw new Error('Choose an MCP session first.');
+      const session = await ensureCliSessionIsActive(payload.sessionId, true);
+      if (session.status !== 'idle' || session.locked || session.writerLocked)
+        throw new Error('Wait for the active turn to finish before releasing the session.');
+      releaseMcpSession(session.id);
+      return { cliSession: withSessionInitiator(session), notice: { level: 'info', message: 'Session released. You can continue in Manager.' } };
+    }
     case "startCodexCliSession":
       return handleStartCodexCliSession(payload);
     case "listCodexCliSessions":

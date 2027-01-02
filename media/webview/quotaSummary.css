@@ -20703,3 +20703,37 @@ html[data-theme] body .dashboard-content .saved-card.active { border-color: var(
 @media (pointer: coarse) {
   .cli-workspace .cli-account-footer .cli-account-actions button[role="menuitem"] { min-height: 40px; }
 }
+
+.cli-workspace .cli-rail-header { justify-content: flex-start; }
+.cli-workspace .cli-rail-brand {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 0;
+  gap: 7px;
+  padding: 3px 4px;
+  border-radius: 6px;
+}
+.cli-workspace .cli-rail-brand:hover { background: var(--bg-elevated); }
+.cli-workspace .cli-rail-brand:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 1px; }
+.cli-rail-monogram {
+  display: grid;
+  flex: 0 0 25px;
+  height: 25px;
+  place-items: center;
+  box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--accent-blue) 44%, var(--border-muted));
+  border-radius: 6px;
+  background: var(--cyan-soft);
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: .02em;
+}
+.cli-workspace .cli-rail-brand > strong {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cli-workspace:not(.office-user-theme) .cli-rail-header > .cli-settings-shortcut { margin-inline-start: auto; }

@@ -2722,7 +2722,7 @@ export class WebDashboardServer implements vscode.Disposable {
       message = parsed;
       if (message.type === 'dashboard:action' && !DASHBOARD_API_ACTIONS.includes(message.action) &&
           message.action !== 'sessionArtifact' && message.action !== 'clearCapacityHistory' &&
-          message.action !== 'stopManagerHost') throw new Error('Unknown action.');
+          message.action !== 'stopManagerHost' && message.action !== 'releaseMcpSession') throw new Error('Unknown action.');
     } catch (error) {
       if (error instanceof RequestBodyTooLargeError) {
         response.statusCode = 413;

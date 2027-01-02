@@ -339,6 +339,7 @@ export type CliSessionsPageProps = {
   }) => string | undefined;
   onStop: (session: DashboardCliSessionSummary) => void;
   onResume: (session: DashboardCliSessionSummary) => string | undefined;
+  onReleaseMcp?: (session: DashboardCliSessionSummary) => void;
   onAutoResume: (session: DashboardCliSessionSummary, enabled: boolean) => void;
   onQueue: (session: DashboardCliSessionSummary, enabled: boolean, priority?: number) => void;
   onRename: (name: string) => void;
@@ -1082,10 +1083,11 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
       : source;
   }, [activeSessions, allSessions, archivedSessions, search, section, systemSessions]);
   const selectedModel = props.composerConfig?.models.find((option) => option.id === model);
-  const selectedMcpSession = props.selectedSession ? isMcpSession(props.selectedSession) : false;
+  const selectedMcpSession = props.selectedSession ? isMcpSession(props.selectedSession) && !props.selectedSession.mcpReleased : false;
   const mcpLockNotice = selectedMcpSession && props.selectedSession ? (() => {
     const owner = props.selectedSession.startedBy?.name || props.selectedSession.startedBy?.id || 'another MCP client';
-    const modelName = props.selectedSession.model || 'model unavailable';
+    const sessionModel = props.selectedSession.model;
+    const modelName = props.composerConfig?.models.find(option => option.id === sessionModel)?.label || sessionModel || 'model unavailable';
     const effort = props.selectedSession.reasoningEffort || 'default reasoning';
     const permission = sessionPermissionSummary(props.selectedSession.access?.mode ?? props.selectedSession.sandboxMode, props.selectedSession.access?.profile) || 'permission unavailable';
     return `Managed by ${owner} · Using ${modelName} - ${effort} - ${permission}`;
@@ -1909,7 +1911,10 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
       <div class={`cli-workspace-grid ${props.selectedSession ? "has-context" : ""}`}>
         <aside ref={sidebarRef} id="cli-session-sidebar" class={`cli-session-rail ${props.selectedSession ? "has-selection" : ""}`} role={mobileLayout ? "dialog" : undefined} aria-modal={mobileLayout && !railCollapsed || undefined} aria-hidden={railCollapsed || undefined} inert={railCollapsed || undefined} aria-label={props.officeUser ? "Your conversations" : "Codex sessions"}>
           <div class="cli-rail-header">{!railCollapsed ? sidebarToggle : null}
-            {props.officeFeatures ? null : <button type="button" class="cli-rail-brand" aria-label="Dashboard home" title="Dashboard home" onClick={() => { selectNewRequest(); if (mobileLayout) setRailCollapsed(true); props.onDashboard(); }}>{props.logoUri ? <img src={props.logoUri} alt="" aria-hidden="true" /> : <span class="cli-brand-mark"><CodexSessionIcon /></span>}<strong>Codex</strong></button>}
+            {props.officeFeatures ? null : <button type="button" class="cli-rail-brand" aria-label="Dashboard home" title="Dashboard home" onClick={() => { selectNewRequest(); if (mobileLayout) setRailCollapsed(true); props.onDashboard(); }}>
+              <span class="cli-rail-monogram" aria-hidden="true">CM</span>
+              <strong>Codex Manager</strong>
+            </button>}
             {props.browser && !props.officeUser && (props.peers?.length ?? 0) > 1 ? <label class="cli-rail-system" title="Switch system"><select aria-label="System" value={props.selectedPeerId ?? localPeerId ?? 'local'} onChange={event => props.onPeerChange?.(event.currentTarget.value)}>{props.peers!.map(peer => <option key={peer.id} value={peer.id}>{getSensitiveDisplayValue(peer.name, props.privacyMode, 'name')}{peer.connected ? '' : ' · Offline'}</option>)}</select><span class="cli-system-count" aria-label={`${props.peers!.length} systems`}>{props.peers!.length}</span></label> : null}
             {props.officeUser ? <div class="user-rail-actions"><button type="button" class="cli-icon-button" aria-label="New chat" title="New chat" onClick={() => startNewChat()}><PlusIcon /></button><button type="button" class="cli-icon-button" aria-pressed={layout.sessionView === "compact"} aria-label={layout.sessionView === "projects" ? "Show compact session list" : "Show projects and sessions"} title="Conversation view" onClick={() => setLayout(current => ({...current, sessionView: current.sessionView === "projects" ? "compact" : "projects"}))}>{layout.sessionView === "projects" ? <SessionListIcon /> : <EmptyFolderIcon />}</button></div> : null}
             {!props.officeUser?<IconButton label="Settings" className="cli-settings-shortcut" onClick={() => { if (mobileLayout) setRailCollapsed(true); props.onSettings(); }}><Icon><path d="m9 3-.5 2-1.7 1L5 5.5 3 9l1.5 1.5v2L3 14l2 3.5 1.8-.5 1.7 1L9 20h4l.5-2 1.7-1 1.8.5 2-3.5-1.5-1.5v-2L19 9l-2-3.5-1.8.5-1.7-1L13 3Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /><circle cx="11" cy="11.5" r="3" fill="none" stroke="currentColor" stroke-width="1.6" /></Icon></IconButton>:null}
@@ -2116,8 +2121,8 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
                  <div class="cli-composer-unavailable cli-external-session-notice" role="status">
                    <span>{mcpLockNotice}</span>
                    <span class="cli-external-session-actions">
-                     <button type="button" class="cli-text-link" disabled={props.connected === false || props.mutating || props.stopping} onClick={() => props.selectedSession && props.onResume(props.selectedSession)}>Release</button>
-                     <button type="button" class="cli-text-link cli-text-link-danger" disabled={props.connected === false || props.mutating || props.stopping} onClick={() => props.selectedSession && props.onStop(props.selectedSession)}>Stop</button>
+                     <button type="button" class="cli-text-link" disabled={!props.onReleaseMcp || props.connected === false || props.mutating || props.stopping || currentTurnRunning || props.selectedSession.status !== 'idle' || props.selectedSession.locked || props.selectedSession.writerLocked} onClick={() => props.selectedSession && props.onReleaseMcp?.(props.selectedSession)}>Release</button>
+                     <button type="button" class="cli-text-link cli-text-link-danger" disabled={props.connected === false || props.mutating || props.stopping || !currentTurnRunning || !props.selectedSession.canStop && !ownedLiveTurn} onClick={() => props.selectedSession && props.onStop(props.selectedSession)}>Stop</button>
                    </span>
                  </div>
                ) : <>

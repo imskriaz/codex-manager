@@ -62,7 +62,7 @@ function cliSessionKey(session: DashboardCliSessionSummary): string {
   return `${session.deviceId ?? "local"}:${session.id}`;
 }
 
-const SESSION_METADATA = ["provider","nativeQuota","model","reasoningEffort","sandboxMode","access","tokenUsage","goal","sessionSurface","startedBy","lastRunBy","subAgent","parentSessionId","agentName","archived"] as const;
+const SESSION_METADATA = ["provider","nativeQuota","model","reasoningEffort","sandboxMode","access","tokenUsage","goal","sessionSurface","startedBy","lastRunBy","mcpReleased","subAgent","parentSessionId","agentName","archived"] as const;
 
 function sessionRuntime(session: DashboardCliSessionSummary) {
   const { status, statusCheckedAt, locked, canStop, steerTurnId, statusError, runningBy, runningSince, responseRetry, interrupted, stopped } = session;
@@ -101,6 +101,7 @@ export function mergeCachedCliSession(
   // Transcript timestamps do not version current runtime ownership or capability.
   if (previous && sameCliSessionTarget(incoming,previous) && Date.parse(incoming.updatedAt ?? '') < Date.parse(previous.updatedAt ?? '')) return {
     ...previous, ...sessionRuntime(incoming),
+    mcpReleased: incoming.mcpReleased ?? previous.mcpReleased,
     access: (incoming.access?.updatedAt ?? 0) >= (previous.access?.updatedAt ?? 0) ? incoming.access : previous.access,
     sandboxMode: (incoming.access?.updatedAt ?? 0) >= (previous.access?.updatedAt ?? 0) ? incoming.sandboxMode : previous.sandboxMode
   };
@@ -113,7 +114,7 @@ export function mergeCachedCliSession(
     model:incoming.model ?? previous.model,reasoningEffort:incoming.reasoningEffort ?? previous.reasoningEffort,
     goal:incoming.goal === undefined ? previous.goal : incoming.goal,
     sessionSurface:incoming.sessionSurface ?? previous.sessionSurface,startedBy:incoming.startedBy ?? previous.startedBy,
-    lastRunBy:incoming.lastRunBy ?? previous.lastRunBy,subAgent:incoming.subAgent ?? previous.subAgent,
+    lastRunBy:incoming.lastRunBy ?? previous.lastRunBy,mcpReleased:incoming.mcpReleased ?? previous.mcpReleased,subAgent:incoming.subAgent ?? previous.subAgent,
     parentSessionId:incoming.parentSessionId ?? previous.parentSessionId,agentName:incoming.agentName ?? previous.agentName,
     archived:incoming.archived ?? previous.archived };
 }

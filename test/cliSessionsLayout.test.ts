@@ -290,11 +290,11 @@ describe("sessions sidebar layout", () => {
     const brandStart = source.indexOf('class="cli-rail-brand"');
     const brand = source.slice(brandStart, source.indexOf("</button>", brandStart));
 
-    expect(brand).toContain("props.logoUri");
+    expect(brand).toContain('class="cli-rail-monogram"');
     expect(source).toContain("createPortal(sidebarToggle, sidebarToggleTarget)");
     expect(source).not.toContain("if (props.taskBoardActive) setRailCollapsed(true)");
     expect(brand).not.toContain('<strong>Team</strong>');
-    expect(brand).toContain('<strong>Codex</strong>');
+    expect(brand).toContain('<strong>Codex Manager</strong>');
     expect(brand).toContain('aria-label="Dashboard home"');
     expect(brand).toContain('selectNewRequest(); if (mobileLayout) setRailCollapsed(true); props.onDashboard();');
     expect(brand).not.toContain('aria-haspopup');

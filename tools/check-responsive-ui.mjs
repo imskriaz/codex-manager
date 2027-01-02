@@ -84,6 +84,7 @@ const sessions = [
 sessions.push(sessions[0]);
 if (process.argv.includes('--mcp-archive')) sessions.push({
   id: '01a04882-d037-7a42-ad24-9afb61901192', title: 'MCP archive check', status: 'idle', projectPath: 'D:/demo',
+  model: 'gpt-5', reasoningEffort: 'high', sandboxMode: 'workspace-write',
   startedBy: { id: 'local-mcp', name: 'Local Codex Manager MCP' }
 });
 if (process.argv.includes('--conversation-history')) sessions[0].status = 'running';
@@ -249,6 +250,11 @@ const mockHost = `(() => {
         else if(message.action==='clearUsageHistory') {
           if(window.__failHistoryClear) error='Quota storage full. History was kept.';
           else {state.usageSummary={revision:2,count:0};dispatch({type:'dashboard:snapshot',state});payload={notice:{level:'info',message:'Quota graph history cleared. New snapshots continue recording.'}};}
+        }
+        else if(message.action==='releaseMcpSession') {
+          const session = sessions.find(item => item.id === message.payload.sessionId);
+          if (!session || session.status !== 'idle') error = 'The active turn must finish first.';
+          else { session.mcpReleased = true; payload = { cliSession: { ...session } }; }
         }
         else if(message.action==='setPrivacyMode') {state.settings.privacyMode=message.payload.privacyMode;}
         else if(message.action==='getProjectBoard') {
@@ -1375,8 +1381,16 @@ try {
       await row.waitFor({ state: 'hidden' });
       await filter('MCP');
       await row.waitFor();
+      await row.getByRole('button', { name: new RegExp(title) }).filter({ hasText: title }).first().click();
+      const lock = page.locator('.cli-external-session-notice');
+      await lock.getByText(/Managed by Local Codex Manager MCP.*Using.*high/i).waitFor();
+      assert.ok(await lock.getByRole('button', { name: 'Stop', exact: true }).isDisabled());
+      await lock.getByRole('button', { name: 'Release', exact: true }).click();
+      await lock.waitFor({ state: 'hidden' });
+      await page.locator('textarea[name="codex-message"]').waitFor({ state: 'visible' });
+      assert.ok(await page.evaluate(() => window.__uiActions.some(message => message.action === 'releaseMcpSession') && !window.__uiActions.some(message => message.action === 'resumeCodexSessions' || message.action === 'sendCodexCliSessionMessage')));
       assert.deepEqual(errors, []);
-      results.push({ width, height, checks: 'MCP archive and restore move the same row, update the Archive count and show Restore' });
+      results.push({ width, height, checks: 'MCP archive, restore, owner notice and composer release without sending a turn' });
       await context.close(); continue;
     }
     if (process.argv.includes('--session-lists')) {
@@ -1607,6 +1621,15 @@ try {
         await page.screenshot({path:path.join(output,`${name}-brand-${width}.png`)});
         await toggle.click();
         await page.getByRole('button',{name:'Hide sessions sidebar',exact:true}).waitFor({state:'visible'});
+        const railBrand = page.getByRole('button', { name: 'Dashboard home', exact: true });
+        await railBrand.getByText('Codex Manager', { exact: true }).waitFor({ state: 'visible' });
+        const placement = await railBrand.evaluate(element => {
+          const header = element.parentElement;
+          const toggle = header.querySelector('.cli-rail-toggle');
+          const left = toggle?.getBoundingClientRect().right ?? header.getBoundingClientRect().left;
+          return { inset: element.getBoundingClientRect().left - left, width: element.getBoundingClientRect().width };
+        });
+        assert.ok(placement.inset >= 0 && placement.inset <= 12 && placement.width > 85, `${name} sidebar brand stays left aligned with its wordmark visible`);
         await page.getByRole('button',{name:'Hide sessions sidebar',exact:true}).click();
         await toggle.waitFor({state:'visible'});
       }
@@ -2819,7 +2842,7 @@ try {
     }
     assert.equal(await page.locator(".cli-workspace.is-dashboard-mode .cli-context-toggle").count(), 0, "Dashboard has only its relevant left floating button");
     const railToggle=page.locator('.cli-rail-toggle');
-    if(await railToggle.getAttribute('aria-expanded')==='true') assert.ok(await page.locator('.cli-rail-brand img').isVisible(),'Expanded rail shows its logo in its header');
+    if(await railToggle.getAttribute('aria-expanded')==='true') assert.ok(await page.locator('.cli-rail-monogram').isVisible(),'Expanded rail shows its logo in its header');
     else assert.equal(await page.locator('#dashboard-sidebar-toggle-slot .cli-rail-toggle svg[aria-hidden="true"][focusable="false"]').count(),1,'Collapsed sidebar control uses its accessible SVG icon inside the content header');
     assert.equal(await page.locator(".hero .brand-logo").isVisible(), width <= 760, "Mobile dashboard retains its brand logo beside navigation");
     if (width <= 760) {

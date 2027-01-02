@@ -1728,6 +1728,7 @@ function App() {
         [
           "openNewCodexWebview",
           "resumeCodexSessions",
+          "releaseMcpSession",
           "setCodexSessionGoalStatus",
           "setCodexSessionAutoResume",
           "setCodexSessionQueue",
@@ -1768,7 +1769,7 @@ function App() {
             return updated ? [mergeConfirmedCliSession(updated, current.find(session => sameCliSessionTarget(session, updated)), message.action), ...current.filter((session) => !sameCliSessionTarget(session, updated))] : current;
           });
         }
-        if (applyToCurrentChat && message.status === "completed" && ["renameCodexCliSession", "moveCodexCliSession", "setCodexSessionGoalStatus", "setCodexSessionAutoResume", "setCodexSessionQueue"].includes(message.action) && message.payload?.cliSession)
+        if (applyToCurrentChat && message.status === "completed" && ["releaseMcpSession", "renameCodexCliSession", "moveCodexCliSession", "setCodexSessionGoalStatus", "setCodexSessionAutoResume", "setCodexSessionQueue"].includes(message.action) && message.payload?.cliSession)
           setSelectedCliSession(reconcileCliSessionStatus(mergeConfirmedCliSession(message.payload.cliSession, selectedCliSession, message.action), cliLiveStatesRef.current));
         if (
           isWorkspaceHost &&
@@ -3388,6 +3389,7 @@ function App() {
               goalUpdating={isActionPending("setCodexSessionGoalStatus")}
               onGoalStatus={(status) => selectedCliSession && requestSessionAction("setCodexSessionGoalStatus", selectedCliSession, { goalStatus: status, ...(status === 'clear' ? { confirmed: true } : {}) })}
               onResume={(session) => requestSessionAction("resumeCodexSessions", session)}
+              onReleaseMcp={snapshot.office?.role === 'user' ? undefined : (session) => { requestSessionAction('releaseMcpSession', session); }}
               onAutoResume={(session, enabled) => requestSessionAction("setCodexSessionAutoResume", session, { autoResumeEnabled: enabled })}
               onQueue={(session, enabled, priority) => requestSessionAction("setCodexSessionQueue", session, { queueEnabled: enabled, sessionQueuePriority: priority ?? 3 })}
               error={cliSessionsError}
