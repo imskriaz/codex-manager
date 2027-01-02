@@ -64,7 +64,7 @@ import { CodexGoalStartUnconfirmedError } from '../domain/codexGoalStart';
 import { isRuntimeModuleEnabled, assertRuntimeModuleEnabled } from '../infrastructure/config/extensionSettings';
 import { discoverAntigravityModels } from './antigravityCliRuntime';
 import * as antigravity from './antigravitySessions';
-import { providerForWorkspaceModel } from '../domain/dashboard/workspaceSessionProviders';
+import { normalizeWorkspaceModel, providerForWorkspaceModel } from '../domain/dashboard/workspaceSessionProviders';
 import * as claude from './claudeSessions';
 
 const CODEX_EXTENSION_ID = "openai.chatgpt";
@@ -1274,6 +1274,7 @@ export async function sendCodexCliSessionMessage(options: {
   preferPrivate?: boolean;
   nativeOnly?: boolean;
 }): Promise<'steered' | void> {
+  options = { ...options, model: normalizeWorkspaceModel(options.model) };
   if (!hasApiAccountRuntime()) return withApiAccountRuntime(() => sendCodexCliSessionMessage(options));
   options.signal?.throwIfAborted();
   validateSessionId(options.sessionId);
@@ -1407,6 +1408,7 @@ async function readLiveCliModels(codexHome: string, identity: string, force = fa
 }
 
 export function startCodexCliSession(options: Parameters<typeof runNewCodexCliSession>[0]): Promise<string> {
+  options = { ...options, model: normalizeWorkspaceModel(options.model) };
   if (!hasApiAccountRuntime()) return withApiAccountRuntime(() => startCodexCliSession(options));
   const provider = providerForWorkspaceModel(options.model);
   return runWithDebugOperation("session-start", "Start conversation", () => startCodexCliSessionInternal(options), {
