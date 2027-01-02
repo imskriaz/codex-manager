@@ -111,11 +111,10 @@ describe("saved account card presentation", () => {
     expect(table).not.toContain('<span class="pill active">{copy.current}</span>');
     expect(table).toContain("{cardPlanBadge}");
     expect(styles).toContain("grid-auto-rows: 1fr;");
-    expect(table).toContain("{quotaDetails}");
-    expect(header).toContain("{quotaDetails}");
-    expect(source).toContain("saved-quota-popover");
+    expect(table).toContain("{...issues.trigger}");
+    expect(source).toContain("saved-quota-limits");
     expect(source).not.toContain("saved-quota-more");
-    expect(source).toContain("primary.filter(metric => metric.scope === firstScope).slice(0, 2)");
+    expect(source).not.toContain("saved-quota-hover");
     expect(cardView).toContain("cardMetrics.map");
     expect(source).toContain(`["hourly", "weekly", "five_hour", "seven_day"].includes(metric.key)`);
     expect(styles).toMatch(/\.saved-identity-line h3\s*{[^}]*flex-wrap:\s*nowrap/s);

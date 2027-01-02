@@ -20658,18 +20658,14 @@ html[data-theme] body .dashboard-content .saved-card.active { border-color: var(
   grid-template-rows: minmax(0, 1fr);
 }
 :is(.dashboard-content, .cli-account-dashboard) .saved-card-front { align-content: start; }
-.saved-quota-hover { position: relative; display: inline-flex; align-items: center; min-width: 0; width: 8px; height: 18px; margin-left: 2px; outline: none; }
-.saved-quota-hover::after { content: ""; width: 4px; height: 4px; border-radius: 50%; background: var(--text-muted); opacity: .65; }
-.saved-quota-hover:is(:hover, :focus-visible, :focus-within) { z-index: 20; }
-.saved-quota-popover { position: absolute; z-index: 30; top: calc(100% + 8px); left: 0; display: none; width: min(360px, calc(100vw - 32px)); max-height: min(460px, calc(100vh - 48px)); overflow: auto; padding: 10px; border: 1px solid var(--border-default); border-radius: 10px; background: var(--bg-elevated); box-shadow: 0 14px 36px rgba(0,0,0,.32); color: var(--text-primary); }
-.saved-quota-hover:is(:hover, :focus-visible, :focus-within) .saved-quota-popover { display: block; }
-.saved-quota-popover-title { display: block; margin: 0 2px 8px; color: var(--text-secondary); font-size: calc(10px * var(--dashboard-text-scale, 1)); font-weight: 700; letter-spacing: .02em; text-transform: uppercase; }
-.saved-quota-limits { display: grid; gap: 14px; padding-block: 4px; }
+.usage-graph-tooltip.capacity-graph-detail:has(.saved-quota-limits) { width: 360px; }
+.saved-quota-limits { display: grid; gap: 9px; padding-block: 6px; border-block: 1px solid var(--border-muted); }
+.saved-quota-limits .metric-row-summary { display: flex; align-items: baseline; gap: 6px; }
+.saved-quota-limits .percent { color: var(--metric-color); font-weight: 600; }
 .saved-quota-limits .row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
 .saved-quota-limits .row-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px; }
 .saved-quota-limits .metric-reset-inline { white-space: normal; overflow: visible; }
 .saved-quota-limits .bar { height: 5px; }
 @media (pointer: coarse) {
   .cli-workspace .cli-account-footer .cli-account-actions button[role="menuitem"] { min-height: 40px; }
-  .saved-quota-hover { width: 12px; min-height: 24px; }
 }

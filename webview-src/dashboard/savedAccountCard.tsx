@@ -27,6 +27,7 @@ import { ApiAccountCard } from "./apiAccountCard";
 import { MetricRow, renderHealthPill } from "./accountMetricPrimitives";
 import { canRunAccountOnThisPc } from "./accountRunPolicy";
 import { dashboardLastUsedAt, isDashboardMainQuotaExhausted, isDashboardAccountOutOfQuota } from "./accountSorting";
+import { antigravityPool } from '../../src/domain/antigravityQuota';
 import { useAccountIssueTooltip } from "./accountIssueTooltip";
 
 export function resolvePrimaryAccountControl(
@@ -239,10 +240,6 @@ export function SavedAccountCard(props: {
   const [flipped, setFlipped] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   const [claimPopoverOpen, setClaimPopoverOpen] = useState(false);
-  const issues = useAccountIssueTooltip({
-    email: emailDisplay, history: props.issueHistory,
-    available: Boolean(props.issueHistoryAvailable), status: account.healthLabel
-  }, flipped || actionsOpen || claimPopoverOpen);
   const actionsMenuRef = useRef<HTMLDivElement>(null);
   const actionsAnchor = useRef<HTMLElement>();
   const editTags = (): void => {
@@ -356,21 +353,19 @@ export function SavedAccountCard(props: {
   // Keep every card compact and reveal the remaining capacity on hover.
   const windows = visibleMetrics.filter(metric => ["hourly", "weekly", "five_hour", "seven_day"].includes(metric.key));
   const primary = windows.length ? windows : visibleMetrics;
-  const firstScope = primary[0]?.scope;
-  const cardMetrics = firstScope
-    ? primary.filter(metric => metric.scope === firstScope).slice(0, 2)
-    : primary.slice(0, 2);
-  const capacityLabel = zh ? "查看全部容量" : hant ? "查看全部容量" : "View all capacity limits";
-  const quotaDetails = visibleMetrics.length > 0 ? (
-    <span class="saved-quota-hover" tabIndex={0} aria-label={capacityLabel}>
-      <span class="saved-quota-popover" role="tooltip">
-        <span class="saved-quota-popover-title">{capacityLabel}</span>
-        <span class="saved-quota-limits">{visibleMetrics.map((metric, index) =>
-          <MetricRow key={index} metric={metric} lang={props.lang} settings={settings} copy={copy} now={now} />
-        )}</span>
-      </span>
-    </span>
-  ) : null;
+  // Bucket IDs differ between short and weekly windows in the same pool.
+  const group = (scope?: string) => antigravityPool(scope) ?? scope;
+  const firstGroup = group(primary[0]?.scope);
+  const cardMetrics = primary.filter(metric => group(metric.scope) === firstGroup).slice(0, 2);
+  const issues = useAccountIssueTooltip({
+    email: emailDisplay, history: props.issueHistory,
+    available: Boolean(props.issueHistoryAvailable), status: account.healthLabel,
+    limits: visibleMetrics.length ? () => <div class="saved-quota-limits">
+      {visibleMetrics.map((metric, index) =>
+        <MetricRow key={index} metric={metric} lang={props.lang} settings={settings} copy={copy} now={now} />
+      )}
+    </div> : undefined
+  }, flipped || actionsOpen || claimPopoverOpen);
   // A newly switched-in account keeps its previous quota summary until the
   // first refresh for the new session. Do not style that stale snapshot as a
   // live low-quota warning.
@@ -520,7 +515,6 @@ export function SavedAccountCard(props: {
             <div class="saved-table-name-block">
               <div class="saved-table-name-line">
                 <strong title={emailDisplay}>{emailDisplay}</strong>
-                {quotaDetails}
               </div>
               <div class="saved-table-meta">
                 {dateDetail ? <span class="saved-sort-detail" title={dateDetail}>{dateDetail}</span> : <>
@@ -777,7 +771,6 @@ export function SavedAccountCard(props: {
                       <span class="saved-select-toggle-mark" aria-hidden="true"></span>
                     </button>
                     <span class="saved-title-text" title={emailDisplay}>{emailDisplay}</span>
-                    {quotaDetails}
                     {account.switchQueued ? (
                       <button
                         class="pill warning saved-queued-badge"

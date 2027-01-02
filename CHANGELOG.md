@@ -1,6 +1,7 @@
 # Changelog
 ## 5.0.9
-- Keep account cards and list rows aligned. Open the extra quota count to see all limits and reset times. Active accounts keep their blue border when quota runs out.
+- Route native Gemini names such as gemini-helium to Antigravity. Keep delegated quota errors limited to shared availability.
+- Keep account cards and list rows aligned. Hover or focus a card, or tap the quota bars, to see all limits and reset times. Active accounts keep their blue border when quota runs out.
 - Separate Antigravity quota pools by model family. Report combined availability and the next usable reset for the requested lane through MCP.
 - Include Active and MCP in All. Move archived MCP sessions to Archive and restore them with their history.
 - Queue steering messages for the next Antigravity turn and improve interrupted-session recovery.

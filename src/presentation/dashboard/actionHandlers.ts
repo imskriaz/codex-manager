@@ -2,7 +2,7 @@ import { checkSystemStartup } from '../../services/systemStartupCheck';
 import { clearModelCapacityTags } from '../../services/modelCapacitySwitch';
 import { ClaudeTurnCancelledError } from '../../services/claudeSessions';
 import { CodexAccountQuotaRejectedError } from '../../services/codexAppServerRpc';
-import { providerForWorkspaceModel } from '../../domain/dashboard/workspaceSessionProviders';
+import { normalizeWorkspaceModel, providerForWorkspaceModel } from '../../domain/dashboard/workspaceSessionProviders';
 import { saveCodexFallbackCatalog } from '../../services/codexFallbackCatalog';
 import { loadCodexModels, testCodexModel } from '../../services/codexSessionResume';
 import { apiAccountValidation, clearApiAccountSelection, importCurrentApiAccounts, isApiAccountId, listApiAccounts, removeApiAccount, selectApiAccount, setApiAccountEnabled, setApiAccountQueuePriority, refreshApiAccounts, saveValidatedApiAccount } from '../../services/apiAccounts';
@@ -2443,7 +2443,7 @@ async function handleSendCodexCliSessionMessage(payload: DashboardActionPayload 
   const settling = live?.status === "cancelled" || currentSession.runningBy === "Codex Manager" && live &&
     ["completed", "failed"].includes(live.status) && (!currentSession.steerTurnId || currentSession.steerTurnId === live.turnId);
   if (currentSession.status === "running" && !settling) {
-    if (payload.model && currentSession.model && payload.model !== currentSession.model)
+    if (payload.model && currentSession.model && normalizeWorkspaceModel(payload.model) !== normalizeWorkspaceModel(currentSession.model))
       throw new Error('Stop the active turn before changing model or provider. Your message was not sent.');
     if (!currentSession.steerTurnId && currentSession.sessionSurface === 'desktop')
       throw new Error('Follow-up unsent. Refresh the chat or finish the turn in ChatGPT, then use Open Connected ChatGPT Desktop.');
@@ -2504,7 +2504,7 @@ async function handleSteerCodexCliSessionTurn(payload: DashboardActionPayload | 
   if (typeof payload.expectedTurnId !== "string" || !payload.expectedTurnId.trim() || payload.expectedTurnId.length > 256)
     throw new Error("The active turn changed. Refresh this session before sending a follow-up.");
   const session = await ensureCliSessionIsActive(payload.sessionId);
-  if (payload.model && session.model && payload.model !== session.model || payload.reasoningEffort && session.reasoningEffort && payload.reasoningEffort !== session.reasoningEffort)
+  if (payload.model && session.model && normalizeWorkspaceModel(payload.model) !== normalizeWorkspaceModel(session.model) || payload.reasoningEffort && session.reasoningEffort && payload.reasoningEffort !== session.reasoningEffort)
     throw new Error('Stop the active turn before changing model or provider. Your follow-up was not sent.');
   if (payload.projectPath?.trim() && session.projectPath?.trim() &&
     await canonicalProjectPath(payload.projectPath) !== await canonicalProjectPath(session.projectPath))

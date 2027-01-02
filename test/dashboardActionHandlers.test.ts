@@ -1101,6 +1101,15 @@ describe("executeDashboardActionMessage", () => {
     expect(result).toMatchObject({ status: 'failed', errorMessage: expect.stringContaining('Stop the active turn before changing model or provider') });
     expect(sendCodexCliSessionMessageMock).not.toHaveBeenCalled(); expect(steerCodexCliSessionTurnMock).not.toHaveBeenCalled();
   });
+  it.each(['sendCodexCliSessionMessage', 'steerCodexCliSessionTurn'] as const)('accepts a native Gemini alias through %s on the same running turn', async action => {
+    vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({ get: (key: string, fallback?: unknown) => key === 'cliIntegrationEnabled' ? true : fallback } as unknown as vscode.WorkspaceConfiguration);
+    const sessionId = '11111111-1111-4111-8111-111111111111';
+    readCodexCliSessionSummaryMock.mockResolvedValue({ id: sessionId, title: 'Active', provider: 'antigravity', model: 'antigravity/gemini-helium', status: 'running', locked: true, steerTurnId: 'turn-1', archived: false });
+    const result = await executeDashboardActionMessage(createContext(), { type: 'dashboard:action', action, requestId: 'gemini-' + action, payload: { sessionId, text: 'Continue', model: 'gemini-helium', expectedTurnId: 'turn-1' } });
+    expect(result.status).toBe('completed');
+    expect(steerCodexCliSessionTurnMock).toHaveBeenCalledWith(expect.objectContaining({sessionId, expectedTurnId: 'turn-1'}));
+    expect(sendCodexCliSessionMessageMock).not.toHaveBeenCalled();
+  });
   it("routes a send from a truly running session to steer", async () => {
     vi.mocked(vscode.workspace.getConfiguration).mockReturnValueOnce({
       get: (key: string, fallback?: unknown) => (key === "cliIntegrationEnabled" ? true : fallback)

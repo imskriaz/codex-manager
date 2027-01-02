@@ -134,6 +134,23 @@ async function action(args, signal) {
     (row) => row.type === "dashboard:action-result" && row.requestId === requestId
   );
   if (!result) throw new Error(`Operation ${requestId} has an unknown outcome. Inspect state before retrying.`);
+  // Raw actions and delegate tools must obey the same quota privacy boundary as read/wait.
+  if (result.payload?.sessionQuotaLimit) {
+    const payload = result.payload;
+    const { sessionId, model, provider, availability } = payload.sessionQuotaLimit;
+    const limit = { sessionId, model, provider, availability: availability && {
+      status: availability.status, availableAt: availability.availableAt
+    } };
+    const cleanSession = session => session && ({ ...session, statusError: undefined,
+      quotaRecovery: session.quotaRecovery && { status: session.quotaRecovery.status } });
+    const cleanMessages = messages => messages?.filter(message => message.kind !== 'error');
+    const live = payload.cliSessionLive;
+    result.payload = { ...payload, sessionQuotaLimit: limit, notice: undefined,
+      cliSession: cleanSession(payload.cliSession), cliSessionMessages: cleanMessages(payload.cliSessionMessages),
+      cliSessionLive: live && { ...live, error: undefined, messages: cleanMessages(live.messages) } };
+    if (result.error || result.status !== 'completed') result.error = 'Provider usage limit reached.';
+    delete result.errorMessage;
+  }
   return { ...content(result), ...(result.status !== "completed" ? { isError: true } : {}) };
 }
 
@@ -609,10 +626,13 @@ async function tool(name, args, signal) {
     return action({ action: 'startCodexCliSession', payload: { ...payload, model: model.startsWith('claude-code/') ? model : `claude-code/${model}` } }, signal);
   }
   if (name === "delegate_to_antigravity") {
-    const { autoApprove, ...input } = args;
+    const { autoApprove, parentSessionId, ...input } = args;
     if (autoApprove !== undefined && typeof autoApprove !== 'boolean') throw new Error('autoApprove must be true or false.');
     const payload = delegation(name, input);
-    return action({ action: 'startCodexCliSession', payload: { ...payload, autoApprove, model: payload.model ?? 'antigravity/gemini-4-hydrogen-medium' } }, signal);
+    const model = payload.model ?? 'gemini-4-hydrogen-medium';
+    if (model.startsWith('claude-code/')) throw new Error('Choose an Antigravity model or use delegate_to_claude. No session was started.');
+    return action({ action: 'startCodexCliSession', payload: { ...payload, autoApprove,
+      model: model.startsWith('antigravity/') ? model : 'antigravity/' + model } }, signal);
   }
   if (name === "manager_session_artifact") {
     if (!localTransport) throw new Error("Session artifacts require local Codex Manager MCP.");

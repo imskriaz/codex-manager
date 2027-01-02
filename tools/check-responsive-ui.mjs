@@ -1225,7 +1225,7 @@ try {
         const account = state.accounts[0];
         Object.assign(account, { provider: 'antigravity', planTypeLabel: 'Antigravity', metrics:
           ['Gemini','Claude/GPT'].flatMap((scope, index) => ['hourly', 'weekly'].map((key, i) => ({
-            scope, key, label: scope + (i ? ' Weekly' : ' 5h'), visible: true,
+            scope: scope + ' bucket-' + key, key, label: scope + (i ? ' Weekly' : ' 5h'), visible: true,
             percentage: index ? 0 : i ? 81 : 32, resetAt: Date.now()/1000 + 3600 * (i + 1)
           }))) });
         window.dispatchEvent(new MessageEvent('message', { data: { type: 'dashboard:snapshot', state: structuredClone(state) } }));
@@ -1233,20 +1233,33 @@ try {
       for (const mode of ['cards', 'list']) {
         if (mode === 'list') await page.locator('.dashboard-view-toggle').click();
         const rows = page.locator(mode === 'list' ? '.saved-table-row' : '.saved-card-front');
-        const marker = rows.locator('.saved-quota-hover').first();
-        await marker.waitFor();
-        const row = rows.filter({ has: page.locator('.saved-quota-hover') }).first();
+        const row = rows.filter({ has: page.locator('.metric-label', { hasText: 'Gemini' }) }).first();
+        await row.waitFor();
+        assert.equal(await page.locator('.saved-quota-more, .saved-quota-hover').count(), 0);
         const heights = await rows.evaluateAll(items => items.map(item => item.getBoundingClientRect().height));
         assert.ok(heights.length > 1 && Math.max(...heights) - Math.min(...heights) <= 1, JSON.stringify(heights));
         const compactMetrics = row.locator(mode === 'list' ? '.saved-table-metrics .metric-label' : '.saved-progress .metric-label');
         assert.deepEqual((await compactMetrics.allTextContents()).sort(), ['Gemini 5h', 'Gemini Weekly']);
-        assert.ok(await marker.evaluate(el => el.getBoundingClientRect().right <= el.parentElement.getBoundingClientRect().right + 1));
-        await marker.hover();
-        const popover = row.locator('.saved-quota-popover');
-        await popover.waitFor();
-        assert.equal(await popover.locator('.row').count(), 4);
+        const target = row.locator(mode === 'list' ? '.saved-table-metrics' : '.saved-progress');
+        if (width <= 760) await target.tap(); else await target.hover();
+        const popover = page.locator('[role="tooltip"].capacity-graph-detail');
+        await popover.waitFor({ timeout: 5000 });
+        assert.deepEqual((await popover.locator('.metric-label').allTextContents()).sort(),
+          ['Claude/GPT 5h', 'Claude/GPT Weekly', 'Gemini 5h', 'Gemini Weekly']);
         assert.equal(await popover.locator('.metric-reset-inline').count(), 4);
-        assert.ok(await popover.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+        assert.ok(await popover.evaluate(el => {
+          const r = el.getBoundingClientRect();
+          return r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1 &&
+            el.scrollWidth <= el.clientWidth + 1 && el.contains(document.elementFromPoint(r.left + 10, r.top + 10));
+        }));
+        await page.keyboard.press('Escape');
+        await popover.waitFor({ state: 'hidden', timeout: 2000 });
+        const article = row.locator('xpath=ancestor-or-self::article[1]');
+        // Touch browsers may already have focused the article during the tap.
+        await page.locator('.dashboard-view-toggle').focus();
+        await article.focus();
+        await popover.waitFor({ timeout: 3000 });
+        await page.keyboard.press('Escape');
         assert.deepEqual(errors, []);
         results.push({ width, mode, height: heights[0], accounts: heights.length });
       }

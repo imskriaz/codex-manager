@@ -4,11 +4,12 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hook
 import { useAnchoredPopover } from './anchoredPopover';
 import { formatTimestamp } from './helpers';
 
-export function AccountIssueTooltipContent({ email, history, available, status }: {
+export function AccountIssueTooltipContent({ email, history, available, status, limits }: {
   email: string;
   history?: DashboardCapacityAccountHistory;
   available: boolean;
   status?: string;
+  limits?: () => import('preact').VNode;
 }) {
   const count = history?.count ?? 0;
   const overloaded = history?.overloaded ?? 0;
@@ -19,6 +20,7 @@ export function AccountIssueTooltipContent({ email, history, available, status }
       {available ? <span>{count} {count === 1 ? 'issue' : 'issues'}</span> : null}
     </div>
     {status ? <span class="account-issue-tooltip-meta">{status}</span> : null}
+    {limits?.()}
     {available ? count > 0 ? <div class="capacity-graph-key account-issue-tooltip-breakdown">
       <span><i class="usage-graph-color-chip capacity-graph-model" />{count - overloaded} capacity</span>
       <span><i class="usage-graph-color-chip capacity-graph-server" />{overloaded} overload</span>
@@ -72,6 +74,13 @@ export function useAccountIssueTooltip(
       },
       onPointerLeave: (event: PointerEvent) => { if (event.pointerType === 'mouse') closeLater(); },
       onPointerDown: close,
+      onClick: (event: MouseEvent & { currentTarget: HTMLElement }) => {
+        if (disabled || !details.limits || !(event.target instanceof Element) ||
+          !event.target.closest('.saved-progress, .saved-table-metrics')) return;
+        clear();
+        anchor.current = event.currentTarget;
+        setOpen(true);
+      },
       onFocus: (event: FocusEvent & { currentTarget: HTMLElement }) => {
         if (event.target !== event.currentTarget || disabled) return;
         clear();

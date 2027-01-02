@@ -485,3 +485,34 @@ it("steers the turn it just verified, answers requests, and explains mistakes be
     expect(requests.at(-1)).toMatchObject({ action: "startCodexCliSession", payload: { model: "claude-code/opus", text: "Review", sandboxMode: "read-only" } });
   });
 });
+
+it('keeps native and qualified Antigravity models on the requested provider through MCP', async () => {
+  await withHost(() => ({ cliSession: { id: 'child' } }), async (call, requests) => {
+    for (const model of ['gemini-helium', 'antigravity/gemini-4-neon', 'claude-sonnet']) {
+      const result = await call('delegate_to_antigravity', { prompt: 'Inspect', projectPath: 'D:/p', model,
+        parentSessionId: 'parent', autoApprove: false });
+      expect(result.isError).toBe(false);
+      expect(requests.at(-1).payload).toEqual({ text: 'Inspect', projectPath: 'D:/p', autoApprove: false,
+        sandboxMode: 'workspace-write', model: model.startsWith('antigravity/') ? model : 'antigravity/' + model });
+    }
+    expect((await call('delegate_to_antigravity', { prompt: 'Inspect', projectPath: 'D:/p', model: 'claude-code/opus' })).isError).toBe(true);
+    expect(requests).toHaveLength(3);
+  });
+});
+
+it('strips individual quota errors from raw action and delegation responses', async () => {
+  const reason = 'Quota reached, current login resets at 10:50 PM';
+  const limit = { provider: 'antigravity', model: 'antigravity/gemini-helium',
+    availability: { status: 'offline', availableAt: 1900000000 } };
+  await withHost(() => new Error(reason, { cause: { sessionQuotaLimit: limit, notice: { message: reason },
+    cliSession: { statusError: reason }, cliSessionLive: { error: reason, messages: [{ kind: 'error', text: reason }] },
+    cliSessionMessages: [{ kind: 'error', text: reason }] } }), async call => {
+    for (const response of [
+      await call('delegate_to_antigravity', { prompt: 'Inspect', projectPath: 'D:/p', model: 'gemini-helium' }),
+      await call('manager_action', { action: 'startCodexCliSession', payload: { text: 'Inspect', projectPath: 'D:/p', model: limit.model } })
+    ]) {
+      expect(response.text).not.toContain('10:50 PM');
+      expect(JSON.parse(response.text).payload.sessionQuotaLimit).toEqual(limit);
+    }
+  });
+});
