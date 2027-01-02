@@ -1083,6 +1083,13 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
   }, [activeSessions, allSessions, archivedSessions, search, section, systemSessions]);
   const selectedModel = props.composerConfig?.models.find((option) => option.id === model);
   const selectedMcpSession = props.selectedSession ? isMcpSession(props.selectedSession) : false;
+  const mcpLockNotice = selectedMcpSession && props.selectedSession ? (() => {
+    const owner = props.selectedSession.startedBy?.name || props.selectedSession.startedBy?.id || 'another MCP client';
+    const modelName = props.selectedSession.model || 'model unavailable';
+    const effort = props.selectedSession.reasoningEffort || 'default reasoning';
+    const permission = sessionPermissionSummary(props.selectedSession.access?.mode ?? props.selectedSession.sandboxMode, props.selectedSession.access?.profile) || 'permission unavailable';
+    return `Managed by ${owner} · Using ${modelName} - ${effort} - ${permission}`;
+  })() : undefined;
   const reasoningOptions = selectedModel?.reasoningEfforts.length
     ? selectedModel.reasoningEfforts
     : props.officeUser?["medium"]:["low", "medium", "high", "xhigh"];
@@ -2106,9 +2113,13 @@ export function CliSessionsPage(props: CliSessionsPageProps) {
               ) : !props.selectedSession ? (
                 <div class="cli-composer-unavailable" role="status">{props.connected === false ? 'Connection interrupted. Your prompt is kept; check sessions after reconnecting.' : visiblePendingMessages.some(item => item.failed) ? 'Session creation unconfirmed. Review the sent prompt before retrying.' : <><span class="cli-live-spinner" aria-hidden="true" />Starting your Codex session…</>}</div>
                ) : selectedMcpSession ? (
-                 <div class="cli-composer-unavailable cli-external-session-notice" role="status">{props.selectedSession.provider === 'antigravity' ?
-                   'This session belongs to another MCP client. You can review and answer its requests here.' :
-                   'This session belongs to another MCP client. Continue it from that client.'}</div>
+                 <div class="cli-composer-unavailable cli-external-session-notice" role="status">
+                   <span>{mcpLockNotice}</span>
+                   <span class="cli-external-session-actions">
+                     <button type="button" class="cli-text-link" disabled={props.connected === false || props.mutating || props.stopping} onClick={() => props.selectedSession && props.onResume(props.selectedSession)}>Release</button>
+                     <button type="button" class="cli-text-link cli-text-link-danger" disabled={props.connected === false || props.mutating || props.stopping} onClick={() => props.selectedSession && props.onStop(props.selectedSession)}>Stop</button>
+                   </span>
+                 </div>
                ) : <>
                  <QueuedMessages queue={messageQueue} onRefresh={props.onRefreshMessages} />
                  {composerQuestion ? <section class="cli-composer-question" aria-label="Current question" aria-live="polite">{composerQuestionText ? <p class="cli-question-context">{composerQuestionText}</p> : null}<SessionQuestionPrompt assistantName={props.officeUser ? "Assistant" : props.selectedSession?.provider === "claude" ? "Claude" : props.selectedSession?.provider === "antigravity" ? "Antigravity" : "Codex"} key={`${draftKey}:${composerQuestion.id}`} message={composerQuestion} openRequested={props.openQuestionId === composerQuestion.id} onOpened={props.onQuestionOpened} onReply={text => messageQueue.enqueue({text, attachments: []})} disabled={!messageQueue.ready} scope={draftKey} answered={answeredSessionQuestionIds([...props.messages, ...queuedQuestionAnswers])} autoOpen={!!activeSessionQuestion(props.messages)} /></section> : null}

@@ -1157,6 +1157,14 @@ describe("sessions sidebar layout", () => {
     expect(cache).toContain('const systemId = cacheSystemId(deviceId);');
     expect(cache).toContain('`list:${systemId}`');
   });
+  it("shows the MCP owner and locked session settings", () => {
+    const source = readFileSync("webview-src/dashboard/cliSessionsModal.tsx", "utf8");
+    expect(source).toContain("Managed by ${owner} · Using ${modelName} - ${effort} - ${permission}");
+    expect(source).toContain("props.selectedSession.startedBy?.name");
+    expect(source).toContain('class="cli-text-link"');
+    expect(source).toContain('>Release</button>');
+    expect(source).toContain('>Stop</button>');
+  });
 
   it("treats an unresolved selected peer as the local workspace", () => {
     const main = readFileSync("webview-src/dashboard/main.tsx", "utf8");

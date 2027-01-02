@@ -2517,6 +2517,32 @@ html[data-theme="auto"] body.vscode-light .tag-pill.muted {
 .saved-card-front .saved-progress .row {
   min-width: 0;
 }
+.cli-external-session-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.cli-external-session-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  white-space: nowrap;
+}
+.cli-text-link {
+  padding: 0;
+  border: 0;
+  color: var(--accent);
+  background: transparent;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.cli-text-link:hover:not(:disabled), .cli-text-link:focus-visible { color: var(--text); }
+.cli-text-link-danger { color: var(--danger, #d44a4a); }
+.cli-text-link:disabled { opacity: .5; cursor: default; }
 .saved-credits-line {
   color: var(--text-secondary);
   font-size: calc(12px * var(--dashboard-text-scale, 1));
