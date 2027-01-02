@@ -32,8 +32,9 @@ describe("relay startup without generated files", () => {
     expect(fixture.exec).not.toHaveBeenCalled();
   });
   it("registers the packaged script and removes the legacy launcher only after success", async () => {
-    await installRelayStartup("C:\\test home\\.codex\\always-online-relay.json", "C:\\extension\\tools\\always-online-server.js");
-    expect(boot.run).toHaveBeenCalledWith('register', 'C:\\test home\\.codex');
+    // Mocking process.platform does not change the host's node:path implementation.
+    await installRelayStartup("C:/test home/.codex/always-online-relay.json", "C:\\extension\\tools\\always-online-server.js");
+    expect(boot.run).toHaveBeenCalledWith('register', 'C:/test home/.codex');
     expect(fixture.writeFile).toHaveBeenCalledWith(expect.stringContaining(WINDOWS_BOOT_LAUNCHER), expect.stringContaining("Windows boot task triggered"), expect.any(Object));
     expect(fixture.unlink).toHaveBeenCalledTimes(1);
     expect(fixture.unlink).not.toHaveBeenCalledWith(expect.stringContaining('.vbs'));

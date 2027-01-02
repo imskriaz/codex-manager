@@ -2,6 +2,11 @@ import { createECDH, randomBytes } from "node:crypto";
 import { hostname } from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const send = vi.hoisted(() => vi.fn());
+// Keep the machine name short enough to test the full title on hosted runners.
+vi.mock("node:os", async (original) => ({
+  ...await original<typeof import("node:os")>(),
+  hostname: () => "test-workstation"
+}));
 vi.mock("web-push", async (original) => {
   const module = await original<typeof import("web-push")>();
   const api = (module as any).default ?? module;

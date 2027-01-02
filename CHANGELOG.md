@@ -1,9 +1,10 @@
 # Changelog
-## 5.0.10
-- Refresh the active Claude or Antigravity login on the one-minute current-account cadence instead of the all-account interval.
-- Retry a failed current-account refresh after a doubled delay and keep the failure out of the workspace toast stream.
-
 ## 5.0.9
+- Keep account cards and list rows aligned. Open the extra quota count to see all limits and reset times. Active accounts keep their blue border when quota runs out.
+- Separate Antigravity quota pools by model family. Report combined availability and the next usable reset for the requested lane through MCP.
+- Include Active and MCP in All. Move archived MCP sessions to Archive and restore them with their history.
+- Queue steering messages for the next Antigravity turn and improve interrupted-session recovery.
+- Align Queue Manager and Artifact Manager with the other workspace menu items.
 - Use the effort variants advertised by Antigravity when starting a turn. Orchestrator models keep their native IDs when a session carries an unsupported effort.
 - Keep saved Antigravity and Claude account cards visible when a sign-in check is slow.
 - Show the workspace tools button and right panel in VS Code, with the same in-panel file, Git, terminal, and browser tools as the browser workspace.
@@ -13,6 +14,10 @@
 - Label approval reminders separately from questions. Return delegated requests to the originating MCP client and show them inside the matching session.
 - Keep Antigravity turn failures in the affected session, the MCP result, and System Log. Hide stale-session toasts.
 - Separate Windows sign-in startup, boot startup, and the Always Active handoff. With boot startup off, Manager no longer calls Task Scheduler during background preparation.
+
+## 5.0.10
+- Refresh the active Claude or Antigravity login on the one-minute current-account cadence instead of the all-account interval.
+- Retry a failed current-account refresh after a doubled delay and keep the failure out of the workspace toast stream.
 
 ## 5.0.8
 - Render Antigravity tool calls, subagents, checkpoints, errors, and structured results as session activity and formatted answers.
