@@ -117,14 +117,11 @@ export function filterCliSessionsByView(
   return sessions.filter((session) => {
     const key = `${session.deviceId ?? "local"}:${session.id}`;
     if (readSubAgentMetadata(session).subAgent || seen.has(key)) return false;
-    // MCP has its own tab. Keep the ordinary counts and rows disjoint so the
-    // All badge cannot undercount or double-count sessions from that lane.
-    // All is the combined non-archived view. Active keeps the MCP lane separate.
+    // Decide membership once per session, before splitting All into Active and MCP.
+    seen.add(key);
     if (view === "active" && isMcpSession(session)) return false;
-    if (view === "system" && session.archived === true) return false;
     if ((view === "archived") !== (session.archived === true)) return false;
     if (view === "system" && !isMcpSession(session)) return false;
-    seen.add(key);
     return true;
   });
 }

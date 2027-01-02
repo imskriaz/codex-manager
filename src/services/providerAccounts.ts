@@ -150,11 +150,14 @@ const lock = <T>(provider: NativeProvider, label: string, work: () => Promise<T>
   runCrossWindowExclusive(`provider-login:${provider}`, `${nativeProviderLabels[provider]} ${label}`, work, { waitMs });
 
 export type ProviderAccountState = { accounts: ProviderAccount[]; currentId?: string; signedOut?: boolean };
+// A successful unload invalidates cached presence even when a CLI status probe is inconclusive.
+const unloadedProviders = new Set<NativeProvider>();
 export async function readProviderAccounts(provider: NativeProvider, refresh = false): Promise<ProviderAccountState> {
   await restoreInterruptedSignIn(provider);
   const { identity, signedOut } = await drivers[provider].current(refresh);
   const currentId = identity && remember(provider, identity).id;
-  return { accounts: listProviderAccounts(storage(), provider), currentId, signedOut };
+  if (currentId) unloadedProviders.delete(provider);
+  return { accounts: listProviderAccounts(storage(), provider), currentId, signedOut: unloadedProviders.has(provider) || signedOut };
 }
 export const providerAccountHasLogin = (account: ProviderAccount, currentId?: string) => account.id === currentId || readProviderAccountSecret(storage(), account) !== undefined;
 
@@ -244,6 +247,7 @@ export async function unloadProviderAccount(provider: NativeProvider, id: string
     if (!login || identityId(provider, login.identity) !== id) throw new Error(`The active ${label} login could not be saved, so nothing was unloaded. Retry in a moment.`);
     keepLogin(provider, login);
     await driver.apply(undefined);
+    unloadedProviders.add(provider);
     const unloaded = edit(provider, id, { enabled: false });
     await driver.changed().catch(error => console.warn(`[codexManager] ${label} models will refresh later`, error));
     return unloaded;

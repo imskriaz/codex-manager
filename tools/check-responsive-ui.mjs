@@ -1217,6 +1217,43 @@ try {
       await checkFlyoutUi(page,{origin,parentId,width,height,output});assert.deepEqual(errors,[]);
       results.push({width,height,checks:'Click-anchored account, More, graph, mobile, running/queue, workspace tools and account-center menus; resize bounds'});await context.close();continue;
     }
+    if (process.argv.includes('--quota-details')) {
+      await page.goto(origin + '/');
+      await page.locator('.saved-card-container').first().waitFor();
+      await page.evaluate(() => {
+        const state = window.__uiSnapshot;
+        const account = state.accounts[0];
+        Object.assign(account, { provider: 'antigravity', planTypeLabel: 'Antigravity', metrics:
+          ['Gemini','Claude/GPT'].flatMap((scope, index) => ['hourly', 'weekly'].map((key, i) => ({
+            scope, key, label: scope + (i ? ' Weekly' : ' 5h'), visible: true,
+            percentage: index ? 0 : i ? 81 : 32, resetAt: Date.now()/1000 + 3600 * (i + 1)
+          }))) });
+        window.dispatchEvent(new MessageEvent('message', { data: { type: 'dashboard:snapshot', state: structuredClone(state) } }));
+      });
+      for (const mode of ['cards', 'list']) {
+        if (mode === 'list') await page.locator('.dashboard-view-toggle').click();
+        const rows = page.locator(mode === 'list' ? '.saved-table-row' : '.saved-card-front');
+        const button = rows.locator('.saved-quota-more').filter({ hasText: '+2' }).first();
+        await button.waitFor();
+        const row = rows.filter({ has: page.locator('.saved-quota-more', { hasText: '+2' }) }).first();
+        const heights = await rows.evaluateAll(items => items.map(item => item.getBoundingClientRect().height));
+        assert.ok(heights.length > 1 && Math.max(...heights) - Math.min(...heights) <= 1, JSON.stringify(heights));
+        assert.deepEqual((await row.locator('.metric-label').allTextContents()).sort(), ['Gemini 5h', 'Gemini Weekly']);
+        assert.match(await button.getAttribute('title'), /Claude\/GPT Weekly/);
+        assert.ok(await button.evaluate(el => el.getBoundingClientRect().right <= el.parentElement.getBoundingClientRect().right + 1));
+        if (width <= 760) await button.tap(); else await button.click();
+        const dialog = page.locator('.saved-quota-dialog');
+        await dialog.waitFor();
+        assert.equal(await dialog.locator('.row').count(), 4);
+        assert.equal(await dialog.locator('.metric-reset-inline').count(), 4);
+        assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({ state: 'hidden' });
+        assert.deepEqual(errors, []);
+        results.push({ width, mode, height: heights[0], accounts: heights.length });
+      }
+      await context.close(); continue;
+    }
     if(process.argv.includes('--locks')){
       await page.goto(origin+'/');await page.locator('.saved-card-container').first().waitFor();
       for(const mode of ['cards','list']){
@@ -1298,8 +1335,16 @@ try {
       };
       const title = 'MCP archive check';
       const row = page.locator('.cli-session-row').filter({ hasText: title });
+      const checkCounts = async (mcp, archive) => {
+        for (const [label, count] of Object.entries({ All: 2 + mcp, Active: 2, MCP: mcp, Archive: archive })) {
+          await page.getByRole('menuitemradio', { name: label + ' ' + count, exact: true }).waitFor({ timeout: 5000 });
+        }
+      };
       await filter('MCP');
       await row.waitFor();
+      await page.locator('.cli-session-filter').click();
+      await checkCounts(1, 1);
+      await page.getByRole('menuitemradio', { name: 'MCP 1', exact: true }).click();
       await page.evaluate(title => {
         window.__uiSessions.find(session => session.title === title).archived = true;
         window.dispatchEvent(new MessageEvent('message', { data: {
@@ -1309,6 +1354,7 @@ try {
       }, title);
       await row.waitFor({ state: 'hidden' });
       await page.locator('.cli-session-filter').click();
+      await checkCounts(0, 2);
       await page.getByRole('menuitemradio', { name: /^Archive 2$/ }).click();
       await row.waitFor();
       assert.match(await row.getAttribute('class'), /is-archived/);

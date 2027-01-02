@@ -28,6 +28,12 @@ describe("sub-agent session identity", () => {
     expect(filterCliSessionsByView([mcp, active, archived], "active").map(item => item.id)).toEqual(["active"]);
     expect(filterCliSessionsByView([mcp, active, archived], "archived").map(item => item.id)).toEqual(["archived"]);
     expect(filterCliSessionsByView([mcp, active, archived], "all").map(item => item.id)).toEqual(["mcp", "active"]);
+    const external = { ...mcp, id: 'external', startedBy: { id: 'token-id', name: 'Client', mcp: true } };
+    const stale = { ...external, startedBy: undefined };
+    const combined = [external, stale, mcp, active, archived];
+    expect(filterCliSessionsByView(combined, "all")).toEqual([external, mcp, active]);
+    expect(filterCliSessionsByView(combined, "active")).toEqual([active]);
+    expect(filterCliSessionsByView(combined, "system")).toEqual([external, mcp]);
     const archivedMcp = { ...mcp, archived: true };
     const archivedRows = [archivedMcp, active, archived];
     expect(filterCliSessionsByView(archivedRows, "archived")).toEqual([archivedMcp, archived]);

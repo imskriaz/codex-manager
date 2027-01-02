@@ -9,7 +9,8 @@ import type {
   DashboardSettings,
   DashboardState
 } from "../../src/domain/dashboard/types";
-import { formatTimestamp, getSensitiveDisplayValue, isAccountAttention } from "./helpers";
+import { antigravityPool } from "../../src/domain/antigravityQuota";
+import { formatPercent, formatResetLabel, formatTimestamp, getSensitiveDisplayValue, isAccountAttention } from "./helpers";
 import {
   renderDetailsIcon,
   DownloadIcon,
@@ -22,7 +23,7 @@ import {
   ResetCreditIcon,
   EditTagsIcon
 } from "./icons";
-import { ActionButton } from "./primitives";
+import { ActionButton, ModalShell } from "./primitives";
 import { ApiAccountCard } from "./apiAccountCard";
 import { MetricRow, renderHealthPill } from "./accountMetricPrimitives";
 import { canRunAccountOnThisPc } from "./accountRunPolicy";
@@ -236,13 +237,14 @@ export function SavedAccountCard(props: {
   const backEmailDisplay = emailDisplay;
   const selectionLabel = props.selected ? copy.deselectAccount : copy.selectAccount;
   const showReauthorizeButton = resolvePrimaryAccountControl(account) === "reauthorize";
+  const [quotaOpen, setQuotaOpen] = useState(false);
   const [flipped, setFlipped] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   const [claimPopoverOpen, setClaimPopoverOpen] = useState(false);
   const issues = useAccountIssueTooltip({
     email: emailDisplay, history: props.issueHistory,
     available: Boolean(props.issueHistoryAvailable), status: account.healthLabel
-  }, flipped || actionsOpen || claimPopoverOpen);
+  }, flipped || actionsOpen || claimPopoverOpen || quotaOpen);
   const actionsMenuRef = useRef<HTMLDivElement>(null);
   const actionsAnchor = useRef<HTMLElement>();
   const editTags = (): void => {
@@ -353,7 +355,24 @@ export function SavedAccountCard(props: {
     };
     return priority(left.key) - priority(right.key);
   });
-  const cardMetrics = visibleMetrics.filter((metric) => ["hourly", "weekly", "five_hour", "seven_day"].includes(metric.key));
+  // Pair short and weekly windows from the same model family.
+  const windows = visibleMetrics.filter(metric => ["hourly", "weekly", "five_hour", "seven_day"].includes(metric.key));
+  const primary = windows.length ? windows : visibleMetrics;
+  const pool = antigravityPool(primary[0]?.scope);
+  const cardMetrics = primary.filter(metric => antigravityPool(metric.scope) === pool).slice(0, 2);
+  const extraCount = visibleMetrics.length - cardMetrics.length;
+  const detailsLabel = zh ? "查看全部配额" : hant ? "查看全部配額" : "Show all quota limits";
+  const quotaDetails = extraCount > 0 ? <>
+    <button type="button" class="saved-quota-more" aria-haspopup="dialog" aria-expanded={quotaOpen}
+      aria-label={detailsLabel + ' (' + visibleMetrics.length + ')'}
+      title={visibleMetrics.map(metric => [metric.label, formatPercent(metric.percentage), formatResetLabel(metric.resetAt, copy.resetUnknown, now, props.lang)].join(' · ')).join('\n')}
+      onClick={event => { event.stopPropagation(); setQuotaOpen(true); }}>+{extraCount}</button>
+    {quotaOpen ? <ModalShell open title={emailDisplay} closeLabel={zh ? '关闭' : hant ? '關閉' : 'Close'} className="dashboard-modal-compact saved-quota-dialog" onClose={() => setQuotaOpen(false)}>
+      <div class="saved-quota-limits">{visibleMetrics.map((metric, index) =>
+        <MetricRow key={index} metric={metric} lang={props.lang} settings={settings} copy={copy} now={now} />
+      )}</div>
+    </ModalShell> : null}
+  </> : null;
   // A newly switched-in account keeps its previous quota summary until the
   // first refresh for the new session. Do not style that stale snapshot as a
   // live low-quota warning.
@@ -503,6 +522,7 @@ export function SavedAccountCard(props: {
             <div class="saved-table-name-block">
               <div class="saved-table-name-line">
                 <strong title={emailDisplay}>{emailDisplay}</strong>
+                {quotaDetails}
               </div>
               <div class="saved-table-meta">
                 {dateDetail ? <span class="saved-sort-detail" title={dateDetail}>{dateDetail}</span> : <>
@@ -570,7 +590,7 @@ export function SavedAccountCard(props: {
           </div>
 
           <div class="saved-table-metrics">
-            {visibleMetrics.slice(0, 2).map((metric) => (
+            {cardMetrics.map((metric) => (
               <MetricRow key={metric.key} metric={metric} lang={props.lang} settings={settings} copy={copy} now={now} />
             ))}
           </div>
@@ -759,6 +779,7 @@ export function SavedAccountCard(props: {
                       <span class="saved-select-toggle-mark" aria-hidden="true"></span>
                     </button>
                     <span class="saved-title-text" title={emailDisplay}>{emailDisplay}</span>
+                    {quotaDetails}
                     {account.switchQueued ? (
                       <button
                         class="pill warning saved-queued-badge"

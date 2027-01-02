@@ -13608,7 +13608,7 @@ body.is-dashboard-workspace-route #dashboard-main {
 .cli-workspace .cli-account-footer .cli-account-actions button:focus-visible { background: var(--bg-elevated); }
 .cli-workspace .cli-account-footer .cli-account-actions button:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: -2px; }
 .cli-account-footer .cli-account-actions button > svg { flex: none; width: 16px; height: 16px; color: var(--text-muted); }
-.cli-workspace .cli-account-footer .cli-account-actions .cli-account-tool-item { min-height: 32px; padding-block: 5px; }
+.cli-workspace .cli-account-footer .cli-account-actions button[role="menuitem"] { min-height: 32px; padding-block: 5px; }
 .cli-workspace .cli-account-footer .cli-account-actions .cli-account-menu-glyph { display: block; flex: 0 0 16px; width: 16px; height: 16px; overflow: visible; color: var(--text-muted); }
 .cli-workspace .cli-account-footer .cli-account-actions .cli-account-tool-item > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cli-account-actions-signout { margin: 6px 0 0; padding: 6px 0 0; border-top: 1px solid var(--border-default); }
@@ -20090,7 +20090,7 @@ html[data-theme="light"] .workspace-browser-inspector { --devtools-bg: #fff; --d
 .dashboard-content .saved-progress { gap: 4px; }
 .cli-queued-message-expanded .cli-queued-message-error { color: var(--warning); overflow-wrap: anywhere; }
 
-html[data-theme] body .dashboard-content .saved-card.active:not(.quota-exhausted) { border-color: var(--accent-blue); --saved-card-selected-border: var(--accent-blue); box-shadow: inset 3px 0 0 var(--accent-blue); }
+html[data-theme] body .dashboard-content .saved-card.active { border-color: var(--accent-blue); --saved-card-selected-border: var(--accent-blue); box-shadow: inset 3px 0 0 var(--accent-blue); }
 
 .codex-models-setting fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .codex-model-row { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
@@ -20646,4 +20646,41 @@ html[data-theme] body .dashboard-content .saved-card.active:not(.quota-exhausted
 @container dashboard-surface (max-width: 320px) {
   .dashboard-content .dashboard-account-toolbar .account-search-control { padding-inline: 6px; }
   .dashboard-content .dashboard-account-toolbar .account-search-control > svg { display: none; }
+}
+
+
+/* Keep sorted rows aligned. Quota details open outside the grid. */
+:is(.dashboard-content, .cli-account-dashboard) .accounts-grid {
+  grid-auto-rows: 1fr;
+  align-items: stretch;
+}
+:is(.dashboard-content, .cli-account-dashboard) .saved-card-inner:not(.flipped) {
+  grid-template-rows: minmax(0, 1fr);
+}
+:is(.dashboard-content, .cli-account-dashboard) .saved-card-front { align-content: start; }
+:is(.saved-table-name-line, .saved-identity-line h3) .saved-quota-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 24px;
+  min-height: 18px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent-blue) 14%, transparent);
+  color: var(--accent-blue);
+  font: 600 calc(10px * var(--dashboard-text-scale, 1))/1 var(--font-family);
+  cursor: pointer;
+}
+.saved-quota-more:is(:hover, :focus-visible) { outline: 1px solid var(--accent-blue); outline-offset: -1px; }
+.dashboard-modal.settings-modal.saved-quota-dialog { width: min(400px, calc(100vw - 24px)); }
+.saved-quota-limits { display: grid; gap: 14px; padding-block: 4px; }
+.saved-quota-limits .row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
+.saved-quota-limits .row-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px; }
+.saved-quota-limits .metric-reset-inline { white-space: normal; overflow: visible; }
+.saved-quota-limits .bar { height: 5px; }
+@media (pointer: coarse) {
+  .cli-workspace .cli-account-footer .cli-account-actions button[role="menuitem"] { min-height: 40px; }
+  :is(.saved-table-name-line, .saved-identity-line h3) .saved-quota-more { min-width: 30px; min-height: 24px; }
 }
