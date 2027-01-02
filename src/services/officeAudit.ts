@@ -57,9 +57,7 @@ export function recordSessionInitiator(sessionId: string, actor = currentOfficeA
   store.transaction(() => {
     const namespace = actor.id === 'master' ? 'master-session-actors' : 'office-session-actors';
     const previous = store.get<{ startedBy: OfficeActor }>(namespace, sessionId);
-    const releasedCreator = !previous && store.get<boolean>('released-mcp-sessions', sessionId)
-      ? readSessionInitiator(sessionId)?.startedBy : undefined;
-    store.set(namespace, sessionId, { startedBy: previous?.startedBy ?? releasedCreator ?? actor, lastRunBy: actor });
+    store.set(namespace, sessionId, { startedBy: previous?.startedBy ?? actor, lastRunBy: actor });
   });
 }
 export function readSessionInitiator(sessionId: string) {
@@ -69,25 +67,9 @@ export function readSessionInitiator(sessionId: string) {
   try { actor ??= store?.get("office-session-actors", sessionId); } catch { /* Optional attribution must not block master conversations. */ }
   return actor;
 }
-export function releaseMcpSession(sessionId: string): void {
-  const store = getSqliteStateStore();
-  if (!store) throw new Error('Session storage is unavailable. Try again when the host is ready.');
-  store.transaction(() => {
-    const owner = readSessionInitiator(sessionId)?.startedBy;
-    if (owner?.id !== 'local-mcp' && owner?.mcp !== true)
-      throw new Error('This session is no longer managed by an MCP client.');
-    store.set('released-mcp-sessions', sessionId, true);
-  });
-}
-
 export function withSessionInitiator(session: DashboardCliSessionSummary): DashboardCliSessionSummary {
   if (session.remote || session.deviceId) return session;
   const actor = readSessionInitiator(session.id);
   if (!actor) return session;
-  let mcpReleased: boolean | undefined;
-  if (actor.startedBy.id === 'local-mcp' || actor.startedBy.mcp === true) {
-    try { mcpReleased = getSqliteStateStore()?.get<boolean>('released-mcp-sessions', session.id); }
-    catch { /* Leave the composer locked when the release cannot be read. */ }
-  }
-  return { ...session, startedBy: actor.startedBy, lastRunBy: actor.lastRunBy, mcpReleased };
+  return { ...session, startedBy: actor.startedBy, lastRunBy: actor.lastRunBy };
 }

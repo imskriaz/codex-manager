@@ -254,7 +254,7 @@ const mockHost = `(() => {
         else if(message.action==='releaseMcpSession') {
           const session = sessions.find(item => item.id === message.payload.sessionId);
           if (!session || session.status !== 'idle') error = 'The active turn must finish first.';
-          else { session.mcpReleased = true; payload = { cliSession: { ...session } }; }
+          else { payload = { cliSession: { ...session, mcpReleased: true } }; }
         }
         else if(message.action==='setPrivacyMode') {state.settings.privacyMode=message.payload.privacyMode;}
         else if(message.action==='getProjectBoard') {

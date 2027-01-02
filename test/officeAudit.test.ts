@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { configureSqliteStateStore, SqliteStateStore } from "../src/storage/sqliteState";
-import { clearOfficeAudit, currentOfficeActor, officeActor, readOfficeAudit, recordOfficeAudit, recordSessionInitiator, releaseMcpSession, withOfficeActor, withSessionInitiator } from "../src/services/officeAudit";
+import { clearOfficeAudit, currentOfficeActor, officeActor, readOfficeAudit, recordOfficeAudit, recordSessionInitiator, withOfficeActor, withSessionInitiator } from "../src/services/officeAudit";
 import { removeTestDirectory } from "./testFilesystem";
 
 let root: string, store: SqliteStateStore;
@@ -39,21 +39,6 @@ it("preserves the creator while updating who last ran a session across database 
 it("bounds retained audit entries and records explicit storage failures", () => {
   for (let index = 0; index < 505; index++) recordOfficeAudit("action", "completed", { id: "alex", name: "Alex" });
   expect(readOfficeAudit()).toHaveLength(500);
-});
-
-it('persists release separately from MCP attribution across a host restart', async () => {
-  const session = { id: 'mcp-session', title: 'MCP task', status: 'idle' } as const;
-  expect(() => releaseMcpSession(session.id)).toThrow('no longer managed');
-  recordSessionInitiator(session.id, { id: 'local-mcp', name: 'Test MCP client' });
-  expect(withSessionInitiator(session).mcpReleased).toBeUndefined();
-  releaseMcpSession(session.id);
-  configureSqliteStateStore(undefined);
-  store.close();
-  store = await SqliteStateStore.open(path.join(root, 'manager.sqlite'));
-  configureSqliteStateStore(store);
-  expect(withSessionInitiator(session)).toMatchObject({ mcpReleased: true, startedBy: { id: 'local-mcp' } });
-  recordSessionInitiator(session.id, { id: 'master', name: 'Master' });
-  expect(withSessionInitiator(session)).toMatchObject({ mcpReleased: true, startedBy: { id: 'local-mcp' }, lastRunBy: { id: 'master' } });
 });
 
 it('clears master and team audit entries durably and retains subsequent activity', async () => {

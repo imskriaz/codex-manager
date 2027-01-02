@@ -14,7 +14,7 @@ import { requestLocalTeamSettings } from '../../services/teamSettingsRequest';
 import { AlwaysOnlineServer } from '../../services/alwaysOnlineServer';
 import { MASTER_USERNAME_ENV, normalizeMasterOfficeUsername, resolveMasterOfficeUsername } from '../../services/officeUsers';
 import { runCrossWindowExclusive } from '../../utils/crossWindowOperations';
-import { localMasterActor, recordDashboardOfficeAudit, recordSessionInitiator, releaseMcpSession, withOfficeActor, withSessionInitiator, type OfficeActor } from '../../services/officeAudit';
+import { localMasterActor, recordDashboardOfficeAudit, recordSessionInitiator, withOfficeActor, withSessionInitiator, type OfficeActor } from '../../services/officeAudit';
 import { readNativeCodexSessionRunning } from "../../services/codexNativeSessionStatus";
 import { chatAttachmentPreviews, prepareChatInput } from '../../domain/chatAttachments';
 import { browseWorkspaceFolders, createWorkspaceFolder, createWorkspaceProject, readWorkspaceProjects, renameWorkspaceProject, removeWorkspaceProject } from '../../services/workspaceProjects';
@@ -250,7 +250,10 @@ export function executeDashboardActionMessage(
       try { recordSessionInitiator(sessionId, actor); }
       catch { warn('The session action completed, but its user attribution could not be saved.'); }
     }
-    if (result.payload?.cliSession) result.payload.cliSession = withSessionInitiator(result.payload.cliSession);
+    if (result.payload?.cliSession) {
+      const releasedForView = result.payload.cliSession.mcpReleased === true;
+      result.payload.cliSession = { ...withSessionInitiator(result.payload.cliSession), ...(releasedForView ? { mcpReleased: true } : {}) };
+    }
     if (result.payload?.cliSessions) result.payload.cliSessions = result.payload.cliSessions.map(withSessionInitiator);
     if (audit) {
       const [started, finished] = await Promise.all([recordingStarted, recordDashboardOfficeAudit(message.action, result.status, actor, sessionId)]);
@@ -1259,8 +1262,7 @@ async function runDashboardAction(
       const session = await ensureCliSessionIsActive(payload.sessionId, true);
       if (session.status !== 'idle' || session.locked || session.writerLocked)
         throw new Error('Wait for the active turn to finish before releasing the session.');
-      releaseMcpSession(session.id);
-      return { cliSession: withSessionInitiator(session), notice: { level: 'info', message: 'Session released. You can continue in Manager.' } };
+      return { cliSession: { ...withSessionInitiator(session), mcpReleased: true }, notice: { level: 'info', message: 'Session released for this view. Reopening it will show the MCP notice again.' } };
     }
     case "startCodexCliSession":
       return handleStartCodexCliSession(payload);
